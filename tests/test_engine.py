@@ -1,0 +1,196 @@
+"""Converts short made-up books and checks what comes out. Run with: python -m pytest"""
+
+import hashlib
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from mutagen.id3 import ID3, TXXX
+from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import engine
+from engine import OpusSettings, convert, find_books, plan_targets, read_book
+
+TOOLS = engine.find_tools()
+
+
+def ffmpeg(*args):
+    subprocess.run([TOOLS.ffmpeg, "-v", "error", "-y", *map(str, args)], check=True)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def make_source(folder, name, chapters, codec, source="sine=440:r=44100", extra=()):
+    """chapters is a list of lengths in seconds."""
+    meta, start = [";FFMETADATA1"], 0
+    for number, length in enumerate(chapters, 1):
+        meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={round(start * 1000)}",
+                 f"END={round((start + length) * 1000)}", f"title=Chapter {number} – é狼"]
+        start += length
+    (folder / "meta.txt").write_text("\n".join(meta), encoding="utf-8")
+    path = folder / name
+    ffmpeg("-f", "lavfi", "-t", start, "-i", source, "-i", folder / "meta.txt", "-map", "0:a",
+           "-map_chapters", 1, "-c:a", codec, *extra, path)
+    return path
+
+
+@pytest.fixture(scope="session")
+def cover(tmp_path_factory):
+    path = tmp_path_factory.mktemp("cover") / "cover.jpg"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1200x1200", "-frames:v", 1, path)
+    return path.read_bytes()
+
+
+def tag_m4b(path, cover):
+    mp4 = MP4(path)
+    mp4["\xa9nam"] = mp4["\xa9alb"] = ["Spice and Wolf, Vol. 1"]
+    mp4["\xa9ART"], mp4["\xa9wrt"] = ["Isuna Hasekura"], ["J. Michael Tatum"]
+    mp4["\xa9gen"], mp4["\xa9grp"] = ["Audiobook"], ["Spice and Wolf #1"]
+    mp4["desc"], mp4["rtng"], mp4["trkn"] = ["Long text. " * 200], [2], [(1, 0)]
+    for name, value in {"SERIES": "Spice and Wolf", "SERIES-PART": "1", "ASIN": "B09SVNZDVX",
+                        "RELEASE DATE": "2022-03-15"}.items():
+        mp4["----:com.apple.iTunes:" + name] = [MP4FreeForm(value.encode())]
+    mp4["covr"] = [MP4Cover(cover, MP4Cover.FORMAT_JPEG)]
+    mp4.save()
+
+
+@pytest.fixture
+def m4b(tmp_path, cover):
+    path = make_source(tmp_path, "Vol 1 [Yen] é.m4b", [19.98, 70.2, 30], "aac")
+    tag_m4b(path, cover)
+    return path
+
+
+def check_voice_fields(book):
+    assert (book.title, book.author) == ("Spice and Wolf, Vol. 1", "Isuna Hasekura")
+    assert (book.series, book.part) == ("Spice and Wolf", "1")
+    assert (book.narrator, book.genre) == ("J. Michael Tatum", "Audiobook")
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
+    before, book = digest(m4b), read_book(m4b, TOOLS)
+    seen = []
+    target = convert(book, tmp_path / "out" / f"x.{container}", OpusSettings(container=container),
+                     TOOLS, progress=seen.append)
+    result = read_book(target, TOOLS)
+    check_voice_fields(result)
+    assert result.codec == "opus" and result.missing() == []
+    assert result.tags["ASIN"] == ["B09SVNZDVX"]
+    assert [round(start, 1) for start, _ in result.chapters] == [0, 20, 90.2]
+    assert result.chapters[1][1] == "Chapter 2 – é狼"
+    assert engine.read_cover(result, TOOLS) == cover
+    assert digest(m4b) == before
+    assert seen and seen[-1] > 100
+    assert [p.name for p in target.parent.iterdir()] == [target.name]
+    if container == "m4b":
+        assert dict(MP4(target).tags) == dict(MP4(m4b).tags)
+
+
+def test_opus_back_to_m4b(m4b, tmp_path, cover):
+    opus = convert(read_book(m4b, TOOLS), tmp_path / "a.opus", OpusSettings("opus"), TOOLS)
+    target = convert(read_book(opus, TOOLS), tmp_path / "b.m4b", OpusSettings(), TOOLS)
+    result = read_book(target, TOOLS)
+    check_voice_fields(result)
+    assert engine.read_cover(result, TOOLS) == cover and len(result.chapters) == 3
+
+
+@pytest.mark.parametrize("name,codec", [("a.mp3", "libmp3lame"), ("a.flac", "flac"),
+                                        ("a.mka", "aac")])
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_other_formats(tmp_path, name, codec, container):
+    extra = ["-metadata", "title=T", "-metadata", "album=Spice and Wolf, Vol. 1",
+             "-metadata", "artist=Isuna Hasekura", "-metadata", "composer=J. Michael Tatum",
+             "-metadata", "genre=Audiobook", "-metadata", "SERIES=Spice and Wolf",
+             "-metadata", "SERIES-PART=1", "-metadata", "track=3/9"]
+    source = make_source(tmp_path, name, [20, 40], codec, extra=extra)
+    if name.endswith("mp3"):
+        assert isinstance(ID3(source).getall("TXXX:SERIES")[0], TXXX)
+    target = convert(read_book(source, TOOLS), tmp_path / f"out.{container}",
+                     OpusSettings(container=container), TOOLS)
+    check_voice_fields(read_book(target, TOOLS))
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_long_chapters(tmp_path, cover, container):
+    """Chapters over about 50 minutes, which ffmpeg 9.1 gets wrong without help."""
+    source = make_source(tmp_path, "long.m4b", [60, 5400, 4000], "aac", "anullsrc=r=8000:cl=mono")
+    tag_m4b(source, cover)
+    target = convert(read_book(source, TOOLS), tmp_path / f"out.{container}",
+                     OpusSettings(container=container, complexity=0), TOOLS)
+    # Read the chapter track instead of the short list where there is one.
+    result = subprocess.run([TOOLS.ffprobe, "-v", "error", "-ignore_chapters", "0",
+                             "-show_entries", "chapter=start_time", "-of", "csv=p=0", target],
+                            capture_output=True, text=True, check=True)
+    assert [round(float(v)) for v in result.stdout.split()] == [0, 60, 5460]
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_many_chapters(tmp_path, container):
+    source = make_source(tmp_path, "many.mka", [1] * 300, "aac", "anullsrc=r=8000:cl=mono")
+    target = convert(read_book(source, TOOLS), tmp_path / f"out.{container}",
+                     OpusSettings(container=container), TOOLS)
+    assert len(read_book(target, TOOLS).chapters) == 300
+
+
+def test_every_option_is_accepted(m4b, tmp_path):
+    settings = OpusSettings(application="voip", bandwidth=12000, bitrate=48, vbr="constrained",
+                            complexity=5, frame_length=60, packet_loss=5, dtx=True,
+                            disable_phase_inversion=True)
+    convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", settings, TOOLS)
+    for bandwidth in [value for _, value in engine.BANDWIDTHS]:
+        convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", OpusSettings(bandwidth=bandwidth),
+                TOOLS, clip_minutes=1)
+
+
+def test_clip(m4b, tmp_path):
+    book = read_book(m4b, TOOLS)
+    target, = plan_targets([book], tmp_path / "out", OpusSettings(), clip_minutes=1)
+    assert target.name == "Vol 1 [Yen] é (first 1 min).m4b"
+    result = read_book(convert(book, target, OpusSettings(), TOOLS, clip_minutes=1), TOOLS)
+    assert abs(result.duration - 60) < 1 and len(result.chapters) == 2
+
+
+def test_original_is_never_replaced(m4b):
+    before = digest(m4b)
+    with pytest.raises(engine.ConversionError):
+        convert(read_book(m4b, TOOLS), m4b, OpusSettings(), TOOLS)
+    assert digest(m4b) == before
+
+
+def test_cancel_leaves_nothing_behind(m4b, tmp_path):
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(engine.Cancelled):
+        convert(read_book(m4b, TOOLS), tmp_path / "out" / "x.m4b", OpusSettings(), TOOLS,
+                cancelled=stop)
+    assert list((tmp_path / "out").iterdir()) == []
+
+
+def test_damage_is_noticed(m4b, tmp_path):
+    book = read_book(m4b, TOOLS)
+    target = convert(book, tmp_path / "x.m4b", OpusSettings(), TOOLS)
+    mp4 = MP4(target)
+    del mp4["----:com.apple.iTunes:SERIES"], mp4["covr"]
+    mp4.save()
+    problems = " ".join(engine.compare(book, target, TOOLS))
+    assert "SERIES" in problems and "cover" in problems
+
+
+def test_folders(tmp_path):
+    for name in ["a.m4b", "sub/a.m4b", "sub/notes.txt", "Converted/a.m4b", "Out/b.m4b"]:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch()
+    found = find_books([tmp_path], tmp_path / "Out")
+    assert found == [(tmp_path / "a.m4b", Path()), (tmp_path / "sub" / "a.m4b", Path("sub"))]
+
+
+def test_same_names_do_not_collide(tmp_path):
+    books = [engine.Book(tmp_path / "x" / "a.m4b"), engine.Book(tmp_path / "y" / "a.mp3")]
+    names = [t.name for t in plan_targets(books, tmp_path, OpusSettings())]
+    assert names == ["a.m4b", "a (2).m4b"]
