@@ -67,7 +67,7 @@ It is the official FFmpeg 9.1 source (GitHub tag `n9.1`) with libopus 1.6.1 (Git
 in. There are two differences from a normal ffmpeg:
 
 - `ffmpeg/libopus-options.patch` changes `libavcodec/libopusenc.c`. It adds the options `-signal` and
-  `-bandwidth`, which pass fre:ac's encoder mode and bandwidth on to libopus.
+  `-bandwidth`, which pass the encoder mode and the bandwidth on to libopus.
 - Only the formats that audiobooks use are enabled, which makes it about 10 MB.
 
 It is licensed under the LGPL 2.1 or later.

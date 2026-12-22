@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the small ffmpeg that comes with the app: only audiobook formats, plus libopus with the
-# signal and bandwidth options that fre:ac has and a normal ffmpeg does not (see the patch).
+# signal and bandwidth options that a normal ffmpeg does not have (see the patch).
 #
 #   ./build.sh linux     makes ../bin/ffmpeg and ../bin/ffprobe
 #   ./build.sh windows   makes ../bin/ffmpeg.exe and ../bin/ffprobe.exe, also on Linux
