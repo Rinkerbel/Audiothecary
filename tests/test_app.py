@@ -15,11 +15,14 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 import app
 import engine
-from dialogs import CoverDialog, DateButton, FieldsDialog, OpusDialog, TagEditor
+from dialogs import ColumnsDialog, CoverDialog, DateButton, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
-from fields import Field, default_fields, load_fields, problem, save_fields
+from fields import (
+    Field, default_columns, default_fields, info_column, load_columns, load_fields, problem,
+    save_columns, save_fields,
+)
 from progress import SegmentedBar
-from table import ROW_COLORS
+from table import ROW_COLORS, by_date, by_number
 
 
 @pytest.fixture
@@ -348,9 +351,7 @@ def test_standard_fields_and_the_rest(window, m4b):
 
 def test_own_fields(window, m4b):
     drop(window, m4b)
-    title = cell(window, "Title").column()
-    window.table.setColumnWidth(title, 333)
-    window.table.setColumnHidden(cell(window, "Publisher").column(), False)
+    columns = [c.label for c in window.model.columns]
     book = window.rows[0].book
     editor = TagEditor([book], window, window.fields)
     editor.fields_changed.connect(window.set_fields)
@@ -367,11 +368,85 @@ def test_own_fields(window, m4b):
     assert book.tags["ASIN"] == ["B09SVNZDVX"]
 
     assert [f.label for f in load_fields(window.store)][:2] == ["Name", "Mood"]
-    assert cell(window, "Mood").data() == "calm"
-    assert window.table.isColumnHidden(cell(window, "Mood").column())
+    assert [c.label for c in window.model.columns] == columns       # the list is separate
+
+
+def shown_columns(window):
+    header = window.table.horizontalHeader()
+    order = map(header.logicalIndex, range(header.count()))
+    return [window.model.columns[i].label for i in order if not window.table.isColumnHidden(i)]
+
+
+def test_own_columns(window, m4b):
+    drop(window, m4b)
+    book, before = window.rows[0].book, digest(m4b)
+    tags = dict(book.tags)
+    window.table.setColumnWidth(cell(window, "Title").column(), 333)
+    window.table.setColumnHidden(cell(window, "Publisher").column(), False)
+    window.table.horizontalHeader().moveSection(1, 0)       # the author first
+    columns = window.table.ordered_columns()
+    assert [c.name for c in columns[:2]] == ["author", "title"]
+    columns = [c for c in columns if c.name != "series"]
+    columns.insert(1, Field("Rating", "RTNG", "number"))
+    columns[2].label = "Name"
+    window.set_columns(columns)
+    assert shown_columns(window)[:4] == ["Author", "Rating", "Name", "Narrator"]
+    assert "Publisher" in shown_columns(window) and "Series" not in shown_columns(window)
     assert window.table.columnWidth(cell(window, "Name").column()) == 333
-    assert not window.table.isColumnHidden(cell(window, "Publisher").column())
     assert len(window.table.selected_rows()) == 1
+    assert window.fields == default_fields()                # the tag editor is separate
+    assert book.tags == tags and digest(m4b) == before
+
+    window.table.reset_columns()
+    assert shown_columns(window)[:3] == ["Name", "Author", "Narrator"]
+    assert shown_columns(window)[-1] == "Rating"            # still there
+    window.close()
+    again = app.Window(window.store)
+    assert shown_columns(again) == shown_columns(window)
+    assert [c.name for c in load_columns(window.store)][1] == "RTNG"
+    again.deleteLater()
+
+
+def test_columns_window(window):
+    dialog = ColumnsDialog(default_columns())
+    assert not dialog.remove_button.isEnabled()         # the title stays
+    dialog.table.selectRow(3)
+    dialog.remove()
+    codec = info_column("Codec")
+    row = dialog.fields.index(codec)
+    assert not dialog.table.cellWidget(row, 2).isEnabled()
+    dialog.table.selectRow(row)
+    dialog.remove()
+    assert codec not in dialog.fields
+    dialog._fill_menu()
+    free = [a.text() for a in dialog.add_menu.actions() if a.isEnabled() and a.text()]
+    assert free == ["Tag", "Codec"]
+    next(a for a in dialog.add_menu.actions() if a.text() == "Codec").trigger()
+    assert dialog.fields[-1] == codec
+    dialog.add()
+    last = len(dialog.fields) - 1
+    dialog.table.item(last, 0).setText("Saga")
+    dialog.table.item(last, 1).setText("series")
+    dialog.accept()
+    # A tag that Voice shows is found like Voice finds it.
+    assert dialog.result() and dialog.fields[-1] == Field("Saga", "series")
+
+
+def test_columns_sort_by_their_type(window, m4b):
+    assert sorted(["10/12", "", "2.5", "x", "9"], key=by_number) == ["2.5", "9", "10/12", "x", ""]
+    assert sorted(["2006-02-01", "", "2006", "soon", "1999-12-31"], key=by_date) == [
+        "1999-12-31", "2006", "2006-02-01", "soon", ""]
+    drop(window, m4b)
+    for name in ("Sample rate", "Channel layout", "Container", "Codec profile"):
+        assert cell(window, name).data().strip("0 Hz"), name
+
+
+def test_columns_that_cannot_be_used(window):
+    usual = default_columns()
+    assert not problem(usual, ["title"])
+    assert "missing" in problem(usual[1:], ["title"])
+    save_columns(window.store, [*usual, Field("X", "info:nothing")])
+    assert load_columns(window.store) == usual
 
 
 def test_fields_window(window):

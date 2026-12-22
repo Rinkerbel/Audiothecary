@@ -24,10 +24,10 @@ from PySide6.QtWidgets import (
 )
 
 import engine
-from dialogs import CoverDialog, OpusDialog, TagEditor
+from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from engine import OpusSettings
-from fields import load_fields, save_fields
+from fields import load_columns, load_fields, save_columns, save_fields
 from progress import SegmentedBar
 from table import BookModel, BookTable, Row, clock, megabytes
 
@@ -100,7 +100,7 @@ class Window(QMainWindow):
         self.log_file = open_log(Path(self.store.fileName()).parent)
         self.fields = load_fields(self.store)
         self.model = BookModel()
-        self.model.set_fields(self.fields)
+        self.model.set_columns(load_columns(self.store))
         self.model.edited.connect(lambda row: self._edited([row]))
         self.job, self.tools = [], None
         self.reading, self.running = 0, False
@@ -159,6 +159,7 @@ class Window(QMainWindow):
             self.table.restore_layout(json.loads(self.store.value("columns", "", str)))
         except (KeyError, TypeError, ValueError):
             pass    # nothing saved yet
+        self.table.customize.connect(self.customize_columns)
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(lambda _: self.edit_tags())
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -425,7 +426,15 @@ class Window(QMainWindow):
     def set_fields(self, fields):
         self.fields = fields
         save_fields(self.store, fields)
-        self.table.set_fields(fields)
+
+    def customize_columns(self):
+        dialog = ColumnsDialog(self.table.ordered_columns(), self)
+        if dialog.exec():
+            self.set_columns(dialog.fields)
+
+    def set_columns(self, columns):
+        save_columns(self.store, columns)
+        self.table.set_columns(columns)
 
     def swap_author_and_narrator(self):
         rows = self._editable_rows()

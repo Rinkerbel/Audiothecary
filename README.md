@@ -29,15 +29,16 @@ cover, chapters and length), and one that does not match is reported as failed a
 - Click the cover to choose another one. Right-click it to compress, save or remove it.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags.
-- **Customize fields…** in the tag editor chooses which tags have their own field there and column in
-  the list. Tags without a field are under **Other tags** and are kept.
+- **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
+  field are under **Other tags** and are kept.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
   show the first.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
 
 ## Good to know
 
-- Click a column header to sort, right-click it to choose columns, drag it to move it.
+- Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
+  columns…** in that menu adds columns for other tags or properties of the file.
 - A book counts as converted when the output folder has a file with its name.
 - One book is encoded in several parts at once and joined at quiet moments. MP3 and Ogg Vorbis books
   are done in one piece.

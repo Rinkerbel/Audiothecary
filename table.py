@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 import engine
-from fields import STORED_AS, default_fields
+from fields import INFO, STORED_AS, default_columns, info_column
 
 
 def clock(seconds):
@@ -60,43 +60,65 @@ class Column:
         self.key = self.key or self.label.casefold()
 
 
-def _field_column(field):
-    """The column of a tag field."""
+# For the columns about the file: width, text, and what to sort by if that is not the text.
+FILE_COLUMNS = {
+    "Cover": (50, lambda r: "Yes" if r.book.has_cover else "No"),
+    "File name": (200, lambda r: r.book.path.name),
+    "Folder": (250, lambda r: str(r.book.path.parent)),
+    "Container": (120, lambda r: r.book.container),
+    "Codec": (60, lambda r: r.book.codec),
+    "Codec profile": (90, lambda r: r.book.profile),
+    "Bitrate": (75, lambda r: f"{r.book.bitrate // 1000} kbps", lambda r: r.book.bitrate),
+    "Sample rate": (85, lambda r: f"{r.book.sample_rate} Hz", lambda r: r.book.sample_rate),
+    "Channels": (65, lambda r: str(r.book.channels), lambda r: r.book.channels),
+    "Channel layout": (100, lambda r: r.book.channel_layout),
+    "Chapters": (65, lambda r: str(len(r.book.chapters)), lambda r: len(r.book.chapters)),
+    "Length": (70, lambda r: clock(r.book.duration), lambda r: r.book.duration),
+    "Size": (70, lambda r: megabytes(r.book.size), lambda r: r.book.size),
+    "New size": (75, lambda r: megabytes(r.new_size) if r.new_size else "~" + megabytes(r.estimate),
+                 lambda r: r.new_size or r.estimate),
+    "Status": (175, lambda r: r.status),
+}
+INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
+WIDTHS = {"title": 260, "author": 140, "narrator": 140, "series": 150, "part": 45, "LANGUAGE": 70}
+SHOWN = {"title", "author", "narrator", "series", "part",
+         *(INFO + name for name in ("chapters", "length", "size", "new size", "status"))}
+DEFAULT_NAMES = [column.name for column in default_columns()]
+
+
+def make_column(field):
+    shown = field.name in SHOWN or field.name not in DEFAULT_NAMES
+    if field.is_info:
+        width, text, *sort = INFO_BY_NAME[field.name]
+        return Column(field.label, width, text, shown, sort=sort[0] if sort else None,
+                      right=field.kind == "number", key=field.name.removeprefix(INFO))
     key = field.name.casefold()
-    if key in STORED_AS and field.name not in STORED_AS:
+    if INFO + key in INFO_BY_NAME or key in STORED_AS and field.name not in STORED_AS:
         key = "tag:" + key      # the tag TITLE is something else than the field title
-    width, shown = {"title": (260, True), "author": (140, True), "narrator": (140, True),
-                    "series": (150, True), "part": (45, True)}.get(
-        field.name, ({"long": 200, "number": 60, "date": 90}.get(field.kind, 120), False))
-    return Column(field.label, width, lambda row: row.book.get(field.name), shown, field.name,
-                  right=field.kind == "number", key=key)
-
-
-# The columns after those of the tag fields.
-FILE_COLUMNS = [
-    Column("Cover", 50, lambda r: "Yes" if r.book.has_cover else "No"),
-    Column("File name", 200, lambda r: r.book.path.name),
-    Column("Folder", 250, lambda r: str(r.book.path.parent)),
-    Column("Codec", 60, lambda r: r.book.codec),
-    Column("Bitrate", 75, lambda r: f"{r.book.bitrate // 1000} kbps", sort=lambda r: r.book.bitrate,
-           right=True),
-    Column("Channels", 65, lambda r: str(r.book.channels), right=True),
-    Column("Chapters", 65, lambda r: str(len(r.book.chapters)), True, right=True),
-    Column("Length", 70, lambda r: clock(r.book.duration), True, sort=lambda r: r.book.duration,
-           right=True),
-    Column("Size", 70, lambda r: megabytes(r.book.size), True, sort=lambda r: r.book.size,
-           right=True),
-    Column("New size", 75, lambda r: megabytes(r.new_size) if r.new_size
-           else "~" + megabytes(r.estimate), True, sort=lambda r: r.new_size or r.estimate,
-           right=True),
-    Column("Status", 175, lambda r: r.status, True),
-]
+    order = {"number": by_number, "date": by_date}.get(field.kind, natural)
+    return Column(field.label, WIDTHS.get(field.name, 90 if field.kind == "date" else 120),
+                  lambda row: row.book.get(field.name), shown, field.name,
+                  lambda row: order(row.book.get(field.name)), field.kind == "number", key)
 
 
 def natural(text):
     """Sorts 2 before 10, and empty cells last."""
     parts = re.split(r"(\d+)", text.casefold())
     return (not text, [(0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts if p])
+
+
+def by_number(text):
+    """Sorts by the first number. What has none comes after that, and empty cells last."""
+    match = re.search(r"-?\d+(?:[.,]\d+)?", text)
+    return (not text, match is None, float(match[0].replace(",", ".")) if match else 0,
+            natural(text))
+
+
+def by_date(text):
+    """Sorts dates such as 2006, 2006-01 and 2006-01-31. Other text comes after that."""
+    match = re.match(r"\s*(\d{4})(?:-(\d\d?))?(?:-(\d\d?))?", text)
+    return (not text, match is None, [int(p or 0) for p in match.groups()] if match else [],
+            natural(text))
 
 
 # See-through, so that they fit on the rows of a light and of a dark theme.
@@ -111,11 +133,11 @@ class BookModel(QAbstractTableModel):
         super().__init__()
         self.rows, self.locked = [], False
         self.columns = []
-        self.set_fields(default_fields())
+        self.set_columns(default_columns())
 
-    def set_fields(self, fields):
+    def set_columns(self, fields):
         self.beginResetModel()
-        self.columns = [*map(_field_column, fields), *FILE_COLUMNS]
+        self.fields, self.columns = fields, list(map(make_column, fields))
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
@@ -205,6 +227,8 @@ class TintedDelegate(QStyledItemDelegate):
 
 
 class BookTable(QTableView):
+    customize = Signal()
+
     def __init__(self, model):
         super().__init__()
         self.books = model
@@ -247,21 +271,33 @@ class BookTable(QTableView):
         if event.type() == QEvent.PaletteChange:
             self._soften_rows()
 
-    def set_fields(self, fields):
-        """Change the tag columns. The others, and those that stay, keep their place and width."""
+    def set_columns(self, fields):
+        """Change what columns there are, in this order. Those that stay keep their width."""
         state, chosen = self.layout_state(), self.selected_rows()
-        self.books.set_fields(fields)
+        before = {column[0]: column for column in state["columns"]}
+        self.books.set_columns(fields)
         self.reset_columns()
-        self.restore_layout(state)
+        self.restore_layout({"sort": state["sort"], "columns": [
+            before.get(c.key, [c.key, c.width, c.shown]) for c in self.books.columns]})
         select = QItemSelectionModel.Select | QItemSelectionModel.Rows
         for row in chosen:
             index = self.books.index(self.books.rows.index(row), 0)
             self.selectionModel().select(self.sorter.mapFromSource(index), select)
 
-    def reset_columns(self):
+    def ordered_columns(self):
+        """The list of columns in the order in which they are on the screen now."""
         header = self.horizontalHeader()
-        for index, column in enumerate(self.books.columns):
-            header.moveSection(header.visualIndex(index), index)
+        return [self.books.fields[header.logicalIndex(i)] for i in range(header.count())]
+
+    def reset_columns(self):
+        """The usual order, widths and choice. Added columns stay, after the others."""
+        header = self.horizontalHeader()
+        names = [field.name for field in self.books.fields]
+        order = sorted(range(len(names)), key=lambda i: (
+            DEFAULT_NAMES.index(names[i]) if names[i] in DEFAULT_NAMES else len(DEFAULT_NAMES), i))
+        for position, index in enumerate(order):
+            column = self.books.columns[index]
+            header.moveSection(header.visualIndex(index), position)
             self.setColumnWidth(index, column.width)
             self.setColumnHidden(index, not column.shown)
         self.setSortingEnabled(True)
@@ -277,6 +313,7 @@ class BookTable(QTableView):
             action.toggled.connect(lambda on, i=index: self.setColumnHidden(i, not on))
         menu.addSeparator()
         menu.addAction("Reset columns", self.reset_columns)
+        menu.addAction("Customize columns…", self.customize.emit)
         return menu
 
     def layout_state(self):

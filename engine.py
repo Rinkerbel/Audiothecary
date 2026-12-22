@@ -284,6 +284,10 @@ class Book:
     codec: str = ""
     bitrate: int = 0
     channels: int = 0
+    channel_layout: str = ""
+    sample_rate: int = 0
+    profile: str = ""               # of the codec, such as LC
+    container: str = ""
     offset: float = 0               # when the audio starts, in seconds
     tags: dict = field(default_factory=dict)        # what the converted book gets
     file_tags: dict = field(default_factory=dict)   # exactly what is in the file
@@ -471,6 +475,9 @@ def read_book(path, tools, subfolder=Path()):
         codec=audio.get("codec_name", "?"),
         bitrate=int(audio.get("bit_rate") or info["format"].get("bit_rate") or 0),
         channels=int(audio.get("channels") or 0),
+        channel_layout=audio.get("channel_layout", ""),
+        sample_rate=int(audio.get("sample_rate") or 0), profile=audio.get("profile", ""),
+        container=info["format"].get("format_long_name", ""),
         offset=max(0, float(audio.get("start_time") or start) - start),
         chapters=[(float(c["start_time"]), c.get("tags", {}).get("title", ""))
                   for c in info.get("chapters", [])],

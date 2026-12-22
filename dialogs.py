@@ -15,7 +15,10 @@ from PySide6.QtWidgets import (
 
 import engine
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
-from fields import KINDS, Field, default_fields, problem
+from fields import (
+    COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
+    info_column, name_of, problem,
+)
 
 
 def wrap(text):
@@ -245,7 +248,7 @@ class TagEditor(QDialog):
         note.setWordWrap(True)
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
-        customize.setToolTip("Choose which tags have their own field here and column in the list")
+        customize.setToolTip("Choose which tags have their own field here")
         customize.clicked.connect(self.customize)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
@@ -406,26 +409,31 @@ class TagEditor(QDialog):
         super().accept()
 
 
-class FieldsDialog(QDialog):
-    """Chooses which tags get their own field. The result is in self.fields."""
+class ListDialog(QDialog):
+    """Changes a list of fields or columns. The result is in self.fields."""
+
+    title = noun = note = ""
+    kinds, fixed = KINDS, []        # fixed ones can be renamed and moved, but not removed
+    defaults = staticmethod(default_fields)
 
     def __init__(self, fields, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Customize fields")
+        self.setWindowTitle(self.title)
         self.fields = [replace(field) for field in fields]
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Display name", "Tag", "Type"])
+        self.table.setHorizontalHeaderLabels(["Display name", "Tag or property" if self.kinds is COLUMN_KINDS
+                                              else "Tag", "Type"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
-        self.add_button, self.remove_button = QPushButton("Add field"), QPushButton("Remove field")
+        self.add_button, self.remove_button = QPushButton(f"Add {self.noun}"), QPushButton(f"Remove {self.noun}")
         self.up.clicked.connect(lambda: self.move(-1))
         self.down.clicked.connect(lambda: self.move(1))
-        self.add_button.clicked.connect(self.add)
         self.remove_button.clicked.connect(self.remove)
+        self._set_up_adding()
         side = QVBoxLayout()
         for button in (self.add_button, self.remove_button, self.up, self.down):
             button.setAutoDefault(False)
@@ -434,8 +442,7 @@ class FieldsDialog(QDialog):
         middle = QHBoxLayout()
         middle.addWidget(self.table, 1)
         middle.addLayout(side)
-        note = QLabel("A removed field is only hidden here. Books keep the tag, under Other tags. "
-                      "The Voice app uses the greyed out tags, so those fields stay.")
+        note = QLabel(self.note)
         note.setWordWrap(True)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
                                | QDialogButtonBox.RestoreDefaults)
@@ -449,17 +456,21 @@ class FieldsDialog(QDialog):
         self.resize(620, 520)
         self._show(0)
 
+    def _set_up_adding(self):
+        self.add_button.clicked.connect(lambda: self.add())
+
     def _show(self, selected):
         self.table.setRowCount(0)
         for row, field in enumerate(self.fields):
             self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(field.label))
-            tag = QTableWidgetItem(field.tag)
+            tag = QTableWidgetItem(f"({self._info_label(field)})" if field.is_info
+                                   else field.tag)
             kind = QComboBox()
-            for label, value in KINDS:
+            for label, value in self.kinds:
                 kind.addItem(label, value)
             kind.setCurrentIndex(kind.findData(field.kind))
-            if field.is_fixed:
+            if field.is_info or field.name in self.fixed:
                 tag.setFlags(Qt.ItemIsSelectable)
                 kind.setEnabled(False)
             self.table.setItem(row, 1, tag)
@@ -467,23 +478,27 @@ class FieldsDialog(QDialog):
         self.table.selectRow(selected)
         self._selection_changed()
 
+    @staticmethod
+    def _info_label(field):
+        return next(label for label in INFO_KINDS if info_column(label).name == field.name)
+
     def _read(self):
         self.setFocus()     # finishes a cell that is still being typed in
         for row, field in enumerate(self.fields):
             field.label = self.table.item(row, 0).text().strip()
             field.kind = self.table.cellWidget(row, 2).currentData()
-            if not field.is_fixed:
-                field.name = self.table.item(row, 1).text().strip().upper()
+            if not field.is_info and field.name not in self.fixed:
+                field.name = name_of(self.table.item(row, 1).text())
 
     def _selection_changed(self):
         row, last = self.table.currentRow(), len(self.fields) - 1
         self.up.setEnabled(row > 0)
         self.down.setEnabled(0 <= row < last)
-        self.remove_button.setEnabled(0 <= row <= last and not self.fields[row].is_fixed)
+        self.remove_button.setEnabled(0 <= row <= last and self.fields[row].name not in self.fixed)
 
-    def add(self):
+    def add(self, field=None):
         self._read()
-        self.fields.append(Field("", ""))
+        self.fields.append(field or Field("", ""))
         self._show(len(self.fields) - 1)
         self.table.editItem(self.table.item(len(self.fields) - 1, 0))
 
@@ -500,16 +515,45 @@ class FieldsDialog(QDialog):
         self._show(row + step)
 
     def restore(self):
-        self.fields = default_fields()
+        self.fields = self.defaults()
         self._show(0)
 
     def accept(self):
         self._read()
-        text = problem(self.fields)
+        text = problem(self.fields, self.fixed)
         if text:
-            QMessageBox.warning(self, "Customize fields", text)
+            QMessageBox.warning(self, self.title, text)
             return
         super().accept()
+
+
+class FieldsDialog(ListDialog):
+    title, noun, fixed = "Customize fields", "field", VOICE_FIELDS
+    note = ("This only changes the tag editor. Books keep the tag of a removed field, under Other "
+            "tags. The Voice app uses the greyed out tags, so those fields stay.")
+
+
+class ColumnsDialog(ListDialog):
+    title, noun, fixed, kinds = "Customize columns", "column", ["title"], COLUMN_KINDS
+    defaults = staticmethod(default_columns)
+    note = ("This only changes the list of books, not their tags. The type decides how a column is "
+            "sorted.")
+
+    def _set_up_adding(self):
+        """A column can show a tag or something about the file."""
+        self.add_menu = QMenu(self)
+        self.add_menu.aboutToShow.connect(self._fill_menu)
+        self.add_button.setMenu(self.add_menu)
+
+    def _fill_menu(self):
+        self.add_menu.clear()
+        self.add_menu.addAction("Tag", lambda: self.add())
+        self.add_menu.addSeparator()
+        there = {field.name for field in self.fields}
+        for label in INFO_KINDS:
+            column = info_column(label)
+            action = self.add_menu.addAction(label, lambda c=column: self.add(c))
+            action.setEnabled(column.name not in there)
 
 
 # ---------------------------------------------------------------- cover
