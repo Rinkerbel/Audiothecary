@@ -1,12 +1,22 @@
+# Python and tests
 .venv/
 __pycache__/
 .pytest_cache/
-*.part
-build/
-dist/
+
+# Builds. The ffmpeg in bin is built or copied, see BUILDING.md.
 /bin/
+/build/
+/dist/
+/ffmpeg/build/
+*.spec
 /converter-parts.zip
+
+# Settings and edits, which the app saves next to itself
 /settings.ini
+/settings.ini.lock
 /edits.json
 /edits.tmp
 /cover-*
+
+# Unfinished conversions
+*.part

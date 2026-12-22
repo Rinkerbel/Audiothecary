@@ -1,0 +1,130 @@
+# Building Voice Audiobook Converter
+
+How to run it from the code, test it and build it. For using the app, see [README.md](README.md).
+
+## After a fresh clone: the bin folder
+
+The app needs its own `ffmpeg` and `ffprobe` in a folder called `bin` next to `app.py`. That folder is
+not in Git, so after a fresh clone either copy it from an existing build of the same system, or build it
+as described under [The bundled ffmpeg](#the-bundled-ffmpeg). The app does not use another ffmpeg on the
+computer, because that lacks some of the Opus options.
+
+## Run from the code
+
+Needs Python 3.10 or newer.
+
+- **Windows:** double-click `Start on Windows.bat`.
+- **Linux:** run `./start-linux.sh`. On Debian and Ubuntu, this needs the package `python3-venv`.
+
+The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
+next to the app.
+
+## Run the tests
+
+They also need a normal, full ffmpeg on the PATH to make their clips. The bundled one is too small for
+that. The converting itself is tested with the bundled one. No real books are used.
+
+Windows:
+
+```powershell
+.venv\Scripts\python.exe -m pip install pytest
+.venv\Scripts\python.exe -m pytest
+```
+
+Linux:
+
+```sh
+.venv/bin/python -m pip install pytest
+.venv/bin/python -m pytest
+```
+
+## Build the Windows exe
+
+Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
+PyInstaller into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
+Close the app first if it runs from that file.
+
+## Build the Linux file
+
+This has to be done on Linux, because PyInstaller only builds for the system it runs on. Start the app
+from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`. Then, in this folder:
+
+```sh
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
+    --add-data "$PWD/icon.ico:." \
+    --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \
+    --name voice-audiobook-converter \
+    --workpath build --specpath build --distpath dist app.py
+```
+
+The result is `dist/voice-audiobook-converter`. It needs a Linux that is about as new as the one it was
+built on, or newer. These commands follow the Windows build and have not been run yet.
+
+## The bundled ffmpeg
+
+It is the official FFmpeg 9.1 source (GitHub tag `n9.1`) with libopus 1.6.1 (GitHub tag `v1.6.1`) built
+in. There are two differences from a normal ffmpeg:
+
+- `ffmpeg/libopus-options.patch` changes `libavcodec/libopusenc.c`. It adds the options `-signal` and
+  `-bandwidth`, which pass fre:ac's encoder mode and bandwidth on to libopus.
+- Only the formats that audiobooks use are enabled, which makes it about 10 MB.
+
+It is licensed under the LGPL 2.1 or later.
+
+`ffmpeg/build.sh` downloads both sources and puts the result in `bin`. FFmpeg's configure script and
+makefiles need a Unix shell and tools, which Windows does not have by itself. On Windows, WSL provides
+them.
+
+### On Windows, with WSL
+
+1. In PowerShell, install Ubuntu. Restart if it asks for that.
+
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+
+2. Open Ubuntu from the Start menu and go to this folder. Drive `C:` is `/mnt/c` there, for example:
+
+   ```sh
+   cd /mnt/c/Users/YOUR-NAME/Documents/GitHub/voice-converter
+   ```
+
+3. Follow the steps for Ubuntu below.
+
+### On Ubuntu or Debian
+
+1. Install the tools.
+
+   ```sh
+   sudo apt update
+   sudo apt install build-essential cmake nasm pkg-config zlib1g-dev curl
+   ```
+
+   To build the Windows version, also install the cross-compiler:
+
+   ```sh
+   sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 libz-mingw-w64-dev
+   ```
+
+2. Build one or both. The results go to `bin`.
+
+   ```sh
+   bash ffmpeg/build.sh linux
+   bash ffmpeg/build.sh windows
+   ```
+
+   In WSL, building under `/mnt/c` is slow. `WORK` puts the temporary files in a folder inside Linux. The
+   results still go to `bin`:
+
+   ```sh
+   WORK=~/ffmpeg-build bash ffmpeg/build.sh windows
+   ```
+
+### What was tested
+
+- `linux` and `windows` were both built on Ubuntu 24.04 only. The Windows version is always
+  cross-compiled there with mingw-w64.
+- The WSL steps have not been tried. They should work the same as on Ubuntu itself.
+- Building on Windows with MSYS2 is possible in principle, but untested. The script was not written for
+  it.

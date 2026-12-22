@@ -281,7 +281,7 @@ class Window(QMainWindow):
             self._log(f"Using ffmpeg {self.tools.version}: {self.tools.ffmpeg}")
         except (engine.ConversionError, OSError) as error:
             self.tools = None
-            self.warning.setText(f"{error} README.md says how to get it.")
+            self.warning.setText(f"{error} BUILDING.md says how to get it.")
             self.warning_bar.show()
         self._refresh()
 
