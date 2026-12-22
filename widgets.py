@@ -1,0 +1,160 @@
+"""Small controls that more than one window uses."""
+
+import re
+from decimal import Decimal
+
+from PySide6.QtCore import QDate, QPointF, Qt
+from PySide6.QtGui import (
+    QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap, QTextCharFormat, QValidator,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QToolButton, QWidgetAction,
+)
+
+NUMBER = re.compile(r"\d*\.?\d*")
+
+
+def is_number(text):
+    """Also true for an empty text."""
+    return bool(NUMBER.fullmatch(text))
+
+
+class NumberBox(QAbstractSpinBox):
+    """A field for a number such as 3 or 1.5, which can be empty.
+
+    Another text that is there already, such as "1-3", stays until somebody changes it. The text and
+    whether it was changed are in lineEdit(), as for any other field.
+    """
+
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.before = text
+        self.lineEdit().setText(text)
+        self.lineEdit().setModified(False)
+        self.lineEdit().textChanged.connect(self._remember)
+
+    def _remember(self, text):
+        self.before = text
+
+    def validate(self, text, position):
+        # Another text can be made shorter, or nobody could get rid of it.
+        good = is_number(text) or text == self.before or len(text) < len(self.before)
+        return QValidator.Acceptable if good else QValidator.Invalid, text, position
+
+    def _number(self):
+        text = self.lineEdit().text()
+        return Decimal(text if text.strip(".") else "0") if is_number(text) else None
+
+    def stepEnabled(self):
+        number = self._number()
+        if number is None:
+            return QAbstractSpinBox.StepNone
+        down = QAbstractSpinBox.StepDownEnabled if number > 0 else QAbstractSpinBox.StepNone
+        return QAbstractSpinBox.StepUpEnabled | down
+
+    def stepBy(self, steps):
+        number = self._number()
+        if number is not None:
+            self.lineEdit().setText(str(max(Decimal(0), number + steps)))
+            self.lineEdit().setModified(True)
+
+    def wheelEvent(self, event):
+        event.ignore()      # scrolling the window must not change a number
+
+
+def _draw(color, paint):
+    picture = QPixmap(32, 32)
+    picture.fill(Qt.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(color, 2))
+    paint(painter)
+    painter.end()
+    return QIcon(picture)
+
+
+def _calendar_icon(color):
+    def paint(painter):
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.drawRect(4, 7, 24, 21)
+        painter.fillRect(4, 7, 24, 6, color)
+        painter.fillRect(9, 3, 3, 5, color)
+        painter.fillRect(20, 3, 3, 5, color)
+        for x in (9, 15, 21):
+            for y in (17, 22):
+                painter.fillRect(x, y, 3, 3, color)
+    return _draw(color, paint)
+
+
+def _arrow_icon(color, left):
+    def paint(painter):
+        painter.setPen(QPen(color, 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        tip, back = (12, 20) if left else (20, 12)
+        painter.drawPolyline([QPointF(back, 8), QPointF(tip, 16), QPointF(back, 24)])
+    return _draw(color, paint)
+
+
+class Calendar(QCalendarWidget):
+    """The calendar of Qt in the colours of the app instead of its own red and blue."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+        palette = self.palette()
+        text, bar = palette.color(QPalette.Text), palette.color(QPalette.Button)
+        chosen = QColor("#2f6fb5")      # white is easy to read on it, in light and in dark
+        for group in (QPalette.Active, QPalette.Inactive):
+            palette.setColor(group, QPalette.AlternateBase, bar)
+            palette.setColor(group, QPalette.Highlight, chosen)
+            palette.setColor(group, QPalette.HighlightedText, QColor("white"))
+        self.setPalette(palette)
+        self.findChild(QAbstractItemView).setPalette(palette)
+        plain = QTextCharFormat()
+        plain.setForeground(text)
+        for day in (Qt.Saturday, Qt.Sunday):
+            self.setWeekdayTextFormat(day, plain)
+        names = QTextCharFormat(plain)
+        names.setBackground(bar)
+        self.setHeaderTextFormat(names)
+        today = QTextCharFormat(plain)
+        today.setFontWeight(QFont.Bold)
+        today.setFontUnderline(True)
+        today.setToolTip("Today")
+        self.setDateTextFormat(QDate.currentDate(), today)
+        self.findChild(object, "qt_calendar_navigationbar").setStyleSheet(
+            f"#qt_calendar_navigationbar {{ background: {bar.name()}; }}"
+            f"QToolButton {{ color: {palette.color(QPalette.ButtonText).name()}; }}")
+        for name, left in (("prevmonth", True), ("nextmonth", False)):
+            self.findChild(QToolButton, "qt_calendar_" + name).setIcon(
+                _arrow_icon(palette.color(QPalette.ButtonText), left))
+
+
+class DateButton(QToolButton):
+    """Opens a calendar for a text field. Any other text, such as only a year, stays possible."""
+
+    def __init__(self, edit):
+        super().__init__(toolTip="Pick a date")
+        self.edit = edit
+        self.setIcon(_calendar_icon(self.palette().color(QPalette.ButtonText)))
+        self.setFocusPolicy(Qt.NoFocus)
+        self.calendar = Calendar()
+        self.calendar.clicked.connect(self.pick)
+        self.popup = QMenu(self)
+        action = QWidgetAction(self.popup)
+        action.setDefaultWidget(self.calendar)
+        self.popup.addAction(action)
+        self.clicked.connect(self.open)
+
+    def open(self):
+        text = self.edit.text().strip()
+        date = QDate.fromString(text[:10], Qt.ISODate)
+        if not date.isValid() and re.match(r"\d{4}", text):
+            date = QDate(int(text[:4]), 1, 1)
+        self.calendar.setSelectedDate(date if date.isValid() else QDate.currentDate())
+        self.popup.popup(self.mapToGlobal(self.rect().bottomLeft()))
+
+    def pick(self, date):
+        self.edit.setText(date.toString(Qt.ISODate))
+        self.edit.setModified(True)
+        self.popup.hide()

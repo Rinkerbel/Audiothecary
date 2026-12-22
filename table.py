@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 import engine
 from fields import INFO, STORED_AS, default_columns, info_column
+from widgets import NumberBox
 
 
 def clock(seconds):
@@ -55,6 +56,7 @@ class Column:
     edits: str = ""             # the tag or field that editing changes
     sort: Callable | None = None
     right: bool = False
+    number: bool = False        # only numbers can be typed
     key: str = ""               # the name under which its place and width are saved
 
     def __post_init__(self):
@@ -99,7 +101,8 @@ def make_column(field):
     order = {"number": by_number, "date": by_date}.get(field.kind, natural)
     return Column(field.label, WIDTHS.get(field.name, 90 if field.kind == "date" else 120),
                   lambda row: row.book.get(field.name), shown, field.name,
-                  lambda row: order(row.book.get(field.name)), field.kind == "number", key)
+                  lambda row: order(row.book.get(field.name)), field.kind == "number",
+                  field.kind == "number", key)
 
 
 def natural(text):
@@ -218,7 +221,25 @@ class Sorter(QSortFilterProxyModel):
 
 
 class TintedDelegate(QStyledItemDelegate):
-    """Keeps the colour of a finished or failed book visible while its row is selected."""
+    """Keeps the colour of a finished or failed book visible while its row is selected.
+
+    Columns for numbers get a field for numbers.
+    """
+
+    def createEditor(self, parent, option, index):
+        if self.parent().books.columns[index.column()].number:
+            return NumberBox(index.data(Qt.EditRole) or "", parent)
+        return super().createEditor(parent, option, index)
+
+    def setEditorData(self, editor, index):
+        if not isinstance(editor, NumberBox):
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor, model, index):
+        if not isinstance(editor, NumberBox):
+            super().setModelData(editor, model, index)
+        elif editor.lineEdit().isModified():
+            model.setData(index, editor.lineEdit().text())
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)

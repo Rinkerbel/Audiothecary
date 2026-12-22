@@ -221,10 +221,8 @@ class Window(QMainWindow):
         self.split = QCheckBox("Split books")
         self.split.setChecked(self.store.value("split", True, bool))
         self.split.toggled.connect(lambda on: self.store.setValue("split", on))
-        self.split.setToolTip("<p>Encodes several parts of a book at the same time and joins them, "
-                              "so that one book can use all processes. The cuts are made at quiet "
-                              "moments.</p><p>MP3 and Ogg Vorbis books are always done in one "
-                              "piece.</p>")
+        self.split.setToolTip("<p>Encodes several parts of a book at the same time and joins them "
+                              "at quiet moments, so that one book can use all processes.</p>")
         options = QHBoxLayout()
         options.addWidget(self.clip)
         options.addWidget(self.clip_minutes)
@@ -234,11 +232,13 @@ class Window(QMainWindow):
         options.addStretch()
         options.addWidget(self.split)
         options.addSpacing(20)
-        processes = QLabel("Processes at once:")
-        for widget in (processes, self.processes):
-            widget.setToolTip("How many parts are encoded at the same time. "
-                              f"Recommended for this computer: {cores}.")
-        options.addWidget(processes)
+        self.processes_label = QLabel()
+        for widget in (self.processes_label, self.processes):
+            widget.setToolTip("How many parts, or whole books without Split books, are encoded at "
+                              f"the same time. Recommended for this computer: {cores}.")
+        self.split.toggled.connect(self._name_processes)
+        self._name_processes(self.split.isChecked())
+        options.addWidget(self.processes_label)
         options.addWidget(self.processes)
 
         self.total = SegmentedBar()
@@ -635,6 +635,9 @@ class Window(QMainWindow):
         self.log.appendPlainText("\n".join(now + line for line in text.splitlines()))
         for line in text.splitlines():
             self.log_file.handle(logging.makeLogRecord({"msg": line}))
+
+    def _name_processes(self, split):
+        self.processes_label.setText("Processes at once:" if split else "Books at once:")
 
     def _open_log_file(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.log_file.baseFilename))

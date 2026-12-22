@@ -10,12 +10,12 @@ import pytest
 from PySide6.QtCore import QBuffer, QMimeData, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 import app
 import engine
-from dialogs import ColumnsDialog, CoverDialog, DateButton, FieldsDialog, OpusDialog, TagEditor
+from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
 from fields import (
     Field, default_columns, default_fields, info_column, load_columns, load_fields, problem,
@@ -23,6 +23,7 @@ from fields import (
 )
 from progress import SegmentedBar
 from table import ROW_COLORS, by_date, by_number
+from widgets import DateButton, NumberBox
 
 
 @pytest.fixture
@@ -535,9 +536,62 @@ def test_date_and_number_helpers(window, m4b):
     part.setText("9")
     QTest.keyClick(part, Qt.Key_Up)
     assert part.text() == "10"
-    part.setText("1.5")
+    QTest.keyClicks(part, "a-.5b")
+    assert part.text() == "10.5"
+    box = part.parent()
+    box.stepBy(-1)
+    assert part.text() == "9.5" and part.isModified()
+    part.clear()
+    QTest.keyClicks(part, ".5")
+    assert part.text() == ".5"
+    part.clear()
+    box.stepBy(1)
+    assert part.text() == "1"
+    box.stepBy(-3)
+    assert part.text() == "0"
+
+
+def test_text_in_a_number_field_stays(window, m4b):
+    drop(window, m4b)
+    book = window.rows[0].book
+    book.set("part", "1-3")
+    before = dict(book.tags)
+    editor = TagEditor([book])
+    editor.show()
+    part = editor.fields["part"]
+    part.setFocus()
     QTest.keyClick(part, Qt.Key_Up)
-    assert part.text() == "1.5"
+    assert part.text() == "1-3" and "Not a plain number" in "".join(
+        label.text() for label in editor.findChildren(QLabel))
+    editor.accept()
+    assert book.tags == before
+    editor = TagEditor([book])
+    part = editor.fields["part"]
+    part.setCursorPosition(3)
+    QTest.keyClick(part, Qt.Key_Backspace)
+    QTest.keyClick(part, Qt.Key_Backspace)
+    QTest.keyClicks(part, "2")
+    assert part.text() == "12"
+    editor.accept()
+    assert book.part == "12"
+
+
+def test_number_in_the_list(window, m4b):
+    drop(window, m4b)
+    window.table.edit(cell(window, "Part"))
+    box = window.table.findChild(NumberBox)
+    assert box.lineEdit().text() == "1"
+    box.stepBy(1)
+    window.table.commitData(box)
+    assert window.rows[0].book.part == "2"
+
+
+def test_books_at_once_without_splitting(window):
+    window.split.setChecked(True)
+    assert window.processes_label.text() == "Processes at once:"
+    window.split.setChecked(False)
+    assert window.processes_label.text() == "Books at once:" and window.processes.isEnabled()
+    assert "MP3" not in window.split.toolTip()
 
 
 def test_an_older_column_layout_still_loads(window):

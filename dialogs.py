@@ -2,16 +2,15 @@
 
 import copy
 import html
-import re
 from dataclasses import replace
 
-from PySide6.QtCore import QBuffer, QByteArray, QDate, QIODevice, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCalendarWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget,
-    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import engine
@@ -21,6 +20,7 @@ from fields import (
     info_column, name_of, problem,
 )
 from lookup_dialog import Choice, LookupDialog
+from widgets import DateButton, NumberBox, is_number
 
 
 def wrap(text):
@@ -175,64 +175,6 @@ SEVERAL = (f"Values separated by {engine.SEPARATOR} are stored as separate value
            "players only show the first.")
 
 
-class NumberEdit(QLineEdit):
-    """A text field in which the up and down keys change the number."""
-
-    def keyPressEvent(self, event):
-        step = {Qt.Key_Up: 1, Qt.Key_Down: -1}.get(event.key())
-        if step and re.fullmatch(r"\d*", self.text()):
-            self.setText(str(max(0, int(self.text() or 0) + step)))
-            self.setModified(True)
-        else:
-            super().keyPressEvent(event)
-
-
-def _calendar_icon(color):
-    picture = QPixmap(32, 32)
-    picture.fill(Qt.transparent)
-    painter = QPainter(picture)
-    painter.setPen(QPen(color, 2))
-    painter.drawRect(4, 7, 24, 21)
-    painter.fillRect(4, 7, 24, 6, color)
-    painter.fillRect(9, 3, 3, 5, color)
-    painter.fillRect(20, 3, 3, 5, color)
-    for x in (9, 15, 21):
-        for y in (17, 22):
-            painter.fillRect(x, y, 3, 3, color)
-    painter.end()
-    return QIcon(picture)
-
-
-class DateButton(QToolButton):
-    """Opens a calendar for a text field. Any other text, such as only a year, stays possible."""
-
-    def __init__(self, edit):
-        super().__init__(toolTip="Pick a date")
-        self.edit = edit
-        self.setIcon(_calendar_icon(self.palette().color(QPalette.ButtonText)))
-        self.setFocusPolicy(Qt.NoFocus)
-        self.calendar = QCalendarWidget()
-        self.calendar.clicked.connect(self.pick)
-        self.popup = QMenu(self)
-        action = QWidgetAction(self.popup)
-        action.setDefaultWidget(self.calendar)
-        self.popup.addAction(action)
-        self.clicked.connect(self.open)
-
-    def open(self):
-        text = self.edit.text().strip()
-        date = QDate.fromString(text[:10], Qt.ISODate)
-        if not date.isValid() and re.match(r"\d{4}", text):
-            date = QDate(int(text[:4]), 1, 1)
-        self.calendar.setSelectedDate(date if date.isValid() else QDate.currentDate())
-        self.popup.popup(self.mapToGlobal(self.rect().bottomLeft()))
-
-    def pick(self, date):
-        self.edit.setText(date.toString(Qt.ISODate))
-        self.edit.setModified(True)
-        self.popup.hide()
-
-
 class TagEditor(QDialog):
     """Edits one book, or the tags of several books at once."""
 
@@ -286,10 +228,16 @@ class TagEditor(QDialog):
                 edit.setTabChangesFocus(True)
                 edit.setFixedHeight(edit.fontMetrics().lineSpacing() * 4 + 16)
             else:
-                edit = NumberEdit(text or "") if field.kind == "number" else QLineEdit(text or "")
+                edit = QLineEdit(text or "")
+            shown = edit
+            if field.kind == "number" and isinstance(edit, QLineEdit):
+                shown = NumberBox(text or "")
+                edit = shown.lineEdit()
             self.fields[field.name] = edit
             row = QHBoxLayout()
-            row.addWidget(edit)
+            row.addWidget(shown, 1)
+            if shown is not edit and not is_number(text or ""):
+                row.addWidget(QLabel("Not a plain number. It stays unless you change it."))
             if field.kind == "date" and isinstance(edit, QLineEdit):
                 row.addWidget(DateButton(edit))
             if text is None:
