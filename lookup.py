@@ -105,8 +105,8 @@ def _download_now(address, stopped, limit):
         except OSError as error:
             reason = getattr(error, "reason", error)
             if isinstance(reason, ssl.SSLCertVerificationError):
-                raise LookupFailed(
-                    f"The secure connection could not be checked. {reason.verify_message}") from None
+                raise LookupFailed("The secure connection could not be checked. "
+                                   + reason.verify_message) from None
             problem = ("Audnexus did not answer in time. Try again later."
                        if isinstance(reason, TimeoutError) else
                        "Audnexus cannot be reached. Check the internet connection.")

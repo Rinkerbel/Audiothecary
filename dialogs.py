@@ -1,5 +1,6 @@
 """The Opus settings, the tag editor and the window for a new cover."""
 
+import copy
 import html
 import re
 from dataclasses import replace
@@ -19,6 +20,7 @@ from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
+from lookup_dialog import LookupDialog
 
 
 def wrap(text):
@@ -235,17 +237,26 @@ class TagEditor(QDialog):
     """Edits one book, or the tags of several books at once."""
 
     fields_changed = Signal(object)
+    region_changed = Signal(str)
 
-    def __init__(self, books, parent=None, fields=None):
+    def __init__(self, books, parent=None, fields=None, region="us",
+                 read_cover=lambda book: None):
         super().__init__(parent)
+        self.region, self.read_cover = region, read_cover
+        self.online = {}        # number of a book: (values, cover) that were found online
         self.books, self.shown = books, fields or default_fields()
         self.setWindowTitle(f"Edit the tags of {len(books)} books" if len(books) > 1
                             else f"Edit tags: {books[0].title or books[0].path.name}")
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self._fill({})
-        note = QLabel("The converted book gets these tags. The original file is not changed.")
-        note.setWordWrap(True)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self._show_note()
+        online = QPushButton("Look up online…")
+        online.setAutoDefault(False)
+        online.setToolTip("Finds the tags and the cover of the book on Audnexus")
+        online.clicked.connect(self.look_up)
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
         customize.setToolTip("Choose which tags have their own field here")
@@ -254,11 +265,12 @@ class TagEditor(QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         bottom = QHBoxLayout()
+        bottom.addWidget(online)
         bottom.addWidget(customize)
         bottom.addWidget(box)
         outer = QVBoxLayout(self)
         outer.addWidget(self.scroll, 1)
-        outer.addWidget(note)
+        outer.addWidget(self.note)
         outer.addLayout(bottom)
         self.resize(720, 720)
 
@@ -332,6 +344,50 @@ class TagEditor(QDialog):
         layout.addWidget(self.others, 1)
         self.scroll.setWidget(inside)
 
+    def _show_note(self):
+        text = "The converted book gets these tags. The original file is not changed."
+        covers = sum(cover is not None for _, cover in self.online.values())
+        if len(self.books) > 1 and self.online:
+            text += f" OK also saves what was found online for {len(self.online)} of these books."
+        elif covers:
+            text += " OK also saves the new cover."
+        self.note.setText(text)
+
+    def _with_changes(self):
+        """Copies of the books with everything that OK would save."""
+        books = [copy.deepcopy(book) for book in self.books]
+        self._apply(books, self.changes())
+        return books
+
+    def _apply(self, books, changes):
+        for number, book in enumerate(books):
+            values, cover = self.online.get(number, ({}, None))
+            for name, text in [*values.items(), *changes]:
+                book.set(name, text)
+            if cover is not None:
+                book.set_cover(cover)
+
+    def look_up(self):
+        self.setFocus()     # finishes a cell that is still being typed in
+        dialog = LookupDialog(self._with_changes(), self.shown, self.region, self.read_cover, self)
+        dialog.region_changed.connect(self._set_region)
+        if dialog.exec():
+            self.use_found(dialog.chosen)
+
+    def _set_region(self, region):
+        self.region = region
+        self.region_changed.emit(region)
+
+    def use_found(self, chosen):
+        for number, (values, cover) in chosen.items():
+            if len(self.books) == 1:
+                # Show them in the fields, where they can still be changed.
+                self._fill({**dict(self.changes()), **values})
+                values = {}
+            before = self.online.get(number, ({}, None))
+            self.online[number] = {**before[0], **values}, before[1] if cover is None else cover
+        self._show_note()
+
     def customize(self):
         self.setFocus()     # finishes a cell that is still being typed in
         dialog = FieldsDialog(self.shown, self)
@@ -403,9 +459,7 @@ class TagEditor(QDialog):
                 QMessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
                                                   "Choose another name.")
                 return
-        for book in self.books:
-            for name, text in changes:
-                book.set(name, text)
+        self._apply(self.books, changes)
         super().accept()
 
 

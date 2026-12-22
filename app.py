@@ -436,8 +436,12 @@ class Window(QMainWindow):
     def edit_tags(self):
         rows = self._editable_rows()
         if rows:
-            editor = TagEditor([row.book for row in rows], self, self.fields)
+            editor = TagEditor([row.book for row in rows], self, self.fields,
+                               self.store.value("lookup_region", "us", str),
+                               lambda book: engine.read_cover(book, self.tools))
             editor.fields_changed.connect(self.set_fields)
+            editor.region_changed.connect(
+                lambda region: self.store.setValue("lookup_region", region))
             if editor.exec():
                 self._edited(rows)
 
