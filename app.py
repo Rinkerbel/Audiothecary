@@ -1,6 +1,7 @@
 """The window of the audiobook converter. The converting itself is in engine.py."""
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -8,15 +9,17 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -24,6 +27,8 @@ import engine
 from dialogs import CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from engine import OpusSettings
+from fields import load_fields, save_fields
+from progress import SegmentedBar
 from table import BookModel, BookTable, Row, clock, megabytes
 
 NAME = "Voice Audiobook Converter"
@@ -57,6 +62,14 @@ def open_store(folder=engine.APP_DIR, old=None):
     return QSettings(str(file), QSettings.IniFormat), f"Settings: {file}"
 
 
+def open_log(folder):
+    """The log file, next to the settings. At about 1 MB it starts again and keeps the one before."""
+    handler = RotatingFileHandler(Path(folder) / "converter.log", maxBytes=1_000_000, backupCount=1,
+                                  encoding="utf-8", delay=True)
+    handler.setFormatter(logging.Formatter("%(asctime)s  %(message)s", "%Y-%m-%d %H:%M:%S"))
+    return handler
+
+
 class CoverLabel(QLabel):
     clicked = Signal()
 
@@ -70,7 +83,7 @@ class Signals(QObject):
     book_read = Signal(object)
     read_failed = Signal(str, str)
     reading_done = Signal(int)
-    progress = Signal(object, float)
+    progress = Signal(object, object)
     finished = Signal(object, str, str)
     all_done = Signal()
     log = Signal(str)
@@ -84,7 +97,10 @@ class Window(QMainWindow):
         self.setAcceptDrops(True)
         self.store = store
         self.edits = EditStore(Path(self.store.fileName()).parent)
+        self.log_file = open_log(Path(self.store.fileName()).parent)
+        self.fields = load_fields(self.store)
         self.model = BookModel()
+        self.model.set_fields(self.fields)
         self.model.edited.connect(lambda row: self._edited([row]))
         self.job, self.tools = [], None
         self.reading, self.running = 0, False
@@ -101,7 +117,9 @@ class Window(QMainWindow):
         self.signals.log.connect(self._log)
 
         self._build()
+        self._log(f"{NAME} {engine.VERSION}")
         self._find_ffmpeg()
+        self._show_details()
         self._refresh()
 
     @property
@@ -175,6 +193,7 @@ class Window(QMainWindow):
         self.output = QLineEdit(self.store.value("output", "", str))
         self.output.setPlaceholderText("Choose where the converted books go")
         self.output.textEdited.connect(lambda text: self.store.setValue("output", text.strip()))
+        self.output.textChanged.connect(self._refresh)
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
         self.browse.clicked.connect(self._choose_output)
         self.open_output.clicked.connect(self._open_output)
@@ -183,17 +202,18 @@ class Window(QMainWindow):
         self.opus_button.clicked.connect(self._edit_settings)
 
         self.clip = QCheckBox("Only convert the first")
-        self.clip_minutes = QSpinBox(minimum=1, maximum=60, value=3, suffix=" minutes, as a test")
+        self.clip_minutes = QSpinBox(minimum=1, maximum=60, value=3)
         self.clip.toggled.connect(self.clip_minutes.setEnabled)
         self.clip.toggled.connect(self._refresh)
         self.clip_minutes.valueChanged.connect(self._refresh)
         self.clip_minutes.setEnabled(False)
         self.replace = QCheckBox("Replace books that are already converted")
+        self.replace.toggled.connect(self._refresh)
         self.replace.setToolTip("A book counts as converted when the output folder has a file with "
                                 "its name. Without this, such books are skipped.")
-        cores = os.cpu_count() or 2
+        cores = os.cpu_count() or 1
         self.processes = QSpinBox(minimum=1, maximum=cores,
-                                  value=self.store.value("processes", max(1, cores // 2), int))
+                                  value=self.store.value("processes", cores, int))
         self.processes.valueChanged.connect(lambda n: self.store.setValue("processes", n))
         self.split = QCheckBox("Split books")
         self.split.setChecked(self.store.value("split", True, bool))
@@ -205,6 +225,7 @@ class Window(QMainWindow):
         options = QHBoxLayout()
         options.addWidget(self.clip)
         options.addWidget(self.clip_minutes)
+        options.addWidget(QLabel("minutes"))
         options.addSpacing(20)
         options.addWidget(self.replace)
         options.addStretch()
@@ -212,11 +233,12 @@ class Window(QMainWindow):
         options.addSpacing(20)
         processes = QLabel("Processes at once:")
         for widget in (processes, self.processes):
-            widget.setToolTip("How many copies of ffmpeg run at the same time")
+            widget.setToolTip("How many parts are encoded at the same time. "
+                              f"Recommended for this computer: {cores}.")
         options.addWidget(processes)
         options.addWidget(self.processes)
 
-        self.total = QProgressBar(maximum=1000)
+        self.total = SegmentedBar()
         self.left = QLabel()
         self.start_button = QPushButton("Convert all")
         self.start_button.setDefault(True)
@@ -231,8 +253,11 @@ class Window(QMainWindow):
         self.log = QPlainTextEdit(readOnly=True, maximumBlockCount=5000)
         self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.log.setFixedHeight(170)
+        self.log.setMinimumHeight(80)
         self.log.hide()
+        self.log_open = QPushButton("Open log file")
+        self.log_open.clicked.connect(self._open_log_file)
+        self.log_open.hide()
 
         grid = QGridLayout()
         grid.addWidget(QLabel("Output folder:"), 0, 0)
@@ -248,7 +273,7 @@ class Window(QMainWindow):
         grid.addWidget(self.left, 4, 0, 1, 2)
         grid.addWidget(self.selected_button, 4, 2, 1, 2)
         grid.addWidget(self.log_button, 5, 0)
-        grid.addWidget(self.log, 6, 0, 1, 4)
+        grid.addWidget(self.log_open, 5, 2, 1, 2)
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -257,7 +282,12 @@ class Window(QMainWindow):
         layout.addWidget(self.table, 1)
         layout.addWidget(info)
         layout.addLayout(grid)
-        self.setCentralWidget(body)
+        # The line above the log can be dragged.
+        self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.splitter.addWidget(body)
+        self.splitter.addWidget(self.log)
+        self.splitter.setStretchFactor(0, 1)
+        self.setCentralWidget(self.splitter)
 
     # ---- settings and ffmpeg
 
@@ -386,8 +416,16 @@ class Window(QMainWindow):
 
     def edit_tags(self):
         rows = self._editable_rows()
-        if rows and TagEditor([row.book for row in rows], self).exec():
-            self._edited(rows)
+        if rows:
+            editor = TagEditor([row.book for row in rows], self, self.fields)
+            editor.fields_changed.connect(self.set_fields)
+            if editor.exec():
+                self._edited(rows)
+
+    def set_fields(self, fields):
+        self.fields = fields
+        save_fields(self.store, fields)
+        self.table.set_fields(fields)
 
     def swap_author_and_narrator(self):
         rows = self._editable_rows()
@@ -496,6 +534,8 @@ class Window(QMainWindow):
 
     def _refresh(self):
         self.summary.setText(self.settings.summary())
+        if not self.running:
+            self._look_at_targets()
         size = new = 0
         for row in self.rows:
             row.estimate = self.settings.estimate(self._work(row), row.book.cover_size)
@@ -523,19 +563,51 @@ class Window(QMainWindow):
         self.selected_button.setEnabled(ready and count > 0)
         self.model.locked = self.running
 
+    def _made_with(self, target):
+        return target, asdict(self.settings), self._limit()
+
+    def _look_at_targets(self):
+        """Bring every row in line with the file that it would be converted to now."""
+        targets = self._targets()
+        originals = {row.book.path.resolve() for row in self.rows}
+        for row in self.rows:
+            target = targets.get(row)
+            size = (target.stat().st_size if target and target.is_file()
+                    and target.resolve() not in originals else 0)
+            if row.made and row.made[0] != target:
+                # For example after a test with only the first minutes.
+                row.made = row.saved = None
+                row.status, row.detail = "Ready", ""
+            if row.status in ("Ready", "Already converted"):
+                row.status = "Already converted" if size else "Ready"
+                row.detail = f"Already there: {target}" if size else ""
+            # A file that will be replaced only tells the new size if it was made the same way.
+            same = not self.replace.isChecked() or row.made == self._made_with(target)
+            row.new_size = size if same else 0
+
     def _selection_changed(self):
         self._show_details()
         self._refresh()
 
     def _show_log(self, on):
         self.log_button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        height = 180 if on else -self.log.height() - self.splitter.handleWidth()
+        above = self.splitter.sizes()[0]
         self.log.setVisible(on)
+        self.log_open.setVisible(on)
         if not self.isMaximized():      # leave the list as tall as it was
-            self.resize(self.width(), self.height() + (180 if on else -180))
+            self.resize(self.width(), self.height() + height)
+        if on:
+            self.splitter.setSizes([above, 180])
 
     def _log(self, text):
         now = time.strftime("%H:%M:%S  ")
         self.log.appendPlainText("\n".join(now + line for line in text.splitlines()))
+        for line in text.splitlines():
+            self.log_file.handle(logging.makeLogRecord({"msg": line}))
+
+    def _open_log_file(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.log_file.baseFilename))
 
     def _show_details(self):
         selected = self.table.selected_rows()
@@ -630,7 +702,7 @@ class Window(QMainWindow):
         self.job = []
         for row in rows:
             target = targets[row]
-            row.seconds, row.started, row.detail = 0, 0, ""
+            row.seconds, row.started, row.detail, row.parts = 0, 0, "", None
             if target.resolve() in originals:
                 row.status = "Not converted"
                 row.detail = "The output would replace an original. Choose another output folder."
@@ -648,7 +720,7 @@ class Window(QMainWindow):
 
         self.running, self.started = True, time.monotonic()
         self.stop.clear()
-        self.total.setValue(0)
+        self._show_progress()
         self.left.setText("Starting…")
         self._refresh()
         threading.Thread(target=self._convert_all, daemon=True,
@@ -663,6 +735,7 @@ class Window(QMainWindow):
                 self.signals.log.emit("\n".join(f"{name}: {t}" for t in text.splitlines()))
 
             turns[number].wait()
+            began = time.monotonic()
             try:
                 if self.stop.is_set():
                     raise engine.Cancelled()
@@ -672,10 +745,14 @@ class Window(QMainWindow):
                 else:
                     length = min(row.book.duration, minutes * 60 or row.book.duration)
                     engine.convert(row.book, target, settings, tools, minutes,
-                                   lambda seconds: self.signals.progress.emit(row, seconds),
+                                   lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
                                    parts_pool, log, turns[number + 1].set)
+                    took = max(time.monotonic() - began, 0.1)
+                    rate = (target.stat().st_size - row.book.cover_size) / 125 / max(length, 1)
+                    log(f"Average {rate:.1f} kbps, {length / took:.0f}x speed")
                 row.new_size = target.stat().st_size
+                row.made = target, None if only_tags else asdict(settings), minutes
                 log(f"Done, {megabytes(row.new_size)}: {target}")
                 self.signals.finished.emit(
                     row, "Done", f"All tags, chapters and the cover were checked. "
@@ -684,7 +761,8 @@ class Window(QMainWindow):
                 log("Stopped")
                 self.signals.finished.emit(row, "Stopped", "")
             except Exception as error:
-                log(f"Failed: {error}")
+                known = isinstance(error, (engine.ConversionError, OSError))
+                log(f"Failed: {error if known else traceback.format_exc()}")
                 self.signals.finished.emit(row, "Failed", str(error))
             finally:
                 turns[number + 1].set()
@@ -699,17 +777,21 @@ class Window(QMainWindow):
                     books_pool.submit(work, number, *item)
         self.signals.all_done.emit()
 
-    def _progress(self, row, seconds):
+    def _show_progress(self):
+        self.total.show_books([row.parts or [(row.seconds, self._work(row))]
+                               for row, _, only_tags in self.job if not only_tags])
+
+    def _progress(self, row, parts):
         work, now = max(self._work(row), 1), time.monotonic()
         row.started = row.started or now
-        row.seconds = min(seconds, work)
+        row.parts, row.seconds = parts, min(sum(done for done, _ in parts), work)
         row.status = f"Converting, {row.seconds / work:.0%}"
         if row.seconds and now - row.started > 1:
             row.status += f", {row.seconds / (now - row.started):.0f}x"
         self.model.refresh(row)
         everything = sum(self._work(r) for r, _, tags in self.job if not tags) or 1
         done = sum(r.seconds for r, _, tags in self.job if not tags)
-        self.total.setValue(int(1000 * min(1, done / everything)))
+        self._show_progress()
         elapsed = now - self.started
         if done and elapsed > 2 and not self.stop.is_set():
             speed = done / elapsed
@@ -721,7 +803,8 @@ class Window(QMainWindow):
     def _finished(self, row, status, detail):
         row.status, row.detail = status, detail
         if status in ("Done", "Failed"):
-            row.seconds = self._work(row)
+            row.seconds, row.parts = self._work(row), None
+            self._show_progress()
         if status == "Done":
             row.saved = row.edits()
         self.model.refresh(row)
@@ -744,8 +827,6 @@ class Window(QMainWindow):
             text += f" {bad} failed. Select one to see why."
         if self.stop.is_set():
             text = "Stopped. " + text
-        else:
-            self.total.setValue(1000)
         self.left.setText(text)
         self._refresh()
 
@@ -783,6 +864,13 @@ def main():
     store, note = open_store()
     window = Window(store)
     window._log(note)
+
+    def crashed(kind, error, trace):
+        text = "".join(traceback.format_exception(kind, error, trace))
+        window.signals.log.emit("Something went wrong in the app itself:\n" + text)
+
+    sys.excepthook = crashed
+    threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.show()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])

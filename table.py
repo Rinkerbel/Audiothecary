@@ -1,14 +1,19 @@
 """The list of books: its columns, sorting and editing in place."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
+from PySide6.QtCore import (
+    QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QSortFilterProxyModel, Qt, Signal,
+)
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPalette
+from PySide6.QtWidgets import (
+    QAbstractItemView, QHeaderView, QMenu, QStyle, QStyledItemDelegate, QTableView,
+)
 
 import engine
+from fields import STORED_AS, default_fields
 
 
 def clock(seconds):
@@ -27,9 +32,11 @@ class Row:
     detail: str = ""
     seconds: float = 0          # converted so far
     started: float = 0
-    new_size: int = 0           # 0 until it is converted
+    parts: list | None = None   # (seconds done, seconds in total) for every part
+    new_size: int = 0           # of the converted file, 0 without one that still counts
     estimate: float = 0
     saved: object = None        # the tags and cover that the converted file has
+    made: object = None         # the file and the settings it was converted with
 
     def edits(self):
         return {name: list(values) for name, values in self.book.tags.items()}, self.book.new_cover
@@ -47,34 +54,26 @@ class Column:
     edits: str = ""             # the tag or field that editing changes
     sort: Callable | None = None
     right: bool = False
-    key: str = field(init=False)
+    key: str = ""               # the name under which its place and width are saved
 
     def __post_init__(self):
-        self.key = self.label.casefold()
+        self.key = self.key or self.label.casefold()
 
 
-def _tag(label, width, name, shown=False, **more):
-    return Column(label, width, lambda row: row.book.get(name), shown, name, **more)
+def _field_column(field):
+    """The column of a tag field."""
+    key = field.name.casefold()
+    if key in STORED_AS and field.name not in STORED_AS:
+        key = "tag:" + key      # the tag TITLE is something else than the field title
+    width, shown = {"title": (260, True), "author": (140, True), "narrator": (140, True),
+                    "series": (150, True), "part": (45, True)}.get(
+        field.name, ({"long": 200, "number": 60, "date": 90}.get(field.kind, 120), False))
+    return Column(field.label, width, lambda row: row.book.get(field.name), shown, field.name,
+                  right=field.kind == "number", key=key)
 
 
-COLUMNS = [
-    _tag("Title", 260, "title", True),
-    _tag("Author", 140, "author", True),
-    _tag("Narrator", 140, "narrator", True),
-    _tag("Series", 150, "series", True),
-    _tag("Part", 45, "part", True, right=True),
-    _tag("Genre", 100, "GENRE"),
-    _tag("Date", 80, "DATE"),
-    _tag("Publisher", 120, "PUBLISHER"),
-    _tag("Language", 70, "LANGUAGE"),
-    _tag("Subtitle", 150, "SUBTITLE"),
-    _tag("Track title", 150, "TITLE"),
-    _tag("Album artist", 120, "ALBUMARTIST"),
-    _tag("Track number", 60, "TRACKNUMBER", right=True),
-    _tag("Copyright", 150, "COPYRIGHT"),
-    _tag("Description", 200, "DESCRIPTION"),
-    _tag("Comment", 200, "COMMENT"),
-    _tag("ASIN", 100, "ASIN"),
+# The columns after those of the tag fields.
+FILE_COLUMNS = [
     Column("Cover", 50, lambda r: "Yes" if r.book.has_cover else "No"),
     Column("File name", 200, lambda r: r.book.path.name),
     Column("Folder", 250, lambda r: str(r.book.path.parent)),
@@ -100,35 +99,49 @@ def natural(text):
     return (not text, [(0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts if p])
 
 
+# See-through, so that they fit on the rows of a light and of a dark theme.
+GREEN, RED = QColor(40, 180, 90, 70), QColor(230, 60, 50, 75)
+ROW_COLORS = {"Done": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED}
+
+
 class BookModel(QAbstractTableModel):
     edited = Signal(object)
 
     def __init__(self):
         super().__init__()
         self.rows, self.locked = [], False
+        self.columns = []
+        self.set_fields(default_fields())
+
+    def set_fields(self, fields):
+        self.beginResetModel()
+        self.columns = [*map(_field_column, fields), *FILE_COLUMNS]
+        self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
 
     def columnCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(COLUMNS)
+        return 0 if parent.isValid() else len(self.columns)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return COLUMNS[section].label
+            return self.columns[section].label
 
     def data(self, index, role=Qt.DisplayRole):
-        row, column = self.rows[index.row()], COLUMNS[index.column()]
+        row, column = self.rows[index.row()], self.columns[index.column()]
         if role == Qt.EditRole:
             return column.text(row)
         if role == Qt.DisplayRole:
             text = " ".join(column.text(row).split())[:300]
             # Voice also shows the file name of a book without a title.
-            return row.book.path.stem if column.label == "Title" and not text else text
+            return row.book.path.stem if column.key == "title" and not text else text
         if role == Qt.ToolTipRole:
-            return (row.detail if column.label == "Status" and row.detail else column.text(row))[:1500]
+            return (row.detail if column.key == "status" and row.detail else column.text(row))[:1500]
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role == Qt.BackgroundRole and row.status in ROW_COLORS:
+            return QBrush(ROW_COLORS[row.status])
         if role == Qt.FontRole and column.edits and self._is_changed(row, column):
             font = QFont()
             font.setBold(True)
@@ -142,13 +155,13 @@ class BookModel(QAbstractTableModel):
     def flags(self, index):
         flags = Qt.ItemIsSelectable | Qt.ItemIsEnabled
         # A one-line editor would lose the line breaks of long texts. The tag editor keeps them.
-        if (index.isValid() and COLUMNS[index.column()].edits and not self.locked
-                and "\n" not in COLUMNS[index.column()].text(self.rows[index.row()])):
+        if (index.isValid() and self.columns[index.column()].edits and not self.locked
+                and "\n" not in self.columns[index.column()].text(self.rows[index.row()])):
             flags |= Qt.ItemIsEditable
         return flags
 
     def setData(self, index, value, role=Qt.EditRole):
-        row, column = self.rows[index.row()], COLUMNS[index.column()]
+        row, column = self.rows[index.row()], self.columns[index.column()]
         if role != Qt.EditRole or not column.edits or self.locked:
             return False
         if value != column.text(row):
@@ -170,14 +183,25 @@ class BookModel(QAbstractTableModel):
         if self.rows:
             first = self.rows.index(row) if row else 0
             last = first if row else len(self.rows) - 1
-            self.dataChanged.emit(self.index(first, 0), self.index(last, len(COLUMNS) - 1))
+            self.dataChanged.emit(self.index(first, 0), self.index(last, len(self.columns) - 1))
 
 
 class Sorter(QSortFilterProxyModel):
     def lessThan(self, left, right):
-        rows, column = self.sourceModel().rows, COLUMNS[left.column()]
+        model = self.sourceModel()
+        rows, column = model.rows, model.columns[left.column()]
         key = column.sort or (lambda row: natural(column.text(row)))
         return key(rows[left.row()]) < key(rows[right.row()])
+
+
+class TintedDelegate(QStyledItemDelegate):
+    """Keeps the colour of a finished or failed book visible while its row is selected."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        tint = index.data(Qt.BackgroundRole)
+        if tint and option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect, tint)
 
 
 class BookTable(QTableView):
@@ -187,6 +211,7 @@ class BookTable(QTableView):
         self.sorter = Sorter()
         self.sorter.setSourceModel(model)
         self.setModel(self.sorter)
+        self.setItemDelegate(TintedDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         # One click on a selected row edits the cell, a double click is for the tag editor.
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed)
@@ -222,9 +247,20 @@ class BookTable(QTableView):
         if event.type() == QEvent.PaletteChange:
             self._soften_rows()
 
+    def set_fields(self, fields):
+        """Change the tag columns. The others, and those that stay, keep their place and width."""
+        state, chosen = self.layout_state(), self.selected_rows()
+        self.books.set_fields(fields)
+        self.reset_columns()
+        self.restore_layout(state)
+        select = QItemSelectionModel.Select | QItemSelectionModel.Rows
+        for row in chosen:
+            index = self.books.index(self.books.rows.index(row), 0)
+            self.selectionModel().select(self.sorter.mapFromSource(index), select)
+
     def reset_columns(self):
         header = self.horizontalHeader()
-        for index, column in enumerate(COLUMNS):
+        for index, column in enumerate(self.books.columns):
             header.moveSection(header.visualIndex(index), index)
             self.setColumnWidth(index, column.width)
             self.setColumnHidden(index, not column.shown)
@@ -233,33 +269,33 @@ class BookTable(QTableView):
 
     def column_menu(self):
         menu = QMenu(self)
-        for index, column in enumerate(COLUMNS):
+        for index, column in enumerate(self.books.columns):
             action = menu.addAction(column.label)
             action.setCheckable(True)
             action.setChecked(not self.isColumnHidden(index))
-            action.setEnabled(column.label != "Title")
+            action.setEnabled(column.key != "title")
             action.toggled.connect(lambda on, i=index: self.setColumnHidden(i, not on))
         menu.addSeparator()
         menu.addAction("Reset columns", self.reset_columns)
         return menu
 
     def layout_state(self):
-        header = self.horizontalHeader()
-        return {"columns": [[COLUMNS[i].key, self.columnWidth(i) or COLUMNS[i].width,
+        header, columns = self.horizontalHeader(), self.books.columns
+        return {"columns": [[columns[i].key, self.columnWidth(i) or columns[i].width,
                              not self.isColumnHidden(i)]
-                            for i in map(header.logicalIndex, range(len(COLUMNS)))],
-                "sort": [COLUMNS[header.sortIndicatorSection()].key
-                         if 0 <= header.sortIndicatorSection() < len(COLUMNS) else "",
+                            for i in map(header.logicalIndex, range(len(columns)))],
+                "sort": [columns[header.sortIndicatorSection()].key
+                         if 0 <= header.sortIndicatorSection() < len(columns) else "",
                          header.sortIndicatorOrder() == Qt.DescendingOrder]}
 
     def restore_layout(self, state):
-        header, keys = self.horizontalHeader(), [column.key for column in COLUMNS]
-        for position, (key, width, shown) in enumerate(state["columns"]):
-            if key in keys:
-                index = keys.index(key)
-                header.moveSection(header.visualIndex(index), position)
-                self.setColumnWidth(index, max(20, int(width)))
-                self.setColumnHidden(index, not shown)
+        header, keys = self.horizontalHeader(), [column.key for column in self.books.columns]
+        # Skip the columns of fields that are no longer there.
+        for position, (key, width, shown) in enumerate(c for c in state["columns"] if c[0] in keys):
+            index = keys.index(key)
+            header.moveSection(header.visualIndex(index), position)
+            self.setColumnWidth(index, max(20, int(width)))
+            self.setColumnHidden(index, not shown)
         key, descending = state["sort"]
         header.setSortIndicator(keys.index(key) if key in keys else -1,
                                 Qt.DescendingOrder if descending else Qt.AscendingOrder)

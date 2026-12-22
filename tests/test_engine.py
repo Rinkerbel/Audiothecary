@@ -4,6 +4,7 @@ The converting uses the app's own ffmpeg in bin. Making the books needs a full f
 """
 
 import hashlib
+import itertools
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,11 @@ FULL_FFMPEG = shutil.which("ffmpeg")
 
 def ffmpeg(*args):
     subprocess.run([FULL_FFMPEG, "-v", "error", "-y", *map(str, args)], check=True)
+
+
+def seconds(parts):
+    """What a progress report adds up to."""
+    return sum(done for done, _ in parts)
 
 
 def digest(path):
@@ -94,7 +100,7 @@ def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
     assert result.chapters[1][1] == "Chapter 2 – é狼"
     assert engine.read_cover(result, TOOLS) == cover
     assert digest(m4b) == before
-    assert seen and seen[-1] > 100
+    assert seen and seconds(seen[-1]) > 100
     assert [p.name for p in target.parent.iterdir()] == [target.name]
     if container == "m4b":
         assert dict(MP4(target).tags) == dict(MP4(m4b).tags)
@@ -149,7 +155,7 @@ def test_many_chapters(tmp_path, container):
 
 
 def test_every_option_is_accepted(m4b, tmp_path):
-    for mode, vbr in [("auto", "constrained"), ("voice", "off"), ("music", "constrained")]:
+    for mode, vbr in itertools.product(["auto", "voice", "music"], ["on", "constrained", "off"]):
         settings = OpusSettings(mode=mode, bandwidth="superwideband", bitrate=48, vbr=vbr,
                                 complexity=5, frame_length=60, packet_loss=5, dtx=True,
                                 disable_phase_inversion=True)
@@ -160,7 +166,7 @@ def test_every_option_is_accepted(m4b, tmp_path):
 
 
 def test_arguments_for_the_modes():
-    assert OpusSettings().ffmpeg_args() == [
+    assert OpusSettings(mode="auto").ffmpeg_args() == [
         "-c:a", "libopus", "-ar", "48000", "-b:a", "32k", "-vbr", "on", "-application", "audio",
         "-signal", "auto", "-bandwidth", "auto", "-compression_level", "10",
         "-frame_duration", "20", "-packet_loss", "0"]
@@ -170,18 +176,15 @@ def test_arguments_for_the_modes():
         assert args[args.index("-signal") + 1] == mode
 
 
-def test_combinations_that_do_not_exist():
-    assert OpusSettings(mode="voice", vbr="constrained").vbr == "on"
-    assert OpusSettings(mode="voice", vbr="off").vbr == "off"
-    music = OpusSettings(mode="music", vbr="constrained", packet_loss=5, dtx=True)
-    assert (music.vbr, music.packet_loss, music.dtx) == ("constrained", 0, False)
+def test_defaults():
+    assert OpusSettings() == OpusSettings("m4b", "voice", "auto", 32, "on", 10, 20, 0, False, False)
 
 
 @pytest.mark.parametrize("saved,expected", [
     ({}, OpusSettings()),
     ({"application": "voip", "bandwidth": 12000, "bitrate": 24},
      OpusSettings(mode="voice", bandwidth="superwideband", bitrate=24)),
-    ({"application": "audio", "bandwidth": 0, "something": 1}, OpusSettings()),
+    ({"application": "audio", "bandwidth": 0, "something": 1}, OpusSettings(mode="auto")),
     (asdict(OpusSettings(mode="music", bandwidth="wideband")),
      OpusSettings(mode="music", bandwidth="wideband")),
 ])
@@ -257,7 +260,10 @@ def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame, mod
     parts = convert(book, tmp_path / f"parts.{container}", settings, TOOLS, parts=5,
                     pool=ThreadPoolExecutor(3), log=log.append, progress=seen.append)
     assert "Joining the parts" in log and not any("did not work" in line for line in log)
-    assert abs(seen[-1] - 60) < 1
+    assert len(seen[-1]) == 5 and abs(seconds(seen[-1]) - 60) < 0.01
+    assert all(abs(done - length) < 0.01 for done, length in seen[-1])
+    assert sum("finished" in line for line in log) == 5
+    assert not any("speed=" in line or "-progress" in line for line in log)
     one, two = samples(whole), samples(parts)
     # An m4b file made from joined parts may play the silent rest of its last packet.
     assert abs(len(one) - len(two)) <= 8 * max(frame, 20)
@@ -267,11 +273,41 @@ def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame, mod
         assert difference < 0.05 * sum(x * x for x in a), f"different at {start / 8000} s"
 
 
+SPEECH = ("aevalsrc='0.5*sin(2*PI*2.3*t)^2*gt(sin(2*PI*0.4*t),-0.6)*(sin(2*PI*130*t+3*sin(4*PI*t))"
+          "+0.6*sin(2*PI*260*t+6*sin(4*PI*t))+0.4*(random(0)-0.5))':s=44100")
+
+
+@pytest.mark.parametrize("mode", ["auto", "voice", "music"])
+def test_splitting_does_not_change_the_size(tmp_path, mode):
+    source = make_source(tmp_path, "a.m4b", [240], "aac", SPEECH)
+    book, settings = read_book(source, TOOLS), OpusSettings(mode=mode)
+    whole = convert(book, tmp_path / "whole.m4b", settings, TOOLS).stat().st_size
+    parts = convert(book, tmp_path / "parts.m4b", settings, TOOLS, parts=6,
+                    pool=ThreadPoolExecutor(6)).stat().st_size
+    assert abs(whole - parts) < 0.01 * whole
+
+
+def test_log_explains_one_piece(tmp_path):
+    source, log = make_source(tmp_path, "a.m4b", [20], "aac"), []
+    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(dtx=True), TOOLS, parts=3,
+            pool=ThreadPoolExecutor(3), log=log.append)
+    assert any("one piece, because discontinuous transmission" in line for line in log)
+
+
+def test_log_has_the_whole_ffmpeg_error(tmp_path):
+    source, log = make_source(tmp_path, "a.m4b", [20], "aac"), []
+    with pytest.raises(engine.ConversionError):
+        convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(bitrate=9000), TOOLS,
+                log=log.append)
+    text = "\n".join(log)
+    assert "The command was:" in text and "9000k" in text and "ffmpeg says:" in text
+
+
 def test_cancel_and_failure_in_parts(m4b, tmp_path):
     stop = threading.Event()
     with pytest.raises(engine.Cancelled):
         convert(read_book(m4b, TOOLS), tmp_path / "out" / "x.m4b", OpusSettings(), TOOLS, parts=3,
-                pool=ThreadPoolExecutor(3), cancelled=stop, progress=lambda seconds: stop.set())
+                pool=ThreadPoolExecutor(3), cancelled=stop, progress=lambda parts: seconds(parts) and stop.set())
     assert list((tmp_path / "out").iterdir()) == []
 
 

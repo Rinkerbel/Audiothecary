@@ -17,6 +17,7 @@ __pycache__/
 /edits.json
 /edits.tmp
 /cover-*
+/converter.log*
 
 # Unfinished conversions
 *.part

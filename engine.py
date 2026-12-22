@@ -28,6 +28,7 @@ from mutagen.oggopus import OggOpus
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
+VERSION = "1.1"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
@@ -67,7 +68,7 @@ FRAME_LENGTHS = [2.5, 5, 10, 20, 40, 60]
 @dataclass
 class OpusSettings:
     container: str = "m4b"          # m4b or opus
-    mode: str = "auto"              # auto, voice or music
+    mode: str = "voice"             # auto, voice or music
     bandwidth: str = "auto"         # the second value in BANDWIDTHS
     bitrate: int = 32               # kbps
     vbr: str = "on"                 # on, constrained or off
@@ -76,13 +77,6 @@ class OpusSettings:
     packet_loss: int = 0            # percent
     dtx: bool = False
     disable_phase_inversion: bool = False
-
-    def __post_init__(self):
-        # fre:ac does not offer these combinations either.
-        if self.mode == "voice" and self.vbr == "constrained":
-            self.vbr = "on"
-        if self.mode == "music":
-            self.packet_loss, self.dtx = 0, False
 
     @classmethod
     def from_saved(cls, saved):
@@ -101,8 +95,7 @@ class OpusSettings:
             "-ar", "48000",
             "-b:a", f"{self.bitrate}k",
             "-vbr", self.vbr,
-            # The same as fre:ac: the mode is only a hint about the sound. ffmpeg's own "voip"
-            # would also filter it.
+            # The mode is only a hint about the sound. "-application voip" would also filter it.
             "-application", "audio",
             "-signal", self.mode,
             "-bandwidth", self.bandwidth,
@@ -117,8 +110,15 @@ class OpusSettings:
         return args
 
     def estimate(self, seconds, cover=0):
-        """The size to expect in bytes: the bitrate, the cover and about 4 bytes per packet."""
-        return seconds * (self.bitrate * 125 + 4000 / self.frame_length) + cover
+        """The size to expect in bytes: the audio, the cover and about 4 bytes per packet."""
+        # With a variable bitrate, Opus does not land exactly on the target. These are averages
+        # measured with narration.
+        share = 1
+        if self.vbr != "off":
+            share = 1.06 if self.mode == "music" else 0.92
+            if self.bitrate >= 56:      # from here on, all modes use the music method for speech
+                share = 1 if self.bitrate < 80 else 0.92
+        return seconds * (self.bitrate * 125 * share + 4000 / self.frame_length) + cover
 
     def summary(self):
         mode = {"on": "VBR", "constrained": "constrained VBR", "off": "CBR"}[self.vbr]
@@ -566,9 +566,10 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
             parts=1, pool=None, log=None, queued=None):
     """Convert one book and check the result. The original is only ever read.
 
-    progress is called with the seconds converted so far. cancelled is a threading.Event. Encoding
-    runs in the pool of threads if there is one, in that many parts at the same time. queued is
-    called once all of it is waiting in the pool. log gets lines of text.
+    progress is called with a list of (seconds done, seconds in total), one for every part that is
+    encoded by itself. cancelled is a threading.Event. Encoding runs in the pool of threads if there
+    is one, in that many parts at the same time. queued is called once all of it is waiting in the
+    pool. log gets lines of text.
     """
     if target.exists() and os.path.samefile(target, book.path):
         raise ConversionError("The output would replace the original. Choose another folder.")
@@ -581,6 +582,13 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     log, queued = log or (lambda text: None), queued or (lambda: None)
     job = _Job(book, settings, tools, limit, progress, cancelled or threading.Event(), log)
     try:
+        log(f"Input: {book.path}, {book.codec} {book.bitrate // 1000} kbps, "
+            f"{_clock(book.duration)}, {len(book.chapters)} chapters")
+        log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
+        if parts > 1 and settings.dtx:
+            log("Encoding in one piece, because discontinuous transmission is on")
+        elif parts > 1 and not can_split(book, settings):
+            log(f"Encoding in one piece, because {book.path.suffix} files cannot be cut exactly")
         if parts > 1 and pool and can_split(book, settings):
             try:
                 _encode_in_parts(job, part, parts, pool, queued)
@@ -593,9 +601,10 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
             whole.result()
         else:
             _encode(job, part)
-        log("Writing the tags and the cover, then comparing the result with the original")
+        log("Writing the tags and the cover")
         _write_tags(book, part, tools, limit)
         _check(book, part, tools, limit)
+        log("Checked: the tags, cover, chapters and length match the original")
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
@@ -632,13 +641,17 @@ class _Job:
     settings: OpusSettings
     tools: Tools
     limit: float
-    progress: object
+    on_progress: object
     cancelled: threading.Event
     log: object
 
     @property
     def length(self):
         return min(self.book.duration, self.limit) if self.limit else self.book.duration
+
+    def progress(self, parts):
+        if self.on_progress:
+            self.on_progress(parts)
 
 
 def _encoder_args(job):
@@ -665,35 +678,31 @@ def _encode(job, part):
                "-map_metadata:g", "-1", *_encoder_args(job)]
     if job.limit:
         command += ["-t", str(job.limit)]
-    _ffmpeg(job, command + _container_args(job, part), "", job.length,
-            job.progress or (lambda seconds: None), job.cancelled.is_set)
+    job.progress([(0, job.length)])
+    started = time.monotonic()
+    _ffmpeg(job, command + _container_args(job, part), "",
+            lambda seconds: job.progress([(min(seconds, job.length), job.length)]),
+            job.cancelled.is_set)
+    job.log(f"Encoded {_clock(job.length)} in {time.monotonic() - started:.1f} s")
 
 
-def _ffmpeg(job, args, name, length, progress, stopped):
+def _ffmpeg(job, args, name, progress, stopped):
     """Run ffmpeg to its end, or stop it."""
     if stopped():
         raise Cancelled()
     command = [job.tools.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostats", "-y",
                "-progress", "pipe:1", *args]
-    job.log(name + subprocess.list2cmdline(command))
     # Messages go to a file, because a full pipe that nobody reads would block ffmpeg.
     with tempfile.TemporaryFile() as messages:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=messages, **IN_BACKGROUND)
         try:
-            facts, logged = {}, time.monotonic()
             for line in process.stdout:
                 if stopped():
                     raise Cancelled()
                 key, _, value = line.decode(errors="replace").strip().partition("=")
-                facts[key] = value.strip()
                 if key == "out_time_us" and value.lstrip("-").isdigit():
                     progress(max(0, int(value) / 1e6))
-                elif key == "progress" and time.monotonic() - logged > 3:
-                    logged = time.monotonic()
-                    done = facts.get("out_time", "").partition(".")[0]
-                    job.log(f"{name}{done} of {_clock(length)}, speed {facts.get('speed', '?')}, "
-                            f"{facts.get('bitrate', '?')}")
             code = process.wait()
         finally:
             if process.poll() is None:
@@ -704,8 +713,11 @@ def _ffmpeg(job, args, name, length, progress, stopped):
             raise Cancelled()
         messages.seek(0)
         text = messages.read()
+        if code:
+            job.log(f"{name}ffmpeg stopped with code {code}. The command was: "
+                    + subprocess.list2cmdline(command))
         if text.strip():
-            job.log(name + "ffmpeg says: " + _last_lines(text, 20))
+            job.log(f"{name}ffmpeg says: " + text.decode(errors="replace").strip())
         if code:
             raise ConversionError(_last_lines(text) or f"ffmpeg stopped with code {code}.")
 
@@ -759,14 +771,15 @@ def _encode_in_parts(job, target, count, pool, queued):
     starts = [0] + [round(moment / grid) * grid for moment in moments]
     run_up = round(RUN_UP / frame)
     failed, done = threading.Event(), [0.0] * count
-    job.log(f"Encoding in {count} parts, cut at quiet moments: "
-            + ", ".join(_clock(s) for s in starts[1:]))
+    lengths = [end - start for start, end in zip(starts, [*starts[1:], job.length])]
+    job.progress([(0, length) for length in lengths])
+    job.log(f"Encoding in {count} parts, joined at " + ", ".join(_clock(s) for s in starts[1:]))
 
     with tempfile.TemporaryDirectory(prefix="voice-converter-") as folder:
         def encode(index):
             start, last = starts[index], index == count - 1
             early = run_up * frame if index else 0
-            length = (job.length if last else starts[index + 1]) - start
+            length, began = lengths[index], time.monotonic()
             args = []
             if index:
                 args += ["-ss", f"{start - early + job.book.offset:.6f}"]
@@ -780,14 +793,16 @@ def _encode_in_parts(job, target, count, pool, queued):
 
             def progress(seconds):
                 done[index] = min(max(0, seconds - early), length)
-                if job.progress:
-                    job.progress(sum(done))
+                job.progress(list(zip(done, lengths)))
             try:
-                _ffmpeg(job, args + ["-f", "opus", str(path)], f"[part {index + 1}] ", length,
-                        progress, lambda: job.cancelled.is_set() or failed.is_set())
+                _ffmpeg(job, args + ["-f", "opus", str(path)], f"Part {index + 1}: ", progress,
+                        lambda: job.cancelled.is_set() or failed.is_set())
             except BaseException:
                 failed.set()
                 raise
+            progress(early + length)
+            job.log(f"Part {index + 1} of {count} finished: {_clock(length)} in "
+                    f"{time.monotonic() - began:.1f} s")
             return path
 
         futures = [pool.submit(encode, index) for index in range(count)]
@@ -805,8 +820,8 @@ def _encode_in_parts(job, target, count, pool, queued):
                        "-map_chapters", "1", "-map_metadata:g", "-1", "-c", "copy"]
             if job.limit:
                 command += ["-t", str(job.limit)]
-            _ffmpeg(job, command + _container_args(job, target), "", job.length,
-                    lambda seconds: None, job.cancelled.is_set)
+            _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
+                    job.cancelled.is_set)
 
 
 def _read_packets(path):

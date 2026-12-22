@@ -15,9 +15,11 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 import app
 import engine
-from dialogs import CoverDialog, OpusDialog, TagEditor
+from dialogs import CoverDialog, DateButton, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
-from table import COLUMNS
+from fields import Field, default_fields, load_fields, problem, save_fields
+from progress import SegmentedBar
+from table import ROW_COLORS
 
 
 @pytest.fixture
@@ -49,7 +51,7 @@ def drop(window, *paths):
 
 
 def cell(window, label, row=0):
-    column = [c.label for c in COLUMNS].index(label)
+    column = [c.label for c in window.model.columns].index(label)
     return window.table.sorter.index(row, column)
 
 
@@ -97,22 +99,103 @@ def test_settings_window_gives_back_what_it_was_given(window):
             OpusSettings(),
             OpusSettings("opus", "auto", "superwideband", 48, "constrained", 5, 40, 5, True, True),
             OpusSettings("m4b", "voice", "wideband", 24, "off", 9, 60, 5, True),
-            OpusSettings("m4b", "music", "fullband", 96, "constrained", 10, 2.5)]:
+            OpusSettings("m4b", "music", "fullband", 96, "constrained", 10, 2.5, 5, True)]:
         assert OpusDialog(settings).settings() == settings
 
 
-def test_settings_window_greys_out_what_a_mode_does_not_have(window):
-    dialog = OpusDialog(OpusSettings(vbr="constrained", packet_loss=5, dtx=True))
-
-    def available(mode):
-        dialog.mode.setCurrentIndex(dialog.mode.findData(mode))
-        return [w.isEnabled() for w in (dialog.constrained, dialog.loss, dialog.dtx)]
-
-    assert available("voice") == [False, True, True] and dialog.settings().vbr == "on"
-    assert available("music") == [True, False, False] and not dialog.settings().dtx
-    assert available("auto") == [True, True, True]
+def test_every_option_is_available_in_every_mode(window):
+    dialog = OpusDialog(OpusSettings())
+    for index in range(dialog.mode.count()):
+        dialog.mode.setCurrentIndex(index)
+        assert all(w.isEnabled() for w in (dialog.constrained, dialog.loss, dialog.dtx))
     dialog.vbr.setChecked(False)
-    assert available("auto") == [False, True, True]
+    assert not dialog.constrained.isEnabled()       # it means nothing there
+
+
+def test_nothing_is_selected_at_the_start(window):
+    assert window.swap.isHidden() and not window.rows
+
+
+def test_size_after_a_short_test(window, m4b):
+    """The size of a short test must not stay behind as the size of the whole book."""
+    drop(window, m4b)
+    row = window.rows[0]
+    window.clip.setChecked(True)
+    window.clip_minutes.setValue(1)
+    window.start_button.click()
+    assert finish(window) == ["Done"]
+    clip = m4b.parent / "Converted" / "Vol 1 [Yen] é (first 1 min).m4b"
+    assert row.new_size == clip.stat().st_size and cell(window, "Status").data(Qt.BackgroundRole)
+    window.clip.setChecked(False)
+    assert row.new_size == 0 and row.status == "Ready"
+    assert cell(window, "New size").data().startswith("~")
+
+    window.start_button.click()
+    assert finish(window) == ["Done"]
+    size = (m4b.parent / "Converted" / m4b.name).stat().st_size
+    assert row.new_size == size
+    window.replace.setChecked(True)
+    assert row.new_size == size
+    window.settings.bitrate = 64
+    window._refresh()
+    assert row.new_size == 0        # it will be made again in another way
+
+
+def test_a_book_from_an_earlier_time_shows_as_converted(window, m4b):
+    drop(window, m4b)
+    window.start_button.click()
+    finish(window)
+    size = window.rows[0].new_size
+    window._clear()
+    drop(window, m4b)
+    row = window.rows[0]
+    assert (row.status, row.new_size) == ("Already converted", size)
+    assert cell(window, "Status").data(Qt.BackgroundRole).color() == ROW_COLORS["Done"]
+    window.output.setText(str(m4b.parent))      # there, the file is the original itself
+    assert (row.status, row.new_size) == ("Ready", 0)
+
+
+def test_progress_bar_has_a_section_for_every_part(window):
+    bar = SegmentedBar()
+    bar.show_books([[(50, 100), (100, 100)], [(0, 200)]])
+    assert bar.value() == 375
+    first, second, other = bar.sections(400)
+    assert [share for *_, share in (first, second, other)] == [0.5, 1, 0]
+    assert abs(first[1] - second[1]) < 0.01 and abs(other[1] - 2 * first[1]) < 0.01
+    part_gap = second[0] - first[0] - first[1]
+    assert 0 < part_gap < other[0] - second[0] - second[1]
+    assert abs(other[0] + other[1] - 400) < 0.01
+    bar.show_books([[(0, 1)] * 24] * 20)        # far too many for gaps
+    left, width, _ = bar.sections(400)[-1]
+    assert width > 0 and abs(left + width - 400) < 0.01
+    bar.resize(400, 22)
+    assert not bar.grab().isNull()
+    bar.show_books([])
+    assert bar.value() == 0 and not bar.grab().isNull()
+
+
+def test_log_file(window, m4b, tmp_path):
+    drop(window, m4b)
+    window.start_button.click()
+    finish(window)
+    window.log_button.click()
+    assert window.log.isVisible() and window.log_open.isVisible()
+    text = (tmp_path / "converter.log").read_text(encoding="utf-8")
+    for part in (app.NAME + " " + engine.VERSION, "Using ffmpeg", "Input: ", "Output: Opus in .m4b",
+                 "Checked: ", "Average ", "Done, "):
+        assert part in text, part
+    assert text.count("Input: ") == 1
+    window.log_button.click()
+    assert window.log.isHidden() and window.log_open.isHidden()
+
+
+def test_log_file_stays_small(tmp_path):
+    log = app.open_log(tmp_path)
+    for _ in range(30):
+        log.handle(app.logging.makeLogRecord({"msg": "x" * 100_000}))
+    log.close()
+    files = list(tmp_path.glob("converter.log*"))
+    assert len(files) == 2 and all(f.stat().st_size <= 1_000_000 for f in files)
 
 
 def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_path):
@@ -253,6 +336,104 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
     assert [r.status for r in window.table.ordered_rows()] == ["Done", "Ready", "Ready"]
 
 
+def test_standard_fields_and_the_rest(window, m4b):
+    names = [f.label for f in default_fields()]
+    assert names == ["Title", "Author", "Narrator", "Series", "Part", "Genre", "Release date",
+                     "Publisher", "Language", "ASIN", "Description"]
+    drop(window, m4b)
+    editor = TagEditor([window.rows[0].book])
+    others = [editor.others.item(r, 0).text() for r in range(editor.others.rowCount())]
+    assert "TITLE" in others and "TRACKNUMBER" in others and "ALBUM" not in others
+
+
+def test_own_fields(window, m4b):
+    drop(window, m4b)
+    title = cell(window, "Title").column()
+    window.table.setColumnWidth(title, 333)
+    window.table.setColumnHidden(cell(window, "Publisher").column(), False)
+    book = window.rows[0].book
+    editor = TagEditor([book], window, window.fields)
+    editor.fields_changed.connect(window.set_fields)
+    editor._type(editor.fields["author"], "Typed before")
+    fields = [f for f in default_fields() if f.name != "ASIN"]
+    fields.insert(1, Field("Mood", "MOOD"))
+    fields[0].label = "Name"
+    editor.set_shown(fields)
+    assert editor.fields["author"].text() == "Typed before" and "ASIN" not in editor.fields
+    assert "ASIN" in [editor.others.item(r, 0).text() for r in range(editor.others.rowCount())]
+    editor._type(editor.fields["MOOD"], "calm")
+    editor.accept()
+    assert book.author == "Typed before" and book.tags["MOOD"] == ["calm"]
+    assert book.tags["ASIN"] == ["B09SVNZDVX"]
+
+    assert [f.label for f in load_fields(window.store)][:2] == ["Name", "Mood"]
+    assert cell(window, "Mood").data() == "calm"
+    assert window.table.isColumnHidden(cell(window, "Mood").column())
+    assert window.table.columnWidth(cell(window, "Name").column()) == 333
+    assert not window.table.isColumnHidden(cell(window, "Publisher").column())
+    assert len(window.table.selected_rows()) == 1
+
+
+def test_fields_window(window):
+    dialog = FieldsDialog(default_fields())
+    dialog.table.selectRow(0)
+    assert not dialog.remove_button.isEnabled() and not dialog.up.isEnabled()
+    dialog.move(1)
+    assert [f.name for f in dialog.fields][:2] == ["author", "title"]
+    dialog.add()
+    dialog.table.item(11, 0).setText("Rating")
+    dialog.table.item(11, 1).setText("my rating")
+    dialog.table.cellWidget(11, 2).setCurrentIndex(2)
+    dialog.accept()
+    assert dialog.result() and dialog.fields[-1] == Field("Rating", "MY RATING", "number")
+    dialog.table.selectRow(11)
+    dialog.remove()
+    assert len(dialog.fields) == 11
+    dialog.restore()
+    assert dialog.fields == default_fields()
+
+
+def test_fields_that_cannot_be_used(window):
+    usual = default_fields()
+    assert not problem(usual)
+    assert "twice" in problem([*usual, Field("Album", "ALBUM")])
+    assert "display name" in problem([*usual, Field("", "X")])
+    assert "tag name" in problem([*usual, Field("X", "")])
+    assert "cannot be used" in problem([*usual, Field("X", "CHAPTER001")])
+    assert "missing" in problem(usual[1:])
+    save_fields(window.store, usual[1:])
+    assert load_fields(window.store) == usual
+
+
+def test_date_and_number_helpers(window, m4b):
+    drop(window, m4b)
+    editor = TagEditor([window.rows[0].book])
+    date, part = editor.fields["DATE"], editor.fields["part"]
+    button = next(b for b in editor.findChildren(DateButton) if b.edit is date)
+    date.setText("2006")
+    button.open()
+    assert button.calendar.selectedDate().year() == 2006
+    button.pick(button.calendar.selectedDate())
+    assert date.text() == "2006-01-01" and date.isModified()
+    part.setText("9")
+    QTest.keyClick(part, Qt.Key_Up)
+    assert part.text() == "10"
+    part.setText("1.5")
+    QTest.keyClick(part, Qt.Key_Up)
+    assert part.text() == "1.5"
+
+
+def test_an_older_column_layout_still_loads(window):
+    saved = {"columns": [["author", 111, True], ["track title", 50, True], ["title", 222, True],
+                         ["date", 77, True], ["status", 99, True]], "sort": ["subtitle", False]}
+    window.table.restore_layout(saved)
+    header = window.table.horizontalHeader()
+    assert [window.model.columns[header.logicalIndex(i)].label for i in range(4)] == [
+        "Author", "Title", "Release date", "Status"]
+    date = [c.label for c in window.model.columns].index("Release date")
+    assert window.table.columnWidth(date) == 77
+
+
 def test_columns_are_remembered(window):
     column = cell(window, "Publisher").column()
     menu = window.table.column_menu()
@@ -275,6 +456,13 @@ def test_cover_dialog(window, cover):
     assert CoverDialog(cover, compress=False).data == cover
     small, big = CoverDialog(cover, quality=50), CoverDialog(cover, quality=95)
     assert len(small.data) < len(big.data)
+    before = big.data
+    big.slider.setValue(50)
+    assert big.data == before       # it waits until the slider rests
+    wait(lambda: big.data == small.data, 5)
+    big.slider.setValue(95)
+    big.accept()                    # OK does not have to wait
+    assert big.data == before
 
 
 def test_clicks_and_keys_in_the_list(window, m4b, monkeypatch):

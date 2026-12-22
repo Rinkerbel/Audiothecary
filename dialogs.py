@@ -1,18 +1,21 @@
 """The Opus settings, the tag editor and the window for a new cover."""
 
 import html
+import re
+from dataclasses import replace
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QDate, QIODevice, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QCalendarWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget,
+    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 import engine
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
+from fields import KINDS, Field, default_fields, problem
 
 
 def wrap(text):
@@ -23,7 +26,7 @@ def wrap(text):
 # ---------------------------------------------------------------- Opus settings
 
 class OpusDialog(QDialog):
-    """The same options as fre:ac's Opus window."""
+    """All options of the Opus encoder."""
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -41,28 +44,23 @@ class OpusDialog(QDialog):
         basic = QGroupBox("Basic settings")
         form = QFormLayout(basic)
         self._form_row(form, "Encoder mode:", self.mode,
-                       "Auto: Opus listens and switches between its speech and music methods by "
-                       "itself.\n\n"
-                       "Voice: tells Opus to expect speech, so it leans towards its speech "
-                       "method.\n\n"
-                       "Music: tells Opus to expect music, so it leans towards its music "
-                       "method.\n\n"
-                       "These are the same three modes as in fre:ac.")
+                       "Auto: switches between Opus's speech and music methods throughout the "
+                       "file.\n\n"
+                       "Voice (recommended): clearer speech at low bitrates.\n\n"
+                       "Music: better for music, weaker for speech at low bitrates.")
         self._form_row(form, "Bandwidth:", self.bandwidth,
-                       "The highest sound frequency that is kept. Lower values sound duller and "
-                       "leave more bits for the rest. Auto picks it from the bitrate.")
+                       "Highest sound frequency kept. Lower sounds duller. Recommended: Auto.")
         self._form_row(form, "File type:", self.container,
-                       ".m4b: Voice can also search for the narrator and genre.\n\n"
-                       ".opus: for when .m4b does not play on your phone.")
+                       "m4b (recommended): widest tag support.\n\n"
+                       "opus: fallback for players that cannot play Opus in m4b.")
 
         self.vbr = QCheckBox("Enable variable bitrate encoding")
         self.constrained = QCheckBox("Constrain bitrate to target value")
-        self.vbr.setToolTip("Spends more bits on difficult moments and fewer on silence. The bitrate "
-                            "is then an average to aim for.")
-        self.constrained.setToolTip("Keeps every moment close to the bitrate. This is for live "
-                                    "streaming, so books do not need it. Not available in Voice "
-                                    "mode.")
-        self.vbr.toggled.connect(self._show_available)
+        self.vbr.setToolTip(wrap("Uses more data for complex sound and less for simple sound. "
+                                 "Recommended: on."))
+        self.constrained.setToolTip(wrap("Limits how far the bitrate can rise for a moment. Has "
+                                         "little or no effect on speech. Recommended: off."))
+        self.vbr.toggled.connect(self.constrained.setEnabled)
         variable = QGroupBox("Variable bitrate")
         box = QVBoxLayout(variable)
         box.addWidget(self.vbr)
@@ -76,32 +74,30 @@ class OpusDialog(QDialog):
         self.bitrate_box.valueChanged.connect(self.bitrate.setValue)
         self.complexity, complexity_label = self._slider(0, 10, str)
         self.phase = QCheckBox("Disable intensity stereo phase inversion")
-        self.phase.setToolTip("Only useful if stereo books sound hollow on a mono speaker.")
+        self.phase.setToolTip(wrap("Can help when stereo sounds hollow on a mono speaker. "
+                                   "Recommended: off."))
         quality = QGroupBox("Quality")
         grid = QGridLayout(quality)
         self._row(grid, 0, "Bitrate:", self.bitrate, self.bitrate_box,
-                  "Decides the size and most of the quality. 24 to 32 kbps suits speech.")
+                  "Higher sounds better and makes larger files. Recommended for speech: 32 kbps.")
         self._row(grid, 1, "Complexity:", self.complexity, complexity_label,
-                  "How hard the encoder works. 10 sounds best and is the slowest. It hardly changes "
-                  "the size, and playing the book costs the same.")
+                  "Higher sounds better but converts slower. Recommended: 10.")
         grid.addWidget(self.phase, 2, 0, 1, 3)
 
         self.frame, frame_label = self._slider(
             0, len(FRAME_LENGTHS) - 1, lambda i: f"{FRAME_LENGTHS[i]:g} ms")
         self.loss, loss_label = self._slider(0, 100, lambda v: f"{v}%")
         self.dtx = QCheckBox("Enable discontinuous transmission")
-        self.dtx.setToolTip("Meant for phone calls. It can make background sound cut in and out. "
-                            "Not available in Music mode.")
+        self.dtx.setToolTip(wrap("Sends almost no data during silence, which can make background "
+                                 "sound cut in and out. Recommended: off."))
         stream = QGroupBox("Stream")
         grid = QGridLayout(stream)
         self._row(grid, 0, "Frame length:", self.frame, frame_label,
-                  "How much sound goes into one packet. 20 ms is the normal choice. Under 10 ms, the "
-                  "speech method does not work.")
+                  "Sound per packet. Shorter means less delay, which files do not need. "
+                  "Recommended: 20 ms.")
         self._row(grid, 1, "Expected packet loss:", self.loss, loss_label,
-                  "For live calls over a bad connection. Leave it at 0% for books. Not available in "
-                  "Music mode.")
+                  "Protection for unreliable network connections. Recommended for files: 0%.")
         grid.addWidget(self.dtx, 2, 0, 1, 3)
-        self.mode.currentIndexChanged.connect(self._show_available)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
                                    | QDialogButtonBox.RestoreDefaults)
@@ -140,19 +136,13 @@ class OpusDialog(QDialog):
         grid.addWidget(value, row, 2)
         value.setMinimumWidth(80)
 
-    def _show_available(self):
-        """Grey out what does not go with the chosen mode. OpusSettings then ignores it."""
-        mode = self.mode.currentData()
-        self.constrained.setEnabled(self.vbr.isChecked() and mode != "voice")
-        self.loss.setEnabled(mode != "music")
-        self.dtx.setEnabled(mode != "music")
-
     def show_settings(self, s):
         self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode)))
         self.bandwidth.setCurrentIndex(max(0, self.bandwidth.findData(s.bandwidth)))
         self.container.setCurrentIndex(max(0, self.container.findData(s.container)))
         self.vbr.setChecked(s.vbr != "off")
         self.constrained.setChecked(s.vbr == "constrained")
+        self.constrained.setEnabled(s.vbr != "off")
         self.bitrate.setValue(s.bitrate)
         self.complexity.setValue(s.complexity)
         self.phase.setChecked(s.disable_phase_inversion)
@@ -160,7 +150,6 @@ class OpusDialog(QDialog):
                             if s.frame_length in FRAME_LENGTHS else FRAME_LENGTHS.index(20))
         self.loss.setValue(s.packet_loss)
         self.dtx.setChecked(s.dtx)
-        self._show_available()
 
     def settings(self):
         vbr = "off"
@@ -176,47 +165,118 @@ class OpusDialog(QDialog):
 
 # ---------------------------------------------------------------- tag editor
 
-# (label, tag or field, lines). Lower case names are the fields that Voice shows.
-FIELDS = [
-    ("Title", "title", 1), ("Subtitle", "SUBTITLE", 1), ("Author", "author", 1),
-    ("Narrator", "narrator", 1), ("Series", "series", 1), ("Part", "part", 1),
-    ("Genre", "GENRE", 1), ("Date", "DATE", 1), ("Publisher", "PUBLISHER", 1),
-    ("Language", "LANGUAGE", 1), ("Track title", "TITLE", 1), ("Track number", "TRACKNUMBER", 1),
-    ("Album artist", "ALBUMARTIST", 1), ("Copyright", "COPYRIGHT", 1), ("ASIN", "ASIN", 1),
-    ("Description", "DESCRIPTION", 3), ("Long description", "LONGDESCRIPTION", 3),
-    ("Comment", "COMMENT", 3),
-]
-STORED_AS = {"title": "ALBUM", "author": "ARTIST", "narrator": "COMPOSER", "series": "SERIES",
-             "part": "SERIES-PART"}
-SHOWN = {STORED_AS.get(name, name) for _, name, _ in FIELDS}
 DIFFERENT = "<different values>"
+SEVERAL = (f"Values separated by {engine.SEPARATOR} are stored as separate values of one tag. Some "
+           "players only show the first.")
+
+
+class NumberEdit(QLineEdit):
+    """A text field in which the up and down keys change the number."""
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Up: 1, Qt.Key_Down: -1}.get(event.key())
+        if step and re.fullmatch(r"\d*", self.text()):
+            self.setText(str(max(0, int(self.text() or 0) + step)))
+            self.setModified(True)
+        else:
+            super().keyPressEvent(event)
+
+
+def _calendar_icon(color):
+    picture = QPixmap(32, 32)
+    picture.fill(Qt.transparent)
+    painter = QPainter(picture)
+    painter.setPen(QPen(color, 2))
+    painter.drawRect(4, 7, 24, 21)
+    painter.fillRect(4, 7, 24, 6, color)
+    painter.fillRect(9, 3, 3, 5, color)
+    painter.fillRect(20, 3, 3, 5, color)
+    for x in (9, 15, 21):
+        for y in (17, 22):
+            painter.fillRect(x, y, 3, 3, color)
+    painter.end()
+    return QIcon(picture)
+
+
+class DateButton(QToolButton):
+    """Opens a calendar for a text field. Any other text, such as only a year, stays possible."""
+
+    def __init__(self, edit):
+        super().__init__(toolTip="Pick a date")
+        self.edit = edit
+        self.setIcon(_calendar_icon(self.palette().color(QPalette.ButtonText)))
+        self.setFocusPolicy(Qt.NoFocus)
+        self.calendar = QCalendarWidget()
+        self.calendar.clicked.connect(self.pick)
+        self.popup = QMenu(self)
+        action = QWidgetAction(self.popup)
+        action.setDefaultWidget(self.calendar)
+        self.popup.addAction(action)
+        self.clicked.connect(self.open)
+
+    def open(self):
+        text = self.edit.text().strip()
+        date = QDate.fromString(text[:10], Qt.ISODate)
+        if not date.isValid() and re.match(r"\d{4}", text):
+            date = QDate(int(text[:4]), 1, 1)
+        self.calendar.setSelectedDate(date if date.isValid() else QDate.currentDate())
+        self.popup.popup(self.mapToGlobal(self.rect().bottomLeft()))
+
+    def pick(self, date):
+        self.edit.setText(date.toString(Qt.ISODate))
+        self.edit.setModified(True)
+        self.popup.hide()
 
 
 class TagEditor(QDialog):
     """Edits one book, or the tags of several books at once."""
 
-    def __init__(self, books, parent=None):
+    fields_changed = Signal(object)
+
+    def __init__(self, books, parent=None, fields=None):
         super().__init__(parent)
-        self.books = books
-        many = len(books) > 1
-        self.setWindowTitle(f"Edit the tags of {len(books)} books" if many
+        self.books, self.shown = books, fields or default_fields()
+        self.setWindowTitle(f"Edit the tags of {len(books)} books" if len(books) > 1
                             else f"Edit tags: {books[0].title or books[0].path.name}")
+        self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self._fill({})
+        note = QLabel("The converted book gets these tags. The original file is not changed.")
+        note.setWordWrap(True)
+        customize = QPushButton("Customize fields…")
+        customize.setAutoDefault(False)
+        customize.setToolTip("Choose which tags have their own field here and column in the list")
+        customize.clicked.connect(self.customize)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        bottom = QHBoxLayout()
+        bottom.addWidget(customize)
+        bottom.addWidget(box)
+        outer = QVBoxLayout(self)
+        outer.addWidget(self.scroll, 1)
+        outer.addWidget(note)
+        outer.addLayout(bottom)
+        self.resize(720, 720)
+
+    def _fill(self, typed):
+        """Build the form. typed holds what was changed already, as tag or field: text."""
         form = QFormLayout()
         self.fields = {}
-        for label, name, lines in FIELDS:
-            values = {book.get(name) for book in books}
+        for field in self.shown:
+            values = {book.get(field.name) for book in self.books}
             text = values.pop() if len(values) == 1 else None
-            if lines == 1:
-                edit = QLineEdit(text or "")
-                if "\n" in edit.text():
-                    edit.setCursorPosition(0)
-            else:
+            if field.kind == "long" or "\n" in (text or ""):
                 edit = QPlainTextEdit(text or "")
                 edit.setTabChangesFocus(True)
-                edit.setFixedHeight(edit.fontMetrics().lineSpacing() * lines + 16)
-            self.fields[name] = edit
+                edit.setFixedHeight(edit.fontMetrics().lineSpacing() * 4 + 16)
+            else:
+                edit = NumberEdit(text or "") if field.kind == "number" else QLineEdit(text or "")
+            self.fields[field.name] = edit
             row = QHBoxLayout()
             row.addWidget(edit)
+            if field.kind == "date" and isinstance(edit, QLineEdit):
+                row.addWidget(DateButton(edit))
             if text is None:
                 edit.setPlaceholderText(DIFFERENT)
                 clear = QPushButton("Clear")
@@ -224,8 +284,11 @@ class TagEditor(QDialog):
                 clear.setToolTip("Removes this tag from all selected books")
                 clear.clicked.connect(lambda _, e=edit: self._clear(e))
                 row.addWidget(clear)
-            caption = QLabel(label + ":")
-            caption.setToolTip(f"Stored as {STORED_AS.get(name, name)}")
+            if field.name in typed:
+                self._type(edit, typed[field.name])
+            caption = QLabel(field.label + ":")
+            for widget in (caption, edit):
+                widget.setToolTip(wrap(f"Stored as {field.tag}.\n\n{SEVERAL}"))
             form.addRow(caption, row)
 
         self.others = QTableWidget(0, 2)
@@ -235,11 +298,19 @@ class TagEditor(QDialog):
         self.others.verticalHeader().hide()
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.others.setMinimumHeight(170)
+        self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
-        for name in sorted({n for book in books for n in book.tags} - SHOWN):
-            values = {book.get(name) for book in books}
-            self.before[name] = values.pop() if len(values) == 1 else DIFFERENT
-            self._add_row(name, self.before[name])
+        taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
+        names = {n for book in self.books for n in book.tags}
+        for name in sorted((names | set(typed)) - taken):
+            if name in names:
+                values = {book.get(name) for book in self.books}
+                self.before[name] = values.pop() if len(values) == 1 else DIFFERENT
+            text = typed.get(name, self.before.get(name, ""))
+            if text:
+                self._add_row(name, text)
+            else:
+                self.removed.add(name)
         add, remove = QPushButton("Add tag"), QPushButton("Remove tag")
         for button in (add, remove):
             button.setAutoDefault(False)
@@ -256,29 +327,32 @@ class TagEditor(QDialog):
         layout.addLayout(form)
         layout.addLayout(buttons)
         layout.addWidget(self.others, 1)
-        scroll = QScrollArea(widgetResizable=True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setWidget(inside)
-        note = QLabel("The converted book gets these tags. The original file is not changed. "
-                      f"Put {engine.SEPARATOR} between several values of one tag.")
-        note.setWordWrap(True)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        outer = QVBoxLayout(self)
-        outer.addWidget(scroll, 1)
-        outer.addWidget(note)
-        outer.addWidget(box)
-        self.resize(720, 780)
+        self.scroll.setWidget(inside)
+
+    def customize(self):
+        self.setFocus()     # finishes a cell that is still being typed in
+        dialog = FieldsDialog(self.shown, self)
+        if dialog.exec():
+            self.set_shown(dialog.fields)
+
+    def set_shown(self, fields):
+        typed = dict(self.changes())
+        self.shown = fields
+        self._fill(typed)
+        self.fields_changed.emit(fields)
 
     @staticmethod
-    def _clear(edit):
-        edit.clear()
-        edit.setPlaceholderText("(will be removed)")
+    def _type(edit, text):
         if isinstance(edit, QLineEdit):
+            edit.setText(text)
             edit.setModified(True)
         else:
+            edit.setPlainText(text)
             edit.document().setModified(True)
+
+    def _clear(self, edit):
+        self._type(edit, "")
+        edit.setPlaceholderText("(will be removed)")
 
     def _add_row(self, name, value):
         row = self.others.rowCount()
@@ -332,6 +406,112 @@ class TagEditor(QDialog):
         super().accept()
 
 
+class FieldsDialog(QDialog):
+    """Chooses which tags get their own field. The result is in self.fields."""
+
+    def __init__(self, fields, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Customize fields")
+        self.fields = [replace(field) for field in fields]
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Display name", "Tag", "Type"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
+        self.add_button, self.remove_button = QPushButton("Add field"), QPushButton("Remove field")
+        self.up.clicked.connect(lambda: self.move(-1))
+        self.down.clicked.connect(lambda: self.move(1))
+        self.add_button.clicked.connect(self.add)
+        self.remove_button.clicked.connect(self.remove)
+        side = QVBoxLayout()
+        for button in (self.add_button, self.remove_button, self.up, self.down):
+            button.setAutoDefault(False)
+            side.addWidget(button)
+        side.addStretch()
+        middle = QHBoxLayout()
+        middle.addWidget(self.table, 1)
+        middle.addLayout(side)
+        note = QLabel("A removed field is only hidden here. Books keep the tag, under Other tags. "
+                      "The Voice app uses the greyed out tags, so those fields stay.")
+        note.setWordWrap(True)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+                               | QDialogButtonBox.RestoreDefaults)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        box.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self.restore)
+        layout = QVBoxLayout(self)
+        layout.addLayout(middle, 1)
+        layout.addWidget(note)
+        layout.addWidget(box)
+        self.resize(620, 520)
+        self._show(0)
+
+    def _show(self, selected):
+        self.table.setRowCount(0)
+        for row, field in enumerate(self.fields):
+            self.table.insertRow(row)
+            self.table.setItem(row, 0, QTableWidgetItem(field.label))
+            tag = QTableWidgetItem(field.tag)
+            kind = QComboBox()
+            for label, value in KINDS:
+                kind.addItem(label, value)
+            kind.setCurrentIndex(kind.findData(field.kind))
+            if field.is_fixed:
+                tag.setFlags(Qt.ItemIsSelectable)
+                kind.setEnabled(False)
+            self.table.setItem(row, 1, tag)
+            self.table.setCellWidget(row, 2, kind)
+        self.table.selectRow(selected)
+        self._selection_changed()
+
+    def _read(self):
+        self.setFocus()     # finishes a cell that is still being typed in
+        for row, field in enumerate(self.fields):
+            field.label = self.table.item(row, 0).text().strip()
+            field.kind = self.table.cellWidget(row, 2).currentData()
+            if not field.is_fixed:
+                field.name = self.table.item(row, 1).text().strip().upper()
+
+    def _selection_changed(self):
+        row, last = self.table.currentRow(), len(self.fields) - 1
+        self.up.setEnabled(row > 0)
+        self.down.setEnabled(0 <= row < last)
+        self.remove_button.setEnabled(0 <= row <= last and not self.fields[row].is_fixed)
+
+    def add(self):
+        self._read()
+        self.fields.append(Field("", ""))
+        self._show(len(self.fields) - 1)
+        self.table.editItem(self.table.item(len(self.fields) - 1, 0))
+
+    def remove(self):
+        self._read()
+        row = self.table.currentRow()
+        del self.fields[row]
+        self._show(min(row, len(self.fields) - 1))
+
+    def move(self, step):
+        self._read()
+        row = self.table.currentRow()
+        self.fields.insert(row + step, self.fields.pop(row))
+        self._show(row + step)
+
+    def restore(self):
+        self.fields = default_fields()
+        self._show(0)
+
+    def accept(self):
+        self._read()
+        text = problem(self.fields)
+        if text:
+            QMessageBox.warning(self, "Customize fields", text)
+            return
+        super().accept()
+
+
 # ---------------------------------------------------------------- cover
 
 def to_jpeg(image, quality):
@@ -372,7 +552,10 @@ class CoverDialog(QDialog):
             control.setValue(quality)
         self.slider.valueChanged.connect(self.quality.setValue)
         self.quality.valueChanged.connect(self.slider.setValue)
-        self.quality.valueChanged.connect(self.update_result)
+        # Compressing takes a moment, so wait until the slider rests.
+        self.pause = QTimer(self, singleShot=True, interval=250)
+        self.pause.timeout.connect(self.update_result)
+        self.quality.valueChanged.connect(lambda: self.pause.start())
         self.compress.toggled.connect(self.update_result)
         self.result = QLabel()
         grid = QGridLayout()
@@ -390,7 +573,13 @@ class CoverDialog(QDialog):
         layout.addWidget(box)
         self.update_result()
 
+    def accept(self):
+        if self.pause.isActive():
+            self.update_result()
+        super().accept()
+
     def update_result(self):
+        self.pause.stop()
         on = self.compress.isChecked()
         self.slider.setEnabled(on)
         self.quality.setEnabled(on)
