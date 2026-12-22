@@ -1,4 +1,4 @@
-"""Tests for the online lookup. They talk to a small server on this computer, never to Audnexus."""
+"""Tests for the online lookup. They talk to a server on this computer, not to the real sites."""
 
 import json
 import socket
@@ -13,8 +13,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import lookup
+import sources
 from engine import Book
 from lookup import LookupFailed, Search
+from sources import audnexus, sevenseas, yenpress
+
+AUDNEXUS = audnexus.source
 
 HOBBIT = {
     "asin": "B0099RKI5W", "title": "The Hobbit", "isbn": "9781470337582", "language": "english",
@@ -44,14 +48,26 @@ def server(monkeypatch):
             self.end_headers()
             self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
+        def do_POST(self):
+            running.sent.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.do_GET()
+
         def log_message(self, *_):
             pass
 
     running = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    running.asked, running.answers = [], []
+    running.asked, running.answers, running.sent = [], [], []
     monkeypatch.setattr(lookup, "_answers", {})
     threading.Thread(target=running.serve_forever, daemon=True).start()
-    monkeypatch.setattr(lookup, "ADDRESS", f"http://127.0.0.1:{running.server_port}")
+    monkeypatch.setattr(lookup, "_paces", {})
+    running.address = f"http://127.0.0.1:{running.server_port}"
+    monkeypatch.setattr(audnexus, "ADDRESS", running.address)
+    for module in (yenpress, sevenseas):
+        monkeypatch.setattr(module, "SITE", running.address)
+    monkeypatch.setattr(yenpress, "SEARCH", running.address)
+    for source in sources.BUILT_IN:
+        monkeypatch.setattr(source, "hosts", (running.address,), raising=False)
+        monkeypatch.setattr(source, "pause", 0, raising=False)
     yield running
     running.shutdown()
     running.server_close()
@@ -89,7 +105,7 @@ def test_chapter_names(server, theirs, ours, more, offered, suggested, note):
     names = ["Prologue", "The Road", "End"]
     server.answers = [(200, {}, audnexus_chapters(theirs, names, **more))]
     found = result(664, title="The Hobbit", author="J.R.R. Tolkien")
-    chapters = lookup.chapters(found, with_chapters([0, 60, 120], ours))
+    chapters = lookup.chapters(AUDNEXUS, found, with_chapters([0, 60, 120], ours))
     assert chapters.names == (names if offered else [])
     assert chapters.suggested == suggested and note in chapters.note
     assert bool(note) == bool(chapters.note)
@@ -100,10 +116,10 @@ def test_numbered_chapters_are_not_offered(server):
     server.answers = [(200, {}, audnexus_chapters([0, 60], ["Opening Credits", "Chapter 1"])),
                       (404, {}, {})]
     book = with_chapters([0, 60], ["a", "b"])
-    assert "numbered" in lookup.chapters(result(), book).note
+    assert "numbered" in lookup.chapters(AUDNEXUS, result(), book).note
     other = lookup.Found("y", "us")
-    assert "no chapters for this" in lookup.chapters(other, book).note
-    assert "has no chapters" in lookup.chapters(result(), make_book(title="x")).note
+    assert "no chapters for this" in lookup.chapters(AUDNEXUS, other, book).note
+    assert "has no chapters" in lookup.chapters(AUDNEXUS, result(), make_book(title="x")).note
 
 
 def test_generic_names():
@@ -115,7 +131,7 @@ def test_generic_names():
 
 
 def ways(name="x.m4b", **tags):
-    return [(w.by, w.text) for w in lookup.searches(make_book(name, **tags))]
+    return [(w.by, w.text) for w in lookup.searches(make_book(name, **tags), AUDNEXUS)]
 
 
 def test_ways_to_search():
@@ -148,7 +164,7 @@ def test_ways_without_tags():
 
 def test_values(server):
     server.answers = [(200, {}, HOBBIT)]
-    [found] = lookup.search(Search("ASIN", "B0099RKI5W", "asin"), "uk")
+    [found] = lookup.search(AUDNEXUS, Search("ASIN", "B0099RKI5W", "asin"), "uk")
     assert server.asked[0][:2] == ("/books/B0099RKI5W", {"region": ["uk"]})
     assert found.values == {
         "title": "The Hobbit", "author": "J.R.R. Tolkien", "narrator": "Rob Inglis, Second Reader",
@@ -163,17 +179,18 @@ def test_next_way_if_nothing_is_found(server):
     server.answers = [*[(404, {}, {})] * 10, (200, {}, [SHORT]), (200, {}, [SHORT, HOBBIT])]
     book = make_book(ASIN="B0099RKI5W", ISBN="9781470337582", title="The Hobbit", author="Tolkien",
                      AUDIBLE_LOCALE="de")
-    way, results = lookup.find(book, "us")
+    way, results = lookup.find(AUDNEXUS, book, "us")
     assert way.by == "title and author"
     regions = [query["region"][0] for _, query, _ in server.asked[:10]]
-    assert regions[:3] == ["de", "us", "uk"] and set(regions) == set(lookup.REGIONS)
-    assert [r.asin for r in results] == ["B0099RKI5W", "B000000001"]     # the length fits better
+    assert regions[:3] == ["de", "us", "uk"] and set(regions) == set(AUDNEXUS.regions)
+    assert [r.key for r in results] == ["B0099RKI5W", "B000000001"]     # the length fits better
     assert server.asked[-1][1] == {"q": ["The Hobbit Tolkien"], "region": ["us"]}
 
 
 def test_nothing_personal_is_sent(server):
     server.answers = [(200, {}, [])]
-    lookup.search(Search("text", "The Hobbit"), "us", make_book(r"C:\Users\Somebody\x.m4b"))
+    book = make_book(r"C:\Users\Somebody\x.m4b")
+    lookup.search(AUDNEXUS, Search("text", "The Hobbit"), "us", book)
     path, query, headers = server.asked[0]
     assert set(query) == {"q", "region"} and headers["User-Agent"] == "Mozilla/5.0"
     assert "Somebody" not in str(server.asked)
@@ -181,35 +198,37 @@ def test_nothing_personal_is_sent(server):
 
 def test_waits_when_asked_to(server, monkeypatch):
     server.answers = [(429, {"Retry-After": "1"}, {}), (200, {}, HOBBIT)]
-    assert lookup.search(Search("ASIN", "B0099RKI5W", "asin"), "us")
+    assert lookup.search(AUDNEXUS, Search("ASIN", "B0099RKI5W", "asin"), "us")
     server.answers = [(429, {"Retry-After": "600"}, {})]
     with pytest.raises(LookupFailed, match="too many requests"):
-        lookup.search(Search("text", "x"), "us")
+        lookup.search(AUDNEXUS, Search("text", "x"), "us")
     assert len(server.asked) == 3
 
 
 @pytest.mark.parametrize("answer, message", [
     ((503, {}, {}), "error 503"), ((400, {}, {}), "error 400"),
+    ((403, {}, {}), "does not let apps"), ((202, {}, b"captcha"), "does not let apps"),
     ((200, {}, b"<html>"), "cannot be read")])
 def test_problems(server, monkeypatch, answer, message):
     monkeypatch.setattr(lookup, "TRIES", 1)
     server.answers = [answer]
     with pytest.raises(LookupFailed, match=message):
-        lookup.search(Search("text", "x"), "us")
+        lookup.search(AUDNEXUS, Search("text", "x"), "us")
 
 
 def test_offline(monkeypatch):
     monkeypatch.setattr(lookup, "TRIES", 1)
-    monkeypatch.setattr(lookup, "ADDRESS", "http://127.0.0.1:9")
+    monkeypatch.setattr(audnexus, "ADDRESS", "http://127.0.0.1:9")
+    monkeypatch.setattr(AUDNEXUS, "hosts", ["http://127.0.0.1:9"], raising=False)
     with pytest.raises(LookupFailed, match="internet connection"):
-        lookup.search(Search("text", "x"), "us")
+        lookup.search(AUDNEXUS, Search("text", "x"), "us")
 
 
 def test_stop(server):
     stopped = threading.Event()
     stopped.set()
     with pytest.raises(lookup.Stopped):
-        lookup.search(Search("text", "x"), "us", stopped=stopped)
+        lookup.search(AUDNEXUS, Search("text", "x"), "us", stopped=stopped)
     assert not server.asked
 
 
@@ -217,27 +236,29 @@ def test_timeout(server, monkeypatch):
     monkeypatch.setattr(lookup, "TRIES", 1)
     monkeypatch.setattr(lookup, "TIMEOUT", 0.2)
     silent = socket.create_server(("127.0.0.1", 0))
-    monkeypatch.setattr(lookup, "ADDRESS", f"http://127.0.0.1:{silent.getsockname()[1]}")
+    address = f"http://127.0.0.1:{silent.getsockname()[1]}"
+    monkeypatch.setattr(audnexus, "ADDRESS", address)
+    monkeypatch.setattr(AUDNEXUS, "hosts", [address], raising=False)
     with pytest.raises(LookupFailed, match="in time"):
-        lookup.search(Search("text", "x"), "us")
+        lookup.search(AUDNEXUS, Search("text", "x"), "us")
     silent.close()
 
 
 def test_answers_are_kept(server):
     server.answers = [(200, {}, [HOBBIT])]
     for _ in range(2):
-        assert len(lookup.search(Search("text", "The Hobbit"), "us")) == 1
+        assert len(lookup.search(AUDNEXUS, Search("text", "The Hobbit"), "us")) == 1
     assert len(server.asked) == 1
 
 
 def test_typed_text():
-    assert lookup.typed(" b0099rki5w ") == Search("ASIN", "B0099RKI5W", "asin")
-    assert lookup.typed("978-1-4703-3758-2") == Search("ISBN", "9781470337582", "isbn")
-    assert lookup.typed("The Hobbit").exact == ""
+    assert lookup.typed(" b0099rki5w ", AUDNEXUS) == Search("ASIN", "B0099RKI5W", "asin")
+    assert lookup.typed("978-1-4703-3758-2", AUDNEXUS) == Search("ISBN", "9781470337582", "isbn")
+    assert lookup.typed("The Hobbit", AUDNEXUS).exact == ""
 
 
 def result(minutes=0, **values):
-    return lookup.Found("x", "us", minutes, values=values)
+    return lookup.Found("x", "us", minutes=minutes, values=values)
 
 
 def test_score():
@@ -268,5 +289,176 @@ def test_clear_match():
     assert not lookup.is_clear([result(title="Something else")], book)
 
 
-def test_covers_only_from_amazon():
-    assert lookup.download_cover(lookup.Found("x", "us", cover="http://example.test/1.jpg")) is None
+def test_only_its_own_site(server):
+    with pytest.raises(LookupFailed, match="may not ask example.test"):
+        lookup.download_cover(AUDNEXUS, lookup.Found(cover="http://example.test/1.jpg"))
+    server.answers = [(302, {"Location": "http://example.test/"}, {})]
+    with pytest.raises(LookupFailed, match="may not ask example.test"):
+        lookup.search(AUDNEXUS, Search("text", "x"), "us")
+    assert lookup.download_cover(AUDNEXUS, lookup.Found()) is None
+
+
+def test_requests_are_spread(monkeypatch):
+    now, waited = [1000.0], []
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return now[0]
+
+    class Stopped:
+        def wait(self, seconds):
+            waited.append(round(seconds, 1))
+            now[0] += seconds
+
+    monkeypatch.setattr(lookup, "time", Clock)
+    pace = lookup._Pace(3, 1)
+    for _ in range(5):
+        pace.wait(Stopped())
+    assert waited == [0, 1, 1, 58, 1]
+
+
+YEN_PAGE = """<a href="/genres?genre=horror" class="filter-item">Horror</a>
+<p class="paragraph">Author: <span>Isuna &amp; Co</span></p><p>Read by: <span>J. Tatum</span></p>
+<p>Author: <span>Isuna &amp; Co</span></p><p>Translated by: <span>Nobody</span></p>
+<a href="/genres?category=x&genre=comedy" class="white-label">Comedy</a>
+<a href="/genres?category=x&genre=drama" class="white-label"> Drama </a>
+<img src="PICTURES/imgs/978.jpg?w=100&amp;s=a"><img data-src="PICTURES/imgs/978.jpg?w=408&amp;s=b">
+<div><span class="type">Series</span> <p class="info">Spice and Wolf (audio)</p></div>
+<div><span class="type">Release Date</span> <p class="info">Mar 15, 2022</p></div>
+<div><span class="type">Imprint</span> <p class="info">Yen Audio</p></div>"""
+
+
+def test_yen_press(server):
+    source, key = yenpress.source, "search-" + "a1" * 12
+    book = {name: {"raw": text} for name, text in {
+        "title": "Spice and Wolf, Vol. 1", "isbn": "978", "url": "/titles/978-x", "image": "",
+        "description": "One\nline.\n\nTwo."}.items()}
+    server.answers = [(200, {}, f'<x key="{key}">'.encode()), (200, {}, {"results": [book]}),
+                      (200, {}, YEN_PAGE.replace("PICTURES", yenpress.PICTURES).encode())]
+    [found] = lookup.search(source, Search("title", "Spice"), "")
+    assert server.asked[1][2]["Authorization"] == "Bearer " + key
+    assert server.sent[0]["query"] == "Spice" and "books-audio" in str(server.sent[0]["filters"])
+    found = lookup.details(source, found)
+    assert server.asked[2][0] == "/titles/978-x"
+    assert found.values == {
+        "title": "Spice and Wolf, Vol. 1", "part": "1", "ISBN": "978",
+        "DESCRIPTION": "One line.\n\nTwo.", "author": "Isuna & Co", "narrator": "J. Tatum",
+        "series": "Spice and Wolf", "GENRE": "Comedy, Drama", "DATE": "2022-03-15",
+        "PUBLISHER": "Yen Audio"}
+    assert found.cover.endswith("w=408&s=b")
+    assert "no chapter names" in lookup.chapters(source, found, make_book()).note
+
+
+def test_yen_press_without_its_key(server):
+    server.answers = [(200, {}, b"<html>")]
+    with pytest.raises(LookupFailed, match="has changed"):
+        lookup.search(yenpress.source, Search("title", "Spice"), "")
+
+
+SEVEN_PAGE = """<div id="volume-cover"> <img src="https://x.test/c.jpg" title="x"></div>
+<div id="volume-meta"> <b>Series: </b><span><a href="/s/">Some Tale (Light Novel)</a></span>
+<span class="creator"><a href="/a">Hitoma I.</a></span><span class="creator"><a>Artist</a></span>
+<p><b>Release Date:</b> December 3, 2026</p><p><b>Length:</b> 4 hrs 4 mins</p>
+<p><strong>Narrated by:</strong> A. Reader<br /> <strong>Produced by:</strong> JM</p>
+<div id="single-book-retailers"><a href="https://www.audible.com/pd/Some-Tale/B0HMW1YZFJ">"""
+
+
+def test_seven_seas(server):
+    source = sevenseas.source
+    server.answers = [(200, {}, [{
+        "link": server.address + "/audio_books/x/", "content": {"rendered": "<p>A &amp; B</p>"},
+        "title": {"rendered": "Some Tale (Audiobook) Vol. 13"}}]), (200, {}, SEVEN_PAGE.encode())]
+    [found] = lookup.search(source, Search("title", "Some Tale, Vol. 13"), "")
+    assert server.asked[0][1]["search"] == ["Some Tale Vol. 13"]
+    found = lookup.details(source, found)
+    assert (found.minutes, found.cover) == (244, "https://x.test/c.jpg")
+    assert found.values == {
+        "title": "Some Tale Vol. 13", "part": "13", "DESCRIPTION": "A & B", "author": "Hitoma I.",
+        "narrator": "A. Reader", "series": "Some Tale", "DATE": "2026-12-03",
+        "PUBLISHER": "Seven Seas Entertainment", "ASIN": "B0HMW1YZFJ"}
+
+
+def test_ways_depend_on_the_source():
+    book = make_book(ASIN="B0099RKI5W", ISBN="9781470337582", title="The Hobbit", author="Tolkien")
+    ways = lambda source: [w.by for w in lookup.searches(book, source)]
+    assert ways(AUDNEXUS)[:3] == ["ASIN", "ISBN", "title and author"]
+    assert ways(yenpress.source) == ["ISBN", "title"] and ways(sevenseas.source) == ["title"]
+    assert lookup.typed("B0099RKI5W", yenpress.source).by == "your text"
+
+
+def test_own_sources(tmp_path):
+    good = ("from lookup import Source\nclass A(Source):\n    name = {!r}\n    hosts = {}\n"
+            "source = A()")
+    for file, text in {"mine": good.format("Mine", ["https://x.test"]),
+                       "broken": "x = 1\n1 / 0", "nothing": "", "spelling": "def (",
+                       "host": good.format("Host", repr("https://x.test"))}.items():
+        (tmp_path / f"{file}.py").write_text(text)
+    log = []
+    names = list(sources.load(tmp_path, log.append))
+    assert names == ["Audnexus", "Yen Press", "Seven Seas", "Mine"]
+    log = "\n".join(log)
+    assert "broken.py cannot be used, line 2: ZeroDivisionError" in log
+    for part in ("nothing.py cannot", "spelling.py cannot", "host.py cannot", "source Mine from"):
+        assert part in log
+    assert list(sources.load(tmp_path / "missing")) == names[:3]
+    assert list(sources.load(Path(sources.__file__).parent)) == names[:3]
+
+
+class Strange(lookup.Source):
+    name = "Strange"
+    hosts = ["https://x.test"]
+    has_details = has_chapters = True
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def search(self, way, region, web):
+        self.asked.append(way)
+        return self.answer
+
+    def details(self, found, web):
+        return self.answer
+
+    def chapters(self, found, web):
+        return self.answer
+
+
+def test_answers_are_checked(monkeypatch):
+    log = []
+    monkeypatch.setattr(lookup, "log", log.append)
+    monkeypatch.setattr(lookup, "_told", set())
+    good = lookup.Found("k", minutes=60.4, abridged="yes", cover=5, values={
+        "title": " A ", "part": 2, "GENRE": ["x"], "DESCRIPTION": "x" * 30_000, "PATH": "C:/x",
+        "author": None})
+    source = Strange([good, "text", good, lookup.Found(minutes="long")])
+    book = make_book("secret.m4b", title="T", ISBN="978-1-4703-3758-2", series="S", part="2")
+    results = lookup.search(source, Search("title", "T"), "", book)
+    assert results[0] == lookup.Found("k", minutes=60, values={"title": "A", "part": "2"})
+    assert len(results) == 3 and results[2].minutes == 0
+    assert source.asked[0].book == lookup.Wanted("T", series="S", part="2", isbn="9781470337582",
+                                                 minutes=664)
+    text = "\n".join(log)
+    for part in ("unknown field 'PATH'", "GENRE, because it is no text", "too long", "cover",
+                 "minutes", "not a Found"):
+        assert part in text
+    assert text.count("PATH") == 1
+    assert lookup.details(Strange("text"), results[0]) == results[0]
+
+
+def test_unusable_answers():
+    with pytest.raises(LookupFailed, match="cannot be used"):
+        lookup.search(Strange("text"), Search("title", "T"), "")
+    book = with_chapters([0, 60], ["1", "2"])
+    for answer in ("text", lookup.ChapterList([0], ["a", "b"]), lookup.ChapterList([0, 1], [1, 2]),
+                   lookup.ChapterList([0, float("nan")], ["a", "b"])):
+        with pytest.raises(LookupFailed, match="chapters that cannot be used"):
+            lookup.chapters(Strange(answer), result(), book)
+
+
+def test_readme_example_works(tmp_path):
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    code = readme.partition("```python\n")[2].partition("```")[0]
+    (tmp_path / "example.py").write_text(code, encoding="utf-8")
+    log = []
+    assert len(sources.load(tmp_path, log.append)) == 4, log

@@ -3,15 +3,31 @@
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QDate, QPointF, Qt
+from PySide6.QtCore import QBuffer, QDate, QPointF, Qt
 from PySide6.QtGui import (
-    QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap, QTextCharFormat, QValidator,
+    QColor, QFont, QIcon, QImageReader, QPainter, QPalette, QPen, QPixmap, QTextCharFormat,
+    QValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QToolButton, QWidgetAction,
 )
 
 NUMBER = re.compile(r"\d*\.?\d*")
+
+
+def size_text(data):
+    return f"{len(data) / 1e6:.2f} MB" if len(data) >= 1e6 else f"{len(data) / 1e3:.0f} kB"
+
+
+def picture_info(data):
+    """Such as "2400 × 2400, JPEG, 512 kB". Empty if this is no picture."""
+    buffer = QBuffer()
+    buffer.setData(data or b"")
+    reader = QImageReader(buffer)
+    size, kind = reader.size(), bytes(reader.format()).decode().upper()
+    if not size.isValid():
+        return ""
+    return f"{size.width()} × {size.height()}, {kind}, {size_text(data)}"
 
 
 def is_number(text):

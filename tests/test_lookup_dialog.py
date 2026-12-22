@@ -5,7 +5,8 @@ import time
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
@@ -17,29 +18,56 @@ import lookup
 from dialogs import TagEditor
 from engine import read_book
 from fields import default_fields
-from lookup_dialog import Choice, LookupDialog
+from lookup_dialog import NAME, NEW, REMOVES, TICK, Choice, LookupDialog, Online
+from sources import sevenseas
+from widgets import NumberBox, picture_info
 
 
 @pytest.fixture
 def pictures(monkeypatch, cover):  # noqa: F811
-    """The covers come from here instead of the internet. It lists the sizes that were asked for."""
+    """The covers come from here, not from the internet. It lists who asked for a small one."""
     QApplication.instance() or QApplication([])
     asked, data = [], cover if isinstance(cover, bytes) else cover.read_bytes()
     monkeypatch.setattr(lookup, "download_cover",
-                        lambda found, stopped=None, size=None: asked.append(size) or data)
+                        lambda source, found, stopped=None, small=False:
+                        asked.append(small) or data)
     asked.append(data)
     return asked
 
 
 def open_dialog(*books, **options):
-    dialog = LookupDialog(list(books), default_fields(), **options)
+    dialog = LookupDialog(list(books), default_fields(), Online(**options))
     dialog.show()
     return dialog
 
 
 def search(dialog):
-    dialog.go.click()
+    """The first search starts by itself."""
+    if not dialog.searching:
+        dialog.go.click()
     wait(lambda: not dialog.searching)
+
+
+def edit(table, row, column, kind, text):
+    """Double-click a cell, type another text and go somewhere else."""
+    table.scrollToItem(table.item(row, column))
+    place = table.visualItemRect(table.item(row, column)).center()
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=place)
+    QTest.mouseDClick(table.viewport(), Qt.LeftButton, pos=place)
+    editor = next(e for e in table.viewport().findChildren(kind) if e.isVisible())
+    editor.selectAll()
+    target = editor.lineEdit() if isinstance(editor, NumberBox) else editor
+    QTest.keyClick(target, Qt.Key_Delete)
+    QTest.keyClicks(target, text)
+    delegate = table.itemDelegateForColumn(column)
+    delegate.commitData.emit(editor)
+    delegate.closeEditor.emit(editor)
+    QApplication.processEvents()
+
+
+def row_of(dialog, name):
+    return next(r for r in range(dialog.values.rowCount())
+                if dialog.values.item(r, NAME).text() == name)
 
 
 def rows(table):
@@ -47,13 +75,17 @@ def rows(table):
             for r in range(table.rowCount())]
 
 
-def test_nothing_is_sent_before_the_click(server, pictures):
+def test_searches_at_once(server, pictures):
+    server.answers = [(200, {}, [HOBBIT])]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
-    for _ in range(20):
-        QApplication.processEvents()
-        time.sleep(0.01)
-    assert not server.asked and pictures[1:] == []
-    assert dialog.text.text() == "The Hobbit Tolkien" and not dialog.use.isEnabled()
+    assert dialog.searching and dialog.text.text() == "The Hobbit Tolkien"
+    wait(lambda: not dialog.searching)
+    assert "1 book by title and author" in dialog.status.text()
+    wait(dialog.use.isEnabled)
+    wait(dialog.new_info.text)
+    assert dialog.new_info.text() == picture_info(pictures[0])
+    assert ", JPEG, " in dialog.new_info.text() and dialog.now_info.text() == ""
+    assert True in pictures[1:] and False in pictures[1:]       # the size of the whole one is shown
     dialog.reject()
 
 
@@ -73,10 +105,10 @@ def test_compare_and_use(server, pictures):
                                     "DESCRIPTION", "ISBN"}
     wait(dialog.use.isEnabled)
     assert not dialog.chapters.isEnabled() and "no chapters" in dialog.names_note.text()
-    language = next(r for r, row in enumerate(rows(dialog.values)) if row[0] == "Language")
-    assert not dialog.values.item(language, 0).flags() & Qt.ItemIsUserCheckable
+    language = row_of(dialog, "Language")
+    assert not dialog.values.item(language, TICK).flags() & Qt.ItemIsUserCheckable
     assert not dialog.cover.isChecked()
-    dialog.values.item(1, 0).setCheckState(Qt.Checked)
+    dialog.values.item(row_of(dialog, "Author"), TICK).setCheckState(Qt.Checked)
     wait(dialog.use.isEnabled)
     dialog.use.click()
     choice = dialog.chosen[0]
@@ -128,7 +160,7 @@ def test_several_books(server, pictures):
 
 def test_problem_and_own_words(server, pictures, monkeypatch):
     monkeypatch.setattr(lookup, "TRIES", 1)
-    server.answers = [(500, {}, {}), (200, {}, [HOBBIT])]
+    server.answers = [(500, {}, {}), (200, {}, [HOBBIT]), (404, {}, {})]
     dialog = open_dialog(make_book(title="The Hobbit"), region="de")
     search(dialog)
     assert "error 500" in dialog.status.text() and dialog.go.text() == "Search"
@@ -142,7 +174,6 @@ def test_problem_and_own_words(server, pictures, monkeypatch):
 def test_stop(server, pictures, monkeypatch):
     server.answers = [(429, {"Retry-After": "20"}, {})]
     dialog = open_dialog(make_book(title="The Hobbit"))
-    dialog.go.click()
     wait(lambda: server.asked)
     started = time.monotonic()
     dialog.go.click()
@@ -192,12 +223,91 @@ def test_editor_with_several_books(pictures):
         ("One", "", "", "Fantasy"), ("Two", "English", "S", "Fantasy")]
 
 
-def test_region_is_remembered(window, pictures):  # noqa: F811
-    editor = TagEditor([make_book(title="x")], window, region="uk")
-    editor.region_changed.connect(lambda r: window.store.setValue("lookup_region", r))
-    dialog = open_dialog(make_book(title="x"), region=editor.region)
-    dialog.region_changed.connect(editor._set_region)
-    assert dialog.region.currentText() == "United Kingdom"
-    dialog.region.setCurrentText("Germany")
-    assert editor.region == window.store.value("lookup_region") == "de"
+def test_found_values_can_be_edited(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]), (404, {}, {})]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien", LANGUAGE="English",
+                                   GENRE="Audiobook"))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    values, table = dialog.ticked(), dialog.values
+    assert "author" not in values and "LANGUAGE" not in values and "GENRE" not in values
+    edit(table, row_of(dialog, "Author"), NEW, QLineEdit, "J. R. R. Tolkien")
+    edit(table, row_of(dialog, "Language"), NEW, QLineEdit, "British English")
+    edit(table, row_of(dialog, "Part"), NEW, NumberBox, "x2")
+    edit(table, row_of(dialog, "Genre"), NEW, QLineEdit, "")
+    assert table.item(row_of(dialog, "Genre"), NEW).text() == REMOVES
+    assert table.item(row_of(dialog, "Description"), NEW).text() == "One & two Three four"
+    edit(table, row_of(dialog, "Description"), NEW, QPlainTextEdit, "Mine")
+    assert dialog.ticked() == {**values, "author": "J. R. R. Tolkien", "part": "2", "GENRE": "",
+                               "LANGUAGE": "British English", "DESCRIPTION": "Mine"}
+    # What the book has already changes nothing, so it cannot be ticked.
+    edit(table, row_of(dialog, "Author"), NEW, QLineEdit, "Tolkien")
+    assert "author" not in dialog.ticked()
+    dialog.use.click()
+    assert dialog.chosen[0].values["GENRE"] == ""
+
+
+def test_found_chapter_names_can_be_edited(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]),
+                      (200, {}, audnexus_chapters([0, 64], ["Prologue", "The Road"]))]
+    dialog = open_dialog(with_chapters([0, 60], ["Chapter 1", "A name"]))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    dialog.tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    assert not dialog.chapters.isChecked()
+    edit(dialog.names_table, 1, 2, QLineEdit, "Mine")
+    assert dialog.chapters.isChecked()
+    edit(dialog.names_table, 0, 2, QLineEdit, "")
+    dialog.use.click()
+    assert dialog.chosen[0].chapters == ["Prologue", "Mine"]
+
+
+def test_another_source(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]), (200, {}, [{
+        "link": server.address + "/x/", "title": {"rendered": "The Hobbit"}}]),
+        (200, {}, b'<div id="volume-meta"><p><b>Length:</b> 11 hrs</p>'
+                  b'<div id="single-book-retailers">')]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    dialog.place.setCurrentText("Seven Seas")
+    assert dialog.online.source == "Seven Seas" and not dialog.region.isVisible()
+    assert dialog.text.text() == "The Hobbit" and not dialog.found.rowCount()
+    assert "Press Search" in dialog.status.text() and len(server.asked) == 1
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    assert rows(dialog.found)[0][4] == "11:00 (-4 min)"
+    assert dialog.ticked()["PUBLISHER"] == "Seven Seas Entertainment"
+    dialog.reject()
+
+
+def test_source_with_a_mistake(server, pictures, monkeypatch):
+    told = []
+    monkeypatch.setattr("sys.excepthook", lambda *error: told.append(error))
+    monkeypatch.setattr(sevenseas.source, "search", lambda *_: 1 / 0, raising=False)
+    dialog = open_dialog(make_book(title="x"), source="Seven Seas")
+    search(dialog)
+    assert "Seven Seas does not work: ZeroDivisionError" in dialog.status.text() and told
+    dialog.reject()
+
+
+def test_source_that_never_answers(server, pictures, monkeypatch):
+    monkeypatch.setattr("lookup_dialog.PATIENCE", 0.1)
+    monkeypatch.setattr(sevenseas.source, "search", lambda *_: time.sleep(1), raising=False)
+    dialog = open_dialog(make_book(title="x"), source="Seven Seas")
+    search(dialog)
+    assert dialog.status.text() == "Seven Seas takes too long. Try again later."
+    dialog.reject()
+
+
+def test_place_is_remembered(window, pictures, server, monkeypatch):  # noqa: F811
+    server.answers = [(404, {}, {})] * 5
+    window.lookup.region = "uk"
+    editor = TagEditor([make_book(title="x")], window, lookup=window.lookup)
+    dialog = LookupDialog([make_book(title="x")], default_fields(), editor.lookup)
+    assert dialog.region.currentText() == "Audible UK"
+    dialog.region.setCurrentText("Audible Germany")
+    dialog.region.activated.emit(dialog.region.currentIndex())
+    assert window.lookup.region == "de"
     dialog.reject()

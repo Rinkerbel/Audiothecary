@@ -26,10 +26,13 @@ from PySide6.QtWidgets import (
 )
 
 import engine
+import lookup
+import sources
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from engine import OpusSettings
 from fields import load_columns, load_fields, save_columns, save_fields
+from lookup_dialog import Online
 from progress import SegmentedBar
 from table import BookModel, BookTable, Row, clock, megabytes
 
@@ -120,6 +123,11 @@ class Window(QMainWindow):
 
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
+        lookup.log = self.signals.log.emit      # it is used from other threads
+        places = sources.load(engine.APP_DIR / "sources", self._log)
+        self.lookup = Online(places, self.store.value("lookup_source", next(iter(places)), str),
+                             self.store.value("lookup_region", "us", str),
+                             lambda book: engine.read_cover(book, self.tools))
         self._find_ffmpeg()
         self._show_details()
         self._refresh()
@@ -436,14 +444,12 @@ class Window(QMainWindow):
     def edit_tags(self):
         rows = self._editable_rows()
         if rows:
-            editor = TagEditor([row.book for row in rows], self, self.fields,
-                               self.store.value("lookup_region", "us", str),
-                               lambda book: engine.read_cover(book, self.tools))
+            editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup)
             editor.fields_changed.connect(self.set_fields)
-            editor.region_changed.connect(
-                lambda region: self.store.setValue("lookup_region", region))
             if editor.exec():
                 self._edited(rows)
+            self.store.setValue("lookup_source", self.lookup.source)
+            self.store.setValue("lookup_region", self.lookup.region)
 
     def set_fields(self, fields):
         self.fields = fields

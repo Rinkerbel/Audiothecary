@@ -29,23 +29,55 @@ cover, chapters and length), and one that does not match is reported as failed a
 - Click the cover to choose another one. Right-click it to compress, save or remove it.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags.
-- **Look up online…** in the tag editor finds the book on [Audnexus](https://audnex.us), by its ASIN,
-  ISBN, title or file name, or by what you type. You choose the book and tick what to take over, also
-  the cover and the names of the chapters, which keep their times. The
-  search sends only those words and the store, after you click **Search**. Covers come from Amazon.
+- **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
+  book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
+  Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
+  the words in the search field are sent, and the store for Audnexus.
+- You choose the book and tick what to take over, also the cover and the names of the chapters, which
+  keep their times. Double-click a found value to change it first.
 - **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
   field are under **Other tags** and are kept.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
   show the first.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
 
+## Add a site to the lookup
+
+Put a Python file in a folder called `sources` next to the app and start the app again. The site is then
+in the list of the lookup. If something is wrong with the file, the log says what.
+
+The app asks the file for a book and gets back a list of values, which it checks. The file is still
+ordinary Python code, so only use files you trust.
+
+```python
+from lookup import Found, Source
+
+
+class Example(Source):
+    name = "Example"
+    hosts = ["https://example.com"]     # the app does not ask any other place
+
+    def search(self, way, region, web):
+        books = web.json("https://example.com/search", q=way.text) or []
+        return [Found(key=book["id"], cover=book["image"], minutes=book["minutes"],
+                      values={"title": book["title"], "author": book["author"],
+                              "PUBLISHER": "Example"}) for book in books]
+
+
+source = Example()
+```
+
+`Source` in [lookup.py](lookup.py) lists what else a site can have, such as details from another page or
+chapter names. [sources/yenpress.py](sources/yenpress.py) reads a web page. The app itself sorts the
+results, keeps answers until it is closed, and waits between requests.
+
 ## Good to know
 
 - Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
   columns…** in that menu adds columns for other tags or properties of the file.
 - A book counts as converted when the output folder has a file with its name.
-- One book is encoded in several parts at once and joined at quiet moments. MP3 and Ogg Vorbis books
-  are done in one piece.
+- One book is encoded in several parts at once and joined at quiet moments. The log says
+  why if a book is done in one piece.
 - Folders called `Converted` are skipped when you drop a folder.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
 - Settings and edits are saved next to the app: `settings.ini`, `edits.json` and `cover-` files. Move

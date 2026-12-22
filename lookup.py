@@ -1,4 +1,8 @@
-"""Finds a book on Audnexus (https://audnex.us), which knows the audiobooks of Audible's stores."""
+"""Finds books online. The sites it can ask are in the folder "sources", one file for each.
+
+This file has what they share: the requests with their limits, the ways to look for a book, and
+which result fits best. Source describes what the file of a site must have.
+"""
 
 import html
 import json
@@ -6,18 +10,16 @@ import os
 import re
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
+from math import isfinite
 from statistics import median
 
-ADDRESS = "https://api.audnex.us"
-COVERS = "https://m.media-amazon.com/"
-REGIONS = {"us": "United States", "uk": "United Kingdom", "ca": "Canada", "au": "Australia",
-           "de": "Germany", "fr": "France", "es": "Spain", "it": "Italy", "in": "India",
-           "jp": "Japan"}
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
 # In a file name only what looks like B0099RKI5W counts. In a tag it can also be a number.
 ASIN = re.compile(r"(?<![A-Z0-9])B(?=[A-Z]*\d)[A-Z0-9]{9}(?![A-Z0-9])")
@@ -25,10 +27,17 @@ ASIN_IN_TAG = re.compile(r"B[A-Z0-9]{9}|\d{9}[\dX]")
 ISBN = re.compile(r"97[89]\d{10}|\d{9}[\dX]")
 VOLUME = re.compile(r"(?i)[\s,:(-]*\b(?:vol(?:ume)?|book|part)\b\.?\s*(\d+(?:\.\d+)?)\)?"
                     r"|\s*#(\d+(?:\.\d+)?)")
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 # Where Linux distributions keep the certificates. A packed app may only know those of the
 # distribution it was made on.
 CERTIFICATES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
                 "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
+
+
+# What a source can tell about a book. Anything else is left out.
+VALUES = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE",
+          "ASIN", "ISBN", "DESCRIPTION", "SUBTITLE", "COPYRIGHT")
+MOST_RESULTS, LONGEST_TEXT, MOST_CHAPTERS = 50, 20_000, 5_000
 
 
 class LookupFailed(Exception):
@@ -39,14 +48,17 @@ class Stopped(Exception):
     pass
 
 
-@dataclass
-class Found:
-    asin: str
-    region: str
+@dataclass(frozen=True)
+class Wanted:
+    """What is known about the book. An empty text or 0 is not known."""
+    title: str = ""
+    author: str = ""
+    narrator: str = ""
+    series: str = ""
+    part: str = ""
+    asin: str = ""
+    isbn: str = ""
     minutes: int = 0
-    abridged: bool = False
-    cover: str = ""
-    values: dict = field(default_factory=dict)      # tag or field: text
 
 
 @dataclass(frozen=True)
@@ -54,7 +66,65 @@ class Search:
     by: str             # what it looks for, such as "title and author"
     text: str
     exact: str = ""     # "asin" or "isbn" if only that very book will do
+    region: str = ""    # where this ASIN comes from, if the book says so
+    book: Wanted = field(default=Wanted(), compare=False)
 
+
+@dataclass
+class Found:
+    """A book that a source knows."""
+    key: str = ""               # what the source needs to find it again, such as an ASIN
+    region: str = ""
+    address: str = ""           # of the page about it
+    minutes: int = 0
+    abridged: bool = False
+    cover: str = ""             # the address of the picture
+    thumbnail: str = ""         # of a small one, if there is one
+    values: dict = field(default_factory=dict)      # one of VALUES: its text
+
+
+@dataclass
+class ChapterList:
+    starts: list                # in seconds
+    names: list
+    intro: float = 0            # seconds before the book that the user's file may not have
+    accurate: bool = True
+
+
+class Source:
+    """A site that knows books. A file in "sources" has a class like this and source = ThatClass().
+
+    It works like a function: it gets plain values, asks its site and gives back plain values. The
+    app checks those and does everything else.
+
+    web is what asks the site: web.json(address, **query), web.page(address, **query) and
+    web.post(address, data, headers). They give None if there is nothing at that address.
+    """
+
+    name = ""                   # as shown in the list of sources
+    about = ""                  # a short tooltip
+    hosts = ()                  # the only places it may ask, such as "https://api.audnex.us"
+    regions = {}                # code: name, if the user can choose between several stores
+    per_minute = 60             # the most requests in a minute
+    pause = 1.0                 # the seconds between two requests
+    exact = ("isbn",)           # the numbers it can look for: "asin", "isbn"
+    by_people = True            # whether an author or narrator in the search text helps
+    has_details = False         # whether details() adds something
+    has_chapters = False        # whether there is chapters()
+
+    def search(self, way, region, web):
+        """A list of Found for a Search. The app sorts them and checks an ISBN."""
+        raise NotImplementedError
+
+    def details(self, found, web):
+        """The same book with all that is known. Only asked for the book that is looked at."""
+        return found
+
+    def chapters(self, found, web):
+        """A ChapterList, or None."""
+
+
+# ---------------------------------------------------------------- asking a site
 
 def _security():
     context = ssl.create_default_context()
@@ -66,114 +136,239 @@ def _security():
     return context
 
 
-_answers = {}       # address: what came back, until the app is closed
+class _Pace:
+    """Spreads the requests to one site, however many windows ask for something."""
 
+    def __init__(self, per_minute, pause):
+        self.lock, self.times, self.pause = threading.Lock(), deque(maxlen=per_minute), pause
 
-def _download(address, stopped, limit):
-    if address not in _answers:
-        _answers[address] = _download_now(address, stopped, limit)
-    return _answers[address]
-
-
-def _download_now(address, stopped, limit):
-    """What is at this address, or None if there is nothing."""
-    for attempt in range(1, TRIES + 1):
-        if stopped.is_set():
+    def wait(self, stopped):
+        with self.lock:
+            turn = time.monotonic()
+            if self.times:
+                turn = max(turn, self.times[-1] + self.pause)
+            if len(self.times) == self.times.maxlen:
+                turn = max(turn, self.times[0] + 60)
+            self.times.append(turn)
+        if stopped.wait(max(0, turn - time.monotonic())):
             raise Stopped()
-        wait = attempt
+
+
+_paces = {}                             # name of a source: its _Pace
+_answers = {}                           # what came back, until the app is closed
+_pictures = threading.Semaphore(4)      # that many at the same time
+
+
+class _OnlyThere(urllib.request.HTTPRedirectHandler):
+    """Does not let a site send us to another one."""
+
+    def __init__(self, web):
+        self.web = web
+
+    def redirect_request(self, request, file, code, message, headers, address):
+        self.web.check(address)
+        return super().redirect_request(request, file, code, message, headers, address)
+
+
+class Web:
+    """What a source uses to ask its site."""
+
+    def __init__(self, source, stopped=None):
+        self.source, self.stopped = source, stopped or threading.Event()
+
+    def check(self, address):
+        parts = urllib.parse.urlsplit(address)
+        if f"{parts.scheme}://{parts.netloc}" not in self.source.hosts:
+            raise LookupFailed(f"{self.source.name} may not ask {parts.netloc or address}.")
+
+    def json(self, address, **query):
+        return self._read_json(self.data(self._with(address, query)))
+
+    def post(self, address, data, headers=None):
+        """Send data as JSON and read the JSON that comes back."""
+        return self._read_json(self.data(address, json.dumps(data).encode(),
+                                         {"Content-Type": "application/json", **(headers or {})}))
+
+    def page(self, address, **query):
+        data = self.data(self._with(address, query))
+        return None if data is None else data.decode("utf-8", errors="replace")
+
+    @staticmethod
+    def _with(address, query):
+        return address + ("?" + urllib.parse.urlencode(query) if query else "")
+
+    def _read_json(self, data):
         try:
-            request = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(request, timeout=TIMEOUT, context=_security()) as answer:
-                data = answer.read(limit + 1)
-            if len(data) > limit:
-                raise LookupFailed("The answer was too large.")
-            return data
-        except urllib.error.HTTPError as error:
-            error.close()
-            if error.code == 404:
-                return None
-            if error.code == 429:
-                problem = "Audnexus gets too many requests at the moment. Try again in a minute."
-                asked = error.headers.get("Retry-After", "")
-                wait = int(asked) if asked.isdigit() else 5
-                if wait > LONGEST_WAIT:
-                    raise LookupFailed(problem) from None
-            elif error.code >= 500:
-                problem = f"Audnexus has a problem at the moment (error {error.code})."
+            return None if data is None else json.loads(data)
+        except ValueError:
+            raise LookupFailed(f"{self.source.name} sent an answer that cannot be read.") from None
+
+    def data(self, address, body=None, headers=None, picture=False):
+        """What is at this address, or None if there is nothing."""
+        self.check(address)
+        if (address, body) not in _answers:
+            if picture:
+                with _pictures:
+                    answer = self._ask(address, body, headers or {}, None, 20_000_000)
             else:
-                raise LookupFailed(
-                    f"Audnexus did not accept the search (error {error.code}).") from None
-        except OSError as error:
-            reason = getattr(error, "reason", error)
-            if isinstance(reason, ssl.SSLCertVerificationError):
-                raise LookupFailed("The secure connection could not be checked. "
-                                   + reason.verify_message) from None
-            problem = ("Audnexus did not answer in time. Try again later."
-                       if isinstance(reason, TimeoutError) else
-                       "Audnexus cannot be reached. Check the internet connection.")
-        if attempt < TRIES and stopped.wait(wait):
-            raise Stopped()
-    raise LookupFailed(problem)
+                pace = _paces.setdefault(
+                    self.source.name, _Pace(self.source.per_minute, self.source.pause))
+                answer = self._ask(address, body, headers or {}, pace, 5_000_000)
+            _answers[address, body] = answer
+        return _answers[address, body]
+
+    def _ask(self, address, body, headers, pace, limit):
+        name, opener = self.source.name, urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_security()), _OnlyThere(self))
+        for attempt in range(1, TRIES + 1):
+            if pace:
+                pace.wait(self.stopped)
+            if self.stopped.is_set():
+                raise Stopped()
+            wait = attempt
+            try:
+                request = urllib.request.Request(
+                    address, body, {"User-Agent": "Mozilla/5.0", **headers})
+                with opener.open(request, timeout=TIMEOUT) as answer:
+                    if answer.status == 202:        # a page that wants to see a person
+                        raise LookupFailed(f"{name} does not let apps read this at the moment.")
+                    data = answer.read(limit + 1)
+                if len(data) > limit:
+                    raise LookupFailed("The answer was too large.")
+                return data
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code == 404:
+                    return None
+                if error.code == 429:
+                    problem = f"{name} gets too many requests at the moment. Try again in a minute."
+                    asked = error.headers.get("Retry-After", "")
+                    wait = int(asked) if asked.isdigit() else 5
+                    if wait > LONGEST_WAIT:
+                        raise LookupFailed(problem) from None
+                elif error.code == 403 or error.headers.get("cf-mitigated"):
+                    raise LookupFailed(f"{name} does not let apps read this at the moment "
+                                       f"(error {error.code}).") from None
+                elif error.code >= 500:
+                    problem = f"{name} has a problem at the moment (error {error.code})."
+                else:
+                    raise LookupFailed(
+                        f"{name} did not accept the search (error {error.code}).") from None
+            except OSError as error:
+                reason = getattr(error, "reason", error)
+                if isinstance(reason, ssl.SSLCertVerificationError):
+                    raise LookupFailed("The secure connection could not be checked. "
+                                       + reason.verify_message) from None
+                problem = (f"{name} did not answer in time. Try again later."
+                           if isinstance(reason, TimeoutError) else
+                           f"{name} cannot be reached. Check the internet connection.")
+            if attempt < TRIES and self.stopped.wait(wait):
+                raise Stopped()
+        raise LookupFailed(problem)
 
 
-def _ask(path, stopped, **query):
-    data = _download(f"{ADDRESS}{path}?{urllib.parse.urlencode(query)}", stopped, 5_000_000)
-    try:
-        return None if data is None else json.loads(data)
-    except ValueError:
-        raise LookupFailed("Audnexus sent an answer that cannot be read.") from None
+def download_cover(source, found, stopped=None, small=False):
+    address = (found.thumbnail or found.cover) if small else found.cover
+    return Web(source, stopped).data(address, picture=True) if address else None
 
 
-def download_cover(found, stopped=None, size=None):
-    """The picture, or a small one that fits in a square of this size."""
-    if not found.cover.startswith(COVERS):
+# ---------------------------------------------------------------- checking what a source says
+
+log = print         # the app puts its own log here
+_told = set()
+
+
+def _tell(source, text):
+    if (source.name, text) not in _told:
+        _told.add((source.name, text))
+        log(f"Lookup source {source.name}: {text}")
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+def _checked(source, found):
+    """A copy with only what is known and has the right type, or None."""
+    if not isinstance(found, Found) or not isinstance(found.values, dict):
+        _tell(source, "left out a result that is not a Found with a dict of values")
         return None
-    start, dot, kind = found.cover.rpartition(".")
-    address = f"{start}._SL{size}_{dot}{kind}" if size else found.cover
-    return _download(address, stopped or threading.Event(), 20_000_000)
+    values, texts = {}, {}
+    for name, value in found.values.items():
+        text = str(value) if _is_number(value) else value
+        if name not in VALUES:
+            _tell(source, f"left out the unknown field {str(name)[:50]!r}")
+        elif not isinstance(text, str):
+            _tell(source, f"left out {name}, because it is no text")
+        elif len(text) > LONGEST_TEXT:
+            _tell(source, f"left out {name}, because it is too long")
+        elif text.strip():
+            values[name] = text.replace("\0", "").strip()
+    for name in ("key", "region", "address", "cover", "thumbnail"):
+        text = getattr(found, name)
+        if not isinstance(text, str) or len(text) > LONGEST_TEXT:
+            _tell(source, f"left out {name}, because it is no text or too long")
+            text = ""
+        texts[name] = text
+    minutes = found.minutes
+    if not _is_number(minutes) or not 0 <= minutes < 100_000:
+        _tell(source, "left out minutes, because it is no usable number")
+        minutes = 0
+    return Found(**texts, minutes=round(minutes), abridged=found.abridged is True, values=values)
 
 
-# ---------------------------------------------------------------- what an answer says
+def _checked_chapters(source, theirs):
+    if theirs is None:
+        return None
+    if (not isinstance(theirs, ChapterList) or not isinstance(theirs.starts, (list, tuple))
+            or not isinstance(theirs.names, (list, tuple)) or not _is_number(theirs.intro)
+            or len(theirs.starts) != len(theirs.names) or len(theirs.names) > MOST_CHAPTERS
+            or not all(map(_is_number, theirs.starts))
+            or not all(isinstance(n, str) and len(n) <= 1000 for n in theirs.names)):
+        raise LookupFailed(f"{source.name} sent chapters that cannot be used.")
+    return theirs
 
-def _plain(text):
-    """The summary without its HTML."""
+
+# ---------------------------------------------------------------- help for reading an answer
+
+def plain(text):
+    """The text without its HTML."""
     text = re.sub(r"(?i)<br\s*/?>|</p>|</li>", "\n", text or "")
     text = html.unescape(re.sub(r"<[^>]+>", "", text))
     lines = [re.sub(r"\s+", " ", line).strip() for line in text.split("\n")]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def _names(people):
-    """Names in one text, without translators and others, listed like "Name - translator"."""
-    names = [str(person.get("name") or "").strip() for person in people or []]
-    main = [name for name in names if name and not re.search(r"\s[-–—]\s", name)]
-    return ", ".join(dict.fromkeys(main))
+def one_line(text):
+    return " ".join(plain(text).split())
 
 
-def _found(data, region):
-    series = data.get("seriesPrimary") or {}
-    # The genres first, then the finer ones, which are called tags.
-    genres = sorted(data.get("genres") or [], key=lambda g: g.get("type") != "genre")
-    genres = dict.fromkeys(g["name"] for g in genres if g.get("name"))
-    values = {
-        "title": data.get("title"), "author": _names(data.get("authors")),
-        "narrator": _names(data.get("narrators")), "series": series.get("name"),
-        "part": series.get("position"), "GENRE": ", ".join(genres),
-        "DATE": (data.get("releaseDate") or "")[:10], "PUBLISHER": data.get("publisherName"),
-        "LANGUAGE": (data.get("language") or "").title(), "ASIN": data.get("asin"),
-        "DESCRIPTION": _plain(data.get("summary") or data.get("description")),
-        "SUBTITLE": data.get("subtitle"), "ISBN": data.get("isbn"),
-        "COPYRIGHT": data.get("copyright")}
-    return Found(data.get("asin") or "", region, int(data.get("runtimeLengthMin") or 0),
-                 data.get("formatType") == "abridged", data.get("image") or "",
-                 {name: str(value).strip() for name, value in values.items() if value})
+def between(page, start, end):
+    """The part of a page after start and before end, or an empty text."""
+    _, there, rest = (page or "").partition(start)
+    inside, closed, _ = rest.partition(end)
+    return inside if there and closed else ""
+
+
+def iso_date(text):
+    """2022-03-15 for "Mar 15, 2022" or "March 15, 2022"."""
+    match = re.search(r"([A-Za-z]{3})[a-z]*\.? (\d{1,2}), (\d{4})", text)
+    if not match or match[1].lower() not in MONTHS:
+        return ""
+    return f"{match[3]}-{MONTHS.index(match[1].lower()) + 1:02}-{int(match[2]):02}"
+
+
+def filled(values):
+    """The values as text, without the empty ones."""
+    return {name: str(value).strip() for name, value in values.items()
+            if value not in (None, "") and str(value).strip()}
 
 
 # ---------------------------------------------------------------- names of chapters
 
 _NUMBER = (r"(?:\d+|[ivxl]+|(?:twenty|thirty|forty|fifty)?[\s-]?(?:one|two|three|four|five|six|"
-           r"seven|eight|nine)|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|"
-           r"forty|fifty)")
+           r"seven|eight|nine)|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|"
+           r"twenty|thirty|forty|fifty)")
 _GENERIC = re.compile(
     r"(?:(?:chapter|track|part|section|kapitel|teil|chapitre|partie|piste|cap[ií]tulo|capitolo|"
     rf"parte|第)?[\s_#.-]*{_NUMBER}[\s.:]*章?)?", re.IGNORECASE)
@@ -192,33 +387,31 @@ def _is_generic(name):
     return bool(_GENERIC.fullmatch(name.strip()))
 
 
-def chapters(found, book, stopped=None):
-    """The names Audnexus has for the chapters of this book, if they clearly belong to them."""
+def chapters(source, found, book, stopped=None):
+    """The names a source has for the chapters of this book, if they clearly belong to them."""
+    if not source.has_chapters:
+        return Chapters(note=f"{source.name} has no chapter names.")
     if not book.chapters:
         return Chapters(note="This book has no chapters.")
-    data = _ask(f"/books/{found.asin}/chapters", stopped or threading.Event(), region=found.region)
-    theirs = (data or {}).get("chapters") or []
-    if not theirs:
-        return Chapters(note="Audnexus has no chapters for this book.")
-    if len(theirs) != len(book.chapters):
-        return Chapters(note=f"Not offered: Audnexus has {len(theirs)} chapters, and this book has "
-                             f"{len(book.chapters)}.")
+    theirs = _checked_chapters(source, source.chapters(found, Web(source, stopped)))
+    if not theirs or not theirs.names:
+        return Chapters(note=f"{source.name} has no chapters for this book.")
+    if len(theirs.names) != len(book.chapters):
+        return Chapters(note=f"Not offered: {source.name} has {len(theirs.names)} chapters, and "
+                             f"this book has {len(book.chapters)}.")
     # Without Audible's spoken intro, everything after the first chapter is a few seconds earlier.
-    away = [(their.get("startOffsetMs") or 0) / 1000 - start
-            for their, (start, _) in zip(theirs, book.chapters)]
-    intro = (data.get("brandIntroDurationMs") or 0) / 1000
-    shift = median(away[1:]) if len(away) > 1 else 0
-    if (abs(shift) > intro + SAME_START or abs(away[0]) > intro + SAME_START
+    away = [their - start for their, (start, _) in zip(theirs.starts, book.chapters)]
+    shift, most = median(away[1:]) if len(away) > 1 else 0, theirs.intro + SAME_START
+    if (abs(shift) > most or abs(away[0]) > most
             or any(abs(seconds - shift) > SAME_START for seconds in away[1:])):
-        return Chapters(note="Not offered: the chapters of Audnexus start at other times.")
-    names = [" ".join(str(their.get("title") or "").split()) for their in theirs]
+        return Chapters(note=f"Not offered: the chapters of {source.name} start at other times.")
+    names = [" ".join(name.split()) for name in theirs.names]
     if all(_is_generic(name) or _CREDITS.fullmatch(name) for name in names):
-        return Chapters(note="Not offered: Audnexus only has numbered chapters too.")
+        return Chapters(note=f"Not offered: {source.name} only has numbered chapters too.")
     if names == book.chapter_names:
-        return Chapters(note="The chapters already have the names that Audnexus has.")
-    accurate = data.get("isAccurate") is not False
-    note = "" if accurate else "Audnexus says that these chapters may be inaccurate."
-    return Chapters(names, note, accurate and all(map(_is_generic, book.chapter_names))
+        return Chapters(note=f"The chapters already have the names that {source.name} has.")
+    note = "" if theirs.accurate else f"{source.name} says that these may be inaccurate."
+    return Chapters(names, note, theirs.accurate and all(map(_is_generic, book.chapter_names))
                     and score(found, book) >= 0.8)
 
 
@@ -248,24 +441,26 @@ def _people(text):
     return [name.strip() for name in re.split(r"[;,&]|\\\\| and ", text) if name.strip()]
 
 
-def _volume(title):
+def volume(title):
+    """The number in "Some Tale, Vol. 2", or an empty text."""
     match = VOLUME.search(title)
     return (match[1] or match[2]) if match else ""
 
 
-def searches(book):
+def searches(book, source):
     """All ways to look for this book that its tags allow, the most certain one first."""
-    ways = []
+    ways, author = [], _people(book.author)[:1] if source.by_people else []
     tags = [book.tag(name).strip().upper() for name in ("ASIN", "AUDIBLE_ASIN", "CDEK")]
     asins = [tag for tag in tags if ASIN_IN_TAG.fullmatch(tag)]
     asins += ASIN.findall(book.path.stem.upper()) + ASIN.findall(book.path.parent.name.upper())
-    if asins:
-        ways.append(Search("ASIN", asins[0], "asin"))
+    if asins and "asin" in source.exact:
+        ways.append(Search("ASIN", asins[0], "asin",
+                           book.tag("AUDIBLE_LOCALE").strip().lower()))
     isbn = re.sub(r"[\s-]", "", book.tag("ISBN")).upper()
-    if ISBN.fullmatch(isbn):
+    if ISBN.fullmatch(isbn) and "isbn" in source.exact:
         ways.append(Search("ISBN", isbn, "isbn"))
     if title := _simple(book.title):
-        author, narrator = (_people(names)[:1] for names in (book.author, book.narrator))
+        narrator = _people(book.narrator)[:1] if source.by_people else []
         words = title.casefold().split()
         series = [t for t, there in ((book.series, book.series.casefold() in title.casefold()),
                                      (book.part, book.part in words)) if t and not there]
@@ -279,7 +474,7 @@ def searches(book):
     else:
         if book.series:
             ways.append(Search("series and part", " ".join(
-                [book.series, book.part, *_people(book.author)[:1]]).replace("  ", " ")))
+                filter(None, [book.series, book.part, *author]))))
         name = _file_name(book)
         ways.append(Search("file name", name.replace(" - ", " ")))
     seen = {""}
@@ -325,7 +520,7 @@ def score(found, book):
     difference = length_difference(found, book)
     if difference is not None:
         parts.append((min(1, max(0, (0.2 - abs(difference)) / 0.15)), 2))
-    ours, theirs = book.part or _volume(title), value["part"] or _volume(value["title"])
+    ours, theirs = book.part or volume(title), value["part"] or volume(value["title"])
     other_volume = False
     if ours and theirs:
         other_volume = ours.lstrip("0") != theirs.lstrip("0")
@@ -343,36 +538,44 @@ def is_clear(results, book):
 
 # ---------------------------------------------------------------- searching
 
-def search(way, region, book=None, stopped=None):
+def _wanted(book):
+    isbn = re.sub(r"[\s-]", "", book.tag("ISBN")).upper()
+    return Wanted(book.title, book.author, book.narrator, book.series, book.part,
+                  book.tag("ASIN").strip(), isbn, round(book.duration / 60))
+
+
+def search(source, way, region, book=None, stopped=None):
     """The books that one search finds, the best one first."""
-    stopped = stopped or threading.Event()
-    if way.exact == "asin":
-        # Every store has its own numbers, so look in the others too.
-        first = [book.tag("AUDIBLE_LOCALE").strip().lower()] if book else []
-        for place in dict.fromkeys([*first, region, *REGIONS]):
-            if place in REGIONS and (data := _ask(f"/books/{way.text}", stopped, region=place)):
-                return [_found(data, place)]
-        return []
-    data = _ask("/books/search", stopped, q=way.text, region=region) or []
-    results = [_found(item, region) for item in data if isinstance(item, dict)]
+    results = source.search(replace(way, book=_wanted(book)) if book else way, region,
+                            Web(source, stopped))
+    if not isinstance(results, (list, tuple)):
+        raise LookupFailed(f"{source.name} sent results that cannot be used.")
+    results = [r for r in (_checked(source, result) for result in results[:MOST_RESULTS]) if r]
     if way.exact == "isbn":
         results = [r for r in results if r.values.get("ISBN") == way.text]
     return sorted(results, key=lambda r: score(r, book), reverse=True) if book else results
 
 
-def find(book, region, stopped=None):
+def find(source, book, region, stopped=None):
     """Try every way until one finds something. Returns it with the results."""
-    for way in searches(book):
-        if results := search(way, region, book, stopped):
+    for way in searches(book, source):
+        if results := search(source, way, region, book, stopped):
             return way, results
     return None, []
 
 
-def typed(text):
+def details(source, found, stopped=None):
+    if not source.has_details:
+        return found
+    return _checked(source, source.details(found, Web(source, stopped))) or found
+
+
+def typed(text, source):
     """The search for what somebody typed: an ASIN, an ISBN or any words."""
     text = text.strip()
-    if ASIN.fullmatch(text.upper()):
+    if ASIN.fullmatch(text.upper()) and "asin" in source.exact:
         return Search("ASIN", text.upper(), "asin")
-    if ISBN.fullmatch(isbn := re.sub(r"[\s-]", "", text).upper()):
+    isbn = re.sub(r"[\s-]", "", text).upper()
+    if ISBN.fullmatch(isbn) and "isbn" in source.exact:
         return Search("ISBN", isbn, "isbn")
     return Search("your text", text)

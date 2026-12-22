@@ -19,8 +19,8 @@ from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
-from lookup_dialog import Choice, LookupDialog
-from widgets import DateButton, NumberBox, is_number
+from lookup_dialog import Choice, LookupDialog, Online
+from widgets import DateButton, NumberBox, is_number, size_text
 
 
 def wrap(text):
@@ -179,12 +179,10 @@ class TagEditor(QDialog):
     """Edits one book, or the tags of several books at once."""
 
     fields_changed = Signal(object)
-    region_changed = Signal(str)
 
-    def __init__(self, books, parent=None, fields=None, region="us",
-                 read_cover=lambda book: None):
+    def __init__(self, books, parent=None, fields=None, lookup=None):
         super().__init__(parent)
-        self.region, self.read_cover = region, read_cover
+        self.lookup = lookup or Online()
         self.online = {}        # number of a book: the Choice of what was found online
         self.books, self.shown = books, fields or default_fields()
         self.setWindowTitle(f"Edit the tags of {len(books)} books" if len(books) > 1
@@ -197,7 +195,7 @@ class TagEditor(QDialog):
         self._show_note()
         online = QPushButton("Look up online…")
         online.setAutoDefault(False)
-        online.setToolTip("Finds the tags and the cover of the book on Audnexus")
+        online.setToolTip("Finds the tags, the cover and the chapter names of the book")
         online.clicked.connect(self.look_up)
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
@@ -322,14 +320,9 @@ class TagEditor(QDialog):
 
     def look_up(self):
         self.setFocus()     # finishes a cell that is still being typed in
-        dialog = LookupDialog(self._with_changes(), self.shown, self.region, self.read_cover, self)
-        dialog.region_changed.connect(self._set_region)
+        dialog = LookupDialog(self._with_changes(), self.shown, self.lookup, self)
         if dialog.exec():
             self.use_found(dialog.chosen)
-
-    def _set_region(self, region):
-        self.region = region
-        self.region_changed.emit(region)
 
     def use_found(self, chosen):
         for number, choice in chosen.items():
@@ -583,10 +576,6 @@ def to_jpeg(image, quality):
     return data.data()
 
 
-def _size(data):
-    return f"{len(data) / 1e6:.2f} MB" if len(data) >= 1e6 else f"{len(data) / 1e3:.0f} kB"
-
-
 class CoverDialog(QDialog):
     """Shows a new cover and offers to compress it. The result is in self.data."""
 
@@ -641,6 +630,6 @@ class CoverDialog(QDialog):
         self.quality.setEnabled(on)
         self.data = to_jpeg(self.image, self.quality.value()) if on else self.original
         self.result.setText(f"{self.image.width()} × {self.image.height()} pixels. "
-                            f"Before: {_size(self.original)}. Now: {_size(self.data)}.")
+                            f"Before: {size_text(self.original)}. Now: {size_text(self.data)}.")
         self.preview.setPixmap(QPixmap.fromImage(QImage.fromData(self.data)).scaled(
             self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
