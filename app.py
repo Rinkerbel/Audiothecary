@@ -214,7 +214,7 @@ class Window(QMainWindow):
         self.replace.toggled.connect(self._refresh)
         self.replace.setToolTip("A book counts as converted when the output folder has a file with "
                                 "its name. Without this, such books are skipped.")
-        cores = os.cpu_count() or 1
+        cores = engine.processors()
         self.processes = QSpinBox(minimum=1, maximum=cores,
                                   value=self.store.value("processes", cores, int))
         self.processes.valueChanged.connect(lambda n: self.store.setValue("processes", n))
