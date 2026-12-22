@@ -4,8 +4,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QFont, QPainter
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
 
 import engine
@@ -191,6 +191,7 @@ class BookTable(QTableView):
         # One click on a selected row edits the cell, a double click is for the tag editor.
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed)
         self.setAlternatingRowColors(True)
+        self._soften_rows()
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.verticalHeader().hide()
@@ -204,6 +205,22 @@ class BookTable(QTableView):
         header.customContextMenuRequested.connect(
             lambda point: self.column_menu().exec(header.mapToGlobal(point)))
         self.reset_columns()
+
+    def _soften_rows(self):
+        """Every other row gets a hint of the text colour. Fusion's own colour can be bright blue."""
+        palette = self.palette()
+        base, text = palette.color(QPalette.Base), palette.color(QPalette.Text)
+        mix = QColor(*(round(0.96 * b + 0.04 * t)
+                       for b, t in zip(base.getRgb()[:3], text.getRgb()[:3])))
+        # Setting it causes another palette change, which then ends here.
+        if palette.color(QPalette.AlternateBase) != mix:
+            palette.setColor(QPalette.AlternateBase, mix)
+            self.setPalette(palette)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange:
+            self._soften_rows()
 
     def reset_columns(self):
         header = self.horizontalHeader()
