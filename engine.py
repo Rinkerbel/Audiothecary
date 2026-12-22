@@ -783,15 +783,15 @@ def count_parts(seconds, processes):
     return max(1, min(processes, int(seconds // SHORTEST_PART)))
 
 
-def _quiet_moment(job, around):
-    """The quietest moment within ten seconds, so that a cut never lands inside a word."""
-    start = max(0, around - 10)
+def _quiet_moment(job, around, reach=10):
+    """The quietest moment within so many seconds, so that a cut never lands inside a word."""
+    start = max(0, around - reach)
     data = _run([job.tools.ffmpeg, "-v", "error", "-ss", f"{start + job.book.offset:.3f}",
-                 "-t", "20", "-i", str(job.book.path), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                 "-t", f"{around + reach - start:.3f}", "-i", str(job.book.path), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
                  "-f", "s16le", "-"])
     samples = array("h", data[:len(data) // 2 * 2])
     loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
-    if len(loudness) < 100:
+    if len(loudness) < reach * 10:
         raise ConversionError("There is less audio than expected.")
     width = 15      # 0.3 seconds
     quietest = min(range(len(loudness) - width),
@@ -807,7 +807,10 @@ def _encode_in_parts(job, target, count, pool, queued):
     frame = job.settings.frame_length / 1000
     grid = math.lcm(20, math.ceil(job.settings.frame_length)) / 1000 if frame >= 0.02 else 0.02
     with job.step("Finding quiet moments"):
-        moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count), range(1, count))
+        # Less than half the way to the next cut, so that they always stay in order.
+        reach = min(10, 0.45 * job.length / count)
+        moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count, reach),
+                           range(1, count))
         starts = [0] + [round(moment / grid) * grid for moment in moments]
     run_up = round(RUN_UP / frame)
     failed, done = threading.Event(), [0.0] * count

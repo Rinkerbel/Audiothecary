@@ -59,7 +59,7 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 ```
 
 The result is `dist/voice-audiobook-converter`. It needs a Linux that is about as new as the one it was
-built on, or newer. These commands follow the Windows build and have not been run yet.
+built on, or newer. A file built on Ubuntu 24.04 needs glibc 2.38 or newer.
 
 ## The bundled ffmpeg
 

@@ -294,6 +294,18 @@ def test_log_explains_one_piece(tmp_path):
     assert any("one piece, because discontinuous transmission" in line for line in log)
 
 
+def test_cuts_stay_in_order(tmp_path):
+    """The only silence is between two cuts, so both would like to be there."""
+    source = make_source(tmp_path, "a.m4b", [30], "aac",
+                         "aevalsrc=0.4*sin(2000*t)*(lt(t\\,14.5)+gt(t\\,15.5)):s=44100")
+    log = []
+    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, parts=6,
+            pool=ThreadPoolExecutor(6), log=log.append)
+    cuts = next(line for line in log if "joined at" in line).partition("joined at ")[2].split(", ")
+    assert len(set(cuts)) == 5 and cuts == sorted(cuts)
+    assert "did not work" not in "".join(log)
+
+
 def test_detailed_log(tmp_path):
     source, plain, detailed = make_source(tmp_path, "a.m4b", [30], "aac"), [], []
     for log in (plain, detailed):
