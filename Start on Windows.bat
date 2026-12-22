@@ -14,10 +14,19 @@ if not defined PY (
     pause
     exit /b 1
 )
-echo Setting up for the first time. This can take a few minutes...
+echo Setting up for the first time. This is only needed once.
+echo.
+echo Step 1 of 2: making the .venv folder next to this file. Nothing is downloaded yet.
 %PY% -m venv .venv || goto failed
-".venv\Scripts\python.exe" -m pip install -q -r requirements.txt || goto failed
+echo.
+echo Step 2 of 2: downloading the parts of the app from pypi.org, about 85 MB in total:
+echo   PySide6 and shiboken6   the window
+echo   mutagen                 reads and writes tags
+echo.
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --progress-bar on -r requirements.txt || goto failed
 echo ok> ".venv\ready"
+echo.
+echo Done. Starting the app...
 
 :run
 start "" ".venv\Scripts\pythonw.exe" app.py %*

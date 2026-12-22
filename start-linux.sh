@@ -3,12 +3,15 @@
 set -e
 here=$(dirname "$(readlink -f "$0")")
 if [ ! -e "$here/.venv/ready" ]; then
-    echo "Setting up for the first time. This can take a few minutes..."
+    echo "Setting up for the first time. This is only needed once."
+    echo "Step 1 of 2: making the .venv folder. Nothing is downloaded yet."
     python3 -m venv "$here/.venv" || {
         echo "On Debian and Ubuntu, first run: sudo apt install python3-venv"
         exit 1
     }
-    "$here/.venv/bin/python" -m pip install -q -r "$here/requirements.txt"
+    echo "Step 2 of 2: downloading PySide6 (the window) and mutagen (tags) from pypi.org"
+    "$here/.venv/bin/python" -m pip install --disable-pip-version-check --progress-bar on \
+        -r "$here/requirements.txt"
     touch "$here/.venv/ready"
 fi
 exec "$here/.venv/bin/python" "$here/app.py" "$@"

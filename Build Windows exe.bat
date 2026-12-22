@@ -1,0 +1,22 @@
+@echo off
+rem Makes dist\Voice Audiobook Converter.exe, a single file that needs no Python and no downloads.
+setlocal
+cd /d "%~dp0"
+if not exist ".venv\ready" (
+    echo Start the app once with "Start on Windows.bat" first.
+    pause
+    exit /b 1
+)
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check pyinstaller || goto failed
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\icon.ico" ^
+    --add-data "%cd%\icon.ico;." --name "Voice Audiobook Converter" ^
+    --workpath build --specpath build --distpath dist app.py || goto failed
+echo.
+echo Done: %cd%\dist\Voice Audiobook Converter.exe
+exit /b 0
+
+:failed
+echo.
+echo Building did not work. The message above says why.
+pause
+exit /b 1
