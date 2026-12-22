@@ -7,25 +7,35 @@ compared with its original before it gets its final name.
 
 import base64
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from mutagen.flac import Picture
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-APP_DIR = Path(__file__).resolve().parent
+# In the standalone app the code sits in a temporary folder, so look at where the program itself is.
+APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 # Stops a console window from flashing up for every ffmpeg call on Windows.
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+# The long encoding runs also give way to other programs, so the computer stays usable.
+IN_BACKGROUND = ({"creationflags": subprocess.CREATE_NO_WINDOW
+                  | subprocess.BELOW_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {})
 
 
 class ConversionError(Exception):
@@ -81,6 +91,10 @@ class OpusSettings:
             args += ["-dtx", "1"]
         return args
 
+    def estimate(self, seconds, cover=0):
+        """The size to expect in bytes: the bitrate, the cover and about 4 bytes per packet."""
+        return seconds * (self.bitrate * 125 + 4000 / self.frame_length) + cover
+
     def summary(self):
         mode = {"on": "VBR", "constrained": "constrained VBR", "off": "CBR"}[self.vbr]
         return (f"Opus in .{self.container}, {self.bitrate} kbps {mode}, "
@@ -123,22 +137,53 @@ def _last_lines(stderr, count=4):
 
 # ---------------------------------------------------------------- tags
 
-# Tags are handled under their Vorbis names, which is what an .opus file uses.
+# Tags are handled under their Vorbis names, which is what an .opus file uses. Where two atoms have
+# the same name, the later one is the one that gets written.
 MP4_NAMES = {
     "\xa9nam": "TITLE", "\xa9alb": "ALBUM", "\xa9ART": "ARTIST", "aART": "ALBUMARTIST",
     "\xa9wrt": "COMPOSER", "\xa9gen": "GENRE", "\xa9day": "DATE", "\xa9cmt": "COMMENT",
-    "desc": "DESCRIPTION", "ldes": "LONGDESCRIPTION", "\xa9grp": "GROUPING", "cprt": "COPYRIGHT",
+    "\xa9des": "DESCRIPTION", "desc": "DESCRIPTION", "ldes": "LONGDESCRIPTION",
+    "\xa9grp": "GROUPING", "\xa9cpy": "COPYRIGHT", "cprt": "COPYRIGHT",
     "\xa9mvn": "MOVEMENTNAME", "\xa9mvi": "MOVEMENT", "\xa9too": "ENCODER",
+    "\xa9st3": "SUBTITLE", "\xa9pub": "PUBLISHER", "\xa9nrt": "NARRATOR", "\xa9lyr": "LYRICS",
+    "tvsh": "SHOW", "sonm": "TITLESORT", "soal": "ALBUMSORT", "soar": "ARTISTSORT",
+    "soaa": "ALBUMARTISTSORT", "soco": "COMPOSERSORT",
 }
 MP4_ATOMS = {name: atom for atom, name in MP4_NAMES.items()}
 FFPROBE_NAMES = {
     "ALBUM_ARTIST": "ALBUMARTIST", "SYNOPSIS": "LONGDESCRIPTION", "MVNM": "MOVEMENTNAME",
-    "MVIN": "MOVEMENT", "GRP1": "GROUPING", "TRACK": "TRACKNUMBER", "DISC": "DISCNUMBER",
+    "MVIN": "MOVEMENT", "GRP1": "GROUPING", "TIT1": "GROUPING", "TIT3": "SUBTITLE",
+    "TRACK": "TRACKNUMBER", "DISC": "DISCNUMBER",
 }
 # Facts about the old file rather than the book.
 IGNORED = {"ENCODER", "MAJOR_BRAND", "MINOR_VERSION", "COMPATIBLE_BRANDS", "CREATION_TIME",
            "METADATA_BLOCK_PICTURE", "HANDLER_NAME", "VENDOR_ID", "DURATION"}
 FREEFORM = "----:com.apple.iTunes:"
+
+# The series tags Voice reads, in its order, each with its part.
+SERIES_TAGS = [("SERIES", "SERIES-PART"), ("SHOW", "EPISODE_ID"), ("MOVEMENTNAME", "MOVEMENT")]
+# Where other programs put what Voice only looks for under one name.
+OTHER_NAMES = {
+    "ARTIST": ["AUTHOR", "AUTHORS", "WRITER", "ALBUMARTIST"],
+    "COMPOSER": ["NARRATOR", "NARRATORS", "NARRATEDBY", "NARRATED BY", "NARRATED_BY", "READER",
+                 "READ BY", "PERFORMER"],
+    "GENRE": ["GENRES", "CATEGORY", "CATEGORIES"],
+}
+OTHER_SERIES = ["SERIESNAME", "SERIES NAME", "SERIES_NAME", "SERIES-NAME", "SERIES TITLE",
+                "SERIESTITLE", "SERIES_TITLE", "BOOK SERIES", "BOOKSERIES"]
+OTHER_PARTS = ["SERIES PART", "SERIES_PART", "SERIESPART", "SERIES INDEX", "SERIES_INDEX",
+               "SERIES-INDEX", "SERIESINDEX", "SERIES NUMBER", "SERIES_NUMBER", "SERIES-NUMBER",
+               "SERIES SEQUENCE", "SERIES_SEQUENCE", "SERIES-SEQUENCE", "SERIESSEQUENCE",
+               "BOOK NUMBER", "BOOKNUMBER", "VOLUME"]
+SERIES_IN_TEXT = re.compile(
+    r"(?:^|[\n/])\s*Series:\s*([^\n/]+?),\s*(?:Book|Part|Volume|Vol\.?)\s+([\w.]+)", re.I)
+# Several values of one tag are shown and typed like this, as in Mp3tag.
+SEPARATOR = "\\\\"
+
+
+def is_reserved(name):
+    """Tags that the converter writes by itself."""
+    return name in IGNORED or _is_chapter_tag(name)
 
 
 def _is_chapter_tag(name):
@@ -146,43 +191,47 @@ def _is_chapter_tag(name):
 
 
 def _keep(tags):
-    return {name: values for name, values in tags.items()
-            if values and name not in IGNORED and not _is_chapter_tag(name)}
+    return {name: values for name, values in tags.items() if values and not is_reserved(name)
+            and not name.startswith("ID3V2_PRIV")}
 
 
-def _mp4_to_names(tags):
+def _mp4_name(key):
+    if key.startswith("----:"):
+        return key.split(":", 2)[2].upper()
+    return {"trkn": "TRACKNUMBER", "disk": "DISCNUMBER"}.get(key) or MP4_NAMES.get(key)
+
+
+def _mp4_to_names(atoms):
     found = {}
-    for key, value in (tags or {}).items():
+    # The atom that players prefer comes last in MP4_NAMES, and it should win here.
+    order = {key: number for number, key in enumerate(MP4_NAMES)}
+    for key in sorted(atoms or {}, key=lambda k: -order.get(k, -1)):
+        name, value = _mp4_name(key), atoms[key]
+        if name is None:
+            continue
         if key.startswith("----:"):
-            name = key.split(":", 2)[2].upper()
             values = [bytes(v).decode("utf-8", "replace") for v in value]
         elif key in ("trkn", "disk"):
-            name = "TRACKNUMBER" if key == "trkn" else "DISCNUMBER"
             values = [f"{number}/{total}" if total else str(number) for number, total in value]
-        elif key in MP4_NAMES:
-            name, values = MP4_NAMES[key], [str(v) for v in value]
         else:
-            continue
+            values = [str(v) for v in value]
         found.setdefault(name, values)
     return _keep(found)
 
 
-def _write_mp4_names(mp4, tags):
-    for name, values in tags.items():
-        try:
-            if name in ("TRACKNUMBER", "DISCNUMBER"):
-                number, _, total = values[0].partition("/")
-                mp4["trkn" if name == "TRACKNUMBER" else "disk"] = [(int(number), int(total or 0))]
-                continue
-            if name == "MOVEMENT":
-                mp4["\xa9mvi"] = [int(values[0])]
-                continue
-        except ValueError:
-            pass  # not a plain number, so keep it as a custom tag
-        if name in MP4_ATOMS and name != "MOVEMENT":
-            mp4[MP4_ATOMS[name]] = values
-        else:
-            mp4[FREEFORM + name] = [MP4FreeForm(v.encode("utf-8")) for v in values]
+def _names_to_mp4(name, values):
+    """The atoms for one tag."""
+    try:
+        number, _, total = values[0].partition("/")
+        if name in ("TRACKNUMBER", "DISCNUMBER"):
+            return {"trkn" if name == "TRACKNUMBER" else "disk": [(int(number), int(total or 0))]}
+        if name == "MOVEMENT":
+            return {"\xa9mvi": [int(number)], **({"\xa9mvc": [int(total)]} if total else {})}
+    except ValueError:
+        pass  # not a plain number, so keep it as a custom tag
+    if name in MP4_ATOMS and name != "MOVEMENT":
+        return {MP4_ATOMS[name]: list(values)}
+    return {FREEFORM + name: [MP4FreeForm(v.encode("utf-8")) for v in values]}
 
 
 def _vorbis_key(name):
@@ -191,7 +240,7 @@ def _vorbis_key(name):
 
 # ---------------------------------------------------------------- reading a book
 
-@dataclass
+@dataclass(eq=False)
 class Book:
     path: Path
     subfolder: Path = Path()        # where it sat inside the folder that was dropped
@@ -200,9 +249,15 @@ class Book:
     codec: str = ""
     bitrate: int = 0
     channels: int = 0
-    tags: dict = field(default_factory=dict)
+    offset: float = 0               # when the audio starts, in seconds
+    tags: dict = field(default_factory=dict)        # what the converted book gets
+    file_tags: dict = field(default_factory=dict)   # exactly what is in the file
+    added: dict = field(default_factory=dict)       # filled in from tags Voice does not read
     chapters: list = field(default_factory=list)    # (start in seconds, title)
     has_cover: bool = False
+    file_has_cover: bool = False
+    file_cover_size: int = 0
+    new_cover: bytes | None = None  # None: the one in the file, empty: no cover
 
     def tag(self, *names):
         for name in names:
@@ -221,11 +276,11 @@ class Book:
 
     @property
     def series(self):
-        return self.tag("SERIES", "MOVEMENTNAME") or self._grouping()[0]
+        return self._series_and_part()[0]
 
     @property
     def part(self):
-        return self.tag("SERIES-PART", "MOVEMENT") or self._grouping()[1]
+        return self._series_and_part()[1]
 
     @property
     def narrator(self):
@@ -235,9 +290,20 @@ class Book:
     def genre(self):
         return self.tag("GENRE")
 
-    def _grouping(self):
-        series, mark, part = self.tag("GROUPING").rpartition("#")
-        return (series.strip(" ,"), part.strip()) if mark else ("", "")
+    def _series_and_part(self):
+        for series_tag, part_tag in SERIES_TAGS:
+            series = self.tag(series_tag)
+            if series:
+                part = self.tag(part_tag)
+                if part_tag == "MOVEMENT":
+                    part = part.partition("/")[0]
+                part = part or self.tag("PART")
+                return series.partition(";")[0].strip(), part.partition(";")[0].strip()
+        for group in self.tag("GROUPING").split(";"):
+            match = re.fullmatch(r"(.+) #([^#\s]+)", group.strip())
+            if match:
+                return match[1].strip(), match[2]
+        return "", ""
 
     def missing(self):
         """What Voice could show or search for, but this book does not have."""
@@ -245,6 +311,114 @@ class Book:
                   "part": self.part, "narrator": self.narrator, "genre": self.genre,
                   "cover": self.has_cover, "chapters": self.chapters}
         return [name for name, value in fields.items() if not value]
+
+    # ---- editing. Nothing here touches the file: the changes go into the converted book.
+
+    def get(self, name):
+        """The text of a tag, or of a field of Voice such as "series" (in lower case)."""
+        if name in ("title", "series", "part"):
+            return getattr(self, name)
+        return SEPARATOR.join(self.tags.get({"author": "ARTIST", "narrator": "COMPOSER"}
+                                            .get(name, name), []))
+
+    def set(self, name, text):
+        values = [v for v in text.split(SEPARATOR) if v.strip()]
+        text = values[0].strip() if values else ""
+        if name == "title":
+            if self.tags.get("TITLE") == [self.title]:
+                self._put("TITLE", values)
+            self._put("ALBUM", values)
+        elif name == "author":
+            self._put("ARTIST", values)
+            if "AUTHOR" in self.tags:
+                self._put("AUTHOR", values)
+        elif name == "narrator":
+            self._put("COMPOSER", values)
+            if "NARRATOR" in self.tags:
+                self._put("NARRATOR", values)
+        elif name in ("series", "part"):
+            series = text if name == "series" else self.series
+            part = text if name == "part" else self.part
+            if not series:
+                # Otherwise Voice would find the old series under its next name.
+                for tag in ("SHOW", "MOVEMENTNAME"):
+                    self._put(tag, [])
+                if re.search(r" #[^#\s]+$", self.tag("GROUPING")):
+                    self._put("GROUPING", [])
+            if not part:
+                self._put("PART", [])
+            self._put("SERIES", [series] if series else [])
+            self._put("SERIES-PART", [part] if part else [])
+        else:
+            self._put(name, values)
+
+    def _put(self, name, values):
+        if values:
+            self.tags[name] = list(values)
+        else:
+            self.tags.pop(name, None)
+
+    def swap_author_and_narrator(self):
+        author, narrator = self.get("author"), self.get("narrator")
+        self.set("author", narrator)
+        self.set("narrator", author)
+
+    def looks_swapped(self):
+        """Whether the narrator seems to be in the place where Voice expects the author."""
+        author, narrator = self.author.casefold(), self.narrator.casefold()
+        if not author or not narrator or author == narrator:
+            return False
+        if self.tag("NARRATOR").casefold() == author or self.tag("AUTHOR").casefold() == narrator:
+            return True
+        text = "\n".join(self.tag(n) for n in ("COPYRIGHT", "COMMENT", "DESCRIPTION",
+                                               "LONGDESCRIPTION")).casefold()
+        if re.search(r"(?:narrated|read) by:?\s+" + re.escape(author), text):
+            return True
+        written = r"(?:\xa9|\(c\)|copyright)\s*(?:\d{4})?\s*(?:by )?"
+        return bool(re.search(written + re.escape(narrator), text)
+                    and not re.search(written + re.escape(author), text))
+
+    @property
+    def cover_size(self):
+        return self.file_cover_size if self.new_cover is None else len(self.new_cover)
+
+    def set_cover(self, data):
+        self.new_cover, self.has_cover = data, bool(data)
+
+    def original_tags(self):
+        return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
+
+    def is_edited(self):
+        return self.new_cover is not None or self.tags != self.original_tags()
+
+    def undo_edits(self):
+        self.tags = self.original_tags()
+        self.has_cover, self.new_cover = self.file_has_cover, None
+
+
+def _fill_in(book):
+    """Copy what Voice needs from the names that other programs use. Nothing is replaced."""
+    def add(name, value):
+        if value:
+            book.added[name] = [value]
+            book.tags[name] = [value]
+
+    for name, others in OTHER_NAMES.items():
+        if not book.tag(name):
+            add(name, book.tag(*others))
+    if not book.series:
+        add("SERIES", book.tag(*OTHER_SERIES))
+    if not book.series:
+        match = SERIES_IN_TEXT.search("\n".join(
+            book.tag(n) for n in ("COMMENT", "DESCRIPTION", "LONGDESCRIPTION")))
+        if match:
+            add("SERIES", match[1].strip())
+            add("SERIES-PART", match[2])
+    if book.series and not book.part:
+        part = book.tag(*OTHER_PARTS)
+        if part:
+            add("SERIES", book.series)      # Voice only looks for the part next to its series
+            add("SERIES-PART", part)
 
 
 def read_book(path, tools, subfolder=Path()):
@@ -255,28 +429,37 @@ def read_book(path, tools, subfolder=Path()):
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if audio is None:
         raise ConversionError("There is no audio in this file.")
+    start = float(info["format"].get("start_time") or 0)
     book = Book(
         path=path, subfolder=subfolder, size=path.stat().st_size,
         duration=float(info["format"].get("duration") or audio.get("duration") or 0),
         codec=audio.get("codec_name", "?"),
         bitrate=int(audio.get("bit_rate") or info["format"].get("bit_rate") or 0),
         channels=int(audio.get("channels") or 0),
+        offset=max(0, float(audio.get("start_time") or start) - start),
         chapters=[(float(c["start_time"]), c.get("tags", {}).get("title", ""))
                   for c in info.get("chapters", [])],
     )
+    raw = {**audio.get("tags", {}), **info["format"].get("tags", {})}
+    from_ffprobe = _keep({FFPROBE_NAMES.get(k.upper(), k.upper()): [v] for k, v in raw.items()})
     suffix = _kind(path)
     if suffix == "mp4":
-        mp4 = MP4(path)
-        book.tags = _mp4_to_names(mp4.tags)
-        book.has_cover = bool(mp4.tags and mp4.tags.get("covr"))
+        atoms = MP4(path).tags or {}
+        # Some programs write QuickTime keys, which only ffprobe can read.
+        book.file_tags = _mp4_to_names(atoms) or {
+            name: values for name, values in from_ffprobe.items() if name != "LANGUAGE"}
+        book.has_cover = bool(atoms.get("covr"))
+        book.file_cover_size = sum(map(len, atoms.get("covr") or []))
     elif suffix == "opus":
         opus = OggOpus(path)
-        book.tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
+        book.file_tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
         book.has_cover = "metadata_block_picture" in opus
     else:
-        raw = {**audio.get("tags", {}), **info["format"].get("tags", {})}
-        book.tags = _keep({FFPROBE_NAMES.get(k.upper(), k.upper()): [v] for k, v in raw.items()})
+        book.file_tags = from_ffprobe
         book.has_cover = any(s.get("disposition", {}).get("attached_pic") for s in streams)
+    book.file_has_cover = book.has_cover
+    book.tags = {name: list(values) for name, values in book.file_tags.items()}
+    _fill_in(book)
     return book
 
 
@@ -290,7 +473,9 @@ def _kind(path):
 
 
 def read_cover(book, tools):
-    """The cover image exactly as it is stored in the book, or None."""
+    """The cover for the converted book, or None. Unless it was changed, exactly as in the file."""
+    if book.new_cover is not None:
+        return book.new_cover or None
     if not book.has_cover:
         return None
     kind = _kind(book.path)
@@ -342,10 +527,13 @@ def plan_targets(books, output_dir, settings, clip_minutes=0):
     return targets
 
 
-def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None):
+def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None,
+            parts=1, pool=None, log=None, queued=None):
     """Convert one book and check the result. The original is only ever read.
 
-    progress is called with the seconds converted so far. cancelled is a threading.Event.
+    progress is called with the seconds converted so far. cancelled is a threading.Event. Encoding
+    runs in the pool of threads if there is one, in that many parts at the same time. queued is
+    called once all of it is waiting in the pool. log gets lines of text.
     """
     if target.exists() and os.path.samefile(target, book.path):
         raise ConversionError("The output would replace the original. Choose another folder.")
@@ -355,63 +543,300 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     if part.exists() and os.path.samefile(part, book.path):
         raise ConversionError("The original has the name of a temporary file. Rename it first.")
     limit = clip_minutes * 60 if clip_minutes else 0
+    log, queued = log or (lambda text: None), queued or (lambda: None)
+    job = _Job(book, settings, tools, limit, progress, cancelled or threading.Event(), log)
     try:
-        _encode(book, part, settings, tools, limit, progress, cancelled)
-        _write_tags(book, part, settings, tools, limit)
-        problems = compare(book, part, tools, limit)
-        if problems:
-            raise ConversionError("The result did not match the original: " + "; ".join(problems))
+        if parts > 1 and pool and can_split(book, settings):
+            try:
+                _encode_in_parts(job, part, parts, pool, queued)
+            except ConversionError as error:
+                log(f"Encoding in parts did not work, so now in one go. {error}")
+                pool.submit(_encode, job, part).result()
+        elif pool:
+            whole = pool.submit(_encode, job, part)
+            queued()
+            whole.result()
+        else:
+            _encode(job, part)
+        log("Writing the tags and the cover, then comparing the result with the original")
+        _write_tags(book, part, tools, limit)
+        _check(book, part, tools, limit)
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
     return target
 
 
-def _encode(book, part, settings, tools, limit, progress, cancelled):
-    command = [tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
-               "-progress", "pipe:1", "-i", str(book.path),
-               "-map", "0:a:0", "-map_chapters", "0" if settings.container == "m4b" else "-1",
+def update_tags(book, target, tools, clip_minutes=0):
+    """Bring the tags and cover of a book that is already converted up to date."""
+    if os.path.samefile(target, book.path):
+        raise ConversionError("The output would replace the original. Choose another folder.")
+    if read_book(target, tools).codec != "opus":
+        raise ConversionError("The file in the output folder was not made by this app.")
+    limit = clip_minutes * 60 if clip_minutes else 0
+    part = target.with_name(target.name + ".part")
+    try:
+        shutil.copyfile(target, part)
+        _write_tags(book, part, tools, limit)
+        _check(book, part, tools, limit)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
+
+
+def _check(book, part, tools, limit):
+    problems = compare(book, part, tools, limit)
+    if problems:
+        raise ConversionError("The result did not match the original: " + "; ".join(problems))
+
+
+@dataclass
+class _Job:
+    book: Book
+    settings: OpusSettings
+    tools: Tools
+    limit: float
+    progress: object
+    cancelled: threading.Event
+    log: object
+
+    @property
+    def length(self):
+        return min(self.book.duration, self.limit) if self.limit else self.book.duration
+
+
+def _encoder_args(job):
+    args = job.settings.ffmpeg_args(job.tools.has_dtx)
+    return args + ["-ac", "2"] if job.book.channels > 2 else args
+
+
+def _container_args(job, path):
+    if job.settings.container == "opus":
+        return ["-f", "opus", str(path)]
+    # Without the timescale, ffmpeg 9.1 can write wrong times for chapters over about 50 minutes.
+    args = ["-movie_timescale", "1000"]
+    if len(job.book.chapters) > 255:
+        # The short chapter list in m4b stops at 255, so only write the full chapter track.
+        args += ["-movflags", "disable_chpl"]
+    return args + ["-f", "mp4", str(path)]
+
+
+def _encode(job, part):
+    command = ["-i", str(job.book.path), "-map", "0:a:0",
+               "-map_chapters", "0" if job.settings.container == "m4b" else "-1",
                # Only the book's own tags are left out here (_write_tags adds them). A plain
                # "-map_metadata -1" would also remove the chapter names.
-               "-map_metadata:g", "-1",
-               *settings.ffmpeg_args(tools.has_dtx)]
-    if book.channels > 2:
-        command += ["-ac", "2"]
-    if limit:
-        command += ["-t", str(limit)]
-    if settings.container == "m4b":
-        # Without this, ffmpeg 9.1 can write wrong times for chapters over about 50 minutes.
-        command += ["-movie_timescale", "1000"]
-        if len(book.chapters) > 255:
-            # The short chapter list in m4b stops at 255, so only write the full chapter track.
-            command += ["-movflags", "disable_chpl"]
-        command += ["-f", "mp4", str(part)]
-    else:
-        command += ["-f", "opus", str(part)]
+               "-map_metadata:g", "-1", *_encoder_args(job)]
+    if job.limit:
+        command += ["-t", str(job.limit)]
+    _ffmpeg(job, command + _container_args(job, part), "", job.length,
+            job.progress or (lambda seconds: None), job.cancelled.is_set)
 
-    # Errors go to a file, because a full pipe that nobody reads would block ffmpeg.
-    with tempfile.TemporaryFile() as errors:
+
+def _ffmpeg(job, args, name, length, progress, stopped):
+    """Run ffmpeg to its end, or stop it."""
+    if stopped():
+        raise Cancelled()
+    command = [job.tools.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostats", "-y",
+               "-progress", "pipe:1", *args]
+    job.log(name + subprocess.list2cmdline(command))
+    # Messages go to a file, because a full pipe that nobody reads would block ffmpeg.
+    with tempfile.TemporaryFile() as messages:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=errors, **NO_WINDOW)
+                                   stderr=messages, **IN_BACKGROUND)
         try:
+            facts, logged = {}, time.monotonic()
             for line in process.stdout:
-                if cancelled is not None and cancelled.is_set():
+                if stopped():
                     raise Cancelled()
                 key, _, value = line.decode(errors="replace").strip().partition("=")
-                if key == "out_time_us" and progress and value.lstrip("-").isdigit():
+                facts[key] = value.strip()
+                if key == "out_time_us" and value.lstrip("-").isdigit():
                     progress(max(0, int(value) / 1e6))
+                elif key == "progress" and time.monotonic() - logged > 3:
+                    logged = time.monotonic()
+                    done = facts.get("out_time", "").partition(".")[0]
+                    job.log(f"{name}{done} of {_clock(length)}, speed {facts.get('speed', '?')}, "
+                            f"{facts.get('bitrate', '?')}")
             code = process.wait()
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
             process.stdout.close()
-        if cancelled is not None and cancelled.is_set():
+        if stopped():
             raise Cancelled()
+        messages.seek(0)
+        text = messages.read()
+        if text.strip():
+            job.log(name + "ffmpeg says: " + _last_lines(text, 20))
         if code:
-            errors.seek(0)
-            raise ConversionError(_last_lines(errors.read()) or f"ffmpeg stopped with code {code}.")
+            raise ConversionError(_last_lines(text) or f"ffmpeg stopped with code {code}.")
 
+
+def _clock(seconds):
+    return f"{int(seconds) // 3600:02}:{int(seconds) // 60 % 60:02}:{int(seconds) % 60:02}"
+
+
+# ---------------------------------------------------------------- one book in parts
+
+# Every part starts this much early. Those packets are thrown away, but they let the encoder settle,
+# so that its first real packet fits onto the last one of the part before.
+RUN_UP = 1.2
+SHORTEST_PART = 120
+
+
+def can_split(book, settings):
+    # ffmpeg does not find the exact same moment again in MP3 and Ogg Vorbis files, and
+    # discontinuous transmission does not give a packet for every frame.
+    return book.path.suffix.lower() not in (".mp3", ".ogg", ".oga") and not settings.dtx
+
+
+def count_parts(seconds, processes):
+    return max(1, min(processes, int(seconds // SHORTEST_PART)))
+
+
+def _quiet_moment(job, around):
+    """The quietest moment within ten seconds, so that a cut never lands inside a word."""
+    start = max(0, around - 10)
+    data = _run([job.tools.ffmpeg, "-v", "error", "-ss", f"{start + job.book.offset:.3f}",
+                 "-t", "20", "-i", str(job.book.path), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                 "-f", "s16le", "-"])
+    samples = array("h", data[:len(data) // 2 * 2])
+    loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
+    if len(loudness) < 100:
+        raise ConversionError("There is less audio than expected.")
+    width = 15      # 0.3 seconds
+    quietest = min(range(len(loudness) - width),
+                   key=lambda i: sum(loudness[i:i + width]))
+    return start + (quietest + width / 2) * 0.02
+
+
+def _encode_in_parts(job, target, count, pool, queued):
+    """Encode several stretches of the book at once and join their packets.
+
+    The packets land exactly where they would be if the book had been encoded in one go.
+    """
+    frame = job.settings.frame_length / 1000
+    grid = math.lcm(20, math.ceil(job.settings.frame_length)) / 1000 if frame >= 0.02 else 0.02
+    moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count), range(1, count))
+    starts = [0] + [round(moment / grid) * grid for moment in moments]
+    run_up = round(RUN_UP / frame)
+    failed, done = threading.Event(), [0.0] * count
+    job.log(f"Encoding in {count} parts, cut at quiet moments: "
+            + ", ".join(_clock(s) for s in starts[1:]))
+
+    with tempfile.TemporaryDirectory(prefix="voice-converter-") as folder:
+        def encode(index):
+            start, last = starts[index], index == count - 1
+            early = run_up * frame if index else 0
+            length = (job.length if last else starts[index + 1]) - start
+            args = []
+            if index:
+                args += ["-ss", f"{start - early + job.book.offset:.6f}"]
+            args += ["-i", str(job.book.path), "-map", "0:a:0", "-map_chapters", "-1",
+                     "-map_metadata", "-1", *_encoder_args(job)]
+            if not last:
+                args += ["-t", f"{length + early + 0.5:.6f}"]
+            elif job.limit:
+                args += ["-t", f"{length + early:.6f}"]
+            path = Path(folder) / f"{index}.opus"
+
+            def progress(seconds):
+                done[index] = min(max(0, seconds - early), length)
+                if job.progress:
+                    job.progress(sum(done))
+            try:
+                _ffmpeg(job, args + ["-f", "opus", str(path)], f"[part {index + 1}] ", length,
+                        progress, lambda: job.cancelled.is_set() or failed.is_set())
+            except BaseException:
+                failed.set()
+                raise
+            return path
+
+        futures = [pool.submit(encode, index) for index in range(count)]
+        queued()
+        errors = [e for e in (f.exception() for f in futures) if e]
+        if errors:
+            raise next((e for e in errors if not isinstance(e, Cancelled)), errors[0])
+        job.log("Joining the parts")
+        joined = target if job.settings.container == "opus" else Path(folder) / "joined.opus"
+        _join([f.result() for f in futures], [round(s / frame) for s in starts], run_up,
+              round(frame * 48000), joined)
+        if job.settings.container == "m4b":
+            # "error" hides a harmless warning about the frame size.
+            command = ["-loglevel", "error", "-i", str(joined), "-i", str(job.book.path), "-map", "0:a:0",
+                       "-map_chapters", "1", "-map_metadata:g", "-1", "-c", "copy"]
+            if job.limit:
+                command += ["-t", str(job.limit)]
+            _ffmpeg(job, command + _container_args(job, target), "", job.length,
+                    lambda seconds: None, job.cancelled.is_set)
+
+
+def _read_packets(path):
+    """The packets of an .opus file, and the position it ends at."""
+    packets, position, unfinished = [], 0, False
+    with open(path, "rb") as file:
+        while True:
+            try:
+                page = OggPage(file)
+            except EOFError:
+                return packets, position
+            for number, packet in enumerate(page.packets):
+                if number == 0 and unfinished:
+                    packets[-1] += packet
+                else:
+                    packets.append(packet)
+            unfinished = not page.complete
+            if page.position >= 0:
+                position = page.position
+
+
+def _join(paths, first_packets, run_up, frame, target):
+    """frame is in samples at 48 kHz, first_packets says where in the book each part begins."""
+    vendor = b"voice-converter"
+    sequence = written = 0
+    with open(target, "wb") as out:
+        def write(packets, position, first=False, last=False):
+            nonlocal sequence
+            page = OggPage()
+            page.packets, page.position, page.sequence = packets, position, sequence
+            page.serial, page.first, page.last = 1, first, last
+            out.write(page.write())
+            sequence += 1
+
+        for index, path in enumerate(paths):
+            (head, _, *packets), end = _read_packets(path)
+            skip = run_up if index else 0
+            last = index == len(paths) - 1
+            if index == 0:
+                write([head], 0, first=True)
+                write([b"OpusTags" + len(vendor).to_bytes(4, "little") + vendor + bytes(4)], 0)
+            if last:
+                packets = packets[skip:]
+            else:
+                count = first_packets[index + 1] - first_packets[index]
+                packets = packets[skip:skip + count]
+                if len(packets) != count:
+                    raise ConversionError(f"Part {index + 1} is too short.")
+            if not packets:
+                raise ConversionError(f"Part {index + 1} is empty.")
+            page, size = [], 0
+            for packet in packets:
+                laces = len(packet) // 255 + 1
+                if page and (size + laces > 255 or len(page) * frame >= 48000):
+                    write(page, written * frame)
+                    page, size = [], 0
+                page.append(packet)
+                size += laces
+                written += 1
+            # The very last position says how much of the last packet is real audio.
+            position = end + (first_packets[index] - skip) * frame if last else written * frame
+            write(page, position, last=last)
+
+
+# ---------------------------------------------------------------- writing tags and checking
 
 def _image_type(data):
     if data.startswith(b"\x89PNG"):
@@ -421,22 +846,33 @@ def _image_type(data):
     raise ConversionError("The cover is neither JPEG nor PNG.")
 
 
-def _write_tags(book, part, settings, tools, limit):
-    if settings.container == "m4b":
+def _mp4_atoms(book, tools):
+    """Everything the tag list of an m4b file should hold for this book."""
+    # From the same kind of file, take over the whole set as it is, then apply the differences.
+    atoms = dict(MP4(book.path).tags or {}) if _kind(book.path) == "mp4" else {}
+    before = _mp4_to_names(atoms)
+    for name in {**before, **book.tags}:
+        if before.get(name) != book.tags.get(name):
+            for key in [k for k in atoms if _mp4_name(k) == name]:
+                del atoms[key]
+            if book.tags.get(name):
+                atoms.update(_names_to_mp4(name, book.tags[name]))
+    if _kind(book.path) != "mp4" or book.new_cover is not None:
+        cover = read_cover(book, tools)
+        atoms.pop("covr", None)
+        if cover:
+            png = _image_type(cover) == "image/png"
+            atoms["covr"] = [MP4Cover(cover, MP4Cover.FORMAT_PNG if png else MP4Cover.FORMAT_JPEG)]
+    return atoms
+
+
+def _write_tags(book, part, tools, limit):
+    if _kind(part) == "mp4":
         target = MP4(part)
         if target.tags is None:
             target.add_tags()
         target.tags.clear()
-        if _kind(book.path) == "mp4":
-            # Same kind of file, so take over the whole set as it is.
-            target.tags.update(MP4(book.path).tags or {})
-        else:
-            _write_mp4_names(target, book.tags)
-            cover = read_cover(book, tools)
-            if cover:
-                png = _image_type(cover) == "image/png"
-                target["covr"] = [MP4Cover(cover, MP4Cover.FORMAT_PNG if png
-                                           else MP4Cover.FORMAT_JPEG)]
+        target.tags.update(_mp4_atoms(book, tools))
         target.save()
         return
 
@@ -466,14 +902,17 @@ def compare(book, target, tools, limit=0):
     """What is wrong with target compared to its original. An empty list means it is complete."""
     result, problems = read_book(target, tools), []
 
-    want = {_vorbis_key(k) if _kind(target) == "opus" else k: v for k, v in book.tags.items()}
-    lost = sorted(name for name, values in want.items() if result.tags.get(name) != values)
+    if _kind(target) == "mp4":
+        atoms = _mp4_atoms(book, tools)
+        want = _mp4_to_names(atoms)
+    else:
+        want = {_vorbis_key(name): values for name, values in book.tags.items()}
+    lost = sorted(name for name in {**want, **result.file_tags}
+                  if result.file_tags.get(name) != want.get(name))
     if lost:
         problems.append("tags differ (" + ", ".join(lost) + ")")
-    if _kind(book.path) == "mp4" and _kind(target) == "mp4":
-        source_tags, target_tags = MP4(book.path).tags or {}, MP4(target).tags or {}
-        if dict(source_tags) != dict(target_tags) and not lost:
-            problems.append("tags differ")
+    elif _kind(target) == "mp4" and dict(MP4(target).tags or {}) != atoms:
+        problems.append("tags differ")
     if read_cover(book, tools) != read_cover(result, tools):
         problems.append("cover differs")
 

@@ -4,6 +4,8 @@ import hashlib
 import subprocess
 import sys
 import threading
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,7 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import engine
-from engine import OpusSettings, convert, find_books, plan_targets, read_book
+from engine import Book, OpusSettings, convert, find_books, plan_targets, read_book
 
 TOOLS = engine.find_tools()
 
@@ -116,13 +118,15 @@ def test_other_formats(tmp_path, name, codec, container):
     check_voice_fields(read_book(target, TOOLS))
 
 
+@pytest.mark.parametrize("parts", [1, 4])
 @pytest.mark.parametrize("container", ["m4b", "opus"])
-def test_long_chapters(tmp_path, cover, container):
+def test_long_chapters(tmp_path, cover, container, parts):
     """Chapters over about 50 minutes, which ffmpeg 9.1 gets wrong without help."""
     source = make_source(tmp_path, "long.m4b", [60, 5400, 4000], "aac", "anullsrc=r=8000:cl=mono")
     tag_m4b(source, cover)
     target = convert(read_book(source, TOOLS), tmp_path / f"out.{container}",
-                     OpusSettings(container=container, complexity=0), TOOLS)
+                     OpusSettings(container=container, complexity=0), TOOLS, parts=parts,
+                     pool=ThreadPoolExecutor(4))
     # Read the chapter track instead of the short list where there is one.
     result = subprocess.run([TOOLS.ffprobe, "-v", "error", "-ignore_chapters", "0",
                              "-show_entries", "chapter=start_time", "-of", "csv=p=0", target],
@@ -194,3 +198,107 @@ def test_same_names_do_not_collide(tmp_path):
     books = [engine.Book(tmp_path / "x" / "a.m4b"), engine.Book(tmp_path / "y" / "a.mp3")]
     names = [t.name for t in plan_targets(books, tmp_path, OpusSettings())]
     assert names == ["a.m4b", "a (2).m4b"]
+
+
+def samples(path):
+    raw = subprocess.run([TOOLS.ffmpeg, "-v", "error", "-i", path, "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    return array("h", raw)
+
+
+@pytest.mark.parametrize("name,codec", [("a.m4b", "aac"), ("a.flac", "flac"), ("a.opus", "libopus")])
+@pytest.mark.parametrize("container,frame", [("m4b", 20), ("opus", 60), ("opus", 2.5)])
+def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame):
+    """A tone that keeps rising shows every packet that is missing, doubled or out of place."""
+    source = make_source(tmp_path, name, [20, 40], codec,
+                         "aevalsrc=0.4*sin(2*PI*(200*t+8*t*t)):s=44100")
+    book, log = read_book(source, TOOLS), []
+    settings = OpusSettings(container=container, frame_length=frame, bitrate=64)
+    whole = convert(book, tmp_path / f"whole.{container}", settings, TOOLS)
+    seen = []
+    parts = convert(book, tmp_path / f"parts.{container}", settings, TOOLS, parts=5,
+                    pool=ThreadPoolExecutor(3), log=log.append, progress=seen.append)
+    assert "Joining the parts" in log and not any("did not work" in line for line in log)
+    assert abs(seen[-1] - 60) < 1
+    one, two = samples(whole), samples(parts)
+    # An m4b file made from joined parts may play the silent rest of its last packet.
+    assert abs(len(one) - len(two)) <= 8 * max(frame, 20)
+    for start in range(0, min(len(one), len(two)) - 800, 800):     # every tenth of a second
+        a, b = one[start:start + 800], two[start:start + 800]
+        difference = sum((x - y) ** 2 for x, y in zip(a, b))
+        assert difference < 0.05 * sum(x * x for x in a), f"different at {start / 8000} s"
+
+
+def test_cancel_and_failure_in_parts(m4b, tmp_path):
+    stop = threading.Event()
+    with pytest.raises(engine.Cancelled):
+        convert(read_book(m4b, TOOLS), tmp_path / "out" / "x.m4b", OpusSettings(), TOOLS, parts=3,
+                pool=ThreadPoolExecutor(3), cancelled=stop, progress=lambda seconds: stop.set())
+    assert list((tmp_path / "out").iterdir()) == []
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_edited_tags_and_cover(m4b, tmp_path, cover, container):
+    before, book = digest(m4b), read_book(m4b, TOOLS)
+    book.set("title", "New title")
+    book.set("part", "1.5")
+    book.set("GENRE", "Fantasy\\\\Adventure")
+    book.set("ASIN", "")
+    book.set("MOOD", "calm")
+    book.set_cover(cover + b"new")
+    result = read_book(convert(book, tmp_path / f"x.{container}", OpusSettings(container),
+                               TOOLS), TOOLS)
+    assert (result.title, result.tags["TITLE"], result.part) == ("New title", ["New title"], "1.5")
+    assert result.tags["GENRE"] == ["Fantasy", "Adventure"] and result.tags["MOOD"] == ["calm"]
+    assert "ASIN" not in result.tags and engine.read_cover(result, TOOLS) == cover + b"new"
+    book.set_cover(b"")
+    engine.update_tags(book, result.path, TOOLS)
+    assert not read_book(result.path, TOOLS).has_cover and digest(m4b) == before
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+def test_tags_like_those_of_other_programs(tmp_path, cover, container):
+    """The narrator as the artist, PART instead of SERIES-PART and atoms that are less common."""
+    source = make_source(tmp_path, "a.m4b", [20], "aac")
+    mp4 = MP4(source)
+    mp4["\xa9alb"], mp4["aART"], mp4["\xa9ART"] = ["Vol. 01"], ["[PZG]"], ["J. Michael Tatum"]
+    mp4["\xa9wrt"], mp4["\xa9pub"], mp4["\xa9st3"] = ["Isuna Hasekura"], ["Yen Audio"], ["Sub"]
+    mp4["cprt"], mp4["ldes"] = ["\xa92006 Isuna Hasekura (P)2022 Yen Audio"], ["Long"]
+    for name, value in {"SERIES": "Spice and Wolf", "PART": "01"}.items():
+        mp4["----:com.apple.iTunes:" + name] = [MP4FreeForm(value.encode())]
+    mp4.save()
+    book = read_book(source, TOOLS)
+    assert (book.series, book.part, book.tags["PUBLISHER"]) == ("Spice and Wolf", "01", ["Yen Audio"])
+    assert book.looks_swapped()
+    book.swap_author_and_narrator()
+    assert not book.looks_swapped()
+    result = read_book(convert(book, tmp_path / f"x.{container}", OpusSettings(container),
+                               TOOLS), TOOLS)
+    assert (result.author, result.narrator) == ("Isuna Hasekura", "J. Michael Tatum")
+    assert (result.series, result.part) == ("Spice and Wolf", "01")
+    assert result.tags["SUBTITLE"] == ["Sub"] and result.tags["PUBLISHER"] == ["Yen Audio"]
+
+
+@pytest.mark.parametrize("tags,expected", [
+    ({"SHOW": "S", "EPISODE_ID": "2"}, ("S", "2")),
+    ({"MOVEMENTNAME": "S", "MOVEMENT": "3/7"}, ("S", "3")),
+    ({"GROUPING": "Cosmere; The Stormlight Archive #2"}, ("The Stormlight Archive", "2")),
+    ({"GROUPING": "Audiobook"}, ("", "")),
+    ({"SERIES": "S", "SERIES INDEX": "4"}, ("S", "4")),
+    ({"COMMENT": "Text / Series: Spice and Wolf, Book 1 / Unabridged"}, ("Spice and Wolf", "1")),
+])
+def test_series_in_other_places(tags, expected):
+    book = Book(Path("a.m4b"), tags={name: [value] for name, value in tags.items()})
+    engine._fill_in(book)
+    assert (book.series, book.part) == expected
+    book.set("series", "")
+    assert (book.series, book.part) == ("", "")
+
+
+def test_tags_from_quicktime_keys(tmp_path):
+    source = make_source(tmp_path, "a.m4b", [20], "aac", extra=[
+        "-movflags", "use_metadata_tags", "-metadata", "album=Book", "-metadata", "AUTHOR=Writer",
+        "-metadata", "narrator=Reader"])
+    result = read_book(convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS),
+                       TOOLS)
+    assert (result.title, result.author, result.narrator) == ("Book", "Writer", "Reader")
