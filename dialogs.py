@@ -302,6 +302,7 @@ class TagEditor(QDialog):
             if field.name in typed:
                 self._type(edit, typed[field.name])
             caption = QLabel(field.label + ":")
+            tag = self.books[0].tag_of(field.name) if field.tag == field.name else field.tag
             for widget in (caption, edit):
                 widget.setToolTip(wrap(f"Stored as {field.tag}.\n\n{SEVERAL}"))
             form.addRow(caption, row)
@@ -316,6 +317,7 @@ class TagEditor(QDialog):
         self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
+        taken |= {book.tag_of(field.name) for book in self.books for field in self.shown}
         names = {n for book in self.books for n in book.tags}
         for name in sorted((names | set(typed)) - taken):
             if name in names:

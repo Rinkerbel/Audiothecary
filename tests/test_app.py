@@ -347,6 +347,8 @@ def test_edit_several_books_at_once(window, m4b):
     drop(window, m4b.parent)
     books = [row.book for row in window.rows]
     books[1].set("title", "Another title")
+    for book in books:
+        book.set("MY TAG", "x")
     editor = TagEditor(books)
     assert editor.fields["title"].placeholderText() == "<different values>"
     assert editor.fields["author"].text() == "Isuna Hasekura"
@@ -354,13 +356,13 @@ def test_edit_several_books_at_once(window, m4b):
     editor.fields["GENRE"].setModified(True)
     editor._add_row("mood", "calm")
     editor.others.selectRow([editor.others.item(r, 0).text()
-                             for r in range(editor.others.rowCount())].index("RELEASE DATE"))
+                             for r in range(editor.others.rowCount())].index("MY TAG"))
     editor.remove_tags()
     editor.accept()
     assert [b.title for b in books] == ["Spice and Wolf, Vol. 1", "Another title"]
     for book in books:
         assert book.tags["GENRE"] == ["Fantasy"] and book.tags["MOOD"] == ["calm"]
-        assert "RELEASE DATE" not in book.tags and book.author == "Isuna Hasekura"
+        assert "MY TAG" not in book.tags and book.author == "Isuna Hasekura"
 
 
 def test_sort_and_convert_only_the_selected_book(window, m4b):

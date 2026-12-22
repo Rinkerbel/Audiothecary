@@ -28,6 +28,9 @@ class EditStore:
         book.tags.update({name: list(values) for name, values in edit["set"].items()})
         for name in edit["removed"]:
             book.tags.pop(name, None)
+        names = edit.get("chapters")
+        if names and len(names) == len(book.chapters):
+            book.set_chapter_names(names)
         if edit["cover"] is not None:
             try:
                 book.set_cover((self.folder / edit["cover"]).read_bytes() if edit["cover"] else b"")
@@ -48,6 +51,7 @@ class EditStore:
                     (self.folder / cover).write_bytes(book.new_cover)
             self.edits[self._key(book)] = {
                 "size": book.size, "cover": cover,
+                "chapters": book.chapter_names if book.chapters != book.file_chapters else None,
                 "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
                 "removed": [n for n in before if n not in book.tags]}
         self.folder.mkdir(parents=True, exist_ok=True)

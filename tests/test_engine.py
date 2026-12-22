@@ -20,7 +20,9 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import engine
-from engine import Book, OpusSettings, convert, find_books, plan_targets, read_book
+from engine import (
+    Book, OpusSettings, convert, find_books, plan_targets, read_book, update_tags,
+)
 
 TOOLS = engine.find_tools()
 FULL_FFMPEG = shutil.which("ffmpeg")
@@ -144,6 +146,68 @@ def test_long_chapters(tmp_path, cover, container, parts):
                              "-show_entries", "chapter=start_time", "-of", "csv=p=0", target],
                             capture_output=True, text=True, check=True)
     assert [round(float(v)) for v in result.stdout.split()] == [0, 60, 5460]
+
+
+def sound(path):
+    return subprocess.run([TOOLS.ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le",
+                           "-"], capture_output=True, check=True).stdout
+
+
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+@pytest.mark.parametrize("parts", [1, 2])
+def test_new_chapter_names(tmp_path, container, parts):
+    source = make_source(tmp_path, "a.m4b", [10, 10, 10], "aac")
+    settings, before = OpusSettings(container=container), digest(source)
+    book = read_book(source, TOOLS)
+    plain = convert(book, tmp_path / f"plain.{container}", settings, TOOLS)
+    names = ["Prologue", 'The "=;#\\ road – é狼', "End"]
+    book.set_chapter_names(names)
+    assert book.is_edited()
+    target = convert(book, tmp_path / f"x.{container}", settings, TOOLS, parts=parts,
+                     pool=ThreadPoolExecutor(2))
+    assert read_book(target, TOOLS).chapter_names == names
+    # A short test only has the chapters that start in it.
+    clip = convert(book, tmp_path / f"clip.{container}", settings, TOOLS, clip_minutes=0.25)
+    assert read_book(clip, TOOLS).chapter_names == names[:2]
+    # Books that are converted already only need the names, and the audio stays the same.
+    heard = sound(plain)
+    update_tags(book, plain, TOOLS)
+    result = read_book(plain, TOOLS)
+    assert result.chapter_names == names
+    now = sound(plain)      # it may keep the last few milliseconds of padding
+    assert now.startswith(heard) and len(now) - len(heard) < 0.02 * 48000 * 4
+    assert [round(s, 1) for s, _ in result.chapters] == [0, 10, 20]
+    book.undo_edits()
+    assert not book.is_edited() and book.chapter_names != names
+    assert digest(source) == before and not list(tmp_path.glob("*.new"))
+
+
+def test_other_names_of_a_tag():
+    """The fields show and change the tag that the file uses, instead of adding a second one."""
+    book = Book(Path("x.m4b"), tags={"DATE": ["2022"], "RELEASE DATE": ["2022-03-15"],
+                                     "Audible ASIN".upper(): ["B0099RKI5W"], "LANG": ["en"]})
+    assert book.get("DATE") == "2022-03-15" and book.tag_of("DATE") == "RELEASE DATE"
+    assert book.get("ASIN") == "B0099RKI5W" and book.get("LANGUAGE") == "en"
+    book.set("DATE", "2023-01-02")
+    book.set("ASIN", "B000000001")
+    book.set("PUBLISHER", "New")
+    assert book.tags == {"DATE": ["2023-01-02"], "RELEASE DATE": ["2023-01-02"], "LANG": ["en"],
+                         "AUDIBLE ASIN": ["B000000001"], "PUBLISHER": ["New"]}
+    book.set("DATE", "")
+    assert not {"DATE", "RELEASE DATE"} & set(book.tags)
+    # A full date in the usual tag is what counts, and a tag with other contents is left alone.
+    book.tags = {"DATE": ["2022-03-15"], "RELEASEDATE": ["2010"]}
+    book.set("DATE", "2022-03-16")
+    assert book.tags == {"DATE": ["2022-03-16"], "RELEASEDATE": ["2010"]}
+
+
+def test_many_new_chapter_names(tmp_path, monkeypatch):
+    """More names than fit in one command."""
+    monkeypatch.setattr(engine, "LONGEST_NAMES", 5000)
+    book = read_book(make_source(tmp_path, "a.m4b", [0.5] * 300, "aac"), TOOLS)
+    book.set_chapter_names([f"The name of number {n}" for n in range(300)])
+    target = convert(book, tmp_path / "x.m4b", OpusSettings(), TOOLS)
+    assert read_book(target, TOOLS).chapter_names == book.chapter_names
 
 
 @pytest.mark.parametrize("container", ["m4b", "opus"])

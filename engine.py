@@ -29,7 +29,7 @@ from mutagen.oggopus import OggOpus
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.1"
+VERSION = "1.2"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
@@ -205,6 +205,12 @@ OTHER_NAMES = {
                  "READ BY", "PERFORMER"],
     "GENRE": ["GENRES", "CATEGORY", "CATEGORIES"],
 }
+# Other names for what has a field of its own, without spaces, dashes and underscores.
+VARIANTS = {"DATE": ["DATE", "RELEASEDATE", "PUBLISHDATE", "PUBLICATIONDATE"],
+            "PUBLISHER": ["PUBLISHER", "ORGANIZATION", "LABEL"],
+            "LANGUAGE": ["LANGUAGE", "LANG"],
+            "ASIN": ["ASIN", "AUDIBLEASIN", "CDEK"],
+            "DESCRIPTION": ["DESCRIPTION", "LONGDESCRIPTION", "SYNOPSIS"]}
 OTHER_SERIES = ["SERIESNAME", "SERIES NAME", "SERIES_NAME", "SERIES-NAME", "SERIES TITLE",
                 "SERIESTITLE", "SERIES_TITLE", "BOOK SERIES", "BOOKSERIES"]
 OTHER_PARTS = ["SERIES PART", "SERIES_PART", "SERIESPART", "SERIES INDEX", "SERIES_INDEX",
@@ -298,6 +304,10 @@ class Book:
     file_has_cover: bool = False
     file_cover_size: int = 0
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
+    file_chapters: list = field(default_factory=list)   # with the names that are in the file
+
+    def __post_init__(self):
+        self.file_chapters = list(self.chapters)
 
     def tag(self, *names):
         for name in names:
@@ -354,12 +364,27 @@ class Book:
 
     # ---- editing. Nothing here touches the file: the changes go into the converted book.
 
+    def _variants(self, name):
+        """The tags of this book that hold what usually is in this one, the best one first."""
+        order = VARIANTS.get(name, [])
+        found = [tag for tag in self.tags
+                 if tag == name or re.sub(r"[\s_-]", "", tag) in order]
+        # Often DATE is only the year, and another tag has the whole date.
+        whole = [tag for tag in found if name == "DATE"
+                 and re.match(r"\d{4}-\d\d-\d\d", self.tag(tag))]
+        return sorted(found, key=lambda tag: (tag not in whole, tag != name,
+                                              order and order.index(re.sub(r"[\s_-]", "", tag))))
+
+    def tag_of(self, name):
+        """The tag that a field shows and changes."""
+        return next(iter(self._variants(name)), name)
+
     def get(self, name):
         """The text of a tag, or of a field of Voice such as "series" (in lower case)."""
         if name in ("title", "series", "part"):
             return getattr(self, name)
-        return SEPARATOR.join(self.tags.get({"author": "ARTIST", "narrator": "COMPOSER"}
-                                            .get(name, name), []))
+        tag = {"author": "ARTIST", "narrator": "COMPOSER"}.get(name) or self.tag_of(name)
+        return SEPARATOR.join(self.tags.get(tag, []))
 
     def set(self, name, text):
         values = [v for v in text.split(SEPARATOR) if v.strip()]
@@ -390,7 +415,12 @@ class Book:
             self._put("SERIES", [series] if series else [])
             self._put("SERIES-PART", [part] if part else [])
         else:
-            self._put(name, values)
+            # The same thing can be in several tags, or only the year of a date.
+            before = self.get(name)
+            same = [tag for tag in self._variants(name)
+                    if before.startswith(SEPARATOR.join(self.tags[tag]))]
+            for tag in same or [name]:
+                self._put(tag, values)
 
     def _put(self, name, values):
         if values:
@@ -425,15 +455,28 @@ class Book:
     def set_cover(self, data):
         self.new_cover, self.has_cover = data, bool(data)
 
+    @property
+    def chapter_names(self):
+        return [name for _, name in self.chapters]
+
+    def set_chapter_names(self, names):
+        """Rename all chapters. Their times always stay as they are in the file."""
+        if len(names) != len(self.file_chapters):
+            raise ValueError("There must be one name for every chapter.")
+        self.chapters = [(start, " ".join(name.split()))
+                         for (start, _), name in zip(self.file_chapters, names)]
+
     def original_tags(self):
         return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
 
     def is_edited(self):
-        return self.new_cover is not None or self.tags != self.original_tags()
+        return (self.new_cover is not None or self.chapters != self.file_chapters
+                or self.tags != self.original_tags())
 
     def undo_edits(self):
         self.tags = self.original_tags()
         self.has_cover, self.new_cover = self.file_has_cover, None
+        self.chapters = list(self.file_chapters)
 
 
 def _fill_in(book):
@@ -547,7 +590,8 @@ def find_books(paths, output_dir=None):
         for folder, subfolders, names in os.walk(path):
             subfolders[:] = sorted(
                 s for s in subfolders
-                if s.lower() != OUTPUT_FOLDER.lower() and (Path(folder) / s).resolve() != output_dir)
+                if s.lower() != OUTPUT_FOLDER.lower()
+                and (Path(folder) / s).resolve() != output_dir)
             for name in sorted(names):
                 file = Path(folder) / name
                 if file.suffix.lower() in EXTENSIONS and not name.startswith("."):
@@ -611,6 +655,8 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         else:
             _encode(job, part)
         log("Writing the tags and the cover")
+        if settings.container == "m4b":
+            _name_chapters(job, part, book.file_chapters, skip=1)   # the first group is done
         with job.step("Writing the tags"):
             _write_tags(book, part, tools, limit)
         with job.step("Checking"):
@@ -632,6 +678,10 @@ def update_tags(book, target, tools, clip_minutes=0):
     part = target.with_name(target.name + ".part")
     try:
         shutil.copyfile(target, part)
+        if _kind(target) == "mp4":
+            job = _Job(book, OpusSettings(), tools, limit, None, threading.Event(),
+                       lambda text: None)
+            _name_chapters(job, part, read_book(part, tools).chapters)
         _write_tags(book, part, tools, limit)
         _check(book, part, tools, limit)
         os.replace(part, target)
@@ -689,6 +739,42 @@ def _container_args(job, path):
     return args + ["-f", "mp4", str(path)]
 
 
+# Windows allows about 32,000 characters in one command.
+LONGEST_NAMES = 20_000
+
+
+def _name_args(job, before):
+    """What gives the chapters of an m4b file their new names, in groups for one command each.
+
+    before has the chapters with the names they would get otherwise.
+    """
+    groups, size = [[]], 0
+    for number, ((start, name), (_, old)) in enumerate(zip(job.book.chapters, before)):
+        if name == old or job.limit and start >= job.limit:
+            continue
+        if size > LONGEST_NAMES:
+            groups.append([])
+            size = 0
+        groups[-1] += [f"-metadata:c:{number}", f"title={name}"]
+        size += len(name) + 30
+    return groups
+
+
+def _name_chapters(job, path, before, skip=0):
+    """Give the chapters of a finished m4b file their names. The audio is copied as it is."""
+    for args in _name_args(job, before)[skip:]:
+        if args:
+            renamed = path.with_name(path.name + ".new")
+            try:
+                _ffmpeg(job, ["-i", str(path), "-map", "0:a:0", "-map_chapters", "0",
+                              "-map_metadata:g", "-1", "-c", "copy", *args,
+                              *_container_args(job, renamed)], "", lambda seconds: None,
+                        job.cancelled.is_set, "error")
+                os.replace(renamed, path)
+            finally:
+                renamed.unlink(missing_ok=True)
+
+
 def _encode(job, part):
     command = ["-i", str(job.book.path), "-map", "0:a:0",
                "-map_chapters", "0" if job.settings.container == "m4b" else "-1",
@@ -697,6 +783,8 @@ def _encode(job, part):
                "-map_metadata:g", "-1", *_encoder_args(job)]
     if job.limit:
         command += ["-t", str(job.limit)]
+    if job.settings.container == "m4b":
+        command += _name_args(job, job.book.file_chapters)[0]
     job.progress([(0, job.length)])
     started = time.monotonic()
     _ffmpeg(job, command + _container_args(job, part), "",
@@ -794,7 +882,8 @@ def _quiet_moment(job, around, reach=10):
     """The quietest moment within so many seconds, so that a cut never lands inside a word."""
     start = max(0, around - reach)
     data = _run([job.tools.ffmpeg, "-v", "error", "-ss", f"{start + job.book.offset:.3f}",
-                 "-t", f"{around + reach - start:.3f}", "-i", str(job.book.path), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                 "-t", f"{around + reach - start:.3f}", "-i", str(job.book.path),
+                 "-map", "0:a:0", "-ac", "1", "-ar", "8000",
                  "-f", "s16le", "-"])
     samples = array("h", data[:len(data) // 2 * 2])
     loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
@@ -871,6 +960,7 @@ def _encode_in_parts(job, target, count, pool, queued):
                        "-map_chapters", "1", "-map_metadata:g", "-1", "-c", "copy"]
             if job.limit:
                 command += ["-t", str(job.limit)]
+            command += _name_args(job, job.book.file_chapters)[0]
             # "error" hides a harmless warning about the frame size.
             with job.step("Putting the audio into the m4b file"):
                 _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
