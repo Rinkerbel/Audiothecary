@@ -17,10 +17,9 @@ import app
 import engine
 from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
-from fields import (
-    Field, default_columns, default_fields, info_column, load_columns, load_fields, problem,
-    save_columns, save_fields,
-)
+import settings
+from fields import Field, default_columns, default_fields, info_column, problem
+from settings import load_columns, load_fields, save_columns, save_fields
 from progress import SegmentedBar
 from table import ROW_COLORS, by_date, by_number
 from widgets import DateButton, NumberBox
@@ -66,7 +65,7 @@ def test_drop_a_folder_and_convert(window, m4b):
     assert [r.book.path for r in window.rows] == [m4b]
     assert window.output.text() == str(folder / "Converted")
     assert cell(window, "Series").data() == "Spice and Wolf"
-    assert "J. Michael Tatum" in window.details.text() and not window.cover.pixmap().isNull()
+    assert "J. Michael Tatum" in window.info.text() and not window.cover.picture.isNull()
 
     window.start_button.click()
     wait(lambda: not window.running)
@@ -385,7 +384,7 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
 def test_standard_fields_and_the_rest(window, m4b):
     names = [f.label for f in default_fields()]
     assert names == ["Title", "Author", "Narrator", "Series", "Part", "Genre", "Release date",
-                     "Publisher", "Language", "ASIN", "Description"]
+                     "Publisher", "Language", "ASIN", "ISBN", "Description"]
     drop(window, m4b)
     editor = TagEditor([window.rows[0].book])
     others = [editor.others.item(r, 0).text() for r in range(editor.others.rowCount())]
@@ -446,7 +445,7 @@ def test_own_columns(window, m4b):
     window.close()
     again = app.Window(window.store)
     assert shown_columns(again) == shown_columns(window)
-    assert [c.name for c in load_columns(window.store)][1] == "RTNG"
+    assert [c.name for c in load_columns(window.store)][-1] == "RTNG"
     again.deleteLater()
 
 
@@ -499,14 +498,14 @@ def test_fields_window(window):
     dialog.move(1)
     assert [f.name for f in dialog.fields][:2] == ["author", "title"]
     dialog.add()
-    dialog.table.item(11, 0).setText("Rating")
-    dialog.table.item(11, 1).setText("my rating")
-    dialog.table.cellWidget(11, 2).setCurrentIndex(2)
+    dialog.table.item(12, 0).setText("Rating")
+    dialog.table.item(12, 1).setText("my rating")
+    dialog.table.cellWidget(12, 2).setCurrentIndex(2)
     dialog.accept()
     assert dialog.result() and dialog.fields[-1] == Field("Rating", "MY RATING", "number")
-    dialog.table.selectRow(11)
+    dialog.table.selectRow(12)
     dialog.remove()
-    assert len(dialog.fields) == 11
+    assert len(dialog.fields) == 12
     dialog.restore()
     assert dialog.fields == default_fields()
 
@@ -606,14 +605,13 @@ def test_an_older_column_layout_still_loads(window):
 
 
 def test_columns_are_remembered(window):
-    column = cell(window, "Publisher").column()
     menu = window.table.column_menu()
     next(a for a in menu.actions() if a.text() == "Publisher").trigger()
     window.table.horizontalHeader().moveSection(1, 0)
     state = window.table.layout_state()
     window.close()
     again = app.Window(window.store)
-    assert not again.table.isColumnHidden(column) and again.table.layout_state() == state
+    assert not again.table.isColumnHidden(cell(again, "Publisher").column()) and again.table.layout_state() == state
     again.deleteLater()
 
 

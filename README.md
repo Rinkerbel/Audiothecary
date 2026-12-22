@@ -73,6 +73,8 @@ results, keeps answers until it is closed, and waits between requests.
 
 ## Good to know
 
+- The lines between the list, the selected book and the log can be dragged. The app remembers them, the
+  columns and the size of its windows.
 - Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
   columns…** in that menu adds columns for other tags or properties of the file.
 - A book counts as converted when the output folder has a file with its name.

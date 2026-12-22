@@ -1,6 +1,5 @@
 """The window of the audiobook converter. The converting itself is in engine.py."""
 
-import json
 import logging
 import os
 import shutil
@@ -17,21 +16,21 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import (
-    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPixmap, QShortcut,
+    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QSplitter,
     QToolButton, QVBoxLayout, QWidget,
 )
 
 import engine
 import lookup
+import settings
 import sources
+from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
-from engine import OpusSettings
-from fields import load_columns, load_fields, save_columns, save_fields
 from lookup_dialog import Online
 from progress import SegmentedBar
 from table import BookModel, BookTable, Row, clock, megabytes
@@ -75,14 +74,6 @@ def open_log(folder):
     return handler
 
 
-class CoverLabel(QLabel):
-    clicked = Signal()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.clicked.emit()
-
-
 class Signals(QObject):
     """Carries news from the worker threads to the window."""
     book_read = Signal(object)
@@ -98,19 +89,19 @@ class Window(QMainWindow):
     def __init__(self, store):
         super().__init__()
         self.setWindowTitle(NAME)
-        self.resize(1200, 760)
         self.setAcceptDrops(True)
-        self.store = store
+        self.store = settings.store = store
+        note = settings.update(store)
         self.edits = EditStore(Path(self.store.fileName()).parent)
         self.log_file = open_log(Path(self.store.fileName()).parent)
-        self.fields = load_fields(self.store)
+        self.fields = settings.load_fields(self.store)
         self.model = BookModel()
-        self.model.set_columns(load_columns(self.store))
+        self.model.set_columns(settings.load_columns(self.store))
         self.model.edited.connect(lambda row: self._edited([row]))
         self.job, self.tools = [], None
         self.reading, self.running = 0, False
         self.stop, self.closing = threading.Event(), threading.Event()
-        self.settings = self._load_settings()
+        self.settings = settings.load_opus(self.store)
 
         self.signals = Signals()
         self.signals.book_read.connect(self._book_read)
@@ -123,10 +114,12 @@ class Window(QMainWindow):
 
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
+        if note:
+            self._log(note)
         lookup.log = self.signals.log.emit      # it is used from other threads
         places = sources.load(engine.APP_DIR / "sources", self._log)
-        self.lookup = Online(places, self.store.value("lookup_source", next(iter(places)), str),
-                             self.store.value("lookup_region", "us", str),
+        self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places)), str),
+                             self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools))
         self._find_ffmpeg()
         self._show_details()
@@ -151,24 +144,20 @@ class Window(QMainWindow):
 
         self.add_files = QPushButton("Add files…")
         self.add_folder = QPushButton("Add folder…")
-        self.remove = QPushButton("Remove selected")
         self.clear = QPushButton("Clear list")
         self.add_files.clicked.connect(self._choose_files)
         self.add_folder.clicked.connect(self._choose_folder)
-        self.remove.clicked.connect(self._remove_selected)
         self.clear.clicked.connect(self._clear)
         self.count = QLabel()
         top = QHBoxLayout()
-        for button in (self.add_files, self.add_folder, self.remove, self.clear):
+        for button in (self.add_files, self.add_folder, self.clear):
             top.addWidget(button)
         top.addStretch()
         top.addWidget(self.count)
 
         self.table = BookTable(self.model)
-        try:
-            self.table.restore_layout(json.loads(self.store.value("columns", "", str)))
-        except (KeyError, TypeError, ValueError):
-            pass    # nothing saved yet
+        if layout := settings.load_layout(self.store):
+            self.table.restore_layout(layout)
         self.table.customize.connect(self.customize_columns)
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(lambda _: self.edit_tags())
@@ -178,32 +167,26 @@ class Window(QMainWindow):
         QShortcut(QKeySequence.Delete, self.table, self._remove_selected,
                   context=Qt.WidgetShortcut)
 
-        self.cover = CoverLabel(alignment=Qt.AlignCenter)
-        self.cover.setFixedSize(150, 150)
-        self.cover.setCursor(Qt.PointingHandCursor)
-        self.cover.setToolTip("Click to choose another cover. Right-click for more.")
+        self.info = BookInfo()
+        self.cover = self.info.cover
         self.cover.clicked.connect(self.choose_cover)
         self.cover.setContextMenuPolicy(Qt.CustomContextMenu)
         self.cover.customContextMenuRequested.connect(
             lambda point: self._cover_menu().exec(self.cover.mapToGlobal(point)))
         self.swap = QPushButton("Swap author and narrator")
         self.swap.clicked.connect(self.swap_author_and_narrator)
-        self.details = QLabel(alignment=Qt.AlignTop | Qt.AlignLeft)
-        self.details.setTextFormat(Qt.PlainText)
-        self.details.setWordWrap(True)
-        self.details.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        info = QGroupBox("Selected book")
-        row = QHBoxLayout(info)
-        row.addWidget(self.cover)
-        text = QVBoxLayout()
-        text.addWidget(self.details, 1)
-        text.addWidget(self.swap, 0, Qt.AlignLeft)
-        row.addLayout(text, 1)
-        info.setFixedHeight(210)
+        self.info.extra.addWidget(self.swap, 0, Qt.AlignLeft)
+        self.books = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.books.addWidget(self.table)
+        self.books.addWidget(self.info)
+        self.books.setStretchFactor(0, 1)
+        self.table.setMinimumHeight(110)
 
-        self.output = QLineEdit(self.store.value("output", "", str))
+        self.output = QLineEdit()
         self.output.setPlaceholderText("Choose where the converted books go")
-        self.output.textEdited.connect(lambda text: self.store.setValue("output", text.strip()))
+        folder = self.store.value("Conversion/output_folder", "", str)
+        self.output.setText(str(Path(folder)) if folder else "")
+        self.output.textEdited.connect(self._remember_output)
         self.output.textChanged.connect(self._refresh)
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
         self.browse.clicked.connect(self._choose_output)
@@ -224,13 +207,21 @@ class Window(QMainWindow):
                                 "its name. Without this, such books are skipped.")
         cores = engine.processors()
         self.processes = QSpinBox(minimum=1, maximum=cores,
-                                  value=self.store.value("processes", cores, int))
-        self.processes.valueChanged.connect(lambda n: self.store.setValue("processes", n))
+                                  value=self.store.value("Conversion/processes", cores, int))
+        self.processes.valueChanged.connect(
+            lambda n: self.store.setValue("Conversion/processes", n))
         self.split = QCheckBox("Split books")
-        self.split.setChecked(self.store.value("split", True, bool))
-        self.split.toggled.connect(lambda on: self.store.setValue("split", on))
+        self.split.setChecked(self.store.value("Conversion/split_books", True, bool))
+        self.split.toggled.connect(
+            lambda on: self.store.setValue("Conversion/split_books", on))
         self.split.setToolTip("<p>Encodes several parts of a book at the same time and joins them "
                               "at quiet moments, so that one book can use all processes.</p>")
+        self.remove_done = QCheckBox("Remove books from the list when they are done")
+        self.remove_done.setChecked(self.store.value("Conversion/remove_done", False, bool))
+        self.remove_done.toggled.connect(
+            lambda on: self.store.setValue("Conversion/remove_done", on))
+        self.remove_done.setToolTip("When everything is converted. Books that failed or were "
+                                    "stopped stay. No files are removed.")
         options = QHBoxLayout()
         options.addWidget(self.clip)
         options.addWidget(self.clip_minutes)
@@ -272,8 +263,8 @@ class Window(QMainWindow):
         self.live.hide()
         self.detailed = QCheckBox("Detailed log")
         self.detailed.setToolTip("Also logs the ffmpeg commands and output. For finding problems.")
-        self.detailed.setChecked(self.store.value("detailed_log", False, bool))
-        self.detailed.toggled.connect(lambda on: self.store.setValue("detailed_log", on))
+        self.detailed.setChecked(self.store.value("Log/detailed", False, bool))
+        self.detailed.toggled.connect(lambda on: self.store.setValue("Log/detailed", on))
         self.log_open = QPushButton("Open log file")
         self.log_open.clicked.connect(self._open_log_file)
         self.log_panel = QWidget()
@@ -296,18 +287,18 @@ class Window(QMainWindow):
         grid.addWidget(self.summary, 1, 1)
         grid.addWidget(self.opus_button, 1, 2, 1, 2)
         grid.addLayout(options, 2, 0, 1, 4)
-        grid.addWidget(self.total, 3, 0, 1, 2)
-        grid.addWidget(self.start_button, 3, 2, 1, 2)
-        grid.addWidget(self.left, 4, 0, 1, 2)
-        grid.addWidget(self.selected_button, 4, 2, 1, 2)
-        grid.addWidget(self.log_button, 5, 0)
+        grid.addWidget(self.remove_done, 3, 0, 1, 4)
+        grid.addWidget(self.total, 4, 0, 1, 2)
+        grid.addWidget(self.start_button, 4, 2, 1, 2)
+        grid.addWidget(self.left, 5, 0, 1, 2)
+        grid.addWidget(self.selected_button, 5, 2, 1, 2)
+        grid.addWidget(self.log_button, 6, 0)
 
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.addWidget(self.warning_bar)
         layout.addLayout(top)
-        layout.addWidget(self.table, 1)
-        layout.addWidget(info)
+        layout.addWidget(self.books, 1)
         layout.addLayout(grid)
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
@@ -315,20 +306,19 @@ class Window(QMainWindow):
         self.splitter.addWidget(self.log_panel)
         self.splitter.setStretchFactor(0, 1)
         self.setCentralWidget(self.splitter)
+        self.start_maximized = settings.restore_place(self)
+        info = self.store.value("Window/book_height", 250, int)
+        self.books.setSizes([max(200, self.height() - info - 230), info])
+        self.info.splitter.setSizes(settings.numbers("book_dividers", 2) or [640, 360])
+        self.log_height = max(100, self.store.value("Window/log_height", 220, int))
 
     # ---- settings and ffmpeg
-
-    def _load_settings(self):
-        try:
-            return OpusSettings.from_saved(json.loads(self.store.value("opus", "{}", str)))
-        except (TypeError, ValueError):
-            return OpusSettings()
 
     def _edit_settings(self):
         dialog = OpusDialog(self.settings, self)
         if dialog.exec():
             self.settings = dialog.settings()
-            self.store.setValue("opus", json.dumps(asdict(self.settings)))
+            settings.save_opus(self.store, self.settings)
             self._refresh()
 
     def _find_ffmpeg(self):
@@ -448,12 +438,12 @@ class Window(QMainWindow):
             editor.fields_changed.connect(self.set_fields)
             if editor.exec():
                 self._edited(rows)
-            self.store.setValue("lookup_source", self.lookup.source)
-            self.store.setValue("lookup_region", self.lookup.region)
+            self.store.setValue("Lookup/source", self.lookup.source)
+            self.store.setValue("Lookup/store", self.lookup.region)
 
     def set_fields(self, fields):
         self.fields = fields
-        save_fields(self.store, fields)
+        settings.save_fields(self.store, fields)
 
     def customize_columns(self):
         dialog = ColumnsDialog(self.table.ordered_columns(), self)
@@ -461,8 +451,11 @@ class Window(QMainWindow):
             self.set_columns(dialog.fields)
 
     def set_columns(self, columns):
-        save_columns(self.store, columns)
         self.table.set_columns(columns)
+        self._save_columns()
+
+    def _save_columns(self):
+        settings.save_columns(self.store, self.table.ordered_columns(), self.table.layout_state())
 
     def swap_author_and_narrator(self):
         rows = self._editable_rows()
@@ -495,12 +488,12 @@ class Window(QMainWindow):
         if QImage.fromData(data).isNull():
             QMessageBox.warning(self, NAME, "This picture could not be read.")
             return
-        dialog = CoverDialog(data, self.store.value("cover_compress", True, bool),
-                             self.store.value("cover_quality", 90, int), self)
+        dialog = CoverDialog(data, self.store.value("Cover/compress", True, bool),
+                             self.store.value("Cover/quality", 90, int), self)
         if dialog.exec():
             if dialog.usable:
-                self.store.setValue("cover_compress", dialog.compress.isChecked())
-            self.store.setValue("cover_quality", dialog.quality.value())
+                self.store.setValue("Cover/compress", dialog.compress.isChecked())
+            self.store.setValue("Cover/quality", dialog.quality.value())
             self.set_cover(dialog.data)
 
     def set_cover(self, data):
@@ -586,8 +579,7 @@ class Window(QMainWindow):
 
         for widget in (self.add_files, self.add_folder):
             widget.setEnabled(not self.running and self.tools is not None)
-        for widget in (self.remove, self.clear):
-            widget.setEnabled(not self.running and bool(self.rows))
+        self.clear.setEnabled(not self.running and bool(self.rows))
         for widget in (self.output, self.browse, self.opus_button, self.clip, self.replace,
                        self.split, self.processes):
             widget.setEnabled(not self.running)
@@ -628,13 +620,15 @@ class Window(QMainWindow):
 
     def _show_log(self, on):
         self.log_button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
-        height = 220 if on else -self.log_panel.height() - self.splitter.handleWidth()
+        if not on:
+            self.log_height = self.log_panel.height()
+        height = self.log_height if on else -self.log_height - self.splitter.handleWidth()
         above = self.splitter.sizes()[0]
         self.log_panel.setVisible(on)
         if not self.isMaximized():      # leave the list as tall as it was
             self.resize(self.width(), self.height() + height)
         if on:
-            self.splitter.setSizes([above, 220])
+            self.splitter.setSizes([above, self.log_height])
 
     def _log(self, text):
         now = time.strftime("%H:%M:%S  ")
@@ -653,45 +647,13 @@ class Window(QMainWindow):
         swapped = [row for row in selected if row.book.looks_swapped()]
         self.swap.setVisible(bool(swapped) and len(swapped) == len(selected))
         self.swap.setEnabled(not self.running)
-        if len(selected) != 1:
-            self.cover.clear()
-            if selected:
-                self.cover.setText("Click to set\none cover for all")
-            self.details.setText(f"{len(selected)} books selected. Double-click or right-click them "
-                                 "to edit all their tags at once." if selected else "")
-            return
-        row = selected[0]
-        book = row.book
-        series = f"{book.series}, part {book.part}" if book.series and book.part else book.series
-        kbps = f" {book.bitrate // 1000} kbps" if book.bitrate else ""
-        lines = [
-            f"Title: {book.title or '(none)'}      Author: {book.author or '(none)'}",
-            f"Series: {series or '(none)'}      Narrator: {book.narrator or '(none)'}"
-            f"      Genre: {book.genre or '(none)'}",
-            f"Audio: {book.codec}{kbps}, {len(book.chapters)} chapters, {len(book.tags)} tags",
-            f"File: {book.path}",
-        ]
-        if book.missing():
-            lines.append("This book has no " + ", ".join(book.missing()) + ".")
-        if book.added:
-            lines.append("Filled in for Voice from other tags: " + ", ".join(
-                f"{name} = {values[0]}" for name, values in book.added.items()))
-        if swapped:
-            lines.append("The author and narrator look swapped. Voice would show the narrator as "
-                         "the author.")
-        lines.append(f"Status: {row.detail or row.status}")
-        self.details.setText("\n".join(lines))
-
-        picture = QPixmap()
-        try:
-            picture.loadFromData(engine.read_cover(book, self.tools) or b"")
-        except Exception:
-            pass  # only the preview; converting reports real problems
-        if picture.isNull():
-            self.cover.setText("No cover")
-        else:
-            self.cover.setPixmap(picture.scaled(self.cover.size(), Qt.KeepAspectRatio,
-                                                Qt.SmoothTransformation))
+        cover = None
+        if len(selected) == 1:
+            try:
+                cover = engine.read_cover(selected[0].book, self.tools)
+            except Exception:
+                pass    # only the preview; converting reports real problems
+        self.info.show_rows(selected, cover)
 
     # ---- output folder
 
@@ -700,7 +662,12 @@ class Window(QMainWindow):
                                                   self.output.text())
         if folder:
             self.output.setText(str(Path(folder)))
-            self.store.setValue("output", self.output.text())
+            self._remember_output()
+
+    def _remember_output(self):
+        # With / between folders, because \\ would be written twice in the file.
+        text = self.output.text().strip()
+        self.store.setValue("Conversion/output_folder", Path(text).as_posix() if text else "")
 
     def _open_output(self):
         folder = Path(self.output.text().strip())
@@ -881,6 +848,14 @@ class Window(QMainWindow):
             text += f" {bad} failed. Select one to see why."
         if self.stop.is_set():
             text = "Stopped. " + text
+        done = [row for row, _, _ in self.job if row.status == "Done"]
+        if self.remove_done.isChecked() and done:
+            names = [row.book.title or row.book.path.stem for row in done]
+            more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+            text += f" Removed from the list: {', '.join(names[:3])}{more}."
+            self._log("Removed from the list: " + ", ".join(names))
+            self.model.remove(done)
+            self._show_details()
         self.left.setText(text)
         self._refresh()
 
@@ -892,7 +867,12 @@ class Window(QMainWindow):
                 event.ignore()
                 return
         self.closing.set()
-        self.store.setValue("columns", json.dumps(self.table.layout_state()))
+        self._save_columns()
+        settings.save_place(self)
+        self.store.setValue("Window/book_height", self.info.height())
+        self.store.setValue("Window/book_dividers", self.info.splitter.sizes())
+        self.store.setValue("Window/log_height", self.log_panel.height()
+                            if self.log_button.isChecked() else self.log_height)
         if self.running:
             # Close once ffmpeg has stopped and the unfinished files are gone.
             self.stop.set()
@@ -925,7 +905,7 @@ def main():
 
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
-    window.show()
+    window.showMaximized() if window.start_maximized else window.show()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])
     sys.exit(app.exec())

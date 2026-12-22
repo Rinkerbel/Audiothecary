@@ -3,13 +3,13 @@
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QPointF, Qt
+from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor, QFont, QIcon, QImageReader, QPainter, QPalette, QPen, QPixmap, QTextCharFormat,
     QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QToolButton, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QToolButton, QWidget, QWidgetAction,
 )
 
 NUMBER = re.compile(r"\d*\.?\d*")
@@ -33,6 +33,60 @@ def picture_info(data):
 def is_number(text):
     """Also true for an empty text."""
     return bool(NUMBER.fullmatch(text))
+
+
+class Picture(QWidget):
+    """Shows a cover as large as it fits, or the outline of a book if there is none."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.picture, self.text, self.scaled = QPixmap(), "", None
+
+    def show_picture(self, data, text="No cover"):
+        """text is shown if data is no picture. Without a text there is no outline either."""
+        self.picture, self.text, self.scaled = QPixmap(), text, None
+        if data:
+            self.picture.loadFromData(data)
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.scaled = None
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        if self.picture.isNull():
+            if self.text:
+                self._outline(painter)
+            return
+        ratio = self.devicePixelRatioF()
+        if self.scaled is None:
+            self.scaled = self.picture.scaled(self.size() * ratio, Qt.KeepAspectRatio,
+                                              Qt.SmoothTransformation)
+            self.scaled.setDevicePixelRatio(ratio)
+        size = self.scaled.deviceIndependentSize()
+        painter.drawPixmap(QPointF((self.width() - size.width()) / 2,
+                                   (self.height() - size.height()) / 2), self.scaled)
+
+    def _outline(self, painter):
+        painter.setRenderHint(QPainter.Antialiasing)
+        color = self.palette().color(QPalette.PlaceholderText)
+        painter.setPen(QPen(color, 1.5))
+        side = min(self.width(), self.height()) - 3
+        frame = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+        painter.drawRoundedRect(frame, 6, 6)
+        # A closed book, seen from the front.
+        book = QRectF(0, 0, side * 0.26, side * 0.34)
+        book.moveCenter(QPointF(frame.center().x(), frame.top() + side * 0.36))
+        painter.drawRoundedRect(book, 3, 3)
+        spine = book.left() + book.width() * 0.18
+        painter.drawLine(QPointF(spine, book.top()), QPointF(spine, book.bottom()))
+        for line in (0.28, 0.42):
+            y = book.top() + book.height() * line
+            painter.drawLine(QPointF(spine + book.width() * 0.16, y),
+                             QPointF(book.right() - book.width() * 0.16, y))
+        painter.drawText(QRectF(frame.left() + 4, frame.top() + side * 0.58, side - 8, side * 0.4),
+                         Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.text)
 
 
 class NumberBox(QAbstractSpinBox):

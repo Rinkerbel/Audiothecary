@@ -80,10 +80,10 @@ FILE_COLUMNS = {
     "Size": (70, lambda r: megabytes(r.book.size), lambda r: r.book.size),
     "New size": (75, lambda r: megabytes(r.new_size) if r.new_size else "~" + megabytes(r.estimate),
                  lambda r: r.new_size or r.estimate),
-    "Status": (175, lambda r: r.status),
+    "Status": (165, lambda r: r.status),
 }
 INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
-WIDTHS = {"title": 260, "author": 140, "narrator": 140, "series": 150, "part": 45, "LANGUAGE": 70}
+WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "LANGUAGE": 70}
 SHOWN = {"title", "author", "narrator", "series", "part",
          *(INFO + name for name in ("chapters", "length", "size", "new size", "status"))}
 DEFAULT_NAMES = [column.name for column in default_columns()]
@@ -275,7 +275,37 @@ class BookTable(QTableView):
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(
             lambda point: self.column_menu().exec(header.mapToGlobal(point)))
+        self.widths, self.filling = {}, False      # as chosen, without what fills the view
+        header.sectionResized.connect(self._resized)
+        header.sectionMoved.connect(lambda *_: self._fill_view())
         self.reset_columns()
+
+    def _resized(self, index, before, now):
+        if not self.filling and before and now:     # 0 is a hidden column
+            self.widths[self.books.columns[index].key] = now
+        self._fill_view()
+
+    def _fill_view(self):
+        """The last column also gets the space that is left."""
+        if self.filling:
+            return
+        self.filling = True
+        header, columns = self.horizontalHeader(), self.books.columns
+        shown = [i for i in map(header.logicalIndex, range(header.count()))
+                 if i < len(columns) and not self.isColumnHidden(i)]
+        left = self.viewport().width()
+        for index in shown:
+            width = self.widths.get(columns[index].key, columns[index].width)
+            left -= width
+            if index == shown[-1]:
+                width += max(0, left)
+            if self.columnWidth(index) != width:
+                self.setColumnWidth(index, width)
+        self.filling = False
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fill_view()
 
     def _soften_rows(self):
         """Every other row gets a hint of the text colour. Fusion's own colour can be bright blue."""
@@ -314,6 +344,7 @@ class BookTable(QTableView):
     def reset_columns(self):
         """The usual order, widths and choice. Added columns stay, after the others."""
         header = self.horizontalHeader()
+        self.widths, self.filling = {}, True
         names = [field.name for field in self.books.fields]
         order = sorted(range(len(names)), key=lambda i: (
             DEFAULT_NAMES.index(names[i]) if names[i] in DEFAULT_NAMES else len(DEFAULT_NAMES), i))
@@ -322,8 +353,10 @@ class BookTable(QTableView):
             header.moveSection(header.visualIndex(index), position)
             self.setColumnWidth(index, column.width)
             self.setColumnHidden(index, not column.shown)
+        self.filling = False
         self.setSortingEnabled(True)
         header.setSortIndicator(-1, Qt.AscendingOrder)      # the order in which they were added
+        self._fill_view()
 
     def column_menu(self):
         menu = QMenu(self)
@@ -332,15 +365,19 @@ class BookTable(QTableView):
             action.setCheckable(True)
             action.setChecked(not self.isColumnHidden(index))
             action.setEnabled(column.key != "title")
-            action.toggled.connect(lambda on, i=index: self.setColumnHidden(i, not on))
+            action.toggled.connect(lambda on, i=index: self._show_column(i, on))
         menu.addSeparator()
         menu.addAction("Reset columns", self.reset_columns)
         menu.addAction("Customize columns…", self.customize.emit)
         return menu
 
+    def _show_column(self, index, on):
+        self.setColumnHidden(index, not on)
+        self._fill_view()
+
     def layout_state(self):
         header, columns = self.horizontalHeader(), self.books.columns
-        return {"columns": [[columns[i].key, self.columnWidth(i) or columns[i].width,
+        return {"columns": [[columns[i].key, self.widths.get(columns[i].key, columns[i].width),
                              not self.isColumnHidden(i)]
                             for i in map(header.logicalIndex, range(len(columns)))],
                 "sort": [columns[header.sortIndicatorSection()].key
@@ -349,15 +386,19 @@ class BookTable(QTableView):
 
     def restore_layout(self, state):
         header, keys = self.horizontalHeader(), [column.key for column in self.books.columns]
+        self.filling = True
         # Skip the columns of fields that are no longer there.
         for position, (key, width, shown) in enumerate(c for c in state["columns"] if c[0] in keys):
             index = keys.index(key)
             header.moveSection(header.visualIndex(index), position)
-            self.setColumnWidth(index, max(20, int(width)))
+            self.widths[key] = max(20, int(width))
+            self.setColumnWidth(index, self.widths[key])
             self.setColumnHidden(index, not shown)
+        self.filling = False
         key, descending = state["sort"]
         header.setSortIndicator(keys.index(key) if key in keys else -1,
                                 Qt.DescendingOrder if descending else Qt.AscendingOrder)
+        self._fill_view()
 
     def ordered_rows(self):
         """All rows from top to bottom, as they are sorted now."""
