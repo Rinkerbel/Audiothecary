@@ -46,5 +46,5 @@ cover, chapters and length), and one that does not match is reported as failed a
 - An MP3 book split into many files becomes many books. Joining them is not supported.
 - Settings and edits are saved next to the app: `settings.ini`, `edits.json` and `cover-` files. Move
   them along with it. The log is there too, as `converter.log`. It says where the parts of a book were
-  joined. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows
+  joined. **Detailed log** also adds the ffmpeg commands and their output, for finding problems. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows
   or `~/.config/VoiceConverter` on Linux, and says so in the log.

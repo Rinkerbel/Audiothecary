@@ -32,6 +32,7 @@ class Row:
     detail: str = ""
     seconds: float = 0          # converted so far
     started: float = 0
+    live: str = ""              # the line about its progress in the log
     parts: list | None = None   # (seconds done, seconds in total) for every part
     new_size: int = 0           # of the converted file, 0 without one that still counts
     estimate: float = 0

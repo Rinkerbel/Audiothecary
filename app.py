@@ -16,10 +16,12 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import (
+    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QSplitter,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -254,11 +256,28 @@ class Window(QMainWindow):
         self.log = QPlainTextEdit(readOnly=True, maximumBlockCount=5000)
         self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.log.setMinimumHeight(80)
-        self.log.hide()
+        self.log.setMinimumHeight(60)
+        # Books that are being converted, under the text so that it can be read and copied in peace.
+        self.live = QLabel(textFormat=Qt.PlainText)
+        self.live.setFont(self.log.font())
+        self.live.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.live.hide()
+        self.detailed = QCheckBox("Detailed log")
+        self.detailed.setToolTip("Also logs the ffmpeg commands and output. For finding problems.")
+        self.detailed.setChecked(self.store.value("detailed_log", False, bool))
+        self.detailed.toggled.connect(lambda on: self.store.setValue("detailed_log", on))
         self.log_open = QPushButton("Open log file")
         self.log_open.clicked.connect(self._open_log_file)
-        self.log_open.hide()
+        self.log_panel = QWidget()
+        below = QHBoxLayout()
+        below.addWidget(self.detailed)
+        below.addStretch()
+        below.addWidget(self.log_open)
+        panel = QVBoxLayout(self.log_panel)
+        panel.addWidget(self.log, 1)
+        panel.addWidget(self.live)
+        panel.addLayout(below)
+        self.log_panel.hide()
 
         grid = QGridLayout()
         grid.addWidget(QLabel("Output folder:"), 0, 0)
@@ -274,7 +293,6 @@ class Window(QMainWindow):
         grid.addWidget(self.left, 4, 0, 1, 2)
         grid.addWidget(self.selected_button, 4, 2, 1, 2)
         grid.addWidget(self.log_button, 5, 0)
-        grid.addWidget(self.log_open, 5, 2, 1, 2)
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -286,7 +304,7 @@ class Window(QMainWindow):
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.splitter.addWidget(body)
-        self.splitter.addWidget(self.log)
+        self.splitter.addWidget(self.log_panel)
         self.splitter.setStretchFactor(0, 1)
         self.setCentralWidget(self.splitter)
 
@@ -600,14 +618,13 @@ class Window(QMainWindow):
 
     def _show_log(self, on):
         self.log_button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
-        height = 180 if on else -self.log.height() - self.splitter.handleWidth()
+        height = 220 if on else -self.log_panel.height() - self.splitter.handleWidth()
         above = self.splitter.sizes()[0]
-        self.log.setVisible(on)
-        self.log_open.setVisible(on)
+        self.log_panel.setVisible(on)
         if not self.isMaximized():      # leave the list as tall as it was
             self.resize(self.width(), self.height() + height)
         if on:
-            self.splitter.setSizes([above, 180])
+            self.splitter.setSizes([above, 220])
 
     def _log(self, text):
         now = time.strftime("%H:%M:%S  ")
@@ -734,9 +751,10 @@ class Window(QMainWindow):
         self._refresh()
         threading.Thread(target=self._convert_all, daemon=True,
                          args=(list(self.job), self.settings, minutes, self.tools,
-                               self.processes.value(), self.split.isChecked())).start()
+                               self.processes.value(), self.split.isChecked(),
+                               self.detailed.isChecked())).start()
 
-    def _convert_all(self, job, settings, minutes, tools, processes, split):
+    def _convert_all(self, job, settings, minutes, tools, processes, split, detailed):
         def work(number, row, target, only_tags):
             name = row.book.title or row.book.path.stem
 
@@ -756,13 +774,14 @@ class Window(QMainWindow):
                     engine.convert(row.book, target, settings, tools, minutes,
                                    lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
-                                   parts_pool, log, turns[number + 1].set)
-                    took = max(time.monotonic() - began, 0.1)
-                    rate = (target.stat().st_size - row.book.cover_size) / 125 / max(length, 1)
-                    log(f"Average {rate:.1f} kbps, {length / took:.0f}x speed")
+                                   parts_pool, log, turns[number + 1].set, detailed)
                 row.new_size = target.stat().st_size
                 row.made = target, None if only_tags else asdict(settings), minutes
-                log(f"Done, {megabytes(row.new_size)}: {target}")
+                took, facts = max(time.monotonic() - began, 0.1), megabytes(row.new_size)
+                if not only_tags:
+                    rate = (row.new_size - row.book.cover_size) / 125 / max(length, 1)
+                    facts += f", {rate:.1f} kbps, {length / took:.0f}x speed"
+                log(f"Done in {took:.1f} s: {facts}, saved as {target}")
                 self.signals.finished.emit(
                     row, "Done", f"All tags, chapters and the cover were checked. "
                                  f"Saved as {target}")
@@ -797,6 +816,13 @@ class Window(QMainWindow):
         row.status = f"Converting, {row.seconds / work:.0%}"
         if row.seconds and now - row.started > 1:
             row.status += f", {row.seconds / (now - row.started):.0f}x"
+            finished = sum(part >= total for part, total in parts)
+            left = (work - row.seconds) * (now - row.started) / row.seconds
+            row.live = (f"{row.book.title or row.book.path.stem}: {clock(row.seconds)} of "
+                        f"{clock(work)}, {row.seconds / work:.0%}, "
+                        f"{row.seconds / (now - row.started):.0f}x, {finished} of {len(parts)} "
+                        f"parts finished, {clock(left)} left")
+            self._show_live()
         self.model.refresh(row)
         everything = sum(self._work(r) for r, _, tags in self.job if not tags) or 1
         done = sum(r.seconds for r, _, tags in self.job if not tags)
@@ -809,8 +835,14 @@ class Window(QMainWindow):
                               f"{clock(everything)} converted in {clock(elapsed)}, about "
                               f"{clock((everything - done) / speed)} left, {speed:.0f}x speed")
 
+    def _show_live(self):
+        lines = [row.live for row, *_ in self.job if row.live]
+        self.live.setText("\n".join(lines))
+        self.live.setVisible(bool(lines))
+
     def _finished(self, row, status, detail):
-        row.status, row.detail = status, detail
+        row.status, row.detail, row.live = status, detail, ""
+        self._show_live()
         if status in ("Done", "Failed"):
             row.seconds, row.parts = self._work(row), None
             self._show_progress()

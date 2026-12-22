@@ -185,11 +185,51 @@ def test_log_file(window, m4b, tmp_path):
     assert window.log.isVisible() and window.log_open.isVisible()
     text = (tmp_path / "converter.log").read_text(encoding="utf-8")
     for part in (app.NAME + " " + engine.VERSION, "Using ffmpeg", "Input: ", "Output: Opus in .m4b",
-                 "Checked: ", "Average ", "Done, "):
+                 "Checked: ", "Done in ", " kbps, "):
         assert part in text, part
     assert text.count("Input: ") == 1
     window.log_button.click()
-    assert window.log.isHidden() and window.log_open.isHidden()
+    assert window.log_panel.isHidden()
+
+
+def test_live_line_in_the_log(window, m4b, tmp_path):
+    drop(window, m4b)
+    window.log_button.click()
+    row = window.rows[0]
+    window.job, window.running, window.started = [(row, None, False)], True, time.monotonic() - 10
+    row.started = time.monotonic() - 10
+    before = window.log.toPlainText()
+    window._progress(row, [(40, 40), (20, 80.18)])
+    line = window.live.text()
+    assert "0:01:00 of 0:02:00, 50%, 6x, 1 of 2 parts finished, 0:00:10 left" in line
+    assert window.live.isVisible() and window.log.toPlainText() == before
+    window._finished(row, "Done", "")
+    window.running = False
+    assert not window.live.isVisible()
+    assert "parts finished" not in (tmp_path / "converter.log").read_text(encoding="utf-8")
+
+
+def test_new_lines_do_not_disturb_reading_the_log(window):
+    window.log_button.click()
+    for number in range(200):
+        window._log(f"line {number}")
+    bar = window.log.verticalScrollBar()
+    assert bar.value() == bar.maximum()
+    window.log.moveCursor(window.log.textCursor().MoveOperation.Start)
+    window.log.moveCursor(window.log.textCursor().MoveOperation.EndOfLine,
+                          window.log.textCursor().MoveMode.KeepAnchor)
+    bar.setValue(5)
+    chosen = window.log.textCursor().selectedText()
+    window._log("another line")
+    assert bar.value() == 5 and window.log.textCursor().selectedText() == chosen != ""
+
+
+def test_detailed_log_is_remembered(window):
+    assert not window.detailed.isChecked()
+    window.detailed.setChecked(True)
+    again = app.Window(window.store)
+    assert again.detailed.isChecked()
+    again.deleteLater()
 
 
 def test_log_file_stays_small(tmp_path):

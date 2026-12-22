@@ -413,6 +413,7 @@ class ListDialog(QDialog):
     """Changes a list of fields or columns. The result is in self.fields."""
 
     title = noun = note = ""
+    source = "Tag"
     kinds, fixed = KINDS, []        # fixed ones can be renamed and moved, but not removed
     defaults = staticmethod(default_fields)
 
@@ -421,15 +422,15 @@ class ListDialog(QDialog):
         self.setWindowTitle(self.title)
         self.fields = [replace(field) for field in fields]
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Display name", "Tag or property" if self.kinds is COLUMN_KINDS
-                                              else "Tag", "Type"])
+        self.table.setHorizontalHeaderLabels(["Display name", self.source, "Type"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
-        self.add_button, self.remove_button = QPushButton(f"Add {self.noun}"), QPushButton(f"Remove {self.noun}")
+        self.add_button = QPushButton(f"Add {self.noun}")
+        self.remove_button = QPushButton(f"Remove {self.noun}")
         self.up.clicked.connect(lambda: self.move(-1))
         self.down.clicked.connect(lambda: self.move(1))
         self.remove_button.clicked.connect(self.remove)
@@ -535,6 +536,7 @@ class FieldsDialog(ListDialog):
 
 class ColumnsDialog(ListDialog):
     title, noun, fixed, kinds = "Customize columns", "column", ["title"], COLUMN_KINDS
+    source = "Tag or property"
     defaults = staticmethod(default_columns)
     note = ("This only changes the list of books, not their tags. The type decides how a column is "
             "sorted.")

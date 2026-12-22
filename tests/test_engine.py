@@ -294,6 +294,26 @@ def test_log_explains_one_piece(tmp_path):
     assert any("one piece, because discontinuous transmission" in line for line in log)
 
 
+def test_detailed_log(tmp_path):
+    source, plain, detailed = make_source(tmp_path, "a.m4b", [30], "aac"), [], []
+    for log in (plain, detailed):
+        convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, parts=2,
+                pool=ThreadPoolExecutor(2), log=log.append, detailed=log is detailed)
+    plain, detailed = "\n".join(plain), "\n".join(detailed)
+    for text in ("-progress", "ffmpeg says:", "Joining took", "x speed", "Checking took"):
+        assert text in detailed and text not in plain, text
+    assert "out_time" not in detailed and "size=" not in plain
+
+
+def test_only_the_harmless_warning_is_hidden():
+    said = ("[mov,mp4,m4a,3gp,3g2,mj2 @ 000001] stream 1, timescale not set\n"
+            "    Last message repeated 1 times\n[aac @ 02] Input buffer exhausted\n"
+            "    Last message repeated 3 times\n[mov @ 03] stream 0, something else")
+    assert engine._worth_logging(said) == ("[aac @ 02] Input buffer exhausted\n"
+                                           "    Last message repeated 3 times\n"
+                                           "[mov @ 03] stream 0, something else")
+
+
 def test_log_has_the_whole_ffmpeg_error(tmp_path):
     source, log = make_source(tmp_path, "a.m4b", [20], "aac"), []
     with pytest.raises(engine.ConversionError):
