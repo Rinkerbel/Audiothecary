@@ -30,7 +30,8 @@ cover, chapters and length), and one that does not match is reported as failed a
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags.
 - **Look up online…** in the tag editor finds the book on [Audnexus](https://audnex.us), by its ASIN,
-  ISBN, title or file name, or by what you type. You choose the book and tick what to take over. The
+  ISBN, title or file name, or by what you type. You choose the book and tick what to take over, also
+  the cover and the names of the chapters, which keep their times. The
   search sends only those words and the store, after you click **Search**. Covers come from Amazon.
 - **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
   field are under **Other tags** and are kept.

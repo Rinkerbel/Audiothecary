@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from statistics import median
 
 ADDRESS = "https://api.audnex.us"
 COVERS = "https://m.media-amazon.com/"
@@ -151,7 +152,9 @@ def _names(people):
 
 def _found(data, region):
     series = data.get("seriesPrimary") or {}
-    genres = [g.get("name", "") for g in data.get("genres") or [] if g.get("type") == "genre"]
+    # The genres first, then the finer ones, which are called tags.
+    genres = sorted(data.get("genres") or [], key=lambda g: g.get("type") != "genre")
+    genres = dict.fromkeys(g["name"] for g in genres if g.get("name"))
     values = {
         "title": data.get("title"), "author": _names(data.get("authors")),
         "narrator": _names(data.get("narrators")), "series": series.get("name"),
@@ -159,10 +162,64 @@ def _found(data, region):
         "DATE": (data.get("releaseDate") or "")[:10], "PUBLISHER": data.get("publisherName"),
         "LANGUAGE": (data.get("language") or "").title(), "ASIN": data.get("asin"),
         "DESCRIPTION": _plain(data.get("summary") or data.get("description")),
-        "SUBTITLE": data.get("subtitle"), "ISBN": data.get("isbn")}
+        "SUBTITLE": data.get("subtitle"), "ISBN": data.get("isbn"),
+        "COPYRIGHT": data.get("copyright")}
     return Found(data.get("asin") or "", region, int(data.get("runtimeLengthMin") or 0),
                  data.get("formatType") == "abridged", data.get("image") or "",
                  {name: str(value).strip() for name, value in values.items() if value})
+
+
+# ---------------------------------------------------------------- names of chapters
+
+_NUMBER = (r"(?:\d+|[ivxl]+|(?:twenty|thirty|forty|fifty)?[\s-]?(?:one|two|three|four|five|six|"
+           r"seven|eight|nine)|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|"
+           r"forty|fifty)")
+_GENERIC = re.compile(
+    r"(?:(?:chapter|track|part|section|kapitel|teil|chapitre|partie|piste|cap[ií]tulo|capitolo|"
+    rf"parte|第)?[\s_#.-]*{_NUMBER}[\s.:]*章?)?", re.IGNORECASE)
+_CREDITS = re.compile(r"(?:opening|end|closing) credits|intro|outro", re.IGNORECASE)
+SAME_START = 4      # seconds that a chapter may be away from where it should be
+
+
+@dataclass
+class Chapters:
+    names: list = field(default_factory=list)   # empty if there is nothing to offer
+    note: str = ""                              # why there is nothing, or what to look out for
+    suggested: bool = False
+
+
+def _is_generic(name):
+    return bool(_GENERIC.fullmatch(name.strip()))
+
+
+def chapters(found, book, stopped=None):
+    """The names Audnexus has for the chapters of this book, if they clearly belong to them."""
+    if not book.chapters:
+        return Chapters(note="This book has no chapters.")
+    data = _ask(f"/books/{found.asin}/chapters", stopped or threading.Event(), region=found.region)
+    theirs = (data or {}).get("chapters") or []
+    if not theirs:
+        return Chapters(note="Audnexus has no chapters for this book.")
+    if len(theirs) != len(book.chapters):
+        return Chapters(note=f"Not offered: Audnexus has {len(theirs)} chapters, and this book has "
+                             f"{len(book.chapters)}.")
+    # Without Audible's spoken intro, everything after the first chapter is a few seconds earlier.
+    away = [(their.get("startOffsetMs") or 0) / 1000 - start
+            for their, (start, _) in zip(theirs, book.chapters)]
+    intro = (data.get("brandIntroDurationMs") or 0) / 1000
+    shift = median(away[1:]) if len(away) > 1 else 0
+    if (abs(shift) > intro + SAME_START or abs(away[0]) > intro + SAME_START
+            or any(abs(seconds - shift) > SAME_START for seconds in away[1:])):
+        return Chapters(note="Not offered: the chapters of Audnexus start at other times.")
+    names = [" ".join(str(their.get("title") or "").split()) for their in theirs]
+    if all(_is_generic(name) or _CREDITS.fullmatch(name) for name in names):
+        return Chapters(note="Not offered: Audnexus only has numbered chapters too.")
+    if names == book.chapter_names:
+        return Chapters(note="The chapters already have the names that Audnexus has.")
+    accurate = data.get("isAccurate") is not False
+    note = "" if accurate else "Audnexus says that these chapters may be inaccurate."
+    return Chapters(names, note, accurate and all(map(_is_generic, book.chapter_names))
+                    and score(found, book) >= 0.8)
 
 
 # ---------------------------------------------------------------- how to look for a book

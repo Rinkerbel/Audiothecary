@@ -20,7 +20,7 @@ from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
-from lookup_dialog import LookupDialog
+from lookup_dialog import Choice, LookupDialog
 
 
 def wrap(text):
@@ -243,7 +243,7 @@ class TagEditor(QDialog):
                  read_cover=lambda book: None):
         super().__init__(parent)
         self.region, self.read_cover = region, read_cover
-        self.online = {}        # number of a book: (values, cover) that were found online
+        self.online = {}        # number of a book: the Choice of what was found online
         self.books, self.shown = books, fields or default_fields()
         self.setWindowTitle(f"Edit the tags of {len(books)} books" if len(books) > 1
                             else f"Edit tags: {books[0].title or books[0].path.name}")
@@ -304,7 +304,7 @@ class TagEditor(QDialog):
             caption = QLabel(field.label + ":")
             tag = self.books[0].tag_of(field.name) if field.tag == field.name else field.tag
             for widget in (caption, edit):
-                widget.setToolTip(wrap(f"Stored as {field.tag}.\n\n{SEVERAL}"))
+                widget.setToolTip(wrap(f"Stored as {tag}.\n\n{SEVERAL}"))
             form.addRow(caption, row)
 
         self.others = QTableWidget(0, 2)
@@ -348,11 +348,12 @@ class TagEditor(QDialog):
 
     def _show_note(self):
         text = "The converted book gets these tags. The original file is not changed."
-        covers = sum(cover is not None for _, cover in self.online.values())
+        extra = {"cover": any(c.cover is not None for c in self.online.values()),
+                 "chapter names": any(c.chapters for c in self.online.values())}
         if len(self.books) > 1 and self.online:
             text += f" OK also saves what was found online for {len(self.online)} of these books."
-        elif covers:
-            text += " OK also saves the new cover."
+        elif any(extra.values()):
+            text += f" OK also saves the new {' and '.join(n for n, new in extra.items() if new)}."
         self.note.setText(text)
 
     def _with_changes(self):
@@ -363,11 +364,13 @@ class TagEditor(QDialog):
 
     def _apply(self, books, changes):
         for number, book in enumerate(books):
-            values, cover = self.online.get(number, ({}, None))
-            for name, text in [*values.items(), *changes]:
+            choice = self.online.get(number, Choice())
+            for name, text in [*choice.values.items(), *changes]:
                 book.set(name, text)
-            if cover is not None:
-                book.set_cover(cover)
+            if choice.cover is not None:
+                book.set_cover(choice.cover)
+            if choice.chapters:
+                book.set_chapter_names(choice.chapters)
 
     def look_up(self):
         self.setFocus()     # finishes a cell that is still being typed in
@@ -381,13 +384,16 @@ class TagEditor(QDialog):
         self.region_changed.emit(region)
 
     def use_found(self, chosen):
-        for number, (values, cover) in chosen.items():
+        for number, choice in chosen.items():
+            before = self.online.get(number, Choice())
+            values = {**before.values, **choice.values}
             if len(self.books) == 1:
                 # Show them in the fields, where they can still be changed.
                 self._fill({**dict(self.changes()), **values})
                 values = {}
-            before = self.online.get(number, ({}, None))
-            self.online[number] = {**before[0], **values}, before[1] if cover is None else cover
+            self.online[number] = Choice(
+                values, before.cover if choice.cover is None else choice.cover,
+                choice.chapters or before.chapters)
         self._show_note()
 
     def customize(self):

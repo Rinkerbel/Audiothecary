@@ -1,18 +1,32 @@
 """The window that finds a book online and shows what could be taken over."""
 
 import threading
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QWidget,
 )
 
 import lookup
+from fields import Field
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, PREVIEW = 56, 180
+# Offered as well, if the tag editor has no field for them.
+MORE_FIELDS = [Field("Subtitle", "SUBTITLE"), Field("ISBN", "ISBN"),
+               Field("Copyright", "COPYRIGHT")]
+
+
+@dataclass
+class Choice:
+    """What to take over for one book."""
+    values: dict = field(default_factory=dict)      # tag or field: text
+    cover: bytes | None = None                      # None: it stays as it is
+    chapters: list | None = None                    # all names, or None
 
 
 class _Answers(QObject):
@@ -43,17 +57,20 @@ def _cell(text, tooltip=""):
 class LookupDialog(QDialog):
     """Goes through the books one by one. The result is in self.chosen, and nothing else changes.
 
-    chosen has (values, cover) for the number of every book for which something was taken over. The
-    cover is None if it stays as it is. read_cover gets a book and returns its picture.
+    chosen has a Choice for the number of every book for which something was taken over. read_cover
+    gets a book and returns its picture.
     """
 
     region_changed = Signal(str)
 
     def __init__(self, books, fields, region="us", read_cover=lambda book: None, parent=None):
         super().__init__(parent)
-        self.books, self.fields, self.read_cover = books, fields, read_cover
+        names = {f.name for f in fields}
+        self.fields = [*fields, *(f for f in MORE_FIELDS if f.name not in names)]
+        self.books, self.read_cover, self.names = books, read_cover, lookup.Chapters()
         self.at, self.chosen, self.results, self.searching = -1, {}, [], False
         self.jobs, self.number, self.stopped = {}, 0, threading.Event()
+        self.waiting = False
         self.answers = _Answers()
         self.answers.ready.connect(self._answered)
 
@@ -91,18 +108,36 @@ class LookupDialog(QDialog):
         for column in (1, 2):
             self.values.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
         self.values.itemChanged.connect(self._ticks_changed)
+        self.names_table = _table(["Start", "Current", "Found"])
+        self.names_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.names_table.setColumnWidth(0, 80)
+        for column in (1, 2):
+            self.names_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        self.names_note = QLabel(wordWrap=True)
+        page = QWidget()
+        inside = QVBoxLayout(page)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.addWidget(self.names_table, 1)
+        inside.addWidget(self.names_note)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.values, "Tags")
+        self.tabs.addTab(page, "Chapter names")
         self.now, self.new = QLabel(alignment=Qt.AlignCenter), QLabel(alignment=Qt.AlignCenter)
         self.cover = QCheckBox("Replace the cover")
         self.cover.toggled.connect(self._ticks_changed)
+        self.chapters = QCheckBox("Replace the chapter names")
+        self.chapters.setToolTip("The chapters keep their times")
+        self.chapters.toggled.connect(self._ticks_changed)
         covers = QGridLayout()
         for column, (caption, label) in enumerate((("Current", self.now), ("Found", self.new))):
             label.setFixedSize(PREVIEW, PREVIEW)
             covers.addWidget(QLabel(caption, alignment=Qt.AlignCenter), 0, column)
             covers.addWidget(label, 1, column)
-        covers.addWidget(self.cover, 2, 0, 1, 2, Qt.AlignCenter)
-        covers.setRowStretch(3, 1)
+        covers.addWidget(self.cover, 2, 0, 1, 2)
+        covers.addWidget(self.chapters, 3, 0, 1, 2)
+        covers.setRowStretch(4, 1)
         lower = QHBoxLayout()
-        lower.addWidget(self.values, 1)
+        lower.addWidget(self.tabs, 1)
         lower.addLayout(covers)
 
         several = len(books) > 1
@@ -254,7 +289,7 @@ class LookupDialog(QDialog):
             best = clear and row == 0
             texts = [value("title") + (" (abridged)" if result.abridged else ""), value("author"),
                      value("narrator"), f"{value('series')} {value('part')}", length,
-                     value("LANGUAGE"), f"Best match, {match}" if best else match]
+                     value("LANGUAGE"), "Best match" if best else match]
             for column, text in enumerate(texts):
                 item = _cell(text, text)
                 if best:
@@ -321,6 +356,30 @@ class LookupDialog(QDialog):
             self._start(lambda stopped: lookup.download_cover(result, stopped, 500),
                         lambda data, _: result is self.selected()
                         and self._picture(self.new, data))
+            self._show_names(lookup.Chapters(note="Looking for the names of the chapters…"))
+            # Whoever is quick would miss them, so wait for the answer.
+            self.waiting, book = True, self.book
+            self._ticks_changed()
+            self._start(lambda stopped: lookup.chapters(result, book, stopped),
+                        lambda names, problem: result is self.selected()
+                        and self._show_names(names or lookup.Chapters(note=str(problem))))
+        else:
+            self._show_names(lookup.Chapters())
+
+    def _show_names(self, names):
+        self.names, self.waiting = names, False
+        self.names_note.setText(names.note)
+        self.names_note.setVisible(bool(names.note))
+        self.tabs.setTabText(1, f"Chapter names ({len(names.names)})" if names.names
+                             else "Chapter names")
+        self.names_table.setRowCount(len(names.names))
+        for row, (new, (start, old)) in enumerate(zip(names.names, self.book.chapters)):
+            seconds = int(start)
+            clock = f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+            for column, text in enumerate((clock, old, new)):
+                self.names_table.setItem(row, column, _cell(text, text))
+        self.chapters.setEnabled(bool(names.names))
+        self.chapters.setChecked(names.suggested)
         self._ticks_changed()
 
     def ticked(self):
@@ -330,18 +389,22 @@ class LookupDialog(QDialog):
                 self.selected().values[self.values.item(row, 0).data(Qt.UserRole)] for row in rows}
 
     def _ticks_changed(self):
-        self.use.setEnabled(bool(self.selected() and (self.ticked() or self.cover.isChecked())))
+        self.use.setEnabled(bool(self.selected() and not self.waiting and (
+            self.ticked() or self.cover.isChecked() or self.chapters.isChecked())))
 
     def take_over(self):
-        values, result = self.ticked(), self.selected()
+        choice, result = Choice(self.ticked()), self.selected()
+        if self.chapters.isChecked():
+            choice.chapters = self.names.names
         if not self.cover.isChecked():
-            self.chosen[self.at] = values, None
+            self.chosen[self.at] = choice
             self.next_book()
             return
 
         def with_cover(data, problem):
             if data and not QImage.fromData(data).isNull():
-                self.chosen[self.at] = values, data
+                choice.cover = data
+                self.chosen[self.at] = choice
                 self.next_book()
             else:
                 self.status.setText(str(problem or "The cover could not be downloaded."))

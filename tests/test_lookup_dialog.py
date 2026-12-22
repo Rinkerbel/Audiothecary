@@ -9,13 +9,15 @@ from PySide6.QtWidgets import QApplication
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
-from test_lookup import HOBBIT, SHORT, make_book, server  # noqa: F401
+from test_lookup import (  # noqa: F401
+    HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
+)
 import app
 import lookup
 from dialogs import TagEditor
 from engine import read_book
 from fields import default_fields
-from lookup_dialog import LookupDialog
+from lookup_dialog import Choice, LookupDialog
 
 
 @pytest.fixture
@@ -68,16 +70,40 @@ def test_compare_and_use(server, pictures):
     assert found[1][0] == "The Hobbit (abridged)" and found[1][4] == "3:42 (-442 min)"
     # Only the empty fields are ticked, and equal ones cannot be.
     assert set(dialog.ticked()) == {"narrator", "series", "part", "DATE", "PUBLISHER", "ASIN",
-                                    "DESCRIPTION"}
+                                    "DESCRIPTION", "ISBN"}
+    wait(dialog.use.isEnabled)
+    assert not dialog.chapters.isEnabled() and "no chapters" in dialog.names_note.text()
     language = next(r for r, row in enumerate(rows(dialog.values)) if row[0] == "Language")
     assert not dialog.values.item(language, 0).flags() & Qt.ItemIsUserCheckable
     assert not dialog.cover.isChecked()
     dialog.values.item(1, 0).setCheckState(Qt.Checked)
+    wait(dialog.use.isEnabled)
     dialog.use.click()
-    values, picture = dialog.chosen[0]
-    assert dialog.result() and picture is None
+    choice = dialog.chosen[0]
+    values = choice.values
+    assert dialog.result() and choice.cover is None and choice.chapters is None
     assert values["author"] == "J.R.R. Tolkien" and "GENRE" not in values
     assert vars(book) == vars(before)
+
+
+def test_chapter_names(server, pictures):
+    names = ["Prologue", "The Road"]
+    server.answers = [(200, {}, [HOBBIT]), (200, {}, audnexus_chapters([0, 64], names))]
+    dialog = open_dialog(with_chapters([0, 60], ["Chapter 1", "Chapter 2"]))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    assert rows(dialog.names_table) == [["0:00:00", "Chapter 1", "Prologue"],
+                                        ["0:01:00", "Chapter 2", "The Road"]]
+    assert dialog.chapters.isChecked() and dialog.tabs.tabText(1) == "Chapter names (2)"
+    dialog.use.click()
+    assert dialog.chosen[0].chapters == names
+
+
+def test_editor_hides_other_names_of_a_field(pictures):
+    book = make_book(title="x", DATE="2022", **{"RELEASE DATE": "2022-03-15", "OTHER": "1"})
+    editor = TagEditor([book])
+    assert editor.fields["DATE"].text() == "2022-03-15"
+    assert [row[0] for row in rows(editor.others)] == ["OTHER"]
 
 
 def test_several_books(server, pictures):
@@ -87,15 +113,17 @@ def test_several_books(server, pictures):
     assert dialog.heading.text().startswith("Book 1 of 3: The Hobbit")
     assert not dialog.finish.isEnabled()
     search(dialog)
+    wait(dialog.use.isEnabled)
     dialog.use.click()
     wait(lambda: not dialog.searching)
     assert "Nothing was found" in dialog.status.text() and dialog.finish.isEnabled()
     dialog.skip.click()
     wait(lambda: not dialog.searching)
     dialog.cover.setChecked(True)
+    wait(dialog.use.isEnabled)
     dialog.use.click()
     wait(lambda: not dialog.isVisible())
-    assert set(dialog.chosen) == {0, 2} and dialog.chosen[2][1] == pictures[0]
+    assert set(dialog.chosen) == {0, 2} and dialog.chosen[2].cover == pictures[0]
 
 
 def test_problem_and_own_words(server, pictures, monkeypatch):
@@ -128,27 +156,34 @@ def test_editor_saves_only_with_ok(window, m4b, pictures):  # noqa: F811
     wait(lambda: window.rows and not window.reading)
     book = window.rows[0].book
     before = copy.deepcopy(book)
-    chosen = {0: ({"PUBLISHER": "Recorded Books", "title": "Found"}, pictures[0])}
+    names = ["Prologue", *book.chapter_names[1:]]
+    chosen = {0: Choice({"PUBLISHER": "Recorded Books", "title": "Found"}, pictures[0], names)}
 
     editor = TagEditor([book], window, window.fields)
     editor._type(editor.fields["LANGUAGE"], "Typed")
     editor.use_found(chosen)
     assert editor.fields["PUBLISHER"].text() == "Recorded Books"
-    assert editor.fields["LANGUAGE"].text() == "Typed" and "new cover" in editor.note.text()
+    assert editor.fields["LANGUAGE"].text() == "Typed"
+    assert "cover and chapter names" in editor.note.text()
     editor.reject()
     assert vars(book) == vars(before)
 
     editor.accept()
     window._edited([window.rows[0]])
     assert (book.title, book.get("LANGUAGE"), book.new_cover) == ("Found", "Typed", pictures[0])
+    assert book.chapter_names == names
+    again = read_book(m4b, app.engine.find_tools())
+    window.edits.apply(again)
+    assert again.chapter_names == names and again.title == "Found"
     book.undo_edits()
+    assert book.chapter_names == before.chapter_names and not book.is_edited()
     assert book.tags == before.tags and book.new_cover is None
 
 
 def test_editor_with_several_books(pictures):
     books = [make_book(title="One"), make_book(title="Two", LANGUAGE="German")]
     editor = TagEditor(books)
-    editor.use_found({1: ({"LANGUAGE": "English", "part": "2", "series": "S"}, None)})
+    editor.use_found({1: Choice({"LANGUAGE": "English", "part": "2", "series": "S"})})
     assert "1 of these books" in editor.note.text()
     editor._type(editor.fields["GENRE"], "Fantasy")
     assert [b.get("LANGUAGE") for b in editor._with_changes()] == ["", "English"]

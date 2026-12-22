@@ -64,6 +64,56 @@ def make_book(name="x.m4b", duration=664 * 60, **tags):
     return book
 
 
+def with_chapters(starts, names):
+    book = make_book(title="The Hobbit", author="J.R.R. Tolkien")
+    book.file_chapters = list(zip(starts, names))
+    book.set_chapter_names(names)
+    return book
+
+
+def audnexus_chapters(starts, names, **more):
+    return {"brandIntroDurationMs": 3970, "isAccurate": True, **more, "chapters": [
+        {"startOffsetMs": int(s * 1000), "title": n} for s, n in zip(starts, names)]}
+
+
+@pytest.mark.parametrize("theirs, ours, more, offered, suggested, note", [
+    ([0, 60, 120], ["Chapter 1", "002", "Track 3"], {}, True, True, ""),
+    ([0, 64, 124], ["", "Chapter Two", "III"], {}, True, True, ""),             # Audible's intro
+    ([0, 60, 120], ["Chapter 1", "A name", "3"], {}, True, False, ""),
+    ([0, 60, 120], ["1", "2", "3"], {"isAccurate": False}, True, False, "inaccurate"),
+    ([0, 60, 130], ["1", "2", "3"], {}, False, False, "other times"),
+    ([0, 90, 150], ["1", "2", "3"], {}, False, False, "other times"),
+    ([0, 60, 120], ["Prologue", "The Road", "End"], {}, False, False, "already"),
+    ([0, 60, 120], ["1", "2"], {}, False, False, "3 chapters, and this book has 2")])
+def test_chapter_names(server, theirs, ours, more, offered, suggested, note):
+    names = ["Prologue", "The Road", "End"]
+    server.answers = [(200, {}, audnexus_chapters(theirs, names, **more))]
+    found = result(664, title="The Hobbit", author="J.R.R. Tolkien")
+    chapters = lookup.chapters(found, with_chapters([0, 60, 120], ours))
+    assert chapters.names == (names if offered else [])
+    assert chapters.suggested == suggested and note in chapters.note
+    assert bool(note) == bool(chapters.note)
+    assert server.asked[0][:2] == ("/books/x/chapters", {"region": ["us"]})
+
+
+def test_numbered_chapters_are_not_offered(server):
+    server.answers = [(200, {}, audnexus_chapters([0, 60], ["Opening Credits", "Chapter 1"])),
+                      (404, {}, {})]
+    book = with_chapters([0, 60], ["a", "b"])
+    assert "numbered" in lookup.chapters(result(), book).note
+    other = lookup.Found("y", "us")
+    assert "no chapters for this" in lookup.chapters(other, book).note
+    assert "has no chapters" in lookup.chapters(result(), make_book(title="x")).note
+
+
+def test_generic_names():
+    generic = ["", "1", "001", "Chapter 12", "Track_03", "Chapter Twenty-One", "Kapitel 4", "IV.",
+               "Capítulo 7", "第3章", "chapter nineteen"]
+    real = ["Prologue", "Chapter 1: The Road", "Mild", "One Day", "The 13th", "Part of the World"]
+    assert [n for n in generic if not lookup._is_generic(n)] == []
+    assert [n for n in real if lookup._is_generic(n)] == []
+
+
 def ways(name="x.m4b", **tags):
     return [(w.by, w.text) for w in lookup.searches(make_book(name, **tags))]
 
@@ -102,7 +152,8 @@ def test_values(server):
     assert server.asked[0][:2] == ("/books/B0099RKI5W", {"region": ["uk"]})
     assert found.values == {
         "title": "The Hobbit", "author": "J.R.R. Tolkien", "narrator": "Rob Inglis, Second Reader",
-        "series": "The Lord of the Rings", "part": "0.5", "GENRE": "Fantasy", "DATE": "2012-10-09",
+        "series": "The Lord of the Rings", "part": "0.5",
+        "GENRE": "Fantasy, Epic", "DATE": "2012-10-09",
         "PUBLISHER": "Recorded Books", "LANGUAGE": "English", "ASIN": "B0099RKI5W",
         "DESCRIPTION": "One & two\nThree\nfour", "ISBN": "9781470337582"}
     assert (found.minutes, found.abridged, found.region) == (664, False, "uk")
