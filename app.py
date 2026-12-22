@@ -2,8 +2,10 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +30,33 @@ NAME = "Voice Audiobook Converter"
 ICON = Path(__file__).resolve().parent / "icon.ico"
 
 
+def open_store(folder=engine.APP_DIR, old=None):
+    """The saved settings, which sit next to the app, and a line for the log.
+
+    Older versions kept them in the settings folder of the user. The first start copies them from
+    there. That folder is still used where the app may not write next to itself.
+    """
+    old = old or QSettings(QSettings.IniFormat, QSettings.UserScope, "VoiceConverter",
+                           "VoiceConverter")
+    before, file = Path(old.fileName()), Path(folder) / "settings.ini"
+    try:
+        tempfile.TemporaryFile(dir=folder).close()
+        if file.exists():
+            with open(file, "r+b"):
+                pass
+        elif before.exists():
+            for path in [before.parent / "edits.json", *before.parent.glob("cover-*")]:
+                if path.exists() and not (Path(folder) / path.name).exists():
+                    shutil.copyfile(path, Path(folder) / path.name)
+            shutil.copyfile(before, file)       # last, because it marks the copy as complete
+            return (QSettings(str(file), QSettings.IniFormat),
+                    f"Copied your settings from {before.parent} to {folder}")
+    except OSError as error:
+        return old, (f"The settings cannot be saved next to the app, so they are in "
+                     f"{before.parent}. {error}")
+    return QSettings(str(file), QSettings.IniFormat), f"Settings: {file}"
+
+
 class CoverLabel(QLabel):
     clicked = Signal()
 
@@ -48,13 +77,12 @@ class Signals(QObject):
 
 
 class Window(QMainWindow):
-    def __init__(self, store=None):
+    def __init__(self, store):
         super().__init__()
         self.setWindowTitle(NAME)
         self.resize(1200, 760)
         self.setAcceptDrops(True)
-        self.store = store or QSettings(QSettings.IniFormat, QSettings.UserScope,
-                                        "VoiceConverter", "VoiceConverter")
+        self.store = store
         self.edits = EditStore(Path(self.store.fileName()).parent)
         self.model = BookModel()
         self.model.edited.connect(lambda row: self._edited([row]))
@@ -235,12 +263,12 @@ class Window(QMainWindow):
 
     def _load_settings(self):
         try:
-            return OpusSettings(**json.loads(self.store.value("opus", "{}", str)))
+            return OpusSettings.from_saved(json.loads(self.store.value("opus", "{}", str)))
         except (TypeError, ValueError):
             return OpusSettings()
 
     def _edit_settings(self):
-        dialog = OpusDialog(self.settings, bool(self.tools and self.tools.has_dtx), self)
+        dialog = OpusDialog(self.settings, self)
         if dialog.exec():
             self.settings = dialog.settings()
             self.store.setValue("opus", json.dumps(asdict(self.settings)))
@@ -250,12 +278,10 @@ class Window(QMainWindow):
         try:
             self.tools = engine.find_tools()
             self.warning_bar.hide()
+            self._log(f"Using ffmpeg {self.tools.version}: {self.tools.ffmpeg}")
         except (engine.ConversionError, OSError) as error:
             self.tools = None
-            how = ("In PowerShell, run: winget install Gyan.FFmpeg   Then start this app again."
-                   if sys.platform == "win32" else
-                   "Install it with your package manager, for example: sudo apt install ffmpeg")
-            self.warning.setText(f"{error} {how}")
+            self.warning.setText(f"{error} README.md says how to get it.")
             self.warning_bar.show()
         self._refresh()
 
@@ -754,7 +780,9 @@ def main():
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
     use_style(app)
-    window = Window()
+    store, note = open_store()
+    window = Window(store)
+    window._log(note)
     window.show()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])

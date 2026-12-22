@@ -1,0 +1,50 @@
+--- a/libavcodec/libopusenc.c	2026-12-22 21:08:39.992739045 +0000
++++ b/libavcodec/libopusenc.c	2026-12-22 21:08:40.018108744 +0000
+@@ -44,6 +44,8 @@
+     int max_bandwidth;
+     int mapping_family;
+     int dtx;
++    int signal;
++    int bandwidth;
+ #ifdef OPUS_SET_PHASE_INVERSION_DISABLED_REQUEST
+     int apply_phase_inv;
+ #endif
+@@ -168,6 +170,20 @@
+                "Unable to set DTX: %s\n",
+                opus_strerror(ret));
+ 
++    ret = opus_multistream_encoder_ctl(enc,
++                                       OPUS_SET_SIGNAL(opts->signal));
++    if (ret != OPUS_OK)
++        av_log(avctx, AV_LOG_WARNING,
++               "Unable to set signal type: %s\n",
++               opus_strerror(ret));
++
++    ret = opus_multistream_encoder_ctl(enc,
++                                       OPUS_SET_BANDWIDTH(opts->bandwidth));
++    if (ret != OPUS_OK)
++        av_log(avctx, AV_LOG_WARNING,
++               "Unable to set bandwidth: %s\n",
++               opus_strerror(ret));
++
+     if (avctx->cutoff) {
+         ret = opus_multistream_encoder_ctl(enc,
+                                            OPUS_SET_MAX_BANDWIDTH(opts->max_bandwidth));
+@@ -554,6 +570,17 @@
+         { "constrained",    "Use constrained VBR",   0, AV_OPT_TYPE_CONST, { .i64 = 2 }, 0, 0, FLAGS, .unit = "vbr" },
+     { "mapping_family", "Channel Mapping Family",              OFFSET(mapping_family), AV_OPT_TYPE_INT,   { .i64 = -1 },   -1,  255,  FLAGS, .unit = "mapping_family" },
+     { "dtx", "Enable DTX (Discontinuous transmission)", OFFSET(dtx), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, FLAGS },
++    { "signal", "Hint about the kind of audio", OFFSET(signal), AV_OPT_TYPE_INT, { .i64 = OPUS_AUTO }, OPUS_AUTO, OPUS_SIGNAL_MUSIC, FLAGS, .unit = "signal" },
++        { "auto", "Detect it", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_AUTO }, 0, 0, FLAGS, .unit = "signal" },
++        { "voice", "Favor the speech modes", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_SIGNAL_VOICE }, 0, 0, FLAGS, .unit = "signal" },
++        { "music", "Favor the music mode", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_SIGNAL_MUSIC }, 0, 0, FLAGS, .unit = "signal" },
++    { "bandwidth", "Force an audio bandwidth", OFFSET(bandwidth), AV_OPT_TYPE_INT, { .i64 = OPUS_AUTO }, OPUS_AUTO, OPUS_BANDWIDTH_FULLBAND, FLAGS, .unit = "bandwidth" },
++        { "auto", "Choose it by bitrate", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_AUTO }, 0, 0, FLAGS, .unit = "bandwidth" },
++        { "narrowband", "4 kHz", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_BANDWIDTH_NARROWBAND }, 0, 0, FLAGS, .unit = "bandwidth" },
++        { "mediumband", "6 kHz", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_BANDWIDTH_MEDIUMBAND }, 0, 0, FLAGS, .unit = "bandwidth" },
++        { "wideband", "8 kHz", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_BANDWIDTH_WIDEBAND }, 0, 0, FLAGS, .unit = "bandwidth" },
++        { "superwideband", "12 kHz", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_BANDWIDTH_SUPERWIDEBAND }, 0, 0, FLAGS, .unit = "bandwidth" },
++        { "fullband", "20 kHz", 0, AV_OPT_TYPE_CONST, { .i64 = OPUS_BANDWIDTH_FULLBAND }, 0, 0, FLAGS, .unit = "bandwidth" },
+ #ifdef OPUS_SET_PHASE_INVERSION_DISABLED_REQUEST
+     { "apply_phase_inv", "Apply intensity stereo phase inversion", OFFSET(apply_phase_inv), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, FLAGS },
+ #endif

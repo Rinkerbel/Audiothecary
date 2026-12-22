@@ -4,3 +4,9 @@ __pycache__/
 *.part
 build/
 dist/
+/bin/
+/converter-parts.zip
+/settings.ini
+/edits.json
+/edits.tmp
+/cover-*

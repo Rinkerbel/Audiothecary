@@ -4,16 +4,23 @@ Converts audiobooks to Opus for the Voice player and keeps the tags, chapters an
 
 ## Start it
 
-You need ffmpeg (7.1 or newer for every option). On Windows, `winget install Gyan.FFmpeg` installs it.
-On Linux, use your package manager.
+The app uses its own ffmpeg, which has all the Opus options of fre:ac. Another ffmpeg on the computer
+is never used, because it lacks some of them.
 
-- **Windows, one file:** `dist\Voice Audiobook Converter.exe`. It needs no Python and downloads
-  nothing. `Build Windows exe.bat` makes it again after a change to the code.
+- **Windows, one file:** `dist\Voice Audiobook Converter.exe`. It needs no Python, no ffmpeg and
+  downloads nothing. `Build Windows exe.bat` makes it again after a change to the code.
 - **Windows, from the code:** double-click `Start on Windows.bat`. Needs Python 3.10 or newer.
 - **Linux:** run `./start-linux.sh`. Needs Python 3.10 or newer.
 
 The first start from the code downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a
-`.venv` folder next to the app.
+`.venv` folder next to the app. To run from the code, or to build the exe, `ffmpeg` and `ffprobe` must
+also be in a folder called `bin` next to `app.py`. They are not in Git.
+
+## Encoder modes
+
+Auto, Voice and Music are the modes of fre:ac. They tell Opus what kind of sound to expect. Constrained
+bitrate is not available in Voice mode. Packet loss and discontinuous transmission are not available in
+Music mode.
 
 ## Use it
 
@@ -42,9 +49,11 @@ cover, chapters and length), and one that does not match is reported as failed a
   are done in one piece.
 - Folders called `Converted` are skipped when you drop a folder.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
-- Settings and edits are in `%APPDATA%\VoiceConverter` on Windows and `~/.config/VoiceConverter` on
-  Linux.
+- Settings and edits are saved next to the app: `settings.ini`, `edits.json` and `cover-` files. Move
+  them along with it. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows
+  or `~/.config/VoiceConverter` on Linux, and says so in the log.
 
 ## Tests
 
-`pip install pytest`, then `python -m pytest`.
+`pip install pytest`, then `python -m pytest`. Making the test books also needs a full ffmpeg on the
+PATH.

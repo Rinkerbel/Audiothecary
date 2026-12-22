@@ -1,11 +1,16 @@
-"""Converts short made-up books and checks what comes out. Run with: python -m pytest"""
+"""Converts short made-up books and checks what comes out. Run with: python -m pytest
+
+The converting uses the app's own ffmpeg in bin. Making the books needs a full ffmpeg on the PATH.
+"""
 
 import hashlib
+import shutil
 import subprocess
 import sys
 import threading
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -17,10 +22,11 @@ import engine
 from engine import Book, OpusSettings, convert, find_books, plan_targets, read_book
 
 TOOLS = engine.find_tools()
+FULL_FFMPEG = shutil.which("ffmpeg")
 
 
 def ffmpeg(*args):
-    subprocess.run([TOOLS.ffmpeg, "-v", "error", "-y", *map(str, args)], check=True)
+    subprocess.run([FULL_FFMPEG, "-v", "error", "-y", *map(str, args)], check=True)
 
 
 def digest(path):
@@ -143,13 +149,44 @@ def test_many_chapters(tmp_path, container):
 
 
 def test_every_option_is_accepted(m4b, tmp_path):
-    settings = OpusSettings(application="voip", bandwidth=12000, bitrate=48, vbr="constrained",
-                            complexity=5, frame_length=60, packet_loss=5, dtx=True,
-                            disable_phase_inversion=True)
-    convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", settings, TOOLS)
+    for mode, vbr in [("auto", "constrained"), ("voice", "off"), ("music", "constrained")]:
+        settings = OpusSettings(mode=mode, bandwidth="superwideband", bitrate=48, vbr=vbr,
+                                complexity=5, frame_length=60, packet_loss=5, dtx=True,
+                                disable_phase_inversion=True)
+        convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", settings, TOOLS)
     for bandwidth in [value for _, value in engine.BANDWIDTHS]:
         convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", OpusSettings(bandwidth=bandwidth),
                 TOOLS, clip_minutes=1)
+
+
+def test_arguments_for_the_modes():
+    assert OpusSettings().ffmpeg_args() == [
+        "-c:a", "libopus", "-ar", "48000", "-b:a", "32k", "-vbr", "on", "-application", "audio",
+        "-signal", "auto", "-bandwidth", "auto", "-compression_level", "10",
+        "-frame_duration", "20", "-packet_loss", "0"]
+    for mode in ("voice", "music"):
+        args = OpusSettings(mode=mode).ffmpeg_args()
+        assert args[args.index("-application") + 1] == "audio"
+        assert args[args.index("-signal") + 1] == mode
+
+
+def test_combinations_that_do_not_exist():
+    assert OpusSettings(mode="voice", vbr="constrained").vbr == "on"
+    assert OpusSettings(mode="voice", vbr="off").vbr == "off"
+    music = OpusSettings(mode="music", vbr="constrained", packet_loss=5, dtx=True)
+    assert (music.vbr, music.packet_loss, music.dtx) == ("constrained", 0, False)
+
+
+@pytest.mark.parametrize("saved,expected", [
+    ({}, OpusSettings()),
+    ({"application": "voip", "bandwidth": 12000, "bitrate": 24},
+     OpusSettings(mode="voice", bandwidth="superwideband", bitrate=24)),
+    ({"application": "audio", "bandwidth": 0, "something": 1}, OpusSettings()),
+    (asdict(OpusSettings(mode="music", bandwidth="wideband")),
+     OpusSettings(mode="music", bandwidth="wideband")),
+])
+def test_saved_settings(saved, expected):
+    assert OpusSettings.from_saved(saved) == expected
 
 
 def test_clip(m4b, tmp_path):
@@ -208,12 +245,13 @@ def samples(path):
 
 @pytest.mark.parametrize("name,codec", [("a.m4b", "aac"), ("a.flac", "flac"), ("a.opus", "libopus")])
 @pytest.mark.parametrize("container,frame", [("m4b", 20), ("opus", 60), ("opus", 2.5)])
-def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame):
+@pytest.mark.parametrize("mode", ["auto", "voice", "music"])
+def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame, mode):
     """A tone that keeps rising shows every packet that is missing, doubled or out of place."""
     source = make_source(tmp_path, name, [20, 40], codec,
                          "aevalsrc=0.4*sin(2*PI*(200*t+8*t*t)):s=44100")
     book, log = read_book(source, TOOLS), []
-    settings = OpusSettings(container=container, frame_length=frame, bitrate=64)
+    settings = OpusSettings(container=container, mode=mode, frame_length=frame, bitrate=64)
     whole = convert(book, tmp_path / f"whole.{container}", settings, TOOLS)
     seen = []
     parts = convert(book, tmp_path / f"parts.{container}", settings, TOOLS, parts=5,

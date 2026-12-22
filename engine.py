@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from array import array
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from mutagen.flac import Picture
@@ -48,22 +48,27 @@ class Cancelled(Exception):
 
 # ---------------------------------------------------------------- settings
 
+MODES = [("Auto", "auto"), ("Voice", "voice"), ("Music", "music")]
 BANDWIDTHS = [
-    ("Auto", 0),
-    ("Narrowband (4 kHz)", 4000),
-    ("Mediumband (6 kHz)", 6000),
-    ("Wideband (8 kHz)", 8000),
-    ("Super wideband (12 kHz)", 12000),
-    ("Fullband (20 kHz)", 20000),
+    ("Auto", "auto"),
+    ("Narrowband (4 kHz)", "narrowband"),
+    ("Mediumband (6 kHz)", "mediumband"),
+    ("Wideband (8 kHz)", "wideband"),
+    ("Super wideband (12 kHz)", "superwideband"),
+    ("Fullband (20 kHz)", "fullband"),
 ]
+# What the first versions of this app saved.
+OLD_MODES = {"audio": "auto", "voip": "voice"}
+OLD_BANDWIDTHS = {0: "auto", 4000: "narrowband", 6000: "mediumband", 8000: "wideband",
+                  12000: "superwideband", 20000: "fullband"}
 FRAME_LENGTHS = [2.5, 5, 10, 20, 40, 60]
 
 
 @dataclass
 class OpusSettings:
     container: str = "m4b"          # m4b or opus
-    application: str = "audio"      # audio or voip
-    bandwidth: int = 0              # highest audio frequency in Hz, 0 = let the encoder choose
+    mode: str = "auto"              # auto, voice or music
+    bandwidth: str = "auto"         # the second value in BANDWIDTHS
     bitrate: int = 32               # kbps
     vbr: str = "on"                 # on, constrained or off
     complexity: int = 10
@@ -72,22 +77,42 @@ class OpusSettings:
     dtx: bool = False
     disable_phase_inversion: bool = False
 
-    def ffmpeg_args(self, has_dtx):
+    def __post_init__(self):
+        # fre:ac does not offer these combinations either.
+        if self.mode == "voice" and self.vbr == "constrained":
+            self.vbr = "on"
+        if self.mode == "music":
+            self.packet_loss, self.dtx = 0, False
+
+    @classmethod
+    def from_saved(cls, saved):
+        """Settings from a dictionary, also one that an older version of this app wrote."""
+        saved = dict(saved)
+        if "application" in saved:
+            saved.setdefault("mode", OLD_MODES.get(saved["application"], "auto"))
+        if not isinstance(saved.get("bandwidth", ""), str):
+            saved["bandwidth"] = OLD_BANDWIDTHS.get(saved["bandwidth"], "auto")
+        names = {f.name for f in fields(cls)}
+        return cls(**{name: value for name, value in saved.items() if name in names})
+
+    def ffmpeg_args(self):
         args = [
             "-c:a", "libopus",
             "-ar", "48000",
             "-b:a", f"{self.bitrate}k",
             "-vbr", self.vbr,
-            "-application", self.application,
+            # The same as fre:ac: the mode is only a hint about the sound. ffmpeg's own "voip"
+            # would also filter it.
+            "-application", "audio",
+            "-signal", self.mode,
+            "-bandwidth", self.bandwidth,
             "-compression_level", str(self.complexity),
             "-frame_duration", f"{self.frame_length:g}",
             "-packet_loss", str(self.packet_loss),
         ]
-        if self.bandwidth:
-            args += ["-cutoff", str(self.bandwidth)]
         if self.disable_phase_inversion:
             args += ["-apply_phase_inv", "0"]
-        if self.dtx and has_dtx:
+        if self.dtx:
             args += ["-dtx", "1"]
         return args
 
@@ -97,7 +122,7 @@ class OpusSettings:
 
     def summary(self):
         mode = {"on": "VBR", "constrained": "constrained VBR", "off": "CBR"}[self.vbr]
-        return (f"Opus in .{self.container}, {self.bitrate} kbps {mode}, "
+        return (f"Opus in .{self.container}, {self.mode} mode, {self.bitrate} kbps {mode}, "
                 f"complexity {self.complexity}, {self.frame_length:g} ms frames")
 
 
@@ -108,20 +133,30 @@ class Tools:
     ffmpeg: str
     ffprobe: str
     version: str
-    has_dtx: bool
 
 
 def find_tools():
-    """Look for ffmpeg next to the app first, then on the PATH."""
-    path = os.pathsep.join([str(APP_DIR), str(APP_DIR / "bin"), os.environ.get("PATH", "")])
-    ffmpeg, ffprobe = shutil.which("ffmpeg", path=path), shutil.which("ffprobe", path=path)
-    if not ffmpeg or not ffprobe:
-        raise ConversionError("ffmpeg and ffprobe were not found.")
+    """Find the ffmpeg that comes with the app: inside the standalone app, or in bin next to it.
+
+    Another ffmpeg on the computer is never used, because it lacks some of the Opus options.
+    """
+    folders = [Path(sys._MEIPASS) / "bin"] if hasattr(sys, "_MEIPASS") else []
+    ending = ".exe" if sys.platform == "win32" else ""
+    for folder in [*folders, APP_DIR / "bin"]:
+        ffmpeg, ffprobe = (str(folder / (name + ending)) for name in ("ffmpeg", "ffprobe"))
+        if os.path.isfile(ffmpeg) and os.path.isfile(ffprobe):
+            break
+    else:
+        raise ConversionError("The ffmpeg that belongs to this app was not found. It should be in "
+                              f"{APP_DIR / 'bin'}.")
     first_line = _run([ffmpeg, "-version"]).decode(errors="replace").splitlines()[0]
     options = _run([ffmpeg, "-hide_banner", "-h", "encoder=libopus"]).decode(errors="replace")
-    if "libopus AVOptions" not in options:
-        raise ConversionError("This ffmpeg was built without the libopus encoder.")
-    return Tools(ffmpeg, ffprobe, first_line.split()[2], "-dtx" in options)
+    lacking = [name for name in ("-signal", "-bandwidth", "-dtx")
+               if not re.search(rf"^\s*{name}\s", options, re.M)]
+    if lacking:
+        raise ConversionError(f"{ffmpeg} is not the ffmpeg that belongs to this app. It lacks the "
+                              f"Opus options {', '.join(lacking)}.")
+    return Tools(ffmpeg, ffprobe, first_line.split()[2])
 
 
 def _run(command):
@@ -607,7 +642,7 @@ class _Job:
 
 
 def _encoder_args(job):
-    args = job.settings.ffmpeg_args(job.tools.has_dtx)
+    args = job.settings.ffmpeg_args()
     return args + ["-ac", "2"] if job.book.channels > 2 else args
 
 

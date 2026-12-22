@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 import engine
-from engine import BANDWIDTHS, FRAME_LENGTHS, OpusSettings
+from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
 
 
 def wrap(text):
@@ -23,15 +23,15 @@ def wrap(text):
 # ---------------------------------------------------------------- Opus settings
 
 class OpusDialog(QDialog):
-    """The same options as fre:ac's Opus window, as far as ffmpeg has them."""
+    """The same options as fre:ac's Opus window."""
 
-    def __init__(self, settings, has_dtx, parent=None):
+    def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Opus settings")
 
-        self.application = QComboBox()
-        self.application.addItem("Auto", "audio")
-        self.application.addItem("Speech", "voip")
+        self.mode = QComboBox()
+        for label, value in MODES:
+            self.mode.addItem(label, value)
         self.bandwidth = QComboBox()
         for label, value in BANDWIDTHS:
             self.bandwidth.addItem(label, value)
@@ -40,11 +40,14 @@ class OpusDialog(QDialog):
         self.container.addItem(".opus", "opus")
         basic = QGroupBox("Basic settings")
         form = QFormLayout(basic)
-        self._form_row(form, "Encoder mode:", self.application,
+        self._form_row(form, "Encoder mode:", self.mode,
                        "Auto: Opus listens and switches between its speech and music methods by "
-                       "itself. This is ffmpeg's \"audio\" mode and fre:ac's \"auto\".\n\n"
-                       "Speech: filters the sound to make words clearer at low bitrates, which "
-                       "changes music and effects. ffmpeg calls this \"voip\".")
+                       "itself.\n\n"
+                       "Voice: tells Opus to expect speech, so it leans towards its speech "
+                       "method.\n\n"
+                       "Music: tells Opus to expect music, so it leans towards its music "
+                       "method.\n\n"
+                       "These are the same three modes as in fre:ac.")
         self._form_row(form, "Bandwidth:", self.bandwidth,
                        "The highest sound frequency that is kept. Lower values sound duller and "
                        "leave more bits for the rest. Auto picks it from the bitrate.")
@@ -57,8 +60,9 @@ class OpusDialog(QDialog):
         self.vbr.setToolTip("Spends more bits on difficult moments and fewer on silence. The bitrate "
                             "is then an average to aim for.")
         self.constrained.setToolTip("Keeps every moment close to the bitrate. This is for live "
-                                    "streaming, so books do not need it.")
-        self.vbr.toggled.connect(self.constrained.setEnabled)
+                                    "streaming, so books do not need it. Not available in Voice "
+                                    "mode.")
+        self.vbr.toggled.connect(self._show_available)
         variable = QGroupBox("Variable bitrate")
         box = QVBoxLayout(variable)
         box.addWidget(self.vbr)
@@ -86,17 +90,18 @@ class OpusDialog(QDialog):
             0, len(FRAME_LENGTHS) - 1, lambda i: f"{FRAME_LENGTHS[i]:g} ms")
         self.loss, loss_label = self._slider(0, 100, lambda v: f"{v}%")
         self.dtx = QCheckBox("Enable discontinuous transmission")
-        self.dtx.setEnabled(has_dtx)
-        self.dtx.setToolTip("Meant for phone calls. It can make background sound cut in and out."
-                            if has_dtx else "Your ffmpeg is too old for this option.")
+        self.dtx.setToolTip("Meant for phone calls. It can make background sound cut in and out. "
+                            "Not available in Music mode.")
         stream = QGroupBox("Stream")
         grid = QGridLayout(stream)
         self._row(grid, 0, "Frame length:", self.frame, frame_label,
                   "How much sound goes into one packet. 20 ms is the normal choice. Under 10 ms, the "
                   "speech method does not work.")
         self._row(grid, 1, "Expected packet loss:", self.loss, loss_label,
-                  "For live calls over a bad connection. Leave it at 0% for books.")
+                  "For live calls over a bad connection. Leave it at 0% for books. Not available in "
+                  "Music mode.")
         grid.addWidget(self.dtx, 2, 0, 1, 3)
+        self.mode.currentIndexChanged.connect(self._show_available)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
                                    | QDialogButtonBox.RestoreDefaults)
@@ -135,27 +140,34 @@ class OpusDialog(QDialog):
         grid.addWidget(value, row, 2)
         value.setMinimumWidth(80)
 
+    def _show_available(self):
+        """Grey out what does not go with the chosen mode. OpusSettings then ignores it."""
+        mode = self.mode.currentData()
+        self.constrained.setEnabled(self.vbr.isChecked() and mode != "voice")
+        self.loss.setEnabled(mode != "music")
+        self.dtx.setEnabled(mode != "music")
+
     def show_settings(self, s):
-        self.application.setCurrentIndex(max(0, self.application.findData(s.application)))
+        self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode)))
         self.bandwidth.setCurrentIndex(max(0, self.bandwidth.findData(s.bandwidth)))
         self.container.setCurrentIndex(max(0, self.container.findData(s.container)))
         self.vbr.setChecked(s.vbr != "off")
         self.constrained.setChecked(s.vbr == "constrained")
-        self.constrained.setEnabled(s.vbr != "off")
         self.bitrate.setValue(s.bitrate)
         self.complexity.setValue(s.complexity)
         self.phase.setChecked(s.disable_phase_inversion)
         self.frame.setValue(FRAME_LENGTHS.index(s.frame_length)
                             if s.frame_length in FRAME_LENGTHS else FRAME_LENGTHS.index(20))
         self.loss.setValue(s.packet_loss)
-        self.dtx.setChecked(s.dtx and self.dtx.isEnabled())
+        self.dtx.setChecked(s.dtx)
+        self._show_available()
 
     def settings(self):
         vbr = "off"
         if self.vbr.isChecked():
             vbr = "constrained" if self.constrained.isChecked() else "on"
         return OpusSettings(
-            container=self.container.currentData(), application=self.application.currentData(),
+            container=self.container.currentData(), mode=self.mode.currentData(),
             bandwidth=self.bandwidth.currentData(), bitrate=self.bitrate.value(), vbr=vbr,
             complexity=self.complexity.value(), frame_length=FRAME_LENGTHS[self.frame.value()],
             packet_loss=self.loss.value(), dtx=self.dtx.isChecked(),

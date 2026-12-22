@@ -7,9 +7,14 @@ if not exist ".venv\ready" (
     pause
     exit /b 1
 )
+if not exist "bin\ffmpeg.exe" (
+    echo The app's own ffmpeg is missing. bin\ffmpeg.exe and bin\ffprobe.exe must be there first.
+    pause
+    exit /b 1
+)
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check pyinstaller || goto failed
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\icon.ico" ^
-    --add-data "%cd%\icon.ico;." --name "Voice Audiobook Converter" ^
+    --add-data "%cd%\icon.ico;." --add-data "%cd%\bin;bin" --name "Voice Audiobook Converter" ^
     --workpath build --specpath build --distpath dist app.py || goto failed
 echo.
 echo Done: %cd%\dist\Voice Audiobook Converter.exe

@@ -2,12 +2,13 @@
 
 import os
 import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QBuffer, QMimeData, QPointF, QSettings, Qt, QUrl
-from PySide6.QtGui import QDropEvent, QImage
+from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
@@ -92,15 +93,82 @@ def test_output_in_the_folder_of_the_original(window, m4b):
 
 
 def test_settings_window_gives_back_what_it_was_given(window):
-    settings = OpusSettings("opus", "voip", 12000, 48, "constrained", 5, 40, 5, True, True)
-    assert OpusDialog(settings, True).settings() == settings
-    assert OpusDialog(OpusSettings(), True).settings() == OpusSettings()
+    for settings in [
+            OpusSettings(),
+            OpusSettings("opus", "auto", "superwideband", 48, "constrained", 5, 40, 5, True, True),
+            OpusSettings("m4b", "voice", "wideband", 24, "off", 9, 60, 5, True),
+            OpusSettings("m4b", "music", "fullband", 96, "constrained", 10, 2.5)]:
+        assert OpusDialog(settings).settings() == settings
 
 
-def test_without_ffmpeg(window, monkeypatch, tmp_path):
-    monkeypatch.setenv("PATH", str(tmp_path))
+def test_settings_window_greys_out_what_a_mode_does_not_have(window):
+    dialog = OpusDialog(OpusSettings(vbr="constrained", packet_loss=5, dtx=True))
+
+    def available(mode):
+        dialog.mode.setCurrentIndex(dialog.mode.findData(mode))
+        return [w.isEnabled() for w in (dialog.constrained, dialog.loss, dialog.dtx)]
+
+    assert available("voice") == [False, True, True] and dialog.settings().vbr == "on"
+    assert available("music") == [True, False, False] and not dialog.settings().dtx
+    assert available("auto") == [True, True, True]
+    dialog.vbr.setChecked(False)
+    assert available("auto") == [False, True, True]
+
+
+def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_path):
+    assert engine.shutil.which("ffmpeg")
+    monkeypatch.setattr(engine, "APP_DIR", tmp_path)
     window._find_ffmpeg()
     assert not window.warning_bar.isHidden() and not window.add_files.isEnabled()
+
+
+def test_settings_move_next_to_the_app(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    before = QSettings(str(old / "VoiceConverter.ini"), QSettings.IniFormat)
+    before.setValue("opus", '{"application": "voip", "bitrate": 24}')
+    before.sync()
+    (old / "edits.json").write_text("{}")
+    (old / "cover-1").write_bytes(b"x")
+    names = sorted(p.name for p in old.iterdir())
+
+    store, note = app.open_store(new, before)
+    assert "Copied" in note and Path(store.fileName()) == new / "settings.ini"
+    assert sorted(p.name for p in new.iterdir()) == ["cover-1", "edits.json", "settings.ini"]
+    assert sorted(p.name for p in old.iterdir()) == names
+    store.setValue("opus", '{"mode": "music"}')
+    store.sync()
+    again, note = app.open_store(new, before)       # the second start copies nothing
+    assert "music" in again.value("opus") and "Copied" not in note
+    assert "voip" in before.value("opus")
+
+
+def test_settings_when_the_folder_is_not_writable(tmp_path, monkeypatch):
+    before = QSettings(str(tmp_path / "old" / "VoiceConverter.ini"), QSettings.IniFormat)
+
+    def refuse(**_):
+        raise PermissionError("no")
+    monkeypatch.setattr(app.tempfile, "TemporaryFile", refuse)
+    store, note = app.open_store(tmp_path, before)
+    assert store is before and "cannot be saved next to the app" in note
+
+
+def test_rows_alternate_softly_in_any_theme(window):
+    qt = QApplication.instance()
+    usual = qt.palette()
+    try:
+        for base, text in [("#ffffff", "#000000"), ("#1e1e1e", "#ffffff")]:
+            palette = QPalette(usual)
+            palette.setColor(QPalette.Base, QColor(base))
+            palette.setColor(QPalette.Text, QColor(text))
+            palette.setColor(QPalette.AlternateBase, QColor("#0000ff"))
+            qt.setPalette(palette)
+            qt.processEvents()
+            mix = window.table.palette().color(QPalette.AlternateBase)
+            assert mix.name() == {"#ffffff": "#f5f5f5", "#1e1e1e": "#272727"}[base]
+    finally:
+        qt.setPalette(usual)
 
 
 def finish(window):
