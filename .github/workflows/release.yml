@@ -5,7 +5,6 @@ name: Build and release
 on:
   push:
     tags: ["v*"]
-    branches: [release-workflow]
   workflow_dispatch:
 
 permissions:

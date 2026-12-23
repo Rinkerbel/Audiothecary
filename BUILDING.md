@@ -38,6 +38,19 @@ Linux:
 .venv/bin/python -m pytest
 ```
 
+## Publish a release
+
+GitHub does this. Write what is new under a heading such as `## 1.5` in [CHANGELOG.md](CHANGELOG.md), set
+the same `VERSION` in `engine.py`, and push that. Then push a tag:
+
+```sh
+git tag v1.5
+git push origin v1.5
+```
+
+GitHub then builds and tests both apps, which takes about 15 minutes, and publishes them as a release.
+Under **Actions** on GitHub, "Build and release" can also be started by hand to only build and test.
+
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
