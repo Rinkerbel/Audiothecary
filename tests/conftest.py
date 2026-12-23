@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
@@ -20,3 +21,33 @@ def own_modules():
         del sys.modules[name]
     sys.modules.update(before)
     source_files._Finder.folder = folder
+
+
+@pytest.fixture(autouse=True)
+def no_waiting_windows(monkeypatch):
+    """A window that waits for an answer would wait for ever, so it is closed and the test fails.
+
+    A test that expects one replaces these itself.
+    """
+    opened = []
+
+    def instead_of(name, answer):
+        def opens(*given, **_):
+            texts = [text for text in given if isinstance(text, str)]
+            first = given[0] if given else None
+            if not texts and first is not None:
+                texts = [getattr(first, part)() for part in ("windowTitle", "text") if hasattr(first, part)]
+            opened.append(f"{name}: {type(first).__name__} {' | '.join(texts)}")
+            return answer
+        return opens
+
+    for kind, name, answer in (
+            (QDialog, "exec", 0), (QMessageBox, "exec", 0), (QMenu, "exec", None),
+            (QMessageBox, "question", QMessageBox.No), (QMessageBox, "warning", QMessageBox.Ok),
+            (QMessageBox, "information", QMessageBox.Ok), (QMessageBox, "critical", QMessageBox.Ok),
+            (QFileDialog, "getOpenFileName", ("", "")), (QFileDialog, "getOpenFileNames", ([], "")),
+            (QFileDialog, "getSaveFileName", ("", "")), (QFileDialog, "getExistingDirectory", "")):
+        monkeypatch.setattr(kind, name, instead_of(f"{kind.__name__}.{name}", answer))
+    yield
+    if opened:
+        pytest.fail("A window waited for an answer:\n" + "\n".join(opened))
