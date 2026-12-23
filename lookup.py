@@ -630,7 +630,8 @@ def searches(book, source):
         narrator = _people(book.narrator)[:1] if source.by_people else []
         words = title.casefold().split()
         series = [t for t, there in ((book.series, book.series.casefold() in title.casefold()),
-                                     (book.part, book.part in words)) if t and not there]
+                                     (book.part, not book.series or book.part in words))
+                  if t and not there]
         short = _short(title)
         for by, first, more in (
                 ("title and author", title, author), ("title and series", title, series),

@@ -271,8 +271,7 @@ class BookInfo(QGroupBox):
             return DIFFERENT if len(texts) > 1 else texts.pop() or missing
 
         tag = lambda name: shared(book.get(name) for book in books)
-        series = shared(f"{b.series}, part {b.part}" if b.series and b.part else b.series
-                        for b in books)
+        series = shared(f"{b.series or 'none'}, part {b.part}" if b.part else b.series for b in books)
         if series == DIFFERENT and tag("series") != DIFFERENT:
             series = tag("series")
         seconds = sum(b.duration for b in books)
@@ -308,6 +307,8 @@ class BookInfo(QGroupBox):
         if book.added:
             notes.append("Filled in for Voice from other tags: " + ", ".join(
                 f"{name} = {found[0]}" for name, found in book.added.items()))
+        if book.part and not book.series:
+            notes.append("Voice only shows a part together with a series.")
         if book.looks_swapped():
             notes.append("The author and narrator look swapped. Voice would show the narrator as "
                          "the author.")

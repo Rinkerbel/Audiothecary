@@ -220,6 +220,8 @@ OTHER_PARTS = ["SERIES PART", "SERIES_PART", "SERIESPART", "SERIES INDEX", "SERI
                "SERIES-INDEX", "SERIESINDEX", "SERIES NUMBER", "SERIES_NUMBER", "SERIES-NUMBER",
                "SERIES SEQUENCE", "SERIES_SEQUENCE", "SERIES-SEQUENCE", "SERIESSEQUENCE",
                "BOOK NUMBER", "BOOKNUMBER", "VOLUME"]
+# Where the part of a book without a series is. Voice does not show that one.
+LONE_PARTS = ["SERIES-PART", "PART", *(name for name in OTHER_PARTS if name != "VOLUME")]
 SERIES_IN_TEXT = re.compile(
     r"(?:^|[\n/])\s*Series:\s*([^\n/]+?),\s*(?:Book|Part|Volume|Vol\.?)\s+([\w.]+)", re.I)
 # Several values of one tag are shown and typed like this, as in Mp3tag.
@@ -357,7 +359,7 @@ class Book:
             match = re.fullmatch(r"(.+) #([^#\s]+)", group.strip())
             if match:
                 return match[1].strip(), match[2]
-        return "", ""
+        return "", self.tag(*LONE_PARTS).partition(";")[0].strip()
 
     # ---- editing. Nothing here touches the file: the changes go into the converted book.
 
@@ -406,9 +408,12 @@ class Book:
                 for tag in ("SHOW", "MOVEMENTNAME"):
                     self._put(tag, [])
                 if re.search(r" #[^#\s]+$", self.tag("GROUPING")):
+                    if name == "series" and not self.tag(*LONE_PARTS):
+                        part = ""       # it was in there as well
                     self._put("GROUPING", [])
             if not part:
-                self._put("PART", [])
+                for tag in LONE_PARTS:
+                    self._put(tag, [])
             self._put("SERIES", [series] if series else [])
             self._put("SERIES-PART", [part] if part else [])
         else:
