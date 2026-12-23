@@ -97,7 +97,7 @@ jobs:
           else
             choco install ffmpeg --no-progress -y
           fi
-          python -m pip install -r requirements.txt pyinstaller pytest pytest-xdist
+          python -m pip install -r requirements.txt -r requirements-build.txt pytest pytest-xdist
       - name: Test
         run: python -m pytest -q -n auto
       - name: Build
@@ -106,7 +106,8 @@ jobs:
         run: |
           root=$(python -c "import os; print(os.getcwd())")
           python -m PyInstaller --noconfirm --onefile --windowed --icon "$root/icon.ico" \
-            --add-data "$root/icon.ico:." --add-data "$root/bin:bin" --name "${FILE%.exe}" \
+            --add-data "$root/icon.ico:." --add-data "$root/bin:bin" \
+            --additional-hooks-dir "$root/hooks" --name "${FILE%.exe}" \
             --workpath build --specpath build --distpath dist app.py
       - name: Start it once
         env:
