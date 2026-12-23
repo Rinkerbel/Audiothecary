@@ -1,5 +1,6 @@
 """The window of the audiobook converter. The converting itself is in engine.py."""
 
+import ctypes.wintypes
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from sizes import size_text
 from table import MISSING, BookModel, BookTable, Row, clock
+from taskbar import RunProgress
 from widgets import Splitter
 
 NAME = "Voice Audiobook Converter"
@@ -109,6 +111,8 @@ class Signals(QObject):
 
 
 class Window(QMainWindow):
+    outside = None              # see _show_outside. Events can come before it is made.
+
     def __init__(self, store):
         super().__init__()
         self.setWindowTitle(NAME)
@@ -157,6 +161,8 @@ class Window(QMainWindow):
 
         self.covers = Covers(lambda book: engine.read_cover(book, self.tools), self)
         self.covers.ready.connect(lambda _, image, about: self.info.show_cover(image, about))
+        # Only the debug log says that it does not work, because nothing is lost by it.
+        self.outside = RunProgress(self, NAME, lambda text: self.debugging.is_set() and self._log(text))
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
         if note:
@@ -663,6 +669,8 @@ class Window(QMainWindow):
         return before != (row.status, row.detail)
 
     def event(self, event):
+        if event.type() == QEvent.WindowActivate and self.outside and not self.running:
+            self.outside.clear()        # the red bar of a book that failed was seen
         # Another program had the focus, and may have moved files. Or a drive is connected again.
         if event.type() == QEvent.WindowActivate and time.monotonic() - self.checked > 3:
             self.check_files()
@@ -1454,6 +1462,18 @@ class Window(QMainWindow):
                     books_pool.submit(work, number, *item)
         self.signals.all_done.emit()
 
+    def nativeEvent(self, kind, message):
+        if self.outside and kind == b"windows_generic_MSG" and ctypes.wintypes.MSG.from_address(
+                int(message)).message == self.outside.created:
+            self.outside.again()
+        return False, 0
+
+    def _show_outside(self):
+        """The same share as All books, on the taskbar and in the title."""
+        # Updating tags is often done at once.
+        if self.running and not (self.updating and time.monotonic() - self.started < 1):
+            self.outside.show(self.total.share(), any(row.status == "Failed" for row, _, _ in self.job))
+
     def _show_progress(self):
         if self.updating:
             done = sum(row.status not in ("Waiting", *engine.STAGES) for row, _, _ in self.job)
@@ -1463,6 +1483,7 @@ class Window(QMainWindow):
             self.current_percent.clear()
             if done:
                 self.left.setText(f"{done} of {len(self.job)} books looked at.")
+            self._show_outside()
             return
         work = [(row, self._work(row)) for row, _, only_tags in self.job if not only_tags]
         everything = sum(seconds for _, seconds in work)
@@ -1477,6 +1498,7 @@ class Window(QMainWindow):
         self.current.setToolTip(widgets.wrap(row.detail if row else ""))
         for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
             label.setText(f"{bar.share():.0%}" if bar.parts else "")
+        self._show_outside()
 
     def _show_stage(self, row, stage):
         if row.status not in ("Done", "Failed", "Stopped"):
@@ -1545,6 +1567,9 @@ class Window(QMainWindow):
 
     def _all_done(self):
         self.running = False
+        self.outside.finish(any(row.status == "Failed" for row, _, _ in self.job))
+        if not self.isActiveWindow() and not self.stop.is_set():
+            QApplication.alert(self, 1000)
         if self.closing.is_set():
             self.close()
             return

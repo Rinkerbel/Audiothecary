@@ -27,6 +27,8 @@ The text under a version becomes the text of its release on GitHub.
   from its start again and again, and a single MP3 is also encoded in parts. Parts of a damaged MP3 in a book of
   several files no longer repeat a tiny moment where they meet.
 - The status also says when the app is finding quiet moments.
+- The icon on the Windows taskbar shows the progress of all books, and the title of the window says it in percent. The
+  bar is red if a book failed.
 - **More players and servers understand the converted books**, such as Audiobookshelf. They get a title, an album
   artist and a sort order that keeps a series in order, if they have none. In `.m4b` files the publisher is also
   where other programs look, all genres are found, and the file says that it is an audiobook.

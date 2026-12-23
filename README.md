@@ -21,6 +21,9 @@ of the Opus options.
 3. Press **Convert all** or **Convert selected**. Tick **Only convert the first … minutes** to try
    something out first. Converted books turn green in the list, failed ones red.
 
+The title of the window begins with the progress of all books, and on Windows its icon on the taskbar shows it
+too. That bar turns red if a book failed, and stays until you go to the window.
+
 **Stop** keeps the books that are finished. **Convert all** then goes on with the others, and starts those
 from the beginning.
 
