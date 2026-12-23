@@ -47,15 +47,28 @@ class JoinDialog(QDialog):
         middle.addLayout(side)
 
         self.chapters = QComboBox()
-        inside = any(book.chapters for book in files)
         for key, label in joining.CHAPTERS.items():
-            if key != "files" or inside:
-                self.chapters.addItem(label, key)
+            self.chapters.addItem(label, key)
+        inside = joining.with_chapters(files)
+        about = ""
+        if not inside:
+            about = "These files have no chapters of their own, so there are none to merge."
+            merge = self.chapters.findData("files")
+            self.chapters.model().item(merge).setEnabled(False)
+            self.chapters.setItemData(merge, about, Qt.ToolTipRole)
+        elif inside < len(files):
+            about = (f"{inside} of the {len(files)} files {'has' if inside == 1 else 'have'} chapters of "
+                     f"{'its' if inside == 1 else 'their'} own. When they are merged, each of the "
+                     "others is one chapter.")
         usual = chapters or joining.join(self.files).chapters_from
         self.chapters.setCurrentIndex(max(0, self.chapters.findData(usual)))
         row = QHBoxLayout()
         row.addWidget(QLabel("Chapters:"))
         row.addWidget(self.chapters, 1)
+        self.result = QLabel()
+        self.chapters.currentIndexChanged.connect(self._show_result)
+        self.about = QLabel(about, wordWrap=True)
+        self.about.setVisible(bool(about))
         self.note = QLabel("The files stay as they are. The names and times of the chapters can be "
                            "changed afterwards with Edit tags, or looked up there.")
         self.note.setWordWrap(True)
@@ -67,6 +80,8 @@ class JoinDialog(QDialog):
         layout.addLayout(middle, 1)
         layout.addWidget(self.total)
         layout.addLayout(row)
+        layout.addWidget(self.result)
+        layout.addWidget(self.about)
         layout.addWidget(self.note)
         layout.addWidget(box)
         self.resize(760, 520)
@@ -98,6 +113,15 @@ class JoinDialog(QDialog):
         if selected:
             self.table.scrollToItem(self.table.item(selected[0], 0))
         self._selection_changed()
+        self._show_result()
+
+    def _show_result(self):
+        """What comes out with this order and choice."""
+        count, goes_on = joining.preview(self.files, self.chapters.currentData())
+        text = f"{count or 'no'} chapter{'' if count == 1 else 's'}"
+        if goes_on:
+            text += f", {goes_on} of them {'goes' if goes_on == 1 else 'go'} on in the next file"
+        self.result.setText(f"The book gets: {text}")
 
     def _rows(self):
         return sorted(index.row() for index in self.table.selectionModel().selectedRows())

@@ -13,7 +13,7 @@ from pathlib import Path
 from engine import Book, _fill_in
 
 # Where the chapters of the book come from.
-CHAPTERS = {"files": "The chapters that are in the files", "each": "One chapter for each file",
+CHAPTERS = {"files": "Merge the chapters of the files", "each": "One chapter for each file",
             "none": "No chapters"}
 _WORD = r"(?:part|track|dis[ck]|cd|file|section|side|teil|deel|titel|partie|piste|parte)"
 # "Some Tale - Part 3", "Some Tale (Track 03 of 12)" or "Some Tale 03"
@@ -21,6 +21,12 @@ _ENDING = re.compile(rf"(?:[\s,_:;.(\[–-]+{_WORD})?[\s,_:;.#(\[–-]+\d+(?:\s*
                      r"[\s)\]]*$", re.IGNORECASE)
 _NO_NAME = re.compile(rf"[\s\d_.#()\[\]–-]*(?:{_WORD}[\s\d_.#()\[\]–-]*|(?:of|/)[\s\d()\[\]]*)*",
                       re.IGNORECASE)
+# "Chapter 5 (continued)" and "Chapter 5, part 2"
+_CONTINUED = re.compile(r"[\s,_:;.(\[–-]+(?:continue[ds]|continuation|cont(?:['’]?d)?)[\s.)\]]*$",
+                        re.IGNORECASE)
+_PART = re.compile(r"[\s,_:;.(\[–-]+(?:part|pt|teil|deel|partie|parte)[\s.]*(\d+)"
+                   r"(?:\s*(?:of|/|von|van|de)\s*\d+)?[\s)\]]*$", re.IGNORECASE)
+_NUMBERED = re.compile(r".*?\bchapter\s*(\d+)|\D{0,20}?(\d+)", re.IGNORECASE)
 _ONE_FILE = {"TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS", "DISCNUMBER", "DISCTOTAL", "TOTALDISCS", "ISRC"}
 PICTURES = ("cover", "folder", "front")
 LONGEST = 2.5 * 3600        # a longer file could be a whole book
@@ -192,24 +198,98 @@ def file_names(files, title):
 
 
 def _usual_chapters(files, names):
-    if any(file.chapters for file in files):
+    if with_chapters(files):
         return "files"
     return "none" if all(_NO_NAME.fullmatch(name) for name in names) else "each"
 
 
-def _chapters(files, names, source):
-    found, start = [], 0
-    for file, name in zip(files, names):
-        inside = [(max(0, at), text) for at, text in file.chapters
-                  if at < file.duration or not file.duration]
-        if source == "each" or source == "files" and not inside:
-            found.append((start, name))
-        elif source == "files":
+def _own_chapters(file):
+    return [(max(0, at), text) for at, text in file.chapters if at < file.duration or not file.duration]
+
+
+def with_chapters(files):
+    """How many of the files have chapters of their own."""
+    return sum(bool(_own_chapters(file)) for file in files)
+
+
+def _goes_on(last, first):
+    """How the first chapter of a file continues the last one before it, and the name for both.
+
+    "said" is Chapter 5 (continued), "part" is Chapter 5, part 2, and "same" is the same name.
+    """
+    last, first = " ".join(last.split()), " ".join(first.split())
+    if last and last.casefold() == first.casefold():
+        return "same", last
+    before, now = _CONTINUED.sub("", last), _CONTINUED.sub("", first)
+    if now and now != first and now.casefold() == before.casefold():
+        return "said", before
+    old, new = _PART.search(before), _PART.search(now)
+    name = before[:old.start()] if old else before
+    if new and name and name.casefold() == now[:new.start()].casefold() and (
+            int(new[1]) == (int(old[1]) if old else 1) + 1):
+        return "part", name
+    return "", ""
+
+
+def _number(name):
+    match = _NUMBERED.match(name)
+    return int(match[1] or match[2]) if match else None
+
+
+def _continued(inside, title):
+    """The places in this list of chapters for each file where one goes on in the next file.
+
+    Gives the name of the whole chapter for the number of the file in which it goes on.
+    """
+    found, restarts, real_parts = {}, False, False
+    for chapters in inside:     # parts that are chapters of their own also within a file
+        texts = [text for _, text in chapters]
+        real_parts |= any(_goes_on(a, b)[0] == "part" for a, b in zip(texts, texts[1:]))
+    for number in range(1, len(inside)):
+        if not inside[number - 1] or not inside[number]:
+            continue
+        last, (at, first) = inside[number - 1][-1][1], inside[number][0]
+        old, new = _number(last), _number(first)
+        if new is not None:         # the numbers start again in every file
+            restarts |= old is not None and new < old or new == 1 and number > 1
+        how, name = _goes_on(last, first)
+        if how and at < 1 and (how == "said" or name.casefold() != title.casefold()):
+            found[number] = how, name
+    # Names such as "Chapter 1" in every file say nothing.
+    all_one = len(found) == len(inside) - 1 and all(len(chapters) == 1 for chapters in inside)
+    return {number: name for number, (how, name) in found.items() if how == "said" or not (
+        all_one or how == "part" and real_parts
+        or how == "same" and restarts and _number(name) is not None)}
+
+
+def _chapters(files, names, source, title):
+    """The chapters of the book, and how many of them go on in the next file."""
+    if source != "files":
+        starts = [sum(file.duration for file in files[:n]) for n in range(len(files))]
+        return (list(zip(starts, names)) if source == "each" else []), 0
+    inside = [_own_chapters(file) for file in files]
+    goes_on = _continued(inside, title)
+    found, start, long = [], 0, set()
+    for number, (file, name, chapters) in enumerate(zip(files, names, inside)):
+        if chapters:
             # The first one of a file often begins a little later than the file.
-            inside[0] = (0 if inside[0][0] < 1 else inside[0][0], inside[0][1] or name)
-            found += [(start + at, text) for at, text in inside]
+            chapters[0] = (0 if chapters[0][0] < 1 else chapters[0][0], chapters[0][1] or name)
+        else:
+            chapters = [(0, name)]
+        if number in goes_on:
+            found[-1] = (found[-1][0], goes_on[number])
+            long.add(len(found))
+            chapters = chapters[1:]
+        found += [(start + at, text) for at, text in chapters]
         start += file.duration
-    return found
+    return found, len(long)
+
+
+def preview(files, source):
+    """How many chapters the book would get, and how many of them go on in the next file."""
+    title = _title(files, _common_tags(files))
+    chapters, goes_on = _chapters(files, file_names(files, title), source, title)
+    return len(chapters), goes_on
 
 
 def _picture_beside(folder):
@@ -229,7 +309,7 @@ def _make(files, source):
         tags["TITLE"] = [_ENDING.sub("", tags["TITLE"][0]) or title]
     names = file_names(files, title)
     source = source if source in CHAPTERS else _usual_chapters(files, names)
-    if source == "files" and not any(file.chapters for file in files):
+    if source == "files" and not with_chapters(files):
         source = "each"
     size, seconds = sum(f.size for f in files), sum(f.duration for f in files)
     beside = None if any(f.has_cover for f in files) else _picture_beside(files[0].path.parent)
@@ -246,7 +326,7 @@ def _make(files, source):
         container=_shared((f.container for f in files), "mixed"),
         track_language=_shared(f.track_language for f in files),
         tags={name: list(values) for name, values in tags.items()}, file_tags=tags,
-        chapters=_chapters(files, names, source), has_cover=bool(covers or beside or any(
+        chapters=_chapters(files, names, source, title)[0], has_cover=bool(covers or beside or any(
             f.has_cover for f in files)),
         file_cover_size=beside.stat().st_size if beside else covers,
         files=files, cover_file=beside, chapters_from=source)

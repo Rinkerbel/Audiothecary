@@ -300,6 +300,61 @@ def test_chapters_of_the_files():
     assert book.chapters == [(0, "a"), (300, "b"), (600, "02"), (1200, "c"), (1799, "d")]
 
 
+def with_names(*files):
+    return [part(n, chapters=[(i * 60, name) for i, name in enumerate(names)])
+            for n, names in enumerate(files, 1)]
+
+
+@pytest.mark.parametrize("files, names, goes_on", [
+    # The same name, or one that says that it goes on.
+    ([["One", "Two"], ["Two", "Three"]], ["One", "Two", "Three"], 1),
+    ([["Chapter 1", "Chapter 2"], ["chapter  2", "Chapter 3"], ["Chapter 4"]],
+     ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"], 1),
+    ([["One", "Two"], ["Two (continued)", "Three"], ["Three - cont.", "Four"]],
+     ["One", "Two", "Three", "Four"], 2),
+    ([["One"], ["One (cont'd)"]], ["One"], 1),
+    ([["One", "Two (part 1)"], ["Two (Part 2 of 2)", "Three"]], ["One", "Two", "Three"], 1),
+    ([["One", "Two"], ["Two, pt. 2", "Three"]], ["One", "Two", "Three"], 1),
+    # One chapter over three files.
+    ([["One", "Two"], ["Two"], ["Two", "Three"]], ["One", "Two", "Three"], 1),
+    ([["One", "Two, part 1"], ["Two, part 2"], ["Two, part 3", "Three"]], ["One", "Two", "Three"], 1),
+    # Other names, and parts that do not follow each other.
+    ([["One", "Two"], ["Three"]], ["One", "Two", "Three"], 0),
+    ([["One", "Two, part 1"], ["Two, part 3"]], ["One", "Two, part 1", "Two, part 3"], 0),
+    ([["One", "Part 1"], ["Part 2", "Two"]], ["One", "Part 1", "Part 2", "Two"], 0),
+    ([["One", "To be continued"], ["Two"]], ["One", "To be continued", "Two"], 0),
+    # Parts are chapters here, as inside the first file.
+    ([["A, part 1", "A, part 2", "B, part 1"], ["B, part 2"]],
+     ["A, part 1", "A, part 2", "B, part 1", "B, part 2"], 0),
+    # Names that say nothing: the same everywhere, the title, or numbers that start again.
+    ([["Chapter 1"]] * 3, ["Chapter 1"] * 3, 0),
+    ([["Chapter 1"], ["Chapter 1"], ["Chapter 1"], ["Credits"]], ["Chapter 1"] * 3 + ["Credits"], 0),
+    ([["Tale, part 1"], ["Tale, part 2"]], ["Tale, part 1", "Tale, part 2"], 0),
+    ([["Some Tale"], ["Some Tale"], ["Some Tale", "Credits"]], ["Some Tale"] * 3 + ["Credits"], 0),
+    ([["Chapter 1", "Chapter 2"], ["Chapter 1"], ["Chapter 1", "Chapter 2"]],
+     ["Chapter 1", "Chapter 2", "Chapter 1", "Chapter 1", "Chapter 2"], 0),
+    ([["Book 1 Chapter 1", "Book 1 Chapter 2"], ["Book 1 Chapter 2", "Book 1 Chapter 3"]],
+     ["Book 1 Chapter 1", "Book 1 Chapter 2", "Book 1 Chapter 3"], 1)])
+def test_chapters_that_go_on_in_the_next_file(files, names, goes_on):
+    files = with_names(*files)
+    book = join(files, "files")
+    assert book.chapter_names == names
+    assert joining.preview(files, "files") == (len(names), goes_on)
+    # The whole chapter starts where it began, and those after it stay at their places.
+    starts = [600 * n + at for n, file in enumerate(files) for at, _ in file.chapters]
+    assert [at for at, _ in book.chapters] == sorted(set(starts) & {at for at, _ in book.chapters})
+    assert [file.chapters for file in book.files] == [file.chapters for file in files]
+
+
+def test_a_chapter_that_starts_later_does_not_go_on():
+    files = [part(1, chapters=[(0, "One")]), part(2, chapters=[(90, "One"), (200, "Two")])]
+    assert [at for at, _ in join(files, "files").chapters] == [0, 690, 800]
+    # A file without chapters of its own is one, and nothing goes on into it.
+    files = [part(1, chapters=[(0, "One")]), part(2, TITLE="One"), part(3, chapters=[(0, "One"), (9, "Two")])]
+    assert joining.with_chapters(files) == 2 and joining.preview(files, "files") == (4, 0)
+    assert joining.preview(files, "each") == (3, 0) and joining.preview(files, "none") == (0, 0)
+
+
 def test_edits_of_the_files_are_kept():
     files = [part(1), part(2)]
     for book in files:

@@ -37,6 +37,8 @@ The text under a version becomes the text of its release on GitHub.
 - Books without a cover show the same drawn book everywhere, without "No cover" in it.
 - Entries of the right-click menu that would change nothing are greyed out, such as swapping the author and
   narrator of a book that has neither.
+- The window for joining always shows all choices for the chapters and says how many come out. Merging puts a
+  chapter that goes on in the next file together again.
 - A joined book has a badge with the number of its files in the list, and pointing at it shows their names.
   There is also a column Files, see Customize columns.
 - A click on a column sorts the results of the lookup.

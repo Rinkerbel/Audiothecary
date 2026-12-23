@@ -38,8 +38,10 @@ book, for example "Ready, 12 files". If that is not clear, they stay apart. The 
 series.
 
 - To join files yourself, select them, right-click and choose **Join into one book…**. There you see the
-  order and can change it, and you choose the chapters: those that are in the files, one for each file, or
-  none. Afterwards **Edit tags…** changes them or looks them up.
+  order and can change it, and you choose the chapters: merge those that are in the files, one for each file,
+  or none. The window says how many chapters come out. Afterwards **Edit tags…** changes them or looks them up.
+- A chapter that goes on in the next file, such as "Chapter 5" and "Chapter 5 (continued)", becomes one
+  when chapters are merged.
 - **Order of the files…** opens that window again. **Separate again** makes single books of them. The app
   remembers both.
 - A joined book has a badge with the number of its files beside its title. Point at the title to see their

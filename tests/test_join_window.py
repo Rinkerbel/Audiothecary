@@ -1,8 +1,10 @@
 """Joining several files in the real window."""
 
 import shutil
+from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
 import app
 import engine
@@ -109,6 +111,34 @@ def test_replace_a_joined_book(window, tmp_path, monkeypatch):
     assert not row.book.files and row.book.codec == "opus" and window.joins.joined == []
 
 
+def test_merging_chapters_in_the_window(window):
+    def book(n, *names):
+        title = ["Prologue", "The Road", "Home"][n - 1]
+        return engine.Book(Path(f"C:/x/{n}.mp3"), duration=600, tags={"TITLE": [title]},
+                           file_tags={"TITLE": [title]}, chapters=[
+                               (i * 60, name) for i, name in enumerate(names)])
+    dialog = JoinDialog([book(1), book(2)], parent=window)
+    merge = dialog.chapters.findData("files")
+    assert dialog.chapters.itemText(merge) == "Merge the chapters of the files"
+    assert not dialog.chapters.model().item(merge).isEnabled()
+    assert "no chapters of their own" in dialog.chapters.itemData(merge, Qt.ToolTipRole)
+    assert "no chapters of their own" in dialog.about.text() and not dialog.about.isHidden()
+    assert dialog.chapters.currentData() == "each" and dialog.result.text() == "The book gets: 2 chapters"
+    dialog.chapters.setCurrentIndex(dialog.chapters.findData("none"))
+    assert dialog.result.text() == "The book gets: no chapters"
+
+    dialog = JoinDialog([book(1, "A", "B"), book(2, "B", "C"), book(3)], parent=window)
+    assert dialog.chapters.model().item(merge).isEnabled() and dialog.chapters.currentData() == "files"
+    assert dialog.about.text().startswith("2 of the 3 files have chapters of their own.")
+    assert dialog.result.text() == "The book gets: 4 chapters, 1 of them goes on in the next file"
+    dialog.move(1)          # another order, in which nothing goes on
+    assert dialog.result.text() == "The book gets: 5 chapters"
+    dialog.chapters.setCurrentIndex(dialog.chapters.findData("each"))
+    assert dialog.result.text() == "The book gets: 3 chapters"
+    dialog = JoinDialog([book(1, "A"), book(2, "B")], parent=window)
+    assert dialog.about.isHidden()
+
+
 def test_join_and_separate(window, tmp_path, answer):
     split_book(tmp_path / "in", tracks=False)
     drop(window, tmp_path / "in")
@@ -121,7 +151,7 @@ def test_join_and_separate(window, tmp_path, answer):
         row.book.set("GENRE", "Fantasy")
 
     def act(dialog):
-        assert not dialog.by_track.isEnabled() and dialog.chapters.count() == 2
+        assert not dialog.by_track.isEnabled() and dialog.chapters.count() == 3
         assert not dialog.up.isEnabled() and dialog.down.isEnabled()
         dialog.move(1)
         assert dialog._rows() == [1] and dialog.up.isEnabled()
