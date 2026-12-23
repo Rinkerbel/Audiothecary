@@ -921,7 +921,7 @@ def test_description_starts_next_to_the_details(window, m4b):
 
     assert top(info.description) == top(info.facts) > top(info.narrator)
     assert abs(top(info.description) - top(info.values["Series"])) < 5
-    assert info.title.width() == info.splitter.width() > info.facts.width()
+    assert info.title.width() > info.facts.width() + 100
 
     # In a high section, the details stay together.
     info.setFixedHeight(700)

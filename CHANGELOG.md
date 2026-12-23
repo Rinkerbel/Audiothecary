@@ -33,6 +33,7 @@ The text under a version becomes the text of its release on GitHub.
 - The log always opens at its end.
 - Seven Seas looks in the list of all its audiobooks, so spelling and "Vol. 01" do not matter any more. The
   description, narrator, ASIN and ISBN are also found on its newer pages, and the cover of a saved page.
+- The arrow beside the title of the selected book collapses its details, for small screens.
 - A click on a column sorts the results of the lookup.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 

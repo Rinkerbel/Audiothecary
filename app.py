@@ -373,10 +373,28 @@ class Window(QMainWindow):
         self.splitter.setStretchFactor(0, 1)
         self.setCentralWidget(self.splitter)
         self.start_maximized = settings.restore_place(self)
-        info = self.store.value("Window/book_height", 250, int)
-        self.books.setSizes([max(200, self.height() - info - 230), info])
+        self.info_height = self.store.value("Window/book_height", 250, int)
+        self.books.setSizes([max(200, self.height() - self.info_height - 230), self.info_height])
         self.info.splitter.setSizes(settings.numbers("book_dividers", 2) or [640, 360])
+        self.info.collapsed.connect(self._collapsed)
+        if self.store.value("Window/book_collapsed", False, bool):
+            self.info.collapse(True)
         self.log_height = max(100, self.store.value("Window/log_height", 220, int))
+
+    def _collapsed(self, on):
+        """The list gets the height of the details, and gives it back when they are shown again."""
+        whole = sum(self.books.sizes())
+        if on:
+            if self.isVisible():
+                self.info_height = self.info.open_height
+            info = self.info.maximumHeight()
+        else:
+            info = self.info_height
+        # The splitter still has to hear about the other limits of the section.
+        QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+        self.books.setSizes([whole - info, info])
+        self.books.handle(1).setEnabled(not on)
+        self.store.setValue("Window/book_collapsed", on)
 
     # ---- settings and ffmpeg
 
@@ -1243,8 +1261,10 @@ class Window(QMainWindow):
         self.closing.set()
         self._save_columns()
         settings.save_place(self)
-        self.store.setValue("Window/book_height", self.info.height())
-        self.store.setValue("Window/book_dividers", self.info.splitter.sizes())
+        self.store.setValue("Window/book_height", self.info_height if self.info.is_collapsed
+                            else self.info.height())
+        if not self.info.is_collapsed:
+            self.store.setValue("Window/book_dividers", self.info.splitter.sizes())
         self.store.setValue("Window/log_height", self.log_panel.height()
                             if self.log_button.isChecked() else self.log_height)
         if self.running:

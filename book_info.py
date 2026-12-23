@@ -1,16 +1,16 @@
 """The part of the main window about the selected book."""
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
-    QSplitter, QTextBrowser, QVBoxLayout, QWidget,
+    QSplitter, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from sizes import size_text
-from table import ROW_COLORS, clock
+from table import RED, ROW_COLORS, clock
 from theme import follow
-from widgets import Picture, wrap
+from widgets import Picture, warning_icon, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
           "alac": "ALAC", "eac3": "E-AC-3", "ac3": "AC-3"}
@@ -19,10 +19,14 @@ DIFFERENT = "different values"
 
 class Cover(Picture):
     clicked = Signal()
+    least = 120         # pixels
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.setFixedWidth(max(120, min(self.height(), 360)))
+        self.fit()
+
+    def fit(self):
+        self.setFixedWidth(max(self.least, min(self.height(), 360)))
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -139,13 +143,23 @@ class BookInfo(QGroupBox):
     TAGS = ["Series", "Genre", "Released", "Publisher", "Language"]
     FILE = ["Audio", "Sound", "Length", "Chapters", "Size", "Cover"]
 
+    collapsed = Signal(bool)
+
     def __init__(self):
         super().__init__("Selected book")
-        self.tint = None
+        self.tint, self.is_collapsed = None, False
         self.cover = Cover()
         self.cover.setCursor(Qt.PointingHandCursor)
         self.cover.setToolTip("Click to choose another cover. Right-click for more.")
         self.title, self.author, self.narrator = Value(), Value(), Value()
+        self.people = Value()       # both of them on one line, when the details are collapsed
+        self.people.hide()
+        self.problem = QLabel()     # then it is the only sign that something is wrong
+        self.problem.hide()
+        self.arrow = QToolButton(autoRaise=True)
+        self.arrow.setArrowType(Qt.DownArrow)
+        self.arrow.setToolTip("Collapse the book details")
+        self.arrow.clicked.connect(lambda: self.collapse(not self.is_collapsed))
         font = self.title.font()
         font.setPointSizeF(font.pointSizeF() * 1.45)
         font.setBold(True)
@@ -193,14 +207,48 @@ class BookInfo(QGroupBox):
         right = QVBoxLayout()
         right.setContentsMargins(6, 0, 0, 0)
         right.setSpacing(2)
-        for widget in (self.title, self.author, self.narrator):
+        top = QHBoxLayout()
+        top.addWidget(self.title, 1)
+        top.addWidget(self.problem)
+        top.addWidget(self.arrow, 0, Qt.AlignTop)
+        right.addLayout(top)
+        for widget in (self.people, self.author, self.narrator):
             right.addWidget(widget)
-        right.addSpacing(6)
+        self.splitter.setContentsMargins(0, 6, 0, 0)
         right.addWidget(self.splitter, 1)
         layout = QHBoxLayout(self)
         layout.addWidget(self.cover)
         layout.addLayout(right, 1)
         follow(self.status, self._color_status)
+
+    def collapse(self, on):
+        """Only show a small cover, the title and one line with the author and narrator."""
+        if on and not self.is_collapsed:
+            self.open_height = self.height()
+        self.is_collapsed = on
+        self.arrow.setArrowType(Qt.RightArrow if on else Qt.DownArrow)
+        self.arrow.setToolTip("Show the book details" if on else "Collapse the book details")
+        for widget in (self.author, self.narrator, self.splitter):
+            widget.setVisible(not on)
+        self.people.setVisible(on)
+        self._show_problem()
+        self.cover.least = 40 if on else Cover.least
+        if on:
+            self.cover.setFixedWidth(40)        # it grows with the height that the text needs
+        self.setMaximumHeight(16777215)
+        self.layout().activate()
+        if on:
+            self.setMaximumHeight(self.minimumSizeHint().height())
+        self.cover.fit()
+        self.collapsed.emit(on)
+
+    def _show_problem(self, text=None):
+        if text is not None:
+            self.problem.setToolTip(wrap(text) if text else "")
+            dark = self.palette().color(QPalette.Window).lightness() < 128
+            icon = warning_icon(QColor("#ff9e80" if dark else "#b3261e"))
+            self.problem.setPixmap(icon.pixmap(18, 18) if text else QPixmap())
+        self.problem.setVisible(self.is_collapsed and bool(self.problem.toolTip()))
 
     @staticmethod
     def _caption(name):
@@ -215,6 +263,8 @@ class BookInfo(QGroupBox):
             row.status, "" if row.running else row.detail and "– " + row.detail])))
         self.tint = ROW_COLORS.get(row.status)
         self._color_status()
+        failed = [self.status.text()] if self.tint == RED else []
+        self._show_problem("\n\n".join(failed + self.warnings))
 
     def _color_status(self):
         palette, dark = QPalette(), QApplication.palette().color(QPalette.Window).lightness() < 128
@@ -247,6 +297,10 @@ class BookInfo(QGroupBox):
         self.title.show_text(title)
         self.author.show_text(author)
         self.narrator.show_text(narrator)
+        both = [author, narrator[:1].lower() + narrator[1:] if author else narrator]
+        self.people.show_text(", ".join(filter(None, both)))
+        self.warnings = []
+        self._show_problem("")
         for name, field in self.values.items():
             field.show_text(values.get(name, ""), (tooltips or {}).get(name, ""))
             self.captions[name].setVisible(bool(values))
@@ -307,14 +361,14 @@ class BookInfo(QGroupBox):
             return
 
         row, book = rows[0], books[0]
-        notes = []
+        notes, warnings = [], []
         if book.added:
             notes.append("Filled in for Voice from other tags: " + ", ".join(
                 f"{name} = {found[0]}" for name, found in book.added.items()))
         if book.part and not book.series:
-            notes.append("Voice only shows a part together with a series.")
+            warnings.append("Voice only shows a part together with a series.")
         if book.looks_swapped():
-            notes.append("The author and narrator look swapped. Voice would show the narrator as "
+            warnings.append("The author and narrator look swapped. Voice would show the narrator as "
                          "the author.")
         kinds = {path.suffix.lstrip(".").upper() for path in book.originals}
         values["Size"] = f"{' and '.join(sorted(kinds))}, {values['Size']}"
@@ -323,10 +377,11 @@ class BookInfo(QGroupBox):
             file = f"{len(book.files)} files in {book.path.parent}"
             tooltips = {**tooltips, "File": "\n".join(str(path) for path in book.originals)}
         self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
-                   f"Read by {book.narrator or 'unknown narrator'}", description, notes, tooltips,
+                   f"Read by {book.narrator or 'unknown narrator'}", description, notes + warnings, tooltips,
                    **values,
                    Cover=(cover[1] or "none") if cover else "", File=file)
         self.cover.show_picture(*((cover[0],) if cover else (None, None)))
+        self.warnings = warnings
         self.show_status(row)
         self.captions["Status"].show()
         self.status.show()

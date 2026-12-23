@@ -112,14 +112,15 @@ class Picture(QWidget):
         painter.drawRoundedRect(frame, self.ROUND, self.ROUND)
         if self.text is None:
             return
+        name = self.text if side > 80 else ""       # there is no room for it in a small one
         # A closed book, seen from the front.
         book = QRectF(0, 0, side * 0.26, side * 0.34)
         gap, below = side * 0.05, QRectF()
-        if self.text:
+        if name:
             below = QRectF(painter.boundingRect(QRectF(0, 0, side - 12, side * 0.4),
-                                                Qt.AlignHCenter | Qt.TextWordWrap, self.text))
+                                                Qt.AlignHCenter | Qt.TextWordWrap, name))
         # The outline and its text are in the middle together.
-        height = book.height() + (gap + below.height() if self.text else 0)
+        height = book.height() + (gap + below.height() if name else 0)
         book.moveTo(frame.center().x() - book.width() / 2, frame.center().y() - height / 2)
         painter.drawRoundedRect(book, 3, 3)
         spine = book.left() + book.width() * 0.18
@@ -128,10 +129,10 @@ class Picture(QWidget):
             y = book.top() + book.height() * line
             painter.drawLine(QPointF(spine + book.width() * 0.16, y),
                              QPointF(book.right() - book.width() * 0.16, y))
-        if self.text:
+        if name:
             painter.drawText(QRectF(frame.left() + 6, book.bottom() + gap, side - 12,
                                     below.height() + 4),
-                             Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.text)
+                             Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, name)
 
 
 def text_height(name, metrics):
