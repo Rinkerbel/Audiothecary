@@ -110,7 +110,8 @@ def test_saved_and_undone(window, tmp_path, monkeypatch):  # noqa: F811
     again = copy.deepcopy(before)
     EditStore(tmp_path).apply(again)
     assert again.chapter_names == ["1", "2", "3"] and [c[0] for c in again.chapters] == [0, 600.5, 4000]
-    assert TagEditor([book, again], window).tabs is None
+    several = TagEditor([book, again], window)
+    assert several.chapters is None and several.tabs.count() == 1
 
     # A file with strange chapters can be renamed, but its times must be right once they change.
     strange = book_with([(0, "a"), (0, "b"), (9, "c")])

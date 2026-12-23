@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox,
     QPlainTextEdit, QPushButton, QSplitter,
-    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
+    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -27,7 +27,7 @@ from fields import Field
 from source_dialog import open_sources
 from table import clock, natural
 from theme import follow
-from widgets import NumberBox, Picture, Ticks, picture_info, warning_icon, wrap
+from widgets import NumberBox, Picture, Ticks, WholeRows, picture_info, warning_icon, wrap
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, LARGE_THUMBNAIL = 56, 110
@@ -120,14 +120,6 @@ def _cell(text, tooltip=""):
     item = QTableWidgetItem(" ".join(text.split()))
     item.setToolTip(wrap(tooltip))
     return item
-
-
-class _Rows(QStyledItemDelegate):
-    """Shows which row is selected, without a frame around one of its cells."""
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        option.state &= ~QStyle.State_HasFocus
 
 
 class _AllBox(QCheckBox):
@@ -296,7 +288,7 @@ class LookupDialog(QDialog):
         self.setAcceptDrops(True)
 
         self.found = _table(RESULT_COLUMNS)
-        self.found.setItemDelegate(_Rows(self.found))
+        self.found.setItemDelegate(WholeRows(self.found))
         side = LARGE_THUMBNAIL if covers_only else THUMBNAIL
         self.found.setIconSize(QSize(side, side))
         self.found.setContextMenuPolicy(Qt.CustomContextMenu)

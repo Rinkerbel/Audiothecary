@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 import joining
 import settings
 from table import clock
+from widgets import WholeRows
 
 
 class JoinDialog(QDialog):
@@ -22,6 +23,7 @@ class JoinDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["File", "Track", "Title", "Length"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setItemDelegate(WholeRows(self.table))
         header = self.table.horizontalHeader()
         for column, mode in enumerate((QHeaderView.Stretch, QHeaderView.ResizeToContents,
                                        QHeaderView.Stretch, QHeaderView.ResizeToContents)):

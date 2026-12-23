@@ -11,7 +11,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QSplitter,
-    QSplitterHandle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QSplitterHandle, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from drawing import draw
@@ -321,6 +321,14 @@ def _arrow_icon(color, left):
         tip, back = (12, 20) if left else (20, 12)
         painter.drawPolyline([QPointF(back, 8), QPointF(tip, 16), QPointF(back, 24)])
     return draw(color, paint)
+
+
+class WholeRows(QStyledItemDelegate):
+    """For tables where whole rows are selected: no frame around the current cell."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.state &= ~QStyle.State_HasFocus
 
 
 class Divider(QSplitterHandle):

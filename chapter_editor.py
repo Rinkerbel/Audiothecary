@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from engine import chapter_problem
 from table import clock
+from widgets import WholeRows
 
 START, LENGTH, NAME = range(3)
 SHORTEST = 0.001
@@ -80,6 +81,7 @@ class ChapterEditor(QWidget):
         self.table.setColumnWidth(LENGTH, 80)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setItemDelegate(WholeRows(self.table))
         self.table.itemChanged.connect(self._edited)
         self.table.itemSelectionChanged.connect(self._refresh)
         self.add_button = self._button(

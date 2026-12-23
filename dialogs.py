@@ -4,7 +4,7 @@ import copy
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 import engine
 import settings
+from book_info import Value
 from chapter_editor import ChapterEditor
 from cover_options import CoverOptions
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
@@ -23,7 +24,7 @@ from fields import (
 )
 from lookup_dialog import Choice, LookupDialog, Online, can_look_up
 from theme import follow
-from widgets import DateButton, LongText, NumberBox, Picture, is_number, wrap
+from widgets import DateButton, LongText, NumberBox, Picture, WholeRows, is_number, wrap
 
 
 # ---------------------------------------------------------------- Opus settings
@@ -271,8 +272,19 @@ SEVERAL = (f"Values separated by {engine.SEPARATOR} are stored as separate value
            "players only show the first.")
 
 
+def _copy(book):
+    """A copy to edit. What editing never changes is shared, because a book can have many files."""
+    new = copy.copy(book)
+    new.tags = {name: list(values) for name, values in book.tags.items()}
+    new.chapters = list(book.chapters)
+    return new
+
+
 class TagEditor(QDialog):
-    """Edits one book, or the tags of several books at once."""
+    """Edits one book, or several: all at once on the first page, and each on a page of its own.
+
+    It works with copies. Leaving a page puts its changes into them, and OK takes them over.
+    """
 
     fields_changed = Signal(object)
 
@@ -280,24 +292,26 @@ class TagEditor(QDialog):
         """start is the name of the field that has the cursor first."""
         super().__init__(parent)
         self.lookup = lookup or Online()
-        self.online = {}        # number of a book: the Choice of what was found online
-        self.books, self.shown = books, fields or default_fields()
+        self.originals, self.copies = books, [_copy(book) for book in books]
+        self.page = 0           # of several books: 0 for all of them, or the number of one
+        self.books = self.copies        # those on this page
+        self.online = {}        # place in self.books: the Choice of what was found online
+        self.touched = set()    # the pages that were left with changes
+        self.tab = 0            # of the books that have their own page
+        self.shown = fields or default_fields()
         self.setWindowTitle(f"Edit the tags of {len(books)} books" if len(books) > 1
                             else f"Edit tags: {books[0].title or books[0].path.name}")
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setMinimumHeight(120)
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.splitter.setAutoFillBackground(True)       # or the tab shines through in its lower part
         self.splitter.addWidget(self.scroll)
         self._fill({})
-        self.tabs = self.chapters = None
-        if len(books) == 1:
-            self.chapters = ChapterEditor(books[0])
-            self.chapters.changed.connect(self._count_chapters)
-            self.tabs = QTabWidget()
-            self.tabs.addTab(self.splitter, "Tags")
-            self.tabs.addTab(self.chapters, "")
-            self._count_chapters()
+        self.chapters = None
+        self.tabs = QTabWidget(tabBarAutoHide=True)
+        self.tabs.addTab(self.splitter, "Tags")
+        self._show_chapters()
         self.note = QLabel()
         self.note.setWordWrap(True)
         self._show_note()
@@ -315,9 +329,21 @@ class TagEditor(QDialog):
         bottom = QHBoxLayout()
         bottom.addWidget(online)
         bottom.addWidget(customize)
+        self.heading = Value()
+        self.back, self.next = QPushButton("Back"), QPushButton("Next")
+        for button, step, key in ((self.back, -1, "Alt+Left"), (self.next, 1, "Alt+Right")):
+            button.setAutoDefault(False)
+            button.setFocusPolicy(Qt.TabFocus)      # a click leaves the cursor in its field
+            button.clicked.connect(lambda _, s=step: self.go_to(self.page + s))
+            QShortcut(QKeySequence(key), self, activated=button.click)
+            bottom.addWidget(button)
         bottom.addWidget(box)
         outer = QVBoxLayout(self)
-        outer.addWidget(self.tabs or self.splitter, 1)
+        outer.addWidget(self.heading)
+        for widget in (self.heading, self.back, self.next):
+            widget.setVisible(len(books) > 1)
+        self._show_place()
+        outer.addWidget(self.tabs, 1)
         outer.addWidget(self.note)
         outer.addLayout(bottom)
         self.resize(720, 760)
@@ -371,6 +397,7 @@ class TagEditor(QDialog):
         self.others.setColumnWidth(0, 200)
         self.others.verticalHeader().hide()
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.others.setItemDelegate(WholeRows(self.others))
         self.others.setMinimumHeight(70)
         self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
@@ -414,6 +441,90 @@ class TagEditor(QDialog):
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
 
+    # ---- one book after the other
+
+    def _show_place(self):
+        count = len(self.copies)
+        if self.page:
+            book = self.books[0]
+            self.heading.show_text(f"Book {self.page} of {count}: {book.title or book.path.name}")
+        else:
+            self.heading.show_text(f"All {count} books at once")
+        self.back.setEnabled(self.page > 0)
+        self.next.setEnabled(count > 1 and self.page < count)
+        self.back.setToolTip(("To all books at once" if self.page == 1 else "To the book before")
+                             + " (Alt+Left). What you changed is kept.")
+        self.next.setToolTip(("To the next book" if self.page else "To the first book alone")
+                             + " (Alt+Right). What you changed is kept.")
+
+    def _show_chapters(self):
+        """The tab with the chapters, which only a single book has."""
+        if self.chapters:
+            self.tabs.removeTab(1)
+            self.chapters.deleteLater()
+            self.chapters = None
+        if len(self.books) == 1:
+            self.chapters = ChapterEditor(self.books[0])
+            self.chapters.changed.connect(self._count_chapters)
+            self.tabs.addTab(self.chapters, "")
+            self._count_chapters()
+
+    def go_to(self, page):
+        """Another page of several books. This one stays if something on it cannot be saved."""
+        if len(self.copies) < 2 or not 0 <= page <= len(self.copies):
+            return
+        focus = next((name for name, edit in self.fields.items() if edit.hasFocus()), "")
+        place = self.scroll.verticalScrollBar().value()
+        in_table = self.others.hasFocus(), bool(self.chapters and self.chapters.table.hasFocus())
+        if not self._leave():
+            return
+        if self.page:
+            self.tab = self.tabs.currentIndex()
+        self.setUpdatesEnabled(False)
+        self.page, self.online = page, {}
+        self.books = self.copies[page - 1:page] if page else self.copies
+        self._fill({})
+        self._show_chapters()
+        if page:
+            self.tabs.setCurrentIndex(self.tab)
+        self._show_place()
+        self._show_note()
+        inside = self.scroll.widget()
+        inside.show()
+        inside.layout().activate()
+        self.scroll.verticalScrollBar().setValue(place)
+        if focus in self.fields:
+            edit = self.fields[focus]
+            edit.setFocus()
+            if isinstance(edit, QLineEdit):
+                edit.selectAll()        # so that typing replaces it
+        elif in_table[0]:
+            self.others.setFocus()
+        elif in_table[1] and self.chapters:
+            self.chapters.table.setFocus()
+        self.setUpdatesEnabled(True)
+
+    def _is_changed(self):
+        return bool(self.changes() or self.online or self.chapters and self.chapters.is_changed)
+
+    def _leave(self):
+        """Put the changes of this page into the copies, or say why that is not possible."""
+        self.setFocus()     # finishes a cell that is still being typed in
+        changes = self.changes()
+        for name, _ in changes:
+            if engine.is_reserved(name) or "=" in name:
+                QMessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
+                                                  "Choose another name.")
+                return False
+        if self.chapters and (text := self.chapters.problem()):
+            self.tabs.setCurrentIndex(1)
+            QMessageBox.warning(self, "Chapters", text)
+            return False
+        if self._is_changed():
+            self.touched.add(self.page)
+            self._apply(self.books, changes)
+        return True
+
     def _count_chapters(self):
         self.tabs.setTabText(1, f"Chapters ({len(self.chapters.chapters)})")
 
@@ -421,6 +532,10 @@ class TagEditor(QDialog):
         text = "The converted book gets what is here. The original file is not changed."
         extra = {"cover": any(c.cover is not None for c in self.online.values()),
                  "chapters": any(c.chapters for c in self.online.values())}
+        if self.page:           # what was chosen here before the page was left
+            book, original = self.books[0], self.originals[self.page - 1]
+            extra["cover"] |= book.new_cover is not original.new_cover
+            extra["chapters"] |= book.chapters != original.chapters
         if len(self.books) > 1 and self.online:
             text += f" OK also saves what was found online for {len(self.online)} of these books."
         elif any(extra.values()):
@@ -429,7 +544,7 @@ class TagEditor(QDialog):
 
     def _with_changes(self):
         """Copies of the books with everything that OK would save."""
-        books = [copy.deepcopy(book) for book in self.books]
+        books = [_copy(book) for book in self.books]
         self._apply(books, self.changes())
         return books
 
@@ -533,19 +648,20 @@ class TagEditor(QDialog):
         return found
 
     def accept(self):
-        self.setFocus()     # finishes a cell that is still being typed in
-        changes = self.changes()
-        for name, _ in changes:
-            if engine.is_reserved(name) or "=" in name:
-                QMessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
-                                                  "Choose another name.")
-                return
-        if self.chapters and (text := self.chapters.problem()):
-            self.tabs.setCurrentIndex(1)
-            QMessageBox.warning(self, "Chapters", text)
+        if not self._leave():
             return
-        self._apply(self.books, changes)
+        for book, new in zip(self.originals, self.copies):
+            book.tags, book.chapters = new.tags, new.chapters
+            book.new_cover, book.has_cover = new.new_cover, new.has_cover
         super().accept()
+
+    def reject(self):
+        """Ask first if there are changes on a page that is not in sight."""
+        if self.touched - {self.page} and QMessageBox.question(
+                self, "Edit tags", "You also changed something on other pages. Discard all changes?",
+                QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Discard:
+            return
+        super().reject()
 
 
 class ListDialog(QDialog):
@@ -566,6 +682,7 @@ class ListDialog(QDialog):
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setItemDelegate(WholeRows(self.table))
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
         self.add_button = QPushButton(f"Add {self.noun}")
