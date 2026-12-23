@@ -904,10 +904,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
                debug, stage)
     try:
         stage(PREPARING)
-        if len(book.files) > MOST_INPUTS and settings.dtx:
-            raise ConversionError(f"More than {MOST_INPUTS} files cannot be joined with "
-                                  "discontinuous transmission. Switch it off.")
-        split = parts > 1 and can_split(book, settings)
+        split = parts > 1 and can_split(book)
         # What an MP3 file says about its length can be wrong, so it has to be read once before it is cut.
         # That is not worth it for the first minutes.
         mp3 = not book.files and _is_mp3(book.path)
@@ -924,9 +921,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         log(f"Input: {what}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
         log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
-        if parts > 1 and settings.dtx:
-            log("Encoding in one piece, because discontinuous transmission is on")
-        elif parts > 1 and not split:
+        if parts > 1 and not split:
             why = (f"{book.path.suffix} files cannot be cut exactly" if not mp3 else
                    "an MP3 file has to be read as a whole before it is cut" if limit else
                    "this MP3 file is damaged or was made of several, so it cannot be cut exactly")
@@ -1193,6 +1188,10 @@ def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
         # "error" hides a harmless warning about the frame size.
         _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
                 job.cancelled.is_set, "error", priority)
+    if job.settings.container == "m4b":
+        _whole_last_packet(target)
+        if _kind(source) == "mp4":
+            _same_end(source, target)
 
 
 def _update_chapters(job, path):
@@ -1525,9 +1524,9 @@ def can_seek(path):
     return path.suffix.lower() not in (".mp3", ".ogg", ".oga")
 
 
-def can_split(book, settings):
-    # Discontinuous transmission does not give a packet for every frame.
-    return (bool(book.files) or can_seek(book.path) or _is_mp3(book.path)) and not settings.dtx
+def can_split(book):
+    # Also with discontinuous transmission, because every frame has a packet, only a tiny one in silence.
+    return bool(book.files) or can_seek(book.path) or _is_mp3(book.path)
 
 
 def processors():
@@ -1771,29 +1770,104 @@ def _boxes(file, start, end):
         start += size
 
 
+def _inside(file, place, *names):
+    """All boxes with the last name, in those with the names before it."""
+    found = [place]
+    for wanted in names:
+        found = [(a, b) for outer in found for name, a, b in _boxes(file, *outer) if name == wanted]
+    return found
+
+
+def _audio_media(file):
+    """The box with everything about the audio track, or nothing."""
+    whole = 0, os.fstat(file.fileno()).st_size
+    for media in _inside(file, whole, b"moov", b"trak", b"mdia"):
+        handler, = _inside(file, media, b"hdlr")
+        file.seek(handler[0] + 8)
+        if file.read(4) == b"soun":
+            return media
+    return None
+
+
+def _number(file, place, size=4):
+    file.seek(place)
+    return int.from_bytes(file.read(size), "big")
+
+
+def _edit(file):
+    """How long the audio is played, in milliseconds, and where that is written, as (place, size).
+
+    None if the file has no such list, or a longer one than usual."""
+    whole = 0, os.fstat(file.fileno()).st_size
+    header = _inside(file, whole, b"moov", b"mvhd")
+    for track in _inside(file, whole, b"moov", b"trak"):
+        handler = _inside(file, track, b"mdia", b"hdlr")
+        lists = _inside(file, track, b"edts", b"elst")
+        if not header or not handler or not lists or _number(file, handler[0][0] + 8) != 0x736F756E:
+            continue        # that was "soun"
+        scale = _number(file, header[0][0] + (20 if _number(file, header[0][0], 1) == 1 else 12))
+        start, size = lists[0][0], 8 if _number(file, lists[0][0], 1) == 1 else 4
+        if _number(file, start + 4) != 1 or not scale:
+            return None
+        return math.ceil(_number(file, start + 8, size) * 1000 / scale), scale, (start + 8, size)
+    return None
+
+
+def _same_end(source, target):
+    """Let the copied audio end where it does in the source. ffmpeg counts the last packet as a whole."""
+    with open(source, "rb") as file:
+        wanted = _edit(file)
+    with open(target, "r+b") as file:
+        there = _edit(file)
+        if not wanted or not there or there[1] != 1000 or not 0 < there[0] - wanted[0] <= 130:
+            return      # only ever a part of one packet
+        place, size = there[2]
+        file.seek(place)
+        file.write(wanted[0].to_bytes(size, "big"))
+
+
 def _set_language(path, code):
     """Write the language of the audio track. It has a fixed place, so nothing else moves."""
     with open(path, "r+b") as file:
-        def inside(start, end, wanted):
-            return [(a, b) for name, a, b in _boxes(file, start, end) if name == wanted]
+        if not (media := _audio_media(file)):
+            return
+        header, = _inside(file, media, b"mdhd")
+        file.seek(header[0])
+        # The times before it take more room in the newer form.
+        place = header[0] + (32 if file.read(1) == b"\x01" else 20)
+        number = 0
+        for letter in code or "und":
+            number = number << 5 | ord(letter) - 0x60
+        file.seek(place)
+        file.write(number.to_bytes(2, "big"))
 
-        for moov in inside(0, os.fstat(file.fileno()).st_size, b"moov"):
-            for track in inside(*moov, b"trak"):
-                for media in inside(*track, b"mdia"):
-                    handler, = inside(*media, b"hdlr")
-                    file.seek(handler[0] + 8)
-                    if file.read(4) != b"soun":
-                        continue
-                    header, = inside(*media, b"mdhd")
-                    file.seek(header[0])
-                    # The times before it take more room in the newer form.
-                    place = header[0] + (32 if file.read(1) == b"\x01" else 20)
-                    number = 0
-                    for letter in code or "und":
-                        number = number << 5 | ord(letter) - 0x60
-                    file.seek(place)
-                    file.write(number.to_bytes(2, "big"))
-                    return
+
+def _whole_last_packet(path):
+    """Say that the last packet of the audio is as long as the others, as when ffmpeg encodes into an m4b.
+
+    When it only copies packets, it writes how much of the last one is wanted. The edit list says that
+    already, and players that go by both of them play some milliseconds too much.
+    """
+    with open(path, "r+b") as file:
+        def number(place, size=4):
+            return _number(file, place, size)
+
+        media = _audio_media(file)
+        table = _inside(file, media, b"minf", b"stbl", b"stts") if media else []
+        # Two entries, each with how many packets and how long they are: all, and the last one.
+        if not table or number(table[0][0] + 4) != 2 or number(table[0][0] + 16) != 1:
+            return
+        usual, last = number(table[0][0] + 12), table[0][0] + 20
+        more = usual - number(last)
+        if more <= 0:
+            return
+        file.seek(last)
+        file.write(usual.to_bytes(4, "big"))
+        header, = _inside(file, media, b"mdhd")
+        place, size = (header[0] + 24, 8) if number(header[0], 1) == 1 else (header[0] + 16, 4)
+        length = number(place, size) + more
+        file.seek(place)
+        file.write(length.to_bytes(size, "big"))
 
 
 def _write_tags(book, part, tools, limit):

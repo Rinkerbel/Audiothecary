@@ -170,8 +170,9 @@ def test_a_hundred_short_files(tmp_path, parts):
     assert abs(found.duration - 121) < 0.1 and len(found.chapters) == 100
     assert roughness(samples(target)) < 1.2 * roughness(single) + 40
     assert max(text.count(" -i ") for text in commands) <= engine.MOST_INPUTS + 1
-    with pytest.raises(ConversionError, match="cannot be joined with discontinuous"):
-        in_parts(book, tmp_path / "y.m4b", parts, OpusSettings(dtx=True))
+    quiet = in_parts(book, tmp_path / "y.m4b", parts, OpusSettings(dtx=True))
+    assert abs(read_book(quiet, TOOLS).duration - 121) < 0.1
+    assert roughness(samples(quiet)) < 1.2 * roughness(single) + 40
     assert abs(read_book(convert(book, tmp_path / "z.opus", OpusSettings(container="opus"), TOOLS),
                          TOOLS).duration - 121) < 0.1
 

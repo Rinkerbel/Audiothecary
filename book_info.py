@@ -38,7 +38,7 @@ class Value(QLineEdit):
 
     def __init__(self, shorten=Qt.ElideRight):
         super().__init__(readOnly=True, frame=False)
-        self.full, self.shorten = "", shorten
+        self.full, self.shorten, self.tip = "", shorten, ("", "")
         self.setMinimumWidth(40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setFocusPolicy(Qt.ClickFocus)
@@ -49,12 +49,16 @@ class Value(QLineEdit):
 
     def show_text(self, text, tooltip=""):
         self.full = " ".join(text.split())
-        self.setToolTip(wrap(tooltip or text))
+        self.tip = tooltip, text
         self._fit()
 
     def _fit(self):
+        shown = self.fontMetrics().elidedText(self.full, self.shorten, self.width() - 4)
+        # What can be read as a whole anyway needs no tooltip.
+        tip = self.tip[0] or (self.tip[1] if shown != self.full else "")
+        self.setToolTip(wrap(tip) if tip else "")
         if not self.hasFocus():
-            self.setText(self.fontMetrics().elidedText(self.full, self.shorten, self.width() - 4))
+            self.setText(shown)
             self.setCursorPosition(0)
 
     def resizeEvent(self, event):

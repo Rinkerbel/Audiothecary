@@ -9,6 +9,7 @@ The text under a version becomes the text of its release on GitHub.
 - Long books are joined much faster on Windows.
 - Detailed log is called Debug log, has more of the technical lines, and works at once during a run.
 - There is no frame around a single cell any more in the list of books and the results of the lookup.
+- Tooltips no longer repeat what can be read anyway, such as in the Opus settings.
 - Open in browser and Copy link for Audnexus lead to its own data, because Audible asks for a login.
 - Long texts in the online lookup can be scrolled and read as a whole, and the found one is edited in place.
 - **The sites of the online lookup are no longer part of the app.** They are in `lookup-sources.zip`: unpack
@@ -35,6 +36,9 @@ The text under a version becomes the text of its release on GitHub.
   year there, with the whole date in a tag of its own.
 - The tag editor has a field for the subtitle, unless you customized its fields.
 - The expected size fits long books better. It was several percent too low.
+- Books are also encoded in parts with discontinuous transmission, so that is as fast as without it. Books of
+  more than 40 files can be joined with it too.
+- An `.m4b` file that was encoded in parts no longer plays up to 20 milliseconds too much at its very end.
 - **Update tags** writes the tags, cover and chapters into the converted books, for the selected ones or the whole
   list. A `.m4b`, `.m4a`, `.mp4` or `.opus` file without a converted book gets its edits itself, so the app is also
   a tag editor for finished books. Nothing is encoded, and the files keep their names.

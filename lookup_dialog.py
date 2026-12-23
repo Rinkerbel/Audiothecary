@@ -29,7 +29,7 @@ from source_dialog import open_sources
 from table import clock, natural
 from theme import follow
 from widgets import (
-    NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap,
+    CutTips, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap,
 )
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
@@ -117,6 +117,7 @@ def _table(columns):
     table.setSelectionMode(QAbstractItemView.SingleSelection)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setWordWrap(False)
+    CutTips(table)
     return table
 
 

@@ -54,7 +54,7 @@ class OpusDialog(QDialog):
         quick = QHBoxLayout()
         for number in (24, 32, 48, 64):
             button = QPushButton(str(number), checkable=True, autoDefault=False)
-            button.setToolTip(f"{number} kbps")
+            button.setAccessibleName(f"{number} kbps")
             button.clicked.connect(lambda _, n=number: self._pick(n))
             quick.addWidget(button)
             self.bitrates[number] = button
@@ -81,7 +81,9 @@ class OpusDialog(QDialog):
                   "Both hold the same sound. They differ in how players read their tags.")
         self._hint(top, 6, "Recommended: .m4b, for the widest tag support. Use .opus for players "
                            "that cannot play Opus in m4b.")
-        self._row(top, 7, "Size:", self.size_text, None, "An estimate from the average bitrate")
+        self._row(top, 7, "Size:", self.size_text, None,
+                  "An estimate from the average bitrate. Discontinuous transmission is not counted, and "
+                  "makes the file a bit smaller.")
 
         self.vbr = QCheckBox("Variable bitrate")
         self.constrained = QCheckBox("Constrain the bitrate")
@@ -113,10 +115,11 @@ class OpusDialog(QDialog):
                                        "cut in and out."),
                 (None, self.phase, None,
                  "Can help when stereo sounds hollow on a mono speaker."))):
+            # The text is below the option, so a tooltip would only repeat it. Screen readers need it here.
+            widget.setAccessibleDescription(tip)
             if caption:
-                self._row(grid, 2 * row, caption, widget, value, tip)
+                self._row(grid, 2 * row, caption, widget, value)
             else:
-                widget.setToolTip(wrap(tip))
                 grid.addWidget(widget, 2 * row, 0, 1, 3)
             self._hint(grid, 2 * row + 1, tip, 1 if caption else 0)
 
@@ -203,7 +206,6 @@ class OpusDialog(QDialog):
         self.size_text.setText(self.size_of(self.settings()) or "No books in the list")
         advanced = self.differences(self.NAMES)
         self.changes.setText("changed: " + ", ".join(advanced) if advanced else "all as usual")
-        self.changes.setToolTip(wrap(self.changes.text()))
         everything = self.differences({"bitrate": "bitrate", "mode": "encoder mode",
                                        "container": "file type", **self.NAMES})
         self.restore.setEnabled(bool(everything))
@@ -227,10 +229,10 @@ class OpusDialog(QDialog):
         return slider, label
 
     @staticmethod
-    def _row(grid, row, text, widget, value, tip):
+    def _row(grid, row, text, widget, value, tip=""):
         label = QLabel(text)
         for part in filter(None, (label, widget, value)):
-            part.setToolTip(wrap(tip))
+            part.setToolTip(wrap(tip) if tip else "")
         grid.addWidget(label, row, 0)
         grid.addWidget(widget, row, 1, 1, 1 if value else 2)
         if value:

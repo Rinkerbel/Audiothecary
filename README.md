@@ -198,7 +198,6 @@ results, keeps answers for a week, and waits between requests.
   why if a book is done in one piece, such as a damaged MP3 or Ogg Vorbis.
 - Folders called `Converted` and converted files next to their originals are skipped when you drop a
   folder.
-- Books of more than 40 files cannot be joined with discontinuous transmission.
 - Everything the app saves is in one folder next to it: `Voice Audiobook Converter data` on Windows and
   `voice-audiobook-converter-data` on Linux. It has the settings, your edits, the log, the lookup sources
   and what the lookup keeps. Move it along with the app. Files of older versions that are next to the app

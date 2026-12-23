@@ -4,15 +4,15 @@ import html
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QBuffer, QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QImage, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
-    QTextCharFormat, QValidator,
+    QBrush, QColor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPalette, QPen,
+    QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QHeaderView,
     QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionHeader, QStyleOptionHeaderV2,
-    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from drawing import draw
@@ -490,3 +490,28 @@ class DateButton(QToolButton):
     def pick(self, date):
         self.edit.setText(date.toString(Qt.ISODate))
         self.popup.hide()
+
+
+class CutTips(QObject):
+    """Shows the tooltip of a cell only if it says more than the cell does."""
+
+    def __init__(self, table):
+        super().__init__(table)
+        self.table = table
+        table.viewport().installEventFilter(self)
+
+    def repeats(self, item):
+        """Whether the tooltip is the text of the cell, and all of it can be seen."""
+        room = self.table.visualItemRect(item).width() - 8
+        if not item.icon().isNull():
+            room -= self.table.iconSize().width() + 8
+        return (item.toolTip() == wrap(item.text())
+                and QFontMetrics(item.font()).horizontalAdvance(item.text()) <= room)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.ToolTip:
+            item = self.table.itemAt(event.pos())
+            if item and self.repeats(item):
+                QToolTip.hideText()
+                return True
+        return False

@@ -382,10 +382,10 @@ def test_splitting_does_not_change_the_size(tmp_path, mode):
 
 
 def test_log_explains_one_piece(tmp_path):
-    source, log = make_source(tmp_path, "a.m4b", [20], "aac"), []
-    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(dtx=True), TOOLS, parts=3,
+    source, log = make_source(tmp_path, "a.ogg", [20], "libvorbis"), []
+    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, parts=3,
             pool=ThreadPoolExecutor(3), log=log.append)
-    assert any("one piece, because discontinuous transmission" in line for line in log)
+    assert any("one piece, because .ogg files" in line for line in log)
 
 
 def test_cuts_stay_in_order(tmp_path):
