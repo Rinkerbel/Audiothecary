@@ -312,11 +312,16 @@ class BookInfo(QGroupBox):
         if book.looks_swapped():
             notes.append("The author and narrator look swapped. Voice would show the narrator as "
                          "the author.")
-        values["Size"] = f"{book.path.suffix.lstrip('.').upper()}, {values['Size']}"
+        kinds = {path.suffix.lstrip(".").upper() for path in book.originals}
+        values["Size"] = f"{' and '.join(sorted(kinds))}, {values['Size']}"
+        file = str(book.path)
+        if book.files:
+            file = f"{len(book.files)} files in {book.path.parent}"
+            tooltips = {**tooltips, "File": "\n".join(str(path) for path in book.originals)}
         self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
                    f"Read by {book.narrator or 'unknown narrator'}", description, notes, tooltips,
                    **values,
-                   Cover=picture_info(cover) or "none", File=str(book.path))
+                   Cover=picture_info(cover) or "none", File=file)
         self.cover.show_picture(cover)
         self.show_status(row)
         self.captions["Status"].show()

@@ -17,7 +17,7 @@ class EditStore:
 
     @staticmethod
     def _key(book):
-        return os.path.normcase(book.path.resolve())
+        return os.path.normcase(Path(book.key).resolve())
 
     def apply(self, book):
         """Bring back the edits of a book that was just read."""
@@ -42,9 +42,9 @@ class EditStore:
             except OSError:
                 pass    # the picture is gone, so keep the one in the file
 
-    def forget(self, path):
+    def forget(self, book):
         """For an original that was replaced by the converted book, which has the edits."""
-        if self.edits.pop(os.path.normcase(path), None) is not None:
+        if self.edits.pop(self._key(book), None) is not None:
             self.remember([])
 
     def remember(self, books):

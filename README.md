@@ -14,7 +14,8 @@ of the Opus options.
 
 ## Use it
 
-1. Drop files or folders on the window. Every file becomes one book.
+1. Drop files or folders on the window. Every file becomes one book, and so does a book that is split into
+   several files, see below.
 2. Check the output folder. It starts as `Converted` inside the folder you dropped. All books go straight
    into it, unless you tick **Keep folder structure**.
 3. Press **Convert all** or **Convert selected**. Tick **Only convert the first … minutes** to try
@@ -29,6 +30,22 @@ and was checked. The app asks before every run, and this option is off again aft
 
 Without that option, the originals are only read, never changed. Every finished book is compared with its original (tags,
 cover, chapters and length), and one that does not match is reported as failed and not kept.
+
+## Books in several files
+
+Files in one folder with the same album and with track numbers that follow each other are shown as one
+book, for example "Ready, 12 files". If that is not clear, they stay apart. The app never does this with a
+series.
+
+- To join files yourself, select them, right-click and choose **Join into one book…**. There you see the
+  order and can change it, and you choose the chapters: those that are in the files, one for each file, or
+  none. Afterwards **Edit tags…** changes them or looks them up.
+- **Order of the files…** opens that window again. **Separate again** makes single books of them. The app
+  remembers both.
+- The book gets the tags that its files have in common, and the first cover. If no file has one, it uses
+  `cover.jpg` or `folder.jpg` in the folder.
+- The sound goes on from one file to the next without a gap, also if the files are of different kinds.
+- With **Replace the originals**, all files of the book go to the recycle bin after the new one was checked.
 
 ## Edit tags
 
@@ -135,7 +152,7 @@ results, keeps answers for a week, and waits between requests.
   why if a book is done in one piece.
 - Folders called `Converted` and converted files next to their originals are skipped when you drop a
   folder.
-- An MP3 book split into many files becomes many books. Joining them is not supported.
+- Books of more than 40 files cannot be joined with discontinuous transmission.
 - Everything the app saves is in one folder next to it: `Voice Audiobook Converter data` on Windows and
   `voice-audiobook-converter-data` on Linux. It has the settings, your edits, the log, the lookup sources
   and what the lookup keeps. Move it along with the app. Files of older versions that are next to the app

@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from engine import JOINED
+
 
 class MadeStore:
     def __init__(self, folder):
@@ -19,23 +21,23 @@ class MadeStore:
         return os.path.normcase(path)
 
     def target(self, book):
-        path = self.targets.get(self._key(book.path))
+        path = self.targets.get(self._key(book.key))
         return Path(path) if path and os.path.isfile(path) else None
 
     def belongs_to_another(self, path, book):
         """Only while that other book is still there. It may be this one, moved."""
         original = self.originals.get(self._key(path))
-        return bool(original and original != self._key(book.path) and os.path.isfile(path)
-                    and os.path.isfile(original))
+        return bool(original and original != self._key(book.key) and os.path.isfile(path)
+                    and os.path.isfile(original.removesuffix(JOINED)))
 
     def remember(self, book, target):
-        old = self.targets.get(self._key(book.path))
+        old = self.targets.get(self._key(book.key))
         if old == str(target):
             return
         self.originals.pop(self._key(old or ""), None)
         self.targets.pop(self.originals.get(self._key(target)), None)
-        self.targets[self._key(book.path)] = str(target)
-        self.originals[self._key(target)] = self._key(book.path)
+        self.targets[self._key(book.key)] = str(target)
+        self.originals[self._key(target)] = self._key(book.key)
         self.file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.file.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.targets, ensure_ascii=False, indent=1),

@@ -622,17 +622,17 @@ def test_replacing_an_original(tmp_path):
     original, new = tmp_path / "a.mp3", tmp_path / "a (converting).m4b"
     original.write_bytes(b"old")
     new.write_bytes(b"new")
-    target = engine.replace_original(original, new, tmp_path / "a.m4b", trash)
+    target = engine.replace_original([original], new, tmp_path / "a.m4b", trash)
     assert target.read_bytes() == b"new" and not original.exists() and not new.exists()
     assert (bin_folder / "a.mp3").read_bytes() == b"old"
 
     original.write_bytes(b"old")
     new.write_bytes(b"new")
     with pytest.raises(engine.ConversionError, match="another file called a.m4b"):
-        engine.replace_original(original, new, tmp_path / "a.m4b", trash)
+        engine.replace_original([original], new, tmp_path / "a.m4b", trash)
     new.write_bytes(b"new")
     with pytest.raises(engine.ConversionError, match="recycle bin"):
-        engine.replace_original(original, new, tmp_path / "b.m4b", lambda path: False)
+        engine.replace_original([original], new, tmp_path / "b.m4b", lambda path: False)
     assert original.read_bytes() == b"old"
     assert (tmp_path / "a (Opus).m4b").read_bytes() == b"new"
     assert (tmp_path / "b (Opus).m4b").read_bytes() == b"new"

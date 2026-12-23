@@ -17,8 +17,10 @@ import tempfile
 import threading
 import time
 from array import array
+from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from mutagen.flac import Picture
@@ -228,6 +230,9 @@ SERIES_IN_TEXT = re.compile(
 SEPARATOR = "\\\\"
 
 
+JOINED = " (joined)"            # the end of the key of a book of several files
+
+
 def is_reserved(name):
     """Tags that the converter writes by itself."""
     return name in IGNORED or _is_chapter_tag(name)
@@ -311,9 +316,26 @@ class Book:
     file_cover_size: int = 0
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
     file_chapters: list = field(default_factory=list)   # as they are in the file
+    # Only for a book of several files, which joining.py makes. Its path is only a name in their folder.
+    files: list = field(default_factory=list)           # a Book for each, in order
+    cover_file: Path | None = None                      # a picture next to them
+    chapters_from: str = ""                             # see joining.CHAPTERS
+    measured: dict = field(default_factory=dict)        # the exact length, see _measure
 
     def __post_init__(self):
         self.file_chapters = list(self.chapters)
+
+    @property
+    def originals(self):
+        """The files that this book is made of."""
+        return [file.path for file in self.files] or [self.path]
+
+    @property
+    def key(self):
+        """What a book is remembered by. For several files, it does not depend on their order."""
+        if self.files:
+            return min(map(str, self.originals)) + JOINED
+        return str(self.path)
 
     def tag(self, *names):
         for name in names:
@@ -583,6 +605,9 @@ def read_cover(book, tools):
         return book.new_cover or None
     if not book.has_cover:
         return None
+    if book.files:
+        first = next((file for file in book.files if file.has_cover), None)
+        return read_cover(first, tools) if first else book.cover_file.read_bytes()
     kind = _kind(book.path)
     if kind == "mp4":
         return bytes(MP4(book.path).tags["covr"][0])
@@ -690,18 +715,21 @@ def unfinished(target):
     return target.with_name(target.stem + UNFINISHED + target.suffix)
 
 
-def replace_original(original, new, target, trash):
-    """Put the finished file new in the place of the original, which goes to the recycle bin.
+def replace_original(originals, new, target, trash):
+    """Put the finished file new in the place of the originals, which go to the recycle bin.
 
-    trash(path) says whether that worked. At every moment there is at least one complete file.
+    trash(path) says whether that worked. At every moment there is at least one complete book.
     """
-    if target.exists() and not os.path.samefile(target, original):
+    if target.exists() and not any(os.path.samefile(target, path) for path in originals):
         _keep_both(new, target)
         raise ConversionError(f"There is another file called {target.name}, so the original stays.")
-    if not trash(original) or original.exists():
-        kept = _keep_both(new, target)
-        raise ConversionError("The original could not be moved to the recycle bin, so it stays. "
-                              f"The converted book is next to it: {kept.name}")
+    for number, original in enumerate(originals):
+        if not trash(original) or original.exists():
+            kept = _keep_both(new, target)
+            what = "The original" if len(originals) == 1 else original.name
+            moved = f" {number} of the {len(originals)} files are there already." if number else ""
+            raise ConversionError(f"{what} could not be moved to the recycle bin, so it stays.{moved} "
+                                  f"The converted book is next to it: {kept.name}")
     os.replace(new, target)
     return target
 
@@ -732,12 +760,11 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     can be a function, which is asked every time, so that it can change while a book is converted.
     stage is called with PREPARING, JOINING, WRITING and CHECKING. Encoding only calls progress.
     """
-    if target.exists() and os.path.samefile(target, book.path):
-        raise ConversionError("The output would replace the original. Choose another folder.")
+    _refuse_originals(book, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The final name only appears once the book is complete and checked.
     part = target.with_name(target.name + ".part")
-    if part.exists() and os.path.samefile(part, book.path):
+    if part.exists() and any(os.path.samefile(part, path) for path in book.originals):
         raise ConversionError("The original has the name of a temporary file. Rename it first.")
     limit = clip_minutes * 60 if clip_minutes else 0
     log, queued = log or (lambda text: None), queued or (lambda: None)
@@ -746,17 +773,29 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
                debug, stage)
     try:
         stage(PREPARING)
-        log(f"Input: {book.path}, {book.codec} {book.bitrate // 1000} kbps, "
+        if len(book.files) > MOST_INPUTS and settings.dtx:
+            raise ConversionError(f"More than {MOST_INPUTS} files cannot be joined with "
+                                  "discontinuous transmission. Switch it off.")
+        if book.files:
+            with job.step("Measuring the files"):
+                book = job.book = _measured(book, tools, pool, job.cancelled)
+        what = f"{len(book.files)} files in {book.path.parent}" if book.files else book.path
+        log(f"Input: {what}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
         log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
         if parts > 1 and settings.dtx:
             log("Encoding in one piece, because discontinuous transmission is on")
         elif parts > 1 and not can_split(book, settings):
             log(f"Encoding in one piece, because {book.path.suffix} files cannot be cut exactly")
-        if parts > 1 and pool and can_split(book, settings):
+        if len(book.files) > MOST_INPUTS and not pool:
+            with ThreadPoolExecutor(1) as pool:
+                _encode_in_parts(job, part, 1, pool, queued)
+        elif pool and can_split(book, settings) and (parts > 1 or len(book.files) > MOST_INPUTS):
             try:
                 _encode_in_parts(job, part, parts, pool, queued)
             except ConversionError as error:
+                if len(book.files) > MOST_INPUTS:
+                    raise
                 log(f"Encoding in parts did not work, so now in one go. {error}")
                 pool.submit(_encode, job, part).result()
         elif pool:
@@ -783,11 +822,12 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
 
 def update_tags(book, target, tools, clip_minutes=0):
     """Bring the tags and cover of a book that is already converted up to date."""
-    if os.path.samefile(target, book.path):
-        raise ConversionError("The output would replace the original. Choose another folder.")
+    _refuse_originals(book, target)
     if read_book(target, tools).codec != "opus":
         raise ConversionError("The file in the output folder was not made by this app.")
     limit = clip_minutes * 60 if clip_minutes else 0
+    if book.files:
+        book = _measured(book, tools)
     part = target.with_name(target.name + ".part")
     try:
         shutil.copyfile(target, part)
@@ -801,6 +841,11 @@ def update_tags(book, target, tools, clip_minutes=0):
     finally:
         part.unlink(missing_ok=True)
     return target
+
+
+def _refuse_originals(book, target):
+    if target.exists() and any(os.path.samefile(target, path) for path in book.originals):
+        raise ConversionError("The output would replace the original. Choose another folder.")
 
 
 def _check(book, part, tools, limit):
@@ -858,8 +903,8 @@ def _container_args(job, path):
 
 
 @contextmanager
-def _chapter_args(job, target):
-    """The second input, which has the chapters. Only for m4b, because _write_tags does .opus.
+def _chapter_args(job, target, inputs=1):
+    """The input after the sound, which has the chapters. Only for m4b, because _write_tags does .opus.
 
     The other tags are left out here, because _write_tags adds them all.
     """
@@ -871,7 +916,8 @@ def _chapter_args(job, target):
     try:
         path.write_bytes(chapter_file(chapters, job.length))
         # A plain "-map_metadata -1" would also remove the names of the chapters.
-        yield ["-f", "matroska", "-i", str(path), "-map_chapters", "1", "-map_metadata:g", "-1"]
+        yield ["-f", "matroska", "-i", str(path), "-map_chapters", str(inputs),
+               "-map_metadata:g", "-1"]
     finally:
         path.unlink(missing_ok=True)
 
@@ -905,8 +951,9 @@ def _update_chapters(job, path):
 def _encode(job, part):
     job.progress([(0, job.length)])
     started = time.monotonic()
-    with _chapter_args(job, part) as chapters:
-        command = ["-i", str(job.book.path), *chapters, "-map", "0:a:0", *_encoder_args(job)]
+    sound, wanted, _ = _sound(job.book)
+    with _chapter_args(job, part, sound.count("-i")) as chapters:
+        command = [*sound, *chapters, *wanted, *_encoder_args(job)]
         if job.limit:
             command += ["-t", str(job.limit)]
         _ffmpeg(job, command + _container_args(job, part), "",
@@ -993,6 +1040,135 @@ def _clock(seconds):
     return f"{int(seconds) // 3600:02}:{int(seconds) // 60 % 60:02}:{int(seconds) % 60:02}"
 
 
+# ---------------------------------------------------------------- one book from several files
+
+MOST_INPUTS = 40        # files in one command, which cannot be longer than 32,000 characters
+MIXED = "aresample=48000{volume},aformat=sample_rates=48000:channel_layouts={layout}"
+
+
+def _filter(book, file):
+    """What makes the sound of this file like that of the others, if they are not all the same."""
+    mixed = len({(f.sample_rate, f.channels, f.channel_layout) for f in book.files}) > 1
+    # At other rates, a packet of Opus does not begin at a whole sample.
+    if not mixed and file.sample_rate and file.sample_rate % 50 == 0 and file.channels <= 2:
+        return ""
+    layout = "stereo" if max(f.channels for f in book.files) > 1 else "mono"
+    # ffmpeg would make one channel quieter when it becomes two.
+    louder = ":rematrix_volume=1.41421356" if layout == "stereo" and file.channels == 1 else ""
+    return MIXED.format(volume=louder, layout=layout)
+
+
+def _measure(file, filters, tools):
+    """The exact number of samples and their rate, by decoding all of it."""
+    if filters not in file.measured:
+        result = subprocess.run(
+            [tools.ffmpeg, "-hide_banner", "-nostats", "-v", "verbose", "-threads", "1",
+             "-i", str(file.path), "-map", "0:a:0", *(["-af", filters] if filters else []),
+             "-c:a", "pcm_s16le", "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, capture_output=True, **IN_BACKGROUND)
+        said = result.stderr.decode(errors="replace")
+        size = re.search(r"frames encoded \((\d+) samples\)", said)
+        kind = re.search(r"Audio: pcm_s16le.*?, (\d+) Hz, .*?, s16, (\d+) kb/s", said)
+        if result.returncode or not size or not kind or not int(size[1]):
+            raise ConversionError(f"{file.path.name} could not be read. "
+                                  + _last_lines(result.stderr, 2))
+        rate = int(kind[1])
+        channels = max(1, round(int(kind[2]) * 1000 / rate / 16))
+        file.measured[filters] = int(size[1]), rate, channels
+    return file.measured[filters]
+
+
+def _measured(book, tools, pool=None, cancelled=None):
+    """The same book with the exact length of its files, and chapters that fit to that.
+
+    What a file says about its own length is often not exact, above all in MP3.
+    """
+    files = [replace(file, chapters=[]) for file in book.files]     # with the same measured
+    found = replace(book, files=files)
+
+    def measure(file):
+        if cancelled and cancelled.is_set():
+            raise Cancelled()
+        return _measure(file, _filter(found, file), tools)
+
+    def all_files():
+        if pool:
+            return list(pool.map(measure, files))
+        with ThreadPoolExecutor(processors()) as own:
+            return list(own.map(measure, files))
+
+    # Files can also say the wrong thing about their rate. Then they are measured as they really are.
+    lengths = all_files()
+    if not _filter(found, files[0]):
+        for file, (_, rate, channels) in zip(files, lengths):
+            if (rate, channels) != (file.sample_rate, file.channels):
+                file.sample_rate, file.channels, file.channel_layout = rate, channels, ""
+        lengths = all_files()
+    found.sample_rate, found.channels = lengths[0][1:]
+    before, starts, chapters = [0], [0], []
+    for old, (samples, _, _) in zip(book.files, lengths):
+        before.append(before[-1] + old.duration)
+        starts.append(starts[-1] + samples)
+    rate = found.sample_rate
+    for start, name in book.chapters:
+        index = min(bisect_right(before, start), len(files)) - 1
+        first, end = starts[index] / rate, starts[index + 1] / rate
+        chapters.append((min(first + start - before[index], end - 0.001), name))
+    found.chapters, found.duration = chapters, starts[-1] / rate
+    for file, start, end in zip(files, starts, starts[1:]):
+        file.measured = {"start": start, "end": end}
+    return found
+
+
+def _sound(book, start=0, end=None):
+    """What gives ffmpeg the sound of a book, or a stretch of it.
+
+    Gives the inputs, what to take from them, and what still has to be left out at the start.
+    """
+    if not book.files:
+        seek = ["-ss", f"{start + book.offset:.6f}"] if start else []
+        return [*seek, "-i", str(book.path)], ["-map", "0:a:0"], []
+    first, last = round(start * book.sample_rate), book.files[-1].measured["end"]
+    if end is not None:
+        last = min(last, round(end * book.sample_rate))
+    files = [f for f in book.files if f.measured["end"] > first and f.measured["start"] < last]
+    early, skip = (first - files[0].measured["start"]) / book.sample_rate, []
+    inputs, chain = [], ""
+    for number, file in enumerate(files):
+        filters = _filter(book, file)
+        inputs += ["-threads", "1"]
+        if number == 0 and early:
+            if can_seek(file.path) and not filters:
+                inputs += ["-ss", f"{early + file.offset:.6f}"]
+            else:
+                skip = ["-ss", f"{early:.6f}"]
+        inputs += ["-i", str(file.path)]
+        if filters:
+            chain += f"[{number}:a:0]{filters}[a{number}];"
+    if len(files) == 1 and not chain:
+        return inputs, ["-map", "0:a:0"], skip
+    names = "".join(f"[a{n}]" if chain else f"[{n}:a:0]" for n in range(len(files)))
+    return (inputs, ["-filter_complex", f"{chain}{names}concat=n={len(files)}:v=0:a=1[sound]",
+                     "-map", "[sound]"], skip)
+
+
+def _with_fewer_files(book, starts, grid):
+    """More places to cut, so that no part has too many files for one command."""
+    if len(book.files) <= MOST_INPUTS:
+        return starts
+    edges = [file.measured["start"] / book.sample_rate for file in book.files]
+    found, count = [0], 0
+    for place in sorted({*starts[1:], *edges[1:]}):
+        if place in edges:
+            count += 1
+        cut = math.ceil(place / grid) * grid
+        if place in starts or count >= MOST_INPUTS - 8 and cut - found[-1] > 2 * RUN_UP:
+            found.append(place if place in starts else cut)
+            # The run-up and the end of a part can reach into some files more.
+            count = 0
+    return sorted(set(found))
+
+
 # ---------------------------------------------------------------- one book in parts
 
 # Every part starts this much early. Those packets are thrown away, but they let the encoder settle,
@@ -1001,10 +1177,15 @@ RUN_UP = 1.2
 SHORTEST_PART = 120
 
 
+def can_seek(path):
+    """ffmpeg does not find the exact same moment again in MP3 and Ogg Vorbis files."""
+    return path.suffix.lower() not in (".mp3", ".ogg", ".oga")
+
+
 def can_split(book, settings):
-    # ffmpeg does not find the exact same moment again in MP3 and Ogg Vorbis files, and
+    # Files that are joined are short, so they can be read from their start each time. And
     # discontinuous transmission does not give a packet for every frame.
-    return book.path.suffix.lower() not in (".mp3", ".ogg", ".oga") and not settings.dtx
+    return (bool(book.files) or can_seek(book.path)) and not settings.dtx
 
 
 def processors():
@@ -1021,9 +1202,9 @@ def count_parts(seconds, processes):
 def _quiet_moment(job, around, reach=10):
     """The quietest moment within so many seconds, so that a cut never lands inside a word."""
     start = max(0, around - reach)
-    data = _run([job.tools.ffmpeg, "-v", "error", "-ss", f"{start + job.book.offset:.3f}",
-                 "-t", f"{around + reach - start:.3f}", "-i", str(job.book.path),
-                 "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+    sound, wanted, skip = _sound(job.book, start, around + reach)
+    data = _run([job.tools.ffmpeg, "-v", "error", *sound, *wanted, *skip,
+                 "-t", f"{around + reach - start:.3f}", "-ac", "1", "-ar", "8000",
                  "-f", "s16le", "-"])
     samples = array("h", data[:len(data) // 2 * 2])
     loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
@@ -1047,7 +1228,9 @@ def _encode_in_parts(job, target, count, pool, queued):
         reach = min(10, 0.45 * job.length / count)
         moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count, reach),
                            range(1, count))
-        starts = [0] + [round(moment / grid) * grid for moment in moments]
+        starts = _with_fewer_files(
+            job.book, [0] + [round(moment / grid) * grid for moment in moments], grid)
+        count = len(starts)
     run_up = round(RUN_UP / frame)
     failed, done = threading.Event(), [0.0] * count
     lengths = [end - start for start, end in zip(starts, [*starts[1:], job.length])]
@@ -1060,11 +1243,10 @@ def _encode_in_parts(job, target, count, pool, queued):
             start, last = starts[index], index == count - 1
             early = run_up * frame if index else 0
             length, began = lengths[index], time.monotonic()
-            args = []
-            if index:
-                args += ["-ss", f"{start - early + job.book.offset:.6f}"]
-            args += ["-i", str(job.book.path), "-map", "0:a:0", "-map_chapters", "-1",
-                     "-map_metadata", "-1", *_encoder_args(job)]
+            sound, wanted, skip = _sound(job.book, start - early,
+                                         None if last else start + length + 0.5)
+            args = [*sound, *wanted, *skip, "-map_chapters", "-1", "-map_metadata", "-1",
+                    *_encoder_args(job)]
             if not last:
                 args += ["-t", f"{length + early + 0.5:.6f}"]
             elif job.limit:
@@ -1303,7 +1485,7 @@ def compare(book, target, tools, limit=0):
 
     duration = min(book.duration, limit) if limit else book.duration
     # The length of an MP3 is often only an estimate, so allow more room there.
-    margin = max(2, duration * 0.01) if _kind(book.path) == "other" else 2
+    margin = max(2, duration * 0.01) if _kind(book.path) == "other" and not book.files else 2
     if abs(duration - result.duration) > margin:
         problems.append(f"length differs ({duration:.0f}s expected, {result.duration:.0f}s found)")
     return problems

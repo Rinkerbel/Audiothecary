@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import (
-    QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QSortFilterProxyModel, Qt, Signal,
+    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex,
+    QSortFilterProxyModel, Qt, Signal,
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import (
@@ -50,6 +51,12 @@ class Row:
         return self.book.is_edited() if self.saved is None else self.saved != self.edits()
 
 
+def status(row):
+    """What the list shows, which also says that a book has several files."""
+    files = f", {len(row.book.files)} files" if row.book.files else ""
+    return row.status + (files if row.status == "Ready" else "")
+
+
 @dataclass
 class Column:
     label: str
@@ -69,7 +76,8 @@ class Column:
 # For the columns about the file: width, text, and what to sort by if that is not the text.
 FILE_COLUMNS = {
     "Cover": (50, lambda r: "Yes" if r.book.has_cover else "No"),
-    "File name": (200, lambda r: r.book.path.name),
+    "File name": (200, lambda r: f"{len(r.book.files)} files, {r.book.files[0].path.name} …"
+                  if r.book.files else r.book.path.name),
     "Folder": (250, lambda r: str(r.book.path.parent)),
     "Container": (120, lambda r: r.book.container),
     "Codec": (60, lambda r: r.book.codec),
@@ -86,7 +94,7 @@ FILE_COLUMNS = {
     "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
-    "Status": (165, lambda r: r.status),
+    "Status": (165, lambda r: status(r)),
 }
 INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
 WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "LANGUAGE": 70}
@@ -452,6 +460,14 @@ class BookTable(QTableView):
         return [self.books.rows[self.sorter.mapToSource(self.sorter.index(i, 0)).row()]
                 for i in chosen]
 
+    def select_rows(self, rows):
+        chosen = QItemSelection()
+        for row in rows:
+            index = self.sorter.mapFromSource(self.books.index(self.books.rows.index(row), 0))
+            chosen.select(index, index)
+        self.selectionModel().select(
+            chosen, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if not self.books.rows:
@@ -459,4 +475,4 @@ class BookTable(QTableView):
             painter.setPen(self.palette().placeholderText().color())
             painter.drawText(self.viewport().rect(), Qt.AlignCenter,
                              "Drop audiobooks or folders here\n\n"
-                             "m4b, m4a, mp3, opus, ogg, flac and mka. Every file becomes one book.")
+                             "m4b, m4a, mp3, opus, ogg, flac and mka. The parts of a split book become one.")

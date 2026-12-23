@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 import engine
 import check_window
 import data_folder
+import joining
 import lookup
 import settings
 import source_files
@@ -34,6 +35,8 @@ import theme
 from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
+from join_dialog import JoinDialog
+from joining import JoinStore
 from made import MadeStore
 import widgets
 from lookup_dialog import LookupDialog, Online, can_look_up
@@ -106,6 +109,7 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         self.edits, self.made = EditStore(folder), MadeStore(folder)
+        self.joins = JoinStore(folder)
         self.log_file = open_log(folder)
         self.fields = settings.load_fields(self.store)
         self.model = BookModel()
@@ -430,15 +434,27 @@ class Window(QMainWindow):
         if not self.output.text().strip():
             folder = first if first.is_dir() else first.parent
             self.output.setText(str(folder / engine.OUTPUT_FOLDER))
-        known = {row.book.path.resolve() for row in self.rows}
+        known = self._originals()
         self.reading += 1
         self._refresh()
         threading.Thread(target=self._read, daemon=True,
                          args=(paths, self.output.text().strip(), known, self.tools)).start()
 
+    def _originals(self):
+        return {path.resolve() for row in self.rows for path in row.book.originals}
+
     def _read(self, paths, output, known, tools):
-        found = 0
+        found, folder, waiting = 0, None, []
+
+        def show():
+            """The files of a folder that could be one book are shown once all of them are known."""
+            for book in self.joins.arrange(waiting):
+                self.signals.book_read.emit(book)
+            waiting.clear()
         for path, subfolder in engine.find_books(paths, output):
+            if path.parent != folder:
+                show()
+                folder = path.parent
             if self.closing.is_set():
                 return
             found += 1
@@ -446,14 +462,20 @@ class Window(QMainWindow):
                 continue
             known.add(path.resolve())
             try:
-                self.signals.book_read.emit(engine.read_book(path, tools, subfolder))
+                book = engine.read_book(path, tools, subfolder)
             except Exception as error:
                 self.signals.read_failed.emit(path.name, str(error))
+                continue
+            if self.joins.waits(book):
+                waiting.append(book)
+            else:
+                self.signals.book_read.emit(book)
+        show()
         self.signals.reading_done.emit(found)
 
     def _book_read(self, book):
         # Two quick drops of the same folder are read at the same time.
-        if any(row.book.path.resolve() == book.path.resolve() for row in self.rows):
+        if self._originals() & {path.resolve() for path in book.originals}:
             return
         self.edits.apply(book)
         self.model.add(Row(book))
@@ -497,6 +519,54 @@ class Window(QMainWindow):
                 row.status, row.detail = "Done", ""
         self.model.refresh()
         self._show_details()
+
+    # ---- several files as one book
+
+    def join_books(self):
+        """Make one book of the selected ones, or change the order in a book of several files."""
+        rows = self._editable_rows()
+        old = rows[0].book if len(rows) == 1 else None
+        files = old.files if old else [
+            file for row in rows for file in row.book.files or [row.book]]
+        if len(files) < 2:
+            return
+        dialog = JoinDialog(files if old else joining.in_order(files),
+                            old.chapters_from if old else "", self)
+        if not dialog.exec():
+            return
+        book = (joining.change(old, dialog.files, dialog.chapters_from) if old
+                else joining.join(dialog.files, dialog.chapters_from))
+        if book is old:
+            return
+        self._remember_joins(self.joins.join, book)
+        self._exchange(rows, [book])
+
+    def separate_books(self):
+        rows = [row for row in self._editable_rows() if row.book.files]
+        files = []
+        for row in rows:
+            self._remember_joins(self.joins.separate, row.book)
+            for file in row.book.files:
+                file.undo_edits()
+                self.edits.apply(file)
+                files.append(file)
+        self._exchange(rows, files)
+
+    def _remember_joins(self, what, book):
+        try:
+            what(book)
+        except OSError as error:
+            self._log(f"joined.json could not be written: {error}")
+
+    def _exchange(self, rows, books):
+        """Other rows for the same files."""
+        self.model.remove(rows)
+        new = [Row(book) for book in books]
+        for row in new:
+            self.model.add(row)
+        self.table.select_rows(new)
+        self._edited(new)
+        self._refresh()
 
     def _editable_rows(self):
         return [] if self.running else self.table.selected_rows()
@@ -703,12 +773,18 @@ class Window(QMainWindow):
         menu.addAction("Choose cover…", self.choose_cover).setEnabled(free)
         menu.addAction("Undo all edits", self.undo_edits).setEnabled(
             free and any(row.book.is_edited() for row in rows))
+        if len(rows) > 1:
+            menu.addAction("Join into one book…", self.join_books).setEnabled(free)
+        elif one and rows[0].book.files:
+            menu.addAction("Order of the files…", self.join_books).setEnabled(free)
+        if any(row.book.files for row in rows):
+            menu.addAction("Separate again", self.separate_books).setEnabled(free)
         menu.addSeparator()
         menu.addAction("Convert selected", self.convert_selected).setEnabled(
             free and self.start_button.isEnabled())
         menu.addSeparator()
         menu.addAction("Show in Explorer" if sys.platform == "win32" else "Show in folder",
-                       lambda: self._reveal(rows[0].book.path)).setEnabled(one)
+                       lambda: self._reveal(rows[0].book.originals[0])).setEnabled(one)
         target = self._targets().get(rows[0]) if one else None
         menu.addAction("Show converted file", lambda: self._reveal(target)).setEnabled(
             bool(target and target.exists()))
@@ -781,7 +857,7 @@ class Window(QMainWindow):
     def _look_at_targets(self):
         """Bring every row in line with the file that it would be converted to now."""
         targets = self._targets()
-        originals = {row.book.path.resolve() for row in self.rows}
+        originals = self._originals()
         for row in self.rows:
             target = targets.get(row)
             in_place = self._where() == engine.REPLACE and engine.is_converted(row.book)
@@ -908,7 +984,7 @@ class Window(QMainWindow):
             QMessageBox.information(self, NAME, "Choose an output folder first.")
             return
         minutes = self._limit()
-        originals = {row.book.path.resolve() for row in self.rows}
+        originals = self._originals()
         self.job = []
         for row in rows:
             target = targets[row]
@@ -952,7 +1028,11 @@ class Window(QMainWindow):
                                replacing)).start()
 
     def _may_replace(self):
+        files = sum(len(row.book.originals) for row, _, _ in self.job)
         count = "1 original" if len(self.job) == 1 else f"{len(self.job)} originals"
+        if files > len(self.job):
+            count = (f"the {files} files of " + ("1 book" if len(self.job) == 1
+                                                 else f"{len(self.job)} books"))
         answer = QMessageBox.question(
             self, NAME, f"Replace {count} with the converted files?\n\nEach original goes to the "
                         "recycle bin once its new file is complete and was checked.",
@@ -999,8 +1079,10 @@ class Window(QMainWindow):
                 cover_size = row.book.cover_size
                 if replacing:
                     stage(engine.REPLACING)
-                    engine.replace_original(row.book.path, place, target, self._trash)
-                    log("Moved the original to the recycle bin")
+                    originals = row.book.originals
+                    engine.replace_original(originals, place, target, self._trash)
+                    log("Moved the original to the recycle bin" if len(originals) == 1
+                        else f"Moved {len(originals)} files to the recycle bin")
                     self.signals.replaced.emit(
                         row, engine.read_book(target, tools, row.book.subfolder))
                 row.new_size = target.stat().st_size
@@ -1086,7 +1168,9 @@ class Window(QMainWindow):
 
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
-        self.edits.forget(row.book.path)
+        self.edits.forget(row.book)
+        if row.book.files:
+            self._remember_joins(self.joins.forget, row.book)
         row.book = book
 
     def _finished(self, row, status, detail):
