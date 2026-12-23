@@ -74,6 +74,9 @@ def test_passing_a_check(site, tmp_path, monkeypatch):
         if sys.platform == "win32":
             reader.view.runJavaScript(script, lambda _: None)
         else:
+            # The browser answers before it has the page.
+            ready = {"expression": "!!document.querySelector('button')"}
+            wait(lambda: reader._call("Runtime.evaluate", 5, **ready)["result"].get("value"), 20)
             reader._call("Runtime.evaluate", 5, expression=script)
 
     try:
