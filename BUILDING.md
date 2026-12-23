@@ -51,6 +51,9 @@ git push origin v1.5
 GitHub then builds and tests both apps, which takes about 15 minutes, and publishes them as a release.
 Under **Actions** on GitHub, "Build and release" can also be started by hand to only build and test.
 
+Before a release, `VERSION` and the name of a build to try out end with `-rc1`, `-rc2` and so on, such as
+`1.6-rc1`. Only the commit for the release itself has the plain number, because the tag must match it.
+
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
