@@ -163,7 +163,7 @@ def test_measuring_in_pieces(tmp_path, monkeypatch, kind):
     one, pieces = replace(book, measured={}), replace(book, measured={})
     whole = engine._measure(one, "", TOOLS)
     with ThreadPoolExecutor(4) as pool:
-        engine._measure_in_pieces([pieces], TOOLS, pool, None)
+        engine._measure_in_pieces([pieces], TOOLS, pool)
     assert pieces.measured == ({} if kind in ("junk", "lost", "two", "long") else {"": whole})
     assert (whole[3] == EXACT) == (kind not in ("junk", "lost", "two"))
 
@@ -177,4 +177,4 @@ def test_measuring_can_be_stopped(tmp_path, monkeypatch):
         return run(["ping", "-n", "30", "127.0.0.1"] if engine.os.name == "nt" else ["sleep", "30"], **more)
     monkeypatch.setattr(engine.subprocess, "Popen", slow)
     with pytest.raises(engine.Cancelled):
-        engine._measure(engine.Book(path), "", TOOLS, stop)
+        engine._measure(engine.Book(path), "", TOOLS.until(stop))

@@ -9,6 +9,7 @@ import base64
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ from languages import language_code
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.6"
+VERSION = "1.7-rc1"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
@@ -142,6 +143,16 @@ class Tools:
     ffmpeg: str
     ffprobe: str
     version: str
+    stopped: object = lambda: False         # asked again and again while a command runs
+    log: object = lambda text: None
+
+    def until(self, stop=None, log=None):
+        """The same tools for one book: they end with Cancelled once the event stop is set."""
+        return replace(self, stopped=stop.is_set if stop else self.stopped, log=log or self.log)
+
+    def go_on(self):
+        if self.stopped():
+            raise Cancelled()
 
 
 def find_tools():
@@ -168,11 +179,86 @@ def find_tools():
     return Tools(ffmpeg, ffprobe, first_line.split()[2])
 
 
-def _run(command):
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, **NO_WINDOW)
-    if result.returncode:
-        raise ConversionError(_last_lines(result.stderr) or "ffmpeg failed.")
-    return result.stdout
+LOOK, STILL = 0.2, 180      # seconds until it looks whether to stop, and until the log says it stands still
+
+
+def _execute(command, tools, what, progress=None, options=NO_WINDOW):
+    """Run ffmpeg or ffprobe to its end: its code, output and messages. Everything goes through here.
+
+    It ends with Cancelled soon after tools.stopped() says so, also while the program says nothing. With
+    progress, the output is what "-progress" writes, and progress is called with the seconds that are done.
+    what is for the log, if the program gets no further for a long time.
+    """
+    tools.go_on()
+    pieces, output, place = queue.SimpleQueue(), [], None
+    moved, since, told = time.monotonic(), time.strftime("%H:%M:%S"), False
+    # Messages go to a file, because a full pipe that nobody reads would block ffmpeg.
+    with tempfile.TemporaryFile() as messages:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=messages, **options)
+
+        def read():
+            source = process.stdout if progress else iter(lambda: process.stdout.read1(65536), b"")
+            for piece in source:
+                pieces.put(piece)
+            pieces.put(None)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        try:
+            ended = False
+            while not ended or process.poll() is None:
+                piece = b""
+                try:
+                    if ended:           # it says nothing more, but is not gone yet
+                        process.wait(LOOK)
+                    else:
+                        piece = pieces.get(timeout=LOOK)
+                except (queue.Empty, subprocess.TimeoutExpired):
+                    pass
+                tools.go_on()
+                ended = ended or piece is None
+                before = place
+                if piece and not progress:
+                    output.append(piece)
+                    place = len(output)
+                elif piece:
+                    key, _, value = piece.decode(errors="replace").strip().partition("=")
+                    if key == "out_time_us" and value.lstrip("-").isdigit():
+                        place = max(0, int(value) / 1e6)
+                        progress(place)
+                now = time.monotonic()
+                if place != before:
+                    if told:
+                        tools.log(f"{what}: it goes on after {_clock(now - moved)}")
+                    moved, since, told = now, time.strftime("%H:%M:%S"), False
+                elif not told and now - moved > STILL:
+                    told = True
+                    at = f" at {_clock(place)}" if progress and place else ""
+                    tools.log(f"{what}: it has stood still{at} since {since}. Stop ends it.")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            reader.join()
+            process.stdout.close()
+        tools.go_on()
+        messages.seek(0)
+        return process.returncode, b"".join(output), messages.read()
+
+
+def _run(command, tools=None, what=""):
+    code, output, messages = _execute(command, tools or Tools("", "", ""), what)
+    if code:
+        raise ConversionError(_last_lines(messages) or "ffmpeg failed.")
+    return output
+
+
+def copy_file(source, target, tools):
+    """Like shutil.copyfile, but it can be stopped."""
+    with open(source, "rb") as old, open(target, "wb") as new:
+        while data := old.read(4 << 20):
+            tools.go_on()
+            new.write(data)
 
 
 def _last_lines(stderr, count=4):
@@ -670,7 +756,7 @@ def is_known_as(path, place):
 def read_book(path, tools, subfolder=Path()):
     path = Path(path)
     info = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_format",
-                            "-show_streams", "-show_chapters", str(path)]))
+                            "-show_streams", "-show_chapters", str(path)], tools, f"Reading {path}"))
     streams = info.get("streams", [])
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if audio is None:
@@ -745,7 +831,8 @@ def read_cover(book, tools):
         encoded = OggOpus(book.path)["metadata_block_picture"][0]
         return Picture(base64.b64decode(encoded)).data
     return _run([tools.ffmpeg, "-v", "error", "-i", str(book.path), "-map", "0:v:0",
-                 "-frames:v", "1", "-c", "copy", "-f", "image2pipe", "-"])
+                 "-frames:v", "1", "-c", "copy", "-f", "image2pipe", "-"],
+                tools, f"Reading the cover of {book.path}")
 
 
 def find_books(paths, output_dir=None):
@@ -891,6 +978,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     can be a function, which is asked every time, so that it can change while a book is converted.
     stage is called with the names in STAGES. Encoding only calls progress.
     """
+    tools = tools.until(cancelled, log)
     _refuse_originals(book, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The final name only appears once the book is complete and checked.
@@ -900,8 +988,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     limit = clip_minutes * 60 if clip_minutes else 0
     log, queued = log or (lambda text: None), queued or (lambda: None)
     stage = stage or (lambda name: None)
-    job = _Job(book, settings, tools, limit, progress, cancelled or threading.Event(), log,
-               debug, stage)
+    job = _Job(book, settings, tools, limit, progress, log, debug, stage)
     try:
         stage(PREPARING)
         split = parts > 1 and can_split(book)
@@ -911,10 +998,10 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         split = split and not (mp3 and limit)
         if book.files:
             with job.step("Measuring the files"):
-                book = job.book = _measured(book, tools, pool, job.cancelled)
+                book = job.book = _measured(book, tools, pool)
         elif mp3 and split and pool:
             with job.step("Measuring the file"):
-                job.book = _measured(replace(book, files=[replace(book)]), tools, pool, job.cancelled)
+                job.book = _measured(replace(book, files=[replace(book)]), tools, pool)
             split = job.book.files[0].measured["places"] == EXACT
             book = replace(book, duration=job.book.duration, chapters=job.book.chapters)
         what = f"{len(book.files)} files in {book.path.parent}" if book.files else book.path
@@ -953,6 +1040,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         with job.step("Checking"):
             _check(book, part, tools, limit)
         log("Checked: the tags, cover, chapters and length match the original")
+        tools.go_on()       # from here on, the book is finished
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
@@ -963,46 +1051,46 @@ class OtherLength(ConversionError):
     """The converted file does not belong to the book as it is now."""
 
 
-def _like_converted(book, target, tools, limit, cancelled=None):
+def _like_converted(book, target, tools, limit):
     """The book with its exact length, as when it was converted, if it is needed."""
     result = read_book(target, tools)
     if result.codec != "opus":
         raise ConversionError("The file in the output folder was not made by this app.")
     if book.files:
-        return _measured(book, tools, cancelled=cancelled)
+        return _measured(book, tools)
     if _is_mp3(book.path) and _other_length(book, result, limit):
         # What an MP3 says about its length is often a guess.
-        exact = _measured(replace(book, files=[replace(book)]), tools, cancelled=cancelled)
+        exact = _measured(replace(book, files=[replace(book)]), tools)
         return replace(book, duration=exact.duration, chapters=exact.chapters)
     return book
 
 
-def needs_update(book, target, tools, clip_minutes=0, cancelled=None):
+def needs_update(book, target, tools, clip_minutes=0):
     """Whether the tags, cover or chapters of a converted book are not those of the book any more."""
     limit = clip_minutes * 60 if clip_minutes else 0
-    book = _like_converted(book, target, tools, limit, cancelled)
+    book = _like_converted(book, target, tools, limit)
     if problem := _other_length(book, read_book(target, tools), limit):
         raise OtherLength(problem)
     return bool(compare(book, target, tools, limit))
 
 
-def update_tags(book, target, tools, clip_minutes=0, cancelled=None):
+def update_tags(book, target, tools, clip_minutes=0):
     """Bring the tags and cover of a book that is already converted up to date. Nothing is encoded.
 
     The new file only takes the place of the old one once it is complete and was checked.
     """
     _refuse_originals(book, target)
     limit = clip_minutes * 60 if clip_minutes else 0
-    book = _like_converted(book, target, tools, limit, cancelled)
+    book = _like_converted(book, target, tools, limit)
     part = target.with_name(target.name + ".part")
     try:
-        shutil.copyfile(target, part)
+        copy_file(target, part, tools)
         if _kind(target) == "mp4":
-            job = _Job(book, OpusSettings(), tools, limit, None, threading.Event(),
-                       lambda text: None)
+            job = _Job(book, OpusSettings(), tools, limit, None, tools.log)
             _update_chapters(job, part)
         _write_tags(book, part, tools, limit)
         _check(book, part, tools, limit)
+        tools.go_on()
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
@@ -1075,12 +1163,12 @@ def save_tags(book, tools):
 def _save_with_chapters(book, atoms, language, tools):
     """The chapters of an m4b file are a track of their own, so ffmpeg has to put the file together."""
     tracks = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_streams",
-                              str(book.path)])).get("streams", [])
+                              str(book.path)], tools, f"Reading {book.path}")).get("streams", [])
     if sum(t.get("codec_type") == "audio" or t.get("codec_type") == "video"
            and not t.get("disposition", {}).get("attached_pic") for t in tracks) > 1:
         raise ConversionError("The chapters cannot be changed, because the file has more than one track.")
     part = book.path.with_name(book.path.name + ".part")
-    job = _Job(book, OpusSettings(), tools, 0, None, threading.Event(), lambda text: None)
+    job = _Job(book, OpusSettings(), tools, 0, None, tools.log)
     try:
         _copy_with_chapters(job, book.path, part)
         new = MP4(part)
@@ -1093,6 +1181,7 @@ def _save_with_chapters(book, atoms, language, tools):
         result = read_book(part, tools)
         if len(result.chapters) != len(book.chapters) or _other_length(book, result):
             raise ConversionError("The chapters could not be written.")
+        tools.go_on()
         os.replace(part, book.path)
     except (MutagenError, OSError) as error:
         raise ConversionError(f"The tags could not be written into the file: {error}") from None
@@ -1118,7 +1207,6 @@ class _Job:
     tools: Tools
     limit: float
     on_progress: object
-    cancelled: threading.Event
     log: object
     debug: object = False
     stage: object = lambda name: None
@@ -1186,8 +1274,7 @@ def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
         if job.limit:
             command += ["-t", str(job.limit)]
         # "error" hides a harmless warning about the frame size.
-        _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
-                job.cancelled.is_set, "error", priority)
+        _ffmpeg(job, command + _container_args(job, target), "", level="error", priority=priority)
     if job.settings.container == "m4b":
         _whole_last_packet(target)
         if _kind(source) == "mp4":
@@ -1218,8 +1305,7 @@ def _encode(job, part):
         if job.limit:
             command += ["-t", str(job.limit)]
         _ffmpeg(job, command + _container_args(job, part), "",
-                lambda seconds: job.progress([(min(seconds, job.length), job.length)]),
-                job.cancelled.is_set)
+                lambda seconds: job.progress([(min(seconds, job.length), job.length)]))
     job.log(f"Encoded {_clock(job.length)} in {time.monotonic() - started:.1f} s")
 
 
@@ -1238,63 +1324,47 @@ def _worth_logging(text):
     return "\n".join(kept).strip()
 
 
-# The commands that run now and are not in the log: a process with its log and the text for it.
+# The commands that run now and are not in the log: something for each, with its log and the text for it.
 _running = {}
 
 
 def log_running():
     """Log the commands that run already, for when the debug log is switched on in the middle."""
-    for process in list(_running):
-        log, text = _running.pop(process, (None, ""))
+    for one in list(_running):
+        log, text = _running.pop(one, (None, ""))
         if log:
             log(text)
 
 
-def _ffmpeg(job, args, name, progress, stopped, level="warning", priority=IN_BACKGROUND):
-    """Run ffmpeg to its end, or stop it."""
-    if stopped():
-        raise Cancelled()
+def _ffmpeg(job, args, name, progress=lambda seconds: None, failed=lambda: False, level="warning",
+            priority=IN_BACKGROUND):
+    """Run ffmpeg to its end, or stop it, also when failed() says that another part did not work."""
     command = [job.tools.ffmpeg, "-hide_banner", "-loglevel",
                "info" if (debugging := job.debugging) else level, "-nostats", "-y",
                "-progress", "pipe:1", *args]
+    tools, line = job.tools, subprocess.list2cmdline(command)
+    one = object()
     if debugging:
-        job.log(name + subprocess.list2cmdline(command))
-    # Messages go to a file, because a full pipe that nobody reads would block ffmpeg.
-    with tempfile.TemporaryFile() as messages:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=messages, **priority)
-        if not debugging:
-            _running[process] = job.log, f"{name}running: {subprocess.list2cmdline(command)}"
-            if job.debugging:       # switched on just now
-                log_running()
-        try:
-            for line in process.stdout:
-                if stopped():
-                    raise Cancelled()
-                key, _, value = line.decode(errors="replace").strip().partition("=")
-                if key == "out_time_us" and value.lstrip("-").isdigit():
-                    progress(max(0, int(value) / 1e6))
-            code = process.wait()
-        finally:
-            _running.pop(process, None)
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            process.stdout.close()
-        if stopped():
-            raise Cancelled()
-        messages.seek(0)
-        text = messages.read()
-        if code:
-            job.log(f"{name}ffmpeg stopped with code {code}. The command was: "
-                    + subprocess.list2cmdline(command))
-        said = text.decode(errors="replace").strip()
-        if not code and not debugging:
-            said = _worth_logging(said)
-        if said:
-            job.log(f"{name}ffmpeg says: {said}")
-        if code:
-            raise ConversionError(_last_lines(text) or f"ffmpeg stopped with code {code}.")
+        job.log(name + line)
+    else:
+        _running[one] = job.log, f"{name}running: {line}"
+        if job.debugging:       # switched on just now
+            log_running()
+    try:
+        code, _, messages = _execute(
+            command, replace(tools, stopped=lambda: tools.stopped() or failed(), log=job.log),
+            f"{name}Writing the sound of {job.book.path}", progress, priority)
+    finally:
+        _running.pop(one, None)
+    if code:
+        job.log(f"{name}ffmpeg stopped with code {code}. The command was: {line}")
+    said = messages.decode(errors="replace").strip()
+    if not code and not debugging:
+        said = _worth_logging(said)
+    if said:
+        job.log(f"{name}ffmpeg says: {said}")
+    if code:
+        raise ConversionError(_last_lines(messages) or f"ffmpeg stopped with code {code}.")
 
 
 def _clock(seconds):
@@ -1323,7 +1393,7 @@ EXACT, COUNTED, TIMED = "exact", "counted", "timed"
 PIECE = 1800        # seconds of a long MP3 file that are measured by one process
 
 
-def _measure(file, filters, tools, cancelled=None):
+def _measure(file, filters, tools):
     """The exact number of samples, their rate and channels, by decoding all of it.
 
     Also how to find a place in it again. It is EXACT if every packet became sound, because then the times
@@ -1333,7 +1403,7 @@ def _measure(file, filters, tools, cancelled=None):
     """
     if filters not in file.measured:
         samples, rate, channels, read, changes = _decode(
-            file, tools, cancelled, after=["-af", filters] if filters else [])
+            file, tools, after=["-af", filters] if filters else [])
         # A packet of which nothing is left, at the start or the end, does not count as a frame.
         packets, frames, errors, sound = read
         exact = not errors and packets - frames <= 4 and (filters or sound == samples)
@@ -1342,7 +1412,7 @@ def _measure(file, filters, tools, cancelled=None):
     return file.measured[filters]
 
 
-def _measure_in_pieces(files, tools, pool, cancelled):
+def _measure_in_pieces(files, tools, pool):
     """Measure long MP3 files in several processes at once, if that gives the same as in one go.
 
     It does if every piece has no errors and exactly as many samples as it should. Then the file has no
@@ -1356,7 +1426,7 @@ def _measure_in_pieces(files, tools, pool, cancelled):
     def piece(job):
         file, start, end = job
         try:
-            return _decode(file, tools, cancelled, ["-ss", str(start)] if start else [],
+            return _decode(file, tools, ["-ss", str(start)] if start else [],
                            ["-t", str(PIECE)] if end else [])
         except ConversionError:         # nothing there, because the file is shorter than it says
             return None
@@ -1374,28 +1444,19 @@ def _measure_in_pieces(files, tools, pool, cancelled):
             file.measured[""] = start * rate + rest, rate, channels, EXACT
 
 
-def _decode(file, tools, cancelled=None, before=(), after=()):
+def _decode(file, tools, before=(), after=()):
     """What ffmpeg says about the sound: samples, rate, channels, (packets, frames, errors, samples
     before the filters), and whether something changes in the middle."""
-    process = subprocess.Popen(
-        [tools.ffmpeg, "-hide_banner", "-nostats", "-v", "verbose", "-threads", "1", *before,
-         "-i", str(file.path), "-map", "0:a:0", *after, "-c:a", "pcm_s16le", "-f", "null", "-"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **IN_BACKGROUND)
-    while True:
-        try:
-            output = process.communicate(timeout=0.3)[1]
-            break
-        except subprocess.TimeoutExpired:
-            if cancelled and cancelled.is_set():
-                process.kill()
-                process.communicate()
-                raise Cancelled() from None
+    code, _, output = _execute(
+        [tools.ffmpeg, "-hide_banner", "-nostats", "-progress", "pipe:1", "-v", "verbose", "-threads", "1",
+         *before, "-i", str(file.path), "-map", "0:a:0", *after, "-c:a", "pcm_s16le", "-f", "null", "-"],
+        tools, f"Measuring {file.path}", lambda seconds: None, IN_BACKGROUND)
     said = output.decode(errors="replace")
     size = re.search(r"frames encoded \((\d+) samples\)", said)
     kind = re.search(r"Audio: pcm_s16le.*?, (\d+) Hz, .*?, s16, (\d+) kb/s", said)
     read = re.search(r"(\d+) packets read .*?; (\d+) frames decoded; (\d+) decode errors "
                      r"\((\d+) samples\)", said)
-    if process.returncode or not size or not kind or not read or not int(size[1]):
+    if code or not size or not kind or not read or not int(size[1]):
         raise ConversionError(f"{file.path.name} could not be read. " + _last_lines(output, 2))
     rate = int(kind[1])
     channels = max(1, round(int(kind[2]) * 1000 / rate / 16))
@@ -1403,24 +1464,22 @@ def _decode(file, tools, cancelled=None, before=(), after=()):
             "Reconfiguring filter" in said)
 
 
-def _measured(book, tools, pool=None, cancelled=None):
+def _measured(book, tools, pool=None):
     """The same book with the exact length of its files, and chapters that fit to that.
 
     What a file says about its own length is often not exact, above all in MP3.
     """
     if not pool:
         with ThreadPoolExecutor(processors()) as own:
-            return _measured(book, tools, own, cancelled)
+            return _measured(book, tools, own)
     files = [replace(file, chapters=[]) for file in book.files]     # with the same measured
     found = replace(book, files=files)
 
     def measure(file):
-        if cancelled and cancelled.is_set():
-            raise Cancelled()
-        return _measure(file, _filter(found, file), tools, cancelled)
+        return _measure(file, _filter(found, file), tools)
 
     def all_files():
-        _measure_in_pieces([f for f in files if not _filter(found, f)], tools, pool, cancelled)
+        _measure_in_pieces([f for f in files if not _filter(found, f)], tools, pool)
         return list(pool.map(measure, files))
 
     # Files can also say the wrong thing about their rate. Then they are measured as they really are.
@@ -1546,7 +1605,7 @@ def _quiet_moment(job, around, reach=10):
     sound, wanted, skip = _sound(job.book, start, around + reach)
     data = _run([job.tools.ffmpeg, "-v", "error", *sound, *wanted, *skip,
                  "-t", f"{around + reach - start:.3f}", "-ac", "1", "-ar", "8000",
-                 "-f", "s16le", "-"])
+                 "-f", "s16le", "-"], job.tools, f"{SEARCHING} in {job.book.path}")
     samples = array("h", data[:len(data) // 2 * 2])
     loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
     if len(loudness) < reach * 10:
@@ -1600,7 +1659,7 @@ def _encode_in_parts(job, target, count, pool, queued):
                 job.progress(list(zip(done, lengths)))
             try:
                 _ffmpeg(job, args + ["-f", "opus", str(path)], f"Part {index + 1}: ", progress,
-                        lambda: job.cancelled.is_set() or failed.is_set())
+                        failed.is_set)
             except BaseException:
                 failed.set()
                 raise
@@ -1621,7 +1680,7 @@ def _encode_in_parts(job, target, count, pool, queued):
         joined = target if job.settings.container == "opus" else Path(folder) / "joined.opus"
         with job.step("Joining"):
             _join([f.result() for f in futures], [round(s / frame) for s in starts], run_up,
-                  round(frame * 48000), joined)
+                  round(frame * 48000), joined, job.tools)
         if job.settings.container == "m4b":
             # It is short, and would otherwise wait for the encoders of the next books.
             with job.step("Putting the audio into the m4b file"):
@@ -1647,13 +1706,14 @@ def _read_packets(path):
                 position = page.position
 
 
-def _join(paths, first_packets, run_up, frame, target):
+def _join(paths, first_packets, run_up, frame, target, tools):
     """frame is in samples at 48 kHz, first_packets says where in the book each part begins."""
     vendor = b"voice-converter"
     sequence = written = 0
     with open(target, "wb") as out:
         def write(packets, position, first=False, last=False):
             nonlocal sequence
+            tools.go_on()
             page = OggPage()
             page.packets, page.position, page.sequence = packets, position, sequence
             page.serial, page.first, page.last = 1, first, last

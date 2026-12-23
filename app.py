@@ -1377,10 +1377,12 @@ class Window(QMainWindow):
                     return
                 stage = lambda text: self.signals.stage.emit(row, text)
                 same_file = row.made and row.made[0] == target
+                # Not for what follows once a finished file is in its place.
+                can_stop = tools.until(self.stop, log)
                 if update and target == row.book.path:
                     log("Writing the tags into the file itself")
                     stage(engine.WRITING)
-                    engine.save_tags(row.book, tools)
+                    engine.save_tags(row.book, can_stop)
                     self.outcome[row] = UPDATED
                     self.signals.replaced.emit(row, engine.read_book(target, tools, row.book.subfolder))
                     self.signals.finished.emit(row, TAGS_UPDATED, f"The tags were written into {target}")
@@ -1388,7 +1390,7 @@ class Window(QMainWindow):
                 if update:
                     stage(engine.CHECKING)
                     try:
-                        needed = engine.needs_update(row.book, target, tools, minutes, self.stop)
+                        needed = engine.needs_update(row.book, target, can_stop, minutes)
                     except engine.OtherLength as error:
                         log(f"The tags were not updated, because the {error}")
                         self.outcome[row] = OTHER
@@ -1405,10 +1407,10 @@ class Window(QMainWindow):
                 if only_tags:
                     log("Updating the tags and the cover")
                     stage(engine.WRITING)
-                    if replacing:
-                        shutil.copyfile(row.book.path, place)
                     try:
-                        engine.update_tags(row.book, place, tools, minutes, self.stop)
+                        if replacing:
+                            engine.copy_file(row.book.path, place, can_stop)
+                        engine.update_tags(row.book, place, can_stop, minutes)
                     except BaseException:
                         if replacing:
                             place.unlink(missing_ok=True)       # the original is still there

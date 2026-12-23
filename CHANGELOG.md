@@ -2,6 +2,13 @@
 
 The text under a version becomes the text of its release on GitHub.
 
+## 1.7
+
+- **Stop works at once in every step,** also while the app reads or measures a file, looks for quiet moments,
+  joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
+  finished book in its place is not interrupted.
+- The log says when ffmpeg gets no further for 3 minutes, in which step and with which file.
+
 ## 1.6
 
 **If you come from 1.5**
