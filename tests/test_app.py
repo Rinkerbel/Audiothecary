@@ -1,13 +1,14 @@
 """Uses the real window, without a screen."""
 
 import os
+import shutil
 import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QBuffer, QMimeData, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QBuffer, QMimeData, QPointF, QRect, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
@@ -21,9 +22,11 @@ import settings
 from cover_options import convert
 from fields import Field, default_columns, default_fields, info_column, problem
 from settings import load_columns, load_fields, save_columns, save_fields
-from progress import SegmentedBar
+from progress import ProgressBar
+from sizes import size_text
 from table import ROW_COLORS, by_date, by_number
-from widgets import DateButton, NumberBox
+from widgets import DateButton, NumberBox, Picture
+from book_info import chapters_text
 
 
 @pytest.fixture
@@ -186,22 +189,20 @@ def test_a_book_from_an_earlier_time_shows_as_converted(window, m4b):
 
 
 def test_progress_bar_has_a_section_for_every_part(window):
-    bar = SegmentedBar()
-    bar.show_books([[(50, 100), (100, 100)], [(0, 200)]])
-    assert bar.value() == 375
+    bar = ProgressBar()
+    bar.show_parts([(50, 100), (100, 100), (0, 200)], "A book")
+    assert bar.share() == 0.375
     first, second, other = bar.sections(400)
     assert [share for *_, share in (first, second, other)] == [0.5, 1, 0]
     assert abs(first[1] - second[1]) < 0.01 and abs(other[1] - 2 * first[1]) < 0.01
-    part_gap = second[0] - first[0] - first[1]
-    assert 0 < part_gap < other[0] - second[0] - second[1]
-    assert abs(other[0] + other[1] - 400) < 0.01
-    bar.show_books([[(0, 1)] * 24] * 20)        # far too many for gaps
+    assert second[0] - first[0] - first[1] > 0 and abs(other[0] + other[1] - 400) < 0.01
+    bar.show_parts([(0, 1)] * 400)      # far too many for gaps
     left, width, _ = bar.sections(400)[-1]
     assert width > 0 and abs(left + width - 400) < 0.01
     bar.resize(400, 22)
     assert not bar.grab().isNull()
-    bar.show_books([])
-    assert bar.value() == 0 and not bar.grab().isNull()
+    bar.show_parts([])
+    assert bar.share() == 0 and not bar.grab().isNull()
 
 
 def test_log_file(window, m4b, tmp_path):
@@ -227,12 +228,14 @@ def test_live_line_in_the_log(window, m4b, tmp_path):
     row.started = time.monotonic() - 10
     before = window.log.toPlainText()
     window._progress(row, [(40, 40), (20, 80.18)])
-    line = window.live.text()
-    assert "0:01:00 of 0:02:00, 50%, 6x, 1 of 2 parts finished, 0:00:10 left" in line
-    assert window.live.isVisible() and window.log.toPlainText() == before
-    window._finished(row, "Done", "")
+    assert row.status == "Converting, 50%, 6x"
+    assert row.detail == "0:01:00 of 0:02:00, 1 of 2 parts finished, 0:00:10 left"
+    assert len(window.total.parts) == 1 and len(window.current.parts) == 2
+    assert window.total_percent.text() == window.current_percent.text() == "50%"
+    assert window.current.text and window.log.toPlainText() == before
+    assert not window.table.grab().isNull()     # with the bar in the column
+    window._finished(row, "Stopped", "")
     window.running = False
-    assert not window.live.isVisible()
     assert "parts finished" not in (tmp_path / "converter.log").read_text(encoding="utf-8")
 
 
@@ -720,3 +723,186 @@ def test_a_book_without_a_title_shows_its_file_name(window, m4b):
     window.rows[0].book.set("title", "")
     window.rows[0].book.set("TITLE", "")
     assert cell(window, "Title").data() == m4b.stem and cell(window, "Title").data(Qt.EditRole) == ""
+
+
+def two_books(m4b, folder):
+    """The same made-up book in two folders."""
+    paths = [folder / name / "Book.m4b" for name in ("One", "Two")]
+    for path in paths:
+        path.parent.mkdir(parents=True)
+        shutil.copyfile(m4b, path)
+    return paths
+
+
+def test_where_the_books_go(window, m4b, tmp_path):
+    first, second = two_books(m4b, tmp_path / "in")
+    drop(window, tmp_path / "in")
+    out = tmp_path / "in" / "Converted"
+
+    def targets():
+        return list(window._targets().values())
+
+    assert targets() == [out / "Book.m4b", out / "Book (2).m4b"]
+    window.keep_folders.setChecked(True)
+    assert targets() == [out / "One" / "Book.m4b", out / "Two" / "Book.m4b"]
+    window.beside.setChecked(True)
+    assert targets() == [p.with_name("Book (Opus).m4b") for p in (first, second)]
+    assert not window.output.isEnabled() and not window.keep_folders.isEnabled()
+    window.clip.setChecked(True)
+    assert not window.in_place.isEnabled()      # some minutes never replace a book
+    window.clip.setChecked(False)
+    window.in_place.setChecked(True)
+    assert targets() == [first, second]
+    assert not window.clip.isEnabled() and not window.beside.isEnabled()
+    again = app.Window(window.store)
+    assert again.keep_folders.isChecked() and again.beside.isChecked()
+    assert not again.in_place.isChecked()       # this one has to be chosen again
+    again.deleteLater()
+
+
+def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
+    first, second = two_books(m4b, tmp_path / "in")
+    old, asked, gone = digest(first), [], tmp_path / "bin"
+    gone.mkdir()
+    answers = [app.QMessageBox.No, app.QMessageBox.Yes, app.QMessageBox.Yes]
+    monkeypatch.setattr(app.QMessageBox, "question",
+                        lambda *a, **k: asked.append(a[2]) or answers.pop(0))
+    monkeypatch.setattr(window, "_trash", lambda path: "Two" not in str(path) and bool(
+        shutil.move(path, gone / f"{len(list(gone.iterdir()))}.m4b")))
+    drop(window, tmp_path / "in")
+    row, other = window.rows
+    row.book.set("title", "A new title")
+    window._edited([row])
+    window.in_place.setChecked(True)
+    window.start_button.click()
+    assert "2 originals" in asked[0] and not window.running and digest(first) == old
+    assert row.status == "Ready"
+
+    window.start_button.click()
+    assert finish(window) == ["Done", "Failed"]
+    result = engine.read_book(first, TOOLS)
+    assert (result.codec, result.title) == ("opus", "A new title")
+    assert digest(gone / "0.m4b") == old
+    assert "recycle bin" in other.detail and digest(second) == old      # that one could not go
+    assert engine.read_book(second.with_name("Book (Opus).m4b"), TOOLS).codec == "opus"
+    assert row.book.codec == "opus" and not row.has_unsaved_edits() and not window.edits.edits
+
+    # From now on the row is about the new file. Its tags can change, but it is not encoded again.
+    window.model.remove([other])
+    window.replace.setChecked(True)
+    window.start_button.click()
+    assert not window.running and "Nothing to do" in window.left.text()
+    window.replace.setChecked(False)
+    row.book.set("title", "Another title")
+    window._edited([row])
+    assert row.status == "Tags changed"
+    window.start_button.click()
+    assert finish(window) == ["Done"]
+    assert engine.read_book(first, TOOLS).title == "Another title"
+    assert engine.read_book(gone / "1.m4b", TOOLS).title == "A new title"
+    assert sorted(p.name for p in first.parent.iterdir()) == ["Book.m4b"]
+
+
+def test_after_a_stop(window, m4b, tmp_path):
+    two_books(m4b, tmp_path / "in")
+    drop(window, tmp_path / "in")
+    window.replace.setChecked(True)
+    window.processes.setValue(1)
+    stopping = window.signals.log.connect(
+        lambda text: "Done in" in text and window.stop.set(), Qt.DirectConnection)
+    window.start_button.click()
+    assert finish(window) == ["Done", "Stopped"]
+    window.signals.log.disconnect(stopping)
+    assert not window.total.parts and not window.current.parts
+    assert not window.total_percent.text()
+    assert "1 of 2 books are finished and 1 not" in window.left.text()
+    first = window._targets()[window.rows[0]]
+    made = first.stat().st_mtime_ns
+    window.start_button.click()     # only the other one, although Replace is ticked
+    assert finish(window) == ["Done", "Done"] and first.stat().st_mtime_ns == made
+
+
+def test_log_gives_the_space_back(window, monkeypatch):
+    class Large:
+        def availableGeometry(self):
+            return QRect(0, 0, 3000, 3000)
+
+    monkeypatch.setattr(window, "screen", Large)
+    window.resize(1200, 760)
+    QApplication.processEvents()
+
+    def upper():
+        QApplication.processEvents()
+        return window.splitter.sizes()[0]
+
+    window.log_height, before, height = 150, upper(), window.height()
+    window.log_button.click()
+    assert upper() == before and window.height() > height
+    window.splitter.setSizes([upper() - 90, 5000])      # drag the line up
+    taken = window.log_panel.height()
+    window.log_button.click()
+    assert upper() == before and window.height() == height and window.log_height == taken
+    window.log_button.click()
+    window.log_button.click()
+    assert upper() == before and window.height() == height
+
+
+def test_usual_chapter_length():
+    def book(*minutes):
+        starts = [sum(minutes[:i]) * 60 for i in range(len(minutes))]
+        return engine.Book(Path("x.m4b"), duration=sum(minutes) * 60,
+                           chapters=[(start, "") for start in starts])
+
+    assert chapters_text([book(0.5, 40, 44, 42, 1)]) == ("5, about 42 min each",
+                                                         "Without 2 very short ones")
+    assert chapters_text([book(60, 70, 65)]) == ("3, about 1 h 5 min each", "")
+    assert chapters_text([book(60, 60, 60)])[0] == "3, about 1 h each"
+    assert chapters_text([book(5, 60)]) == ("2", "") and chapters_text([book()]) == ("none", "")
+
+
+def test_selected_book_is_only_shown(window, m4b):
+    drop(window, m4b)
+    info, row = window.info, window.rows[0]
+    row.book.set("DESCRIPTION", "What it is about")
+    row.book.set("series", "")
+    window._show_details()
+    assert "has no" not in info.text() and "What it is about" in info.text()
+    assert info.description.isReadOnly() and info.status.text() == "Ready"
+    row.status, row.detail = "Failed", "The reason"
+    window._show_details()
+    assert info.status.text() == "Failed – The reason"
+    color = info.status.palette().color(QPalette.WindowText)
+    assert color.red() > color.green()
+    path = info.values["File"]
+    path.resize(90, path.height())
+    assert "…" in path.text() and path.full == str(m4b) == path.toolTip()
+    starts = []
+    window.edit_tags = starts.append
+    info.description.mouseDoubleClickEvent(None)
+    assert starts == ["DESCRIPTION"]
+
+
+@pytest.mark.parametrize("size,windows,linux", [
+    (0, "0 bytes", "0 bytes"), (1, "1 byte", "1 byte"), (999, "999 bytes", "999 bytes"),
+    (1000, "1 KiB", "1 kB"), (373_760, "365 KiB", "374 kB"), (1_048_576, "1.0 MiB", "1.0 MB"),
+    (52_428_800, "50.0 MiB", "52.4 MB"), (104_857_600, "100 MiB", "105 MB"),
+    (1000 * 1024**2, "0.98 GiB", "1.05 GB"), (999_600_000, "953 MiB", "1.00 GB"),
+    (1_610_612_736, "1.50 GiB", "1.61 GB")])
+def test_sizes(size, windows, linux):
+    assert (size_text(size, True), size_text(size, False)) == (windows, linux)
+
+
+def test_covers_have_round_corners(window, cover):
+    picture = Picture()
+    picture.resize(200, 200)
+    picture.show_picture(cover)
+    picture.grab()
+    shown = picture.scaled.toImage()
+    assert shown.pixelColor(0, 0).alpha() == 0 and shown.pixelColor(100, 100).alpha() == 255
+    # Without a text, the outline of the book is exactly in the middle.
+    picture.show_picture(None, "")
+    image = picture.grab().toImage()
+    back = image.pixelColor(20, 20)
+    rows = [y for y in range(10, 190) if any(image.pixelColor(x, y) != back
+                                             for x in range(60, 140, 3))]
+    assert rows and abs((rows[0] + rows[-1]) / 2 - 99.5) <= 2

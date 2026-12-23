@@ -14,16 +14,13 @@ from PySide6.QtWidgets import (
 
 import engine
 from fields import INFO, STORED_AS, default_columns, info_column
+from sizes import size_text
 from widgets import NumberBox
 
 
 def clock(seconds):
     minutes, seconds = divmod(int(seconds), 60)
     return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}"
-
-
-def megabytes(size):
-    return f"{size / 1e6:.0f} MB" if size >= 1e7 else f"{size / 1e6:.1f} MB"
 
 
 @dataclass(eq=False)
@@ -33,12 +30,16 @@ class Row:
     detail: str = ""
     seconds: float = 0          # converted so far
     started: float = 0
-    live: str = ""              # the line about its progress in the log
+    share: float = 0            # of the work that is done
     parts: list | None = None   # (seconds done, seconds in total) for every part
     new_size: int = 0           # of the converted file, 0 without one that still counts
     estimate: float = 0
     saved: object = None        # the tags and cover that the converted file has
     made: object = None         # the file and the settings it was converted with
+
+    @property
+    def running(self):
+        return self.status.startswith("Converting")
 
     def edits(self):
         return {name: list(values) for name, values in self.book.tags.items()}, self.book.new_cover
@@ -77,8 +78,8 @@ FILE_COLUMNS = {
     "Channel layout": (100, lambda r: r.book.channel_layout),
     "Chapters": (65, lambda r: str(len(r.book.chapters)), lambda r: len(r.book.chapters)),
     "Length": (70, lambda r: clock(r.book.duration), lambda r: r.book.duration),
-    "Size": (70, lambda r: megabytes(r.book.size), lambda r: r.book.size),
-    "New size": (75, lambda r: megabytes(r.new_size) if r.new_size else "~" + megabytes(r.estimate),
+    "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
+    "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
     "Status": (165, lambda r: r.status),
 }
@@ -243,6 +244,13 @@ class TintedDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
+        table = self.parent()
+        row = table.books.rows[table.sorter.mapToSource(index).row()]
+        if row.running and table.books.columns[index.column()].key == "status":
+            bar = option.rect.adjusted(3, option.rect.height() - 5, -3, -2)
+            painter.fillRect(bar, QColor(128, 128, 128, 90))
+            bar.setWidth(round(bar.width() * min(1, row.share)))
+            painter.fillRect(bar, option.palette.color(QPalette.Active, QPalette.Highlight))
         tint = index.data(Qt.BackgroundRole)
         if tint and option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, tint)

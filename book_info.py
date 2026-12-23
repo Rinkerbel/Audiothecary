@@ -1,13 +1,14 @@
 """The part of the main window about the selected book."""
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QSizePolicy,
-    QSplitter, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy, QSplitter,
+    QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from table import clock, megabytes
+from sizes import size_text
+from table import ROW_COLORS, clock
 from widgets import Picture, picture_info
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
@@ -28,10 +29,11 @@ class Cover(Picture):
 
 
 class Value(QLineEdit):
-    """Text on one line that can be selected, and read in the tooltip if it does not fit."""
+    """Text on one line that can be selected. If it does not fit, it is shortened until clicked."""
 
-    def __init__(self):
+    def __init__(self, shorten=Qt.ElideRight):
         super().__init__(readOnly=True, frame=False)
+        self.full, self.shorten = "", shorten
         self.setMinimumWidth(40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setFocusPolicy(Qt.ClickFocus)
@@ -40,10 +42,60 @@ class Value(QLineEdit):
         self.setPalette(palette)
         self.setTextMargins(-2, 0, 0, 0)
 
-    def show_text(self, text):
-        self.setText(" ".join(text.split()))
-        self.setCursorPosition(0)
-        self.setToolTip(text)
+    def show_text(self, text, tooltip=""):
+        self.full = " ".join(text.split())
+        self.setToolTip(tooltip or text)
+        self._fit()
+
+    def _fit(self):
+        if not self.hasFocus():
+            self.setText(self.fontMetrics().elidedText(self.full, self.shorten, self.width() - 4))
+            self.setCursorPosition(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def focusInEvent(self, event):
+        self.setText(self.full)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if event.reason() != Qt.PopupFocusReason:       # its menu can still copy the text
+            self._fit()
+
+
+class Description(QTextBrowser):
+    """Plain text to read. It looks like the section around it, and is edited in the tag editor."""
+
+    edit = Signal()
+
+    def __init__(self):
+        super().__init__(openLinks=False)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setMinimumWidth(140)
+        self.setToolTip("Double-click to edit")
+        self.viewport().setAutoFillBackground(False)
+        self.viewport().setCursor(Qt.ArrowCursor)
+        palette = self.palette()
+        palette.setColor(QPalette.Base, Qt.transparent)
+        self.setPalette(palette)
+        self.document().setDocumentMargin(2)
+
+    def mouseDoubleClickEvent(self, event):
+        self.edit.emit()
+
+    def contextMenuEvent(self, event):
+        self.menu().exec(event.globalPos())
+
+    def menu(self):
+        menu = QMenu(self)
+        menu.addAction("Edit tags…", self.edit.emit)
+        menu.addSeparator()
+        menu.addAction("Copy", self.copy).setEnabled(self.textCursor().hasSelection())
+        menu.addAction("Select all", self.selectAll)
+        return menu
 
 
 def audio_facts(book):
@@ -57,10 +109,29 @@ def audio_facts(book):
     return ", ".join(filter(None, [codec, kbps])), ", ".join(filter(None, [rate, layout]))
 
 
-def chapters_text(count, seconds):
+def lengths(book):
+    """How long every chapter is, in seconds."""
+    starts = [start for start, _ in book.chapters]
+    return [max(0, end - start) for start, end in zip(starts, [*starts[1:], book.duration])]
+
+
+def chapters_text(books):
+    """How many chapters there are and how long a usual one is. Also what to say about that."""
+    all_lengths = [length for book in books for length in lengths(book)]
+    count = len(all_lengths)
     if not count:
-        return "none"
-    return f"{count}, about {clock(seconds / count)} each" if count > 1 else "1"
+        return "none", ""
+    if count < 3 or not sum(all_lengths):
+        return str(count), ""
+    # Such as an opening or the credits, which say nothing about the real chapters.
+    limit = sum(all_lengths) / count / 4
+    usual = [length for length in all_lengths if length >= limit]
+    minutes = round(sum(usual) / len(usual) / 60)
+    text = ("under 1 min" if not minutes else f"about {minutes} min" if minutes < 60 else
+            f"about {minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else ""))
+    short = count - len(usual)
+    note = f"Without {short} very short {'one' if short == 1 else 'ones'}" if short else ""
+    return f"{count}, {text} each", note
 
 
 class BookInfo(QGroupBox):
@@ -80,13 +151,14 @@ class BookInfo(QGroupBox):
         font = self.author.font()
         font.setPointSizeF(font.pointSizeF() * 1.1)
         self.author.setFont(font)
-        self.values = {name: Value() for name in [*self.TAGS, *self.FILE, "File"]}
+        self.values = {name: Value() for name in [*self.TAGS, *self.FILE]}
+        self.values["File"] = Value(Qt.ElideMiddle)
         self.captions = {}
         self.notes = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.description = QPlainTextEdit(readOnly=True)
-        self.description.setFrameShape(QFrame.NoFrame)
-        self.description.setPlaceholderText("No description")
+        self.status = QLabel(wordWrap=True, textFormat=Qt.PlainText)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.description = Description()
 
         groups = QHBoxLayout()
         for names, stretch in ((self.TAGS, 1), (self.FILE, 1)):
@@ -100,7 +172,11 @@ class BookInfo(QGroupBox):
             middle.addWidget(widget)
         middle.addSpacing(6)
         middle.addLayout(groups)
-        middle.addLayout(self._grid(["File"]))
+        below = self._grid(["File"])
+        self.captions["Status"] = self._caption("Status")
+        below.addWidget(self.captions["Status"], 1, 0, Qt.AlignTop)
+        below.addWidget(self.status, 1, 1)
+        middle.addLayout(below)
         middle.addWidget(self.notes)
         self.extra = QHBoxLayout()      # for a button about this book
         middle.addLayout(self.extra)
@@ -112,10 +188,27 @@ class BookInfo(QGroupBox):
         self.splitter.setStretchFactor(0, 2)
         self.splitter.setStretchFactor(1, 1)
         self.facts.setMinimumWidth(320)
-        self.description.setMinimumWidth(140)
         layout = QHBoxLayout(self)
         layout.addWidget(self.cover)
         layout.addWidget(self.splitter, 1)
+
+    @staticmethod
+    def _caption(name):
+        caption = QLabel(name)
+        caption.setForegroundRole(QPalette.PlaceholderText)
+        caption.setMinimumWidth(62)
+        return caption
+
+    def show_status(self, row):
+        """In the colours of the list."""
+        self.status.setText(" ".join(filter(None, [
+            row.status, "" if row.running else row.detail and "– " + row.detail])))
+        palette, dark = self.palette(), self.palette().color(QPalette.Window).lightness() < 128
+        tint = ROW_COLORS.get(row.status)
+        if tint:
+            color = QColor.fromHsv(tint.hue(), 130 if dark else 220, 225 if dark else 130)
+            palette.setColor(QPalette.WindowText, color)
+        self.status.setPalette(palette)
 
     def _grid(self, names):
         grid = QGridLayout()
@@ -123,11 +216,8 @@ class BookInfo(QGroupBox):
         grid.setVerticalSpacing(1)
         grid.setColumnStretch(1, 1)
         for row, name in enumerate(names):
-            caption = QLabel(name)
-            caption.setForegroundRole(QPalette.PlaceholderText)
-            caption.setMinimumWidth(62)
-            self.captions[name] = caption
-            grid.addWidget(caption, row, 0)
+            self.captions[name] = self._caption(name)
+            grid.addWidget(self.captions[name], row, 0)
             grid.addWidget(self.values[name], row, 1)
         grid.setRowStretch(len(names), 1)
         return grid
@@ -135,20 +225,23 @@ class BookInfo(QGroupBox):
     def text(self):
         """All that is shown."""
         fields = [self.title, self.author, self.narrator, *self.values.values()]
-        return "\n".join([f.text() for f in fields]
-                         + [self.notes.text(), self.description.toPlainText()])
+        return "\n".join([f.full for f in fields] + [self.status.text(), self.notes.text(),
+                                                     self.description.toPlainText()])
 
-    def _show(self, title, author="", narrator="", description="", notes=(), **values):
+    def _show(self, title, author="", narrator="", description="", notes=(), tooltips=None,
+              **values):
         self.title.show_text(title)
         self.author.show_text(author)
         self.narrator.show_text(narrator)
         for name, field in self.values.items():
-            field.show_text(values.get(name, ""))
+            field.show_text(values.get(name, ""), (tooltips or {}).get(name, ""))
             self.captions[name].setVisible(bool(values))
+        self.captions["Status"].hide()
+        self.status.hide()
         self.notes.setText("\n".join(notes))
         self.notes.setVisible(bool(notes))
         self.description.setPlainText(description)
-        self.description.setVisible(bool(values))
+        self.description.setVisible(bool(description))
 
     def show_rows(self, rows, cover=None):
         """cover is the picture of the book if there is just one."""
@@ -168,7 +261,9 @@ class BookInfo(QGroupBox):
                         for b in books)
         if series == DIFFERENT and tag("series") != DIFFERENT:
             series = tag("series")
-        seconds, count = sum(b.duration for b in books), sum(len(b.chapters) for b in books)
+        seconds = sum(b.duration for b in books)
+        chapters, about_chapters = chapters_text(books)
+        tooltips = {"Chapters": about_chapters}
         size = sum(row.book.size for row in rows)
         new = sum(row.new_size or row.estimate for row in rows)
         known = all(row.new_size for row in rows)
@@ -178,8 +273,8 @@ class BookInfo(QGroupBox):
             "Audio": shared(audio_facts(b)[0] for b in books),
             "Sound": shared(audio_facts(b)[1] for b in books),
             "Length": clock(seconds) + (" in total" if len(books) > 1 else ""),
-            "Chapters": chapters_text(count, seconds),
-            "Size": f"{megabytes(size)} → {'' if known else 'about '}{megabytes(new)}"}
+            "Chapters": chapters,
+            "Size": f"{size_text(size)} → {'' if known else 'about '}{size_text(new)}"}
         description = shared((b.get("DESCRIPTION") for b in books), "")
         if len(rows) > 1:
             covers = sum(b.has_cover for b in books)
@@ -189,25 +284,25 @@ class BookInfo(QGroupBox):
                        "Read by " + ("different people" if narrator == DIFFERENT else narrator),
                        "" if description == DIFFERENT else description,
                        ["Right-click them to edit all their tags at once."],
-                       **values, Cover=f"{covers} of {len(books)} books have one",
+                       tooltips, **values, Cover=f"{covers} of {len(books)} books have one",
                        File=shared((str(b.path.parent) for b in books), ""))
             self.cover.show_picture(None, "Click to set one cover for all")
             return
 
         row, book = rows[0], books[0]
         notes = []
-        if book.missing():
-            notes.append("This book has no " + ", ".join(book.missing()) + ".")
         if book.added:
             notes.append("Filled in for Voice from other tags: " + ", ".join(
                 f"{name} = {found[0]}" for name, found in book.added.items()))
         if book.looks_swapped():
             notes.append("The author and narrator look swapped. Voice would show the narrator as "
                          "the author.")
-        if row.detail or row.status != "Ready":
-            notes.append(f"Status: {row.detail or row.status}")
         values["Size"] = f"{book.path.suffix.lstrip('.').upper()}, {values['Size']}"
         self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
-                   f"Read by {book.narrator or 'unknown narrator'}", description, notes, **values,
+                   f"Read by {book.narrator or 'unknown narrator'}", description, notes, tooltips,
+                   **values,
                    Cover=picture_info(cover) or "none", File=str(book.path))
         self.cover.show_picture(cover)
+        self.show_status(row)
+        self.captions["Status"].show()
+        self.status.show()

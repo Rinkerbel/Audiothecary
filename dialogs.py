@@ -274,7 +274,8 @@ class TagEditor(QDialog):
 
     fields_changed = Signal(object)
 
-    def __init__(self, books, parent=None, fields=None, lookup=None):
+    def __init__(self, books, parent=None, fields=None, lookup=None, start=""):
+        """start is the name of the field that has the cursor first."""
         super().__init__(parent)
         self.lookup = lookup or Online()
         self.online = {}        # number of a book: the Choice of what was found online
@@ -313,6 +314,9 @@ class TagEditor(QDialog):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setSizes([520, 170])
         settings.keep_size(self, "tag_editor", dividers=self.splitter)
+        if start in self.fields:
+            self.fields[start].setFocus()
+            QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.fields[start]))
 
     def _fill(self, typed):
         """Build the form. typed holds what was changed already, as tag or field: text."""
