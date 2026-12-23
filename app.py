@@ -84,6 +84,7 @@ class Signals(QObject):
     read_failed = Signal(str, str)
     reading_done = Signal(int)
     progress = Signal(object, object)
+    stage = Signal(object, str)
     finished = Signal(object, str, str)
     replaced = Signal(object, object)
     all_done = Signal()
@@ -119,6 +120,7 @@ class Window(QMainWindow):
         self.signals.reading_done.connect(self._reading_done)
         self.signals.progress.connect(self._progress)
         self.signals.finished.connect(self._finished)
+        self.signals.stage.connect(self._show_stage)
         self.signals.replaced.connect(self._replaced)
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
@@ -298,15 +300,16 @@ class Window(QMainWindow):
         self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.log.setMinimumHeight(60)
-        self.detailed = QCheckBox("Detailed log")
-        self.detailed.setToolTip("Also logs the ffmpeg commands and output. For finding problems.")
-        self.detailed.setChecked(self.store.value("Log/detailed", False, bool))
-        self.detailed.toggled.connect(lambda on: self.store.setValue("Log/detailed", on))
+        self.debug, self.debugging = QCheckBox("Debug log"), threading.Event()
+        self.debug.setToolTip("Also logs the ffmpeg commands and output, for finding problems. It "
+                              "can be switched on while books are converted.")
+        self.debug.toggled.connect(self._switch_debugging)
+        self.debug.setChecked(self.store.value("Log/detailed", False, bool))
         self.log_open = QPushButton("Open log file")
         self.log_open.clicked.connect(self._open_log_file)
         self.log_panel = QWidget()
         below = QHBoxLayout()
-        below.addWidget(self.detailed)
+        below.addWidget(self.debug)
         below.addStretch()
         below.addWidget(self.log_open)
         panel = QVBoxLayout(self.log_panel)
@@ -718,6 +721,12 @@ class Window(QMainWindow):
                 self.resize(self.width(), self.height() - self.grown)
             self.grown = 0
 
+    def _switch_debugging(self, on):
+        self.store.setValue("Log/detailed", on)
+        self.debugging.set() if on else self.debugging.clear()
+        if on:
+            engine.log_running()
+
     def _log(self, text):
         now = time.strftime("%H:%M:%S  ")
         self.log.appendPlainText("\n".join(now + line for line in text.splitlines()))
@@ -835,7 +844,7 @@ class Window(QMainWindow):
         threading.Thread(target=self._convert_all, daemon=True,
                          args=(list(self.job), self.settings, minutes, self.tools,
                                self.processes.value(), self.split.isChecked(),
-                               self.detailed.isChecked(), replacing)).start()
+                               replacing)).start()
 
     def _may_replace(self):
         count = "1 original" if len(self.job) == 1 else f"{len(self.job)} originals"
@@ -850,7 +859,7 @@ class Window(QMainWindow):
         done = QFile.moveToTrash(str(path))
         return done[0] if isinstance(done, tuple) else done
 
-    def _convert_all(self, job, settings, minutes, tools, processes, split, detailed, replacing):
+    def _convert_all(self, job, settings, minutes, tools, processes, split, replacing):
         def work(number, row, target, only_tags):
             name = row.book.title or row.book.path.stem
 
@@ -863,8 +872,10 @@ class Window(QMainWindow):
             try:
                 if self.stop.is_set():
                     raise engine.Cancelled()
+                stage = lambda text: self.signals.stage.emit(row, text)
                 if only_tags:
                     log("Updating the tags and the cover")
+                    stage(engine.WRITING)
                     if replacing:
                         shutil.copyfile(row.book.path, place)
                     try:
@@ -878,9 +889,11 @@ class Window(QMainWindow):
                     engine.convert(row.book, place, settings, tools, minutes,
                                    lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
-                                   parts_pool, log, turns[number + 1].set, detailed)
+                                   parts_pool, log, turns[number + 1].set,
+                                   self.debugging.is_set, stage)
                 cover_size = row.book.cover_size
                 if replacing:
+                    stage(engine.REPLACING)
                     engine.replace_original(row.book.path, place, target, self._trash)
                     log("Moved the original to the recycle bin")
                     self.signals.replaced.emit(
@@ -919,13 +932,24 @@ class Window(QMainWindow):
         work = [(row, self._work(row)) for row, _, only_tags in self.job if not only_tags]
         everything = sum(seconds for _, seconds in work)
         self.total.show_parts([(sum(row.seconds for row, _ in work), everything)])
-        # The first one that is not finished yet.
-        row = next((row for row, _ in work if row.running), None)
-        self.current.show_parts(row.parts or [] if row else [],
-                                row.book.title or row.book.path.stem if row else "")
+        # The first one that is being encoded, or else one that is about to be ready.
+        running = [row for row, _ in work if row.running]
+        row = next((r for r in running if r.status not in engine.STAGES), (running or [None])[0])
+        name = row.book.title or row.book.path.stem if row else ""
+        if row and row.status in engine.STAGES:
+            name += f" – {row.status}"
+        self.current.show_parts(row.parts or [(0, 1)] if row else [], name)
         self.current.setToolTip(widgets.wrap(row.detail if row else ""))
         for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
             label.setText(f"{bar.share():.0%}" if bar.parts else "")
+
+    def _show_stage(self, row, stage):
+        if row.status not in ("Done", "Failed", "Stopped"):
+            row.status, row.detail = stage, ""
+            self.model.refresh(row)
+            if self.table.selected_rows() == [row]:
+                self.info.show_status(row)
+            self._show_progress()
 
     def _progress(self, row, parts):
         if row.status in ("Done", "Failed", "Stopped"):

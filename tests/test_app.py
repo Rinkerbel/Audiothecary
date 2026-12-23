@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QBuffer, QMimeData, QPoint, QPointF, QRect, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOptionViewItem
 
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 import app
@@ -254,11 +254,19 @@ def test_new_lines_do_not_disturb_reading_the_log(window):
     assert bar.value() == 5 and window.log.textCursor().selectedText() == chosen != ""
 
 
-def test_detailed_log_is_remembered(window):
-    assert not window.detailed.isChecked()
-    window.detailed.setChecked(True)
+def test_debug_log_during_a_run(window, m4b, tmp_path):
+    assert not window.debug.isChecked()
+    drop(window, m4b)
+    window.split.setChecked(False)
+    start = window.signals.progress.connect(lambda *_: window.debug.setChecked(True))
+    window.start_button.click()
+    assert finish(window) == ["Done"]
+    window.signals.progress.disconnect(start)
+    command = next(line for line in window.log.toPlainText().splitlines() if "libopus" in line)
+    assert "-progress pipe:1" in command and str(m4b) in command and command.endswith('.part"')
+    assert command in (tmp_path / "converter.log").read_text(encoding="utf-8")
     again = app.Window(window.store)
-    assert again.detailed.isChecked()
+    assert again.debug.isChecked() and again.debugging.is_set()
     again.deleteLater()
 
 
@@ -927,3 +935,39 @@ def test_description_starts_next_to_the_details(window, m4b):
     QApplication.processEvents()
     assert top(info.values["File"]) - top(info.values["Cover"]) < 40
     assert top(info.status) - top(info.values["File"]) < 40
+
+
+def test_stages_in_the_status(window, m4b, monkeypatch):
+    monkeypatch.setattr(engine, "SHORTEST_PART", 30)
+    drop(window, m4b)
+    row, seen = window.rows[0], []
+    refresh = window.model.refresh
+    window.model.refresh = lambda *rows: refresh(*rows) or rows and seen.append(row.status)
+    window.start_button.click()
+    assert finish(window) == ["Done"]
+    names = [s.split(",")[0] for s in seen]
+    order = [name for i, name in enumerate(names) if i == 0 or name != names[i - 1]]
+    assert order == ["Preparing", "Converting", "Joining the parts", "Writing the tags", "Checking",
+                     "Done"]
+
+    window._show_stage(row, engine.CHECKING)        # too late
+    assert row.status == "Done"
+    row.status, row.parts = "Waiting", [(60, 60)]
+    window._show_stage(row, engine.JOINING)
+    assert row.running and window.info.status.text() == "Joining the parts"
+    assert window.current.text.endswith("– Joining the parts")
+    window._finished(row, "Stopped", "")
+    window._show_stage(row, engine.WRITING)
+    assert row.status == "Stopped"
+
+
+def test_no_frame_around_a_cell(window, m4b):
+    drop(window, m4b)
+    index = window.table.model().index(0, 0)
+    option = QStyleOptionViewItem()
+    option.state |= QStyle.State_HasFocus
+    window.table.itemDelegate().initStyleOption(option, index)
+    assert not option.state & QStyle.State_HasFocus
+    window.table.setCurrentIndex(index)
+    QTest.keyClick(window.table, Qt.Key_F2)
+    assert window.table.findChildren(QLineEdit)     # editing still works

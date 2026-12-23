@@ -553,7 +553,7 @@ def test_details_are_kept_by_address(server):
 def test_page_for_the_browser():
     page = lookup.browser_address
     assert page(AUDNEXUS, lookup.Found("B0099RKI5W", "uk")) == (
-        "https://www.audible.co.uk/pd/B0099RKI5W")
+        "https://api.audnex.us/books/B0099RKI5W?region=uk")
     assert page(AUDNEXUS, lookup.Found("../x", "uk")) == ""
     good = "https://yenpress.com/titles/1"
     assert page(yenpress.source, lookup.Found(address=good)) == good

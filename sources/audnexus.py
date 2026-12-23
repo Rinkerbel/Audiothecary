@@ -24,10 +24,6 @@ class Audnexus(Source):
                "au": "Audible Australia", "de": "Audible Germany", "fr": "Audible France",
                "es": "Audible Spain", "it": "Audible Italy", "in": "Audible India",
                "jp": "Audible Japan"}
-    # Where each of them has the pages of its books.
-    shops = {"us": "com", "uk": "co.uk", "ca": "ca", "au": "com.au", "de": "de", "fr": "fr",
-             "es": "es", "it": "it", "in": "in", "jp": "co.jp"}
-    pages = tuple(f"https://www.audible.{ending}" for ending in shops.values())
     pause = 0
     exact = ("asin", "isbn")
     has_chapters = True
@@ -47,8 +43,9 @@ class Audnexus(Source):
         return []
 
     def page_of(self, found):
-        if found.region in self.shops and re.fullmatch(r"\w{10}", found.key):
-            return f"https://www.audible.{self.shops[found.region]}/pd/{found.key}"
+        """The data of Audnexus. Audible itself asks for a login and changes the store."""
+        if found.region in self.regions and re.fullmatch(r"\w{10}", found.key):
+            return f"{ADDRESS}/books/{found.key}?region={found.region}"
         return ""
 
     def _found(self, book, region):

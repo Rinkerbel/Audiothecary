@@ -81,10 +81,12 @@ built on, or newer. A file built on Ubuntu 24.04 needs glibc 2.38 or newer.
 ## The bundled ffmpeg
 
 It is the official FFmpeg 9.1 source (GitHub tag `n9.1`) with libopus 1.6.1 (GitHub tag `v1.6.1`) built
-in. There are two differences from a normal ffmpeg:
+in. There are three differences from a normal ffmpeg:
 
 - `ffmpeg/libopus-options.patch` changes `libavcodec/libopusenc.c`. It adds the options `-signal` and
   `-bandwidth`, which pass the encoder mode and the bandwidth on to libopus.
+- `ffmpeg/long-m4b-files.patch` changes `libavformat/movenc.c`, so that writing a long m4b file does not
+  get slower and slower on Windows.
 - Only the formats that audiobooks use are enabled, which makes it about 10 MB.
 
 It is licensed under the LGPL 2.1 or later.

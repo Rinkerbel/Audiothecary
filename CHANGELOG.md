@@ -5,6 +5,11 @@ The text under a version becomes the text of its release on GitHub.
 ## 1.6
 
 - The description of the selected book starts next to the other details, with more room around its divider.
+- The status says when a book is being prepared, joined, tagged or checked, instead of staying at 100%.
+- Long books are joined much faster on Windows.
+- Detailed log is called Debug log, has more of the technical lines, and works at once during a run.
+- There is no frame around a single cell any more in the list of books and the results of the lookup.
+- Open in browser and Copy link for Audnexus lead to its own data, because Audible asks for a login.
 - Long texts in the online lookup can be scrolled and read as a whole, and the found one is edited in place.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 

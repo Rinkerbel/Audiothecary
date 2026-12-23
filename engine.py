@@ -693,14 +693,22 @@ def _keep_both(new, target):
     return kept
 
 
+# What happens to a book besides the encoding.
+PREPARING, JOINING, WRITING = "Preparing", "Joining the parts", "Writing the tags"
+CHECKING, REPLACING = "Checking", "Replacing the original"
+STAGES = PREPARING, JOINING, WRITING, CHECKING, REPLACING
+
+
 def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None,
-            parts=1, pool=None, log=None, queued=None, detailed=False):
+            parts=1, pool=None, log=None, queued=None, debug=False, stage=None):
     """Convert one book and check the result. The original is only ever read.
 
     progress is called with a list of (seconds done, seconds in total), one for every part that is
     encoded by itself. cancelled is a threading.Event. Encoding runs in the pool of threads if there
     is one, in that many parts at the same time. queued is called once all of it is waiting in the
-    pool. log gets lines of text, and with detailed also the commands and all that ffmpeg says.
+    pool. log gets lines of text, and with debug also the commands and all that ffmpeg says. debug
+    can be a function, which is asked every time, so that it can change while a book is converted.
+    stage is called with PREPARING, JOINING, WRITING and CHECKING. Encoding only calls progress.
     """
     if target.exists() and os.path.samefile(target, book.path):
         raise ConversionError("The output would replace the original. Choose another folder.")
@@ -711,9 +719,11 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         raise ConversionError("The original has the name of a temporary file. Rename it first.")
     limit = clip_minutes * 60 if clip_minutes else 0
     log, queued = log or (lambda text: None), queued or (lambda: None)
+    stage = stage or (lambda name: None)
     job = _Job(book, settings, tools, limit, progress, cancelled or threading.Event(), log,
-               detailed)
+               debug, stage)
     try:
+        stage(PREPARING)
         log(f"Input: {book.path}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
         log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
@@ -734,12 +744,14 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         else:
             _encode(job, part)
         log("Writing the tags and the cover")
+        stage(WRITING)
         if book.get("LANGUAGE") and not audio_language(book):
             log(f"The language {book.get('LANGUAGE')!r} is not known, so only the tag has it")
         if settings.container == "m4b":
             _name_chapters(job, part, book.file_chapters, skip=1)   # the first group is done
         with job.step("Writing the tags"):
             _write_tags(book, part, tools, limit)
+        stage(CHECKING)
         with job.step("Checking"):
             _check(book, part, tools, limit)
         log("Checked: the tags, cover, chapters and length match the original")
@@ -786,13 +798,18 @@ class _Job:
     on_progress: object
     cancelled: threading.Event
     log: object
-    detailed: bool = False
+    debug: object = False
+    stage: object = lambda name: None
+
+    @property
+    def debugging(self):
+        return self.debug() if callable(self.debug) else self.debug
 
     @contextmanager
     def step(self, name):
         started = time.monotonic()
         yield
-        if self.detailed:
+        if self.debugging:
             self.log(f"{name} took {time.monotonic() - started:.1f} s")
 
     @property
@@ -889,18 +906,35 @@ def _worth_logging(text):
     return "\n".join(kept).strip()
 
 
-def _ffmpeg(job, args, name, progress, stopped, level="warning"):
+# The commands that run now and are not in the log: a process with its log and the text for it.
+_running = {}
+
+
+def log_running():
+    """Log the commands that run already, for when the debug log is switched on in the middle."""
+    for process in list(_running):
+        log, text = _running.pop(process, (None, ""))
+        if log:
+            log(text)
+
+
+def _ffmpeg(job, args, name, progress, stopped, level="warning", priority=IN_BACKGROUND):
     """Run ffmpeg to its end, or stop it."""
     if stopped():
         raise Cancelled()
     command = [job.tools.ffmpeg, "-hide_banner", "-loglevel",
-               "info" if job.detailed else level, "-nostats", "-y", "-progress", "pipe:1", *args]
-    if job.detailed:
+               "info" if (debugging := job.debugging) else level, "-nostats", "-y",
+               "-progress", "pipe:1", *args]
+    if debugging:
         job.log(name + subprocess.list2cmdline(command))
     # Messages go to a file, because a full pipe that nobody reads would block ffmpeg.
     with tempfile.TemporaryFile() as messages:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=messages, **IN_BACKGROUND)
+                                   stderr=messages, **priority)
+        if not debugging:
+            _running[process] = job.log, f"{name}running: {subprocess.list2cmdline(command)}"
+            if job.debugging:       # switched on just now
+                log_running()
         try:
             for line in process.stdout:
                 if stopped():
@@ -910,6 +944,7 @@ def _ffmpeg(job, args, name, progress, stopped, level="warning"):
                     progress(max(0, int(value) / 1e6))
             code = process.wait()
         finally:
+            _running.pop(process, None)
             if process.poll() is None:
                 process.kill()
                 process.wait()
@@ -922,7 +957,7 @@ def _ffmpeg(job, args, name, progress, stopped, level="warning"):
             job.log(f"{name}ffmpeg stopped with code {code}. The command was: "
                     + subprocess.list2cmdline(command))
         said = text.decode(errors="replace").strip()
-        if not code and not job.detailed:
+        if not code and not debugging:
             said = _worth_logging(said)
         if said:
             job.log(f"{name}ffmpeg says: {said}")
@@ -993,7 +1028,8 @@ def _encode_in_parts(job, target, count, pool, queued):
     failed, done = threading.Event(), [0.0] * count
     lengths = [end - start for start, end in zip(starts, [*starts[1:], job.length])]
     job.progress([(0, length) for length in lengths])
-    job.log(f"Encoding in {count} parts, joined at " + ", ".join(_clock(s) for s in starts[1:]))
+    job.log(f"Encoding in {count} parts" + (
+        ", joined at " + ", ".join(map(_clock, starts[1:])) if job.debugging else ""))
 
     with tempfile.TemporaryDirectory(prefix="voice-converter-") as folder:
         def encode(index):
@@ -1021,9 +1057,10 @@ def _encode_in_parts(job, target, count, pool, queued):
                 failed.set()
                 raise
             progress(early + length)
-            took = time.monotonic() - began
-            job.log(f"Part {index + 1} of {count} finished: {_clock(length)} in {took:.1f} s"
-                    + (f", {length / took:.0f}x speed" if job.detailed else ""))
+            if job.debugging:
+                took = time.monotonic() - began
+                job.log(f"Part {index + 1} of {count} finished: {_clock(length)} in {took:.1f} s, "
+                        f"{length / took:.0f}x speed")
             return path
 
         futures = [pool.submit(encode, index) for index in range(count)]
@@ -1032,6 +1069,7 @@ def _encode_in_parts(job, target, count, pool, queued):
         if errors:
             raise next((e for e in errors if not isinstance(e, Cancelled)), errors[0])
         job.log("Joining the parts")
+        job.stage(JOINING)
         joined = target if job.settings.container == "opus" else Path(folder) / "joined.opus"
         with job.step("Joining"):
             _join([f.result() for f in futures], [round(s / frame) for s in starts], run_up,
@@ -1044,8 +1082,9 @@ def _encode_in_parts(job, target, count, pool, queued):
             command += _name_args(job, job.book.file_chapters)[0]
             # "error" hides a harmless warning about the frame size.
             with job.step("Putting the audio into the m4b file"):
+                # It is short, and would otherwise wait for the encoders of the next books.
                 _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
-                        job.cancelled.is_set, "error")
+                        job.cancelled.is_set, "error", NO_WINDOW)
 
 
 def _read_packets(path):

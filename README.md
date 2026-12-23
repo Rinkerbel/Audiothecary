@@ -55,7 +55,8 @@ cover, chapters and length), and one that does not match is reported as failed a
   browser and drop the file on the lookup window, which works for Seven Seas. On Windows, the small window
   uses the web view of Windows. On Linux, it uses an installed Chrome, Chromium, Edge, Brave or Vivaldi,
   and `browser` under `[Lookup]` in `settings.ini` chooses another one.
-- Right-click a result to open its page in your browser or copy the link.
+- Right-click a result to open its page in your browser or copy the link. For Audnexus, that is the data
+  it has about the book.
 - The language becomes the language of the audio track too, which players can show. It can be a name such
   as `German` or `Deutsch`, or a code. An `.opus` file only has the tag.
 - **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
@@ -108,7 +109,7 @@ results, keeps answers for a week, and waits between requests.
   folder.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
 - Settings and edits are saved next to the app: `settings.ini`, `edits.json`, `converted.json` and
-  `cover-` files. Move them along with it. The log is there too, as `converter.log`. It says where the parts of a book were
-  joined. **Detailed log** also adds the ffmpeg commands and their output, for finding problems. Where the
-  app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on
+  `cover-` files. Move them along with it. The log is there too, as `converter.log`. **Debug log** adds the
+  ffmpeg commands and their output and where the parts of a book were joined, for finding problems. It
+  can be ticked while books are converted. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on
   Linux, and says so in the log.

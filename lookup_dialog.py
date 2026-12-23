@@ -12,8 +12,8 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
-    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout,
-    QWidget,
+    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 import check_window
@@ -104,6 +104,14 @@ class _Ticks(QStyledItemDelegate):
             option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
 
 
+class _Rows(QStyledItemDelegate):
+    """Shows which row is selected, without a frame around one of its cells."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.state &= ~QStyle.State_HasFocus
+
+
 class _AllBox(QCheckBox):
     """The checkbox in the header of the first column. It lies on the header, so it never sorts."""
 
@@ -111,7 +119,7 @@ class _AllBox(QCheckBox):
         super().__init__(table.horizontalHeader())
         self.header = table.horizontalHeader()
         self.setFocusPolicy(Qt.StrongFocus)
-        self.header.sectionResized.connect(lambda *_: self.place())
+        self.header.sectionResized.connect(self.place)
         self.header.geometriesChanged.connect(self.place)
         palette = self.palette()
         text, back = palette.color(QPalette.Text), palette.color(QPalette.Base)
@@ -258,6 +266,7 @@ class LookupDialog(QDialog):
         self.setAcceptDrops(True)
 
         self.found = _table(RESULT_COLUMNS)
+        self.found.setItemDelegate(_Rows(self.found))
         side = LARGE_THUMBNAIL if covers_only else THUMBNAIL
         self.found.setIconSize(QSize(side, side))
         self.found.setContextMenuPolicy(Qt.CustomContextMenu)

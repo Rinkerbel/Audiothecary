@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QStyle, QStyleOptionViewItem
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
@@ -421,12 +421,14 @@ def test_menu_of_a_result(server, pictures, monkeypatch):
     server.answers = [(200, {}, [HOBBIT])]
     dialog = open_dialog(make_book(title="The Hobbit"))
     search(dialog)
+    monkeypatch.setattr("sources.audnexus.ADDRESS", "https://api.audnex.us")
+    monkeypatch.setattr(dialog.source, "hosts", ("https://api.audnex.us",))
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)
     browser, copy_link = dialog._result_menu(0).actions()
     assert browser.text() == "Open in browser" and copy_link.text() == "Copy link"
     browser.trigger()
-    page = f"https://www.audible.com/pd/{HOBBIT['asin']}"
+    page = f"https://api.audnex.us/books/{HOBBIT['asin']}?region=us"
     assert opened == [page]
     copy_link.trigger()
     assert QApplication.clipboard().text() == page
@@ -486,6 +488,20 @@ def test_long_texts_can_be_read(server, pictures):
     assert dialog.ticked()["DESCRIPTION"] == "My own" and found.toolTip() == "<p>My own</p>"
     found.setPlainText("")
     assert dialog.ticked()["DESCRIPTION"] == "" and found.placeholderText() == REMOVES
+    dialog.reject()
+
+
+def test_no_frame_around_a_cell(server, pictures):
+    server.answers = [(200, {}, [HOBBIT, SHORT])]
+    dialog = open_dialog(make_book(title="The Hobbit"))
+    search(dialog)
+    option, index = QStyleOptionViewItem(), dialog.found.model().index(0, 1)
+    option.state |= QStyle.State_HasFocus | QStyle.State_Selected
+    dialog.found.itemDelegate().initStyleOption(option, index)
+    assert not option.state & QStyle.State_HasFocus and option.state & QStyle.State_Selected
+    dialog.found.selectRow(0)
+    QTest.keyClick(dialog.found, Qt.Key_Down)       # the selected row follows the keyboard
+    assert [i.row() for i in dialog.found.selectionModel().selectedRows()] == [1]
     dialog.reject()
 
 

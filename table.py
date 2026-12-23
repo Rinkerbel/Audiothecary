@@ -39,7 +39,7 @@ class Row:
 
     @property
     def running(self):
-        return self.status.startswith("Converting")
+        return self.status.startswith("Converting") or self.status in engine.STAGES
 
     def edits(self):
         return {name: list(values) for name, values in self.book.tags.items()}, self.book.new_cover
@@ -241,6 +241,10 @@ class TintedDelegate(QStyledItemDelegate):
             super().setModelData(editor, model, index)
         elif editor.lineEdit().isModified():
             model.setData(index, editor.lineEdit().text())
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.state &= ~QStyle.State_HasFocus      # the row shows where the keyboard is
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)

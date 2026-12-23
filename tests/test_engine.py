@@ -328,7 +328,7 @@ def test_parts_sound_like_one_piece(tmp_path, name, codec, container, frame, mod
     assert "Joining the parts" in log and not any("did not work" in line for line in log)
     assert len(seen[-1]) == 5 and abs(seconds(seen[-1]) - 60) < 0.01
     assert all(abs(done - length) < 0.01 for done, length in seen[-1])
-    assert sum("finished" in line for line in log) == 5
+    assert "Encoding in 5 parts" in log
     assert not any("speed=" in line or "-progress" in line for line in log)
     one, two = samples(whole), samples(parts)
     # An m4b file made from joined parts may play the silent rest of its last packet.
@@ -366,21 +366,39 @@ def test_cuts_stay_in_order(tmp_path):
                          "aevalsrc=0.4*sin(2000*t)*(lt(t\\,14.5)+gt(t\\,15.5)):s=44100")
     log = []
     convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, parts=6,
-            pool=ThreadPoolExecutor(6), log=log.append)
+            pool=ThreadPoolExecutor(6), log=log.append, debug=True)
     cuts = next(line for line in log if "joined at" in line).partition("joined at ")[2].split(", ")
     assert len(set(cuts)) == 5 and cuts == sorted(cuts)
     assert "did not work" not in "".join(log)
 
 
-def test_detailed_log(tmp_path):
-    source, plain, detailed = make_source(tmp_path, "a.m4b", [30], "aac"), [], []
-    for log in (plain, detailed):
+def test_debug_log(tmp_path):
+    source, plain, debug = make_source(tmp_path, "a {1} & b.m4b", [30], "aac"), [], []
+    for log in (plain, debug):
         convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, parts=2,
-                pool=ThreadPoolExecutor(2), log=log.append, detailed=log is detailed)
-    plain, detailed = "\n".join(plain), "\n".join(detailed)
-    for text in ("-progress", "ffmpeg says:", "Joining took", "x speed", "Checking took"):
-        assert text in detailed and text not in plain, text
-    assert "out_time" not in detailed and "size=" not in plain
+                pool=ThreadPoolExecutor(2), log=log.append, debug=log is debug)
+    plain, debug = "\n".join(plain), "\n".join(debug)
+    for text in ("-progress", "ffmpeg says:", "Joining took", "x speed", "Checking took",
+                 "joined at", "Part 1 of 2 finished", f'-i "{source}"'):
+        assert text in debug and text not in plain, text
+    assert "out_time" not in debug and "size=" not in plain and "Encoding in 2 parts" in plain
+    assert not engine._running
+
+
+def test_debug_log_in_the_middle(tmp_path):
+    """The commands that run already are logged too, but only once."""
+    source, log, on = make_source(tmp_path, "a.m4b", [30], "aac"), [], threading.Event()
+
+    def progress(parts):
+        if not on.is_set() and engine._running:
+            on.set()
+            engine.log_running()
+            engine.log_running()
+
+    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, 0, progress,
+            log=log.append, debug=on.is_set)
+    assert len([line for line in log if line.startswith("running: ") and "libopus" in line]) == 1
+    assert any("took" in line for line in log) and not engine._running
 
 
 def test_only_the_harmless_warning_is_hidden():
