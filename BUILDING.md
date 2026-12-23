@@ -154,3 +154,9 @@ them.
 - The WSL steps have not been tried. They should work the same as on Ubuntu itself.
 - Building on Windows with MSYS2 is possible in principle, but untested. The script was not written for
   it.
+
+## Checking the lookup sources
+
+`python check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
+at home, because some sites refuse the computers of clouds. New files in `sources` are
+included by themselves, and a book in `BOOKS` in that file makes the check of one more thorough.
