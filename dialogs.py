@@ -1,7 +1,6 @@
 """The Opus settings, the tag editor and the window for a new cover."""
 
 import copy
-import html
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -22,12 +21,7 @@ from fields import (
     info_column, name_of, problem,
 )
 from lookup_dialog import Choice, LookupDialog, Online
-from widgets import DateButton, LongText, NumberBox, Picture, is_number
-
-
-def wrap(text):
-    """Only rich text gets line breaks in a tooltip."""
-    return "<p>" + html.escape(text).replace("\n\n", "</p><p>") + "</p>"
+from widgets import DateButton, LongText, NumberBox, Picture, is_number, wrap
 
 
 # ---------------------------------------------------------------- Opus settings

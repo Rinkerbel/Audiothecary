@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 import engine
 from fields import INFO, STORED_AS, default_columns, info_column
 from sizes import size_text
-from widgets import NumberBox
+from widgets import NumberBox, wrap
 
 
 def clock(seconds):
@@ -164,7 +164,7 @@ class BookModel(QAbstractTableModel):
             # Voice also shows the file name of a book without a title.
             return row.book.path.stem if column.key == "title" and not text else text
         if role == Qt.ToolTipRole:
-            return (row.detail if column.key == "status" and row.detail else column.text(row))[:1500]
+            return wrap(row.detail if column.key == "status" and row.detail else column.text(row))
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.BackgroundRole and row.status in ROW_COLORS:

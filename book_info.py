@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 
 from sizes import size_text
 from table import ROW_COLORS, clock
-from widgets import Picture, picture_info
+from widgets import Picture, picture_info, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
           "alac": "ALAC", "eac3": "E-AC-3", "ac3": "AC-3"}
@@ -44,7 +44,7 @@ class Value(QLineEdit):
 
     def show_text(self, text, tooltip=""):
         self.full = " ".join(text.split())
-        self.setToolTip(tooltip or text)
+        self.setToolTip(wrap(tooltip or text))
         self._fit()
 
     def _fit(self):

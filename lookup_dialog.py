@@ -10,8 +10,8 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
-    QHeaderView,     QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout,
     QWidget,
 )
@@ -24,7 +24,7 @@ from cover_options import CoverOptions
 from sizes import size_text
 from fields import Field
 from sources import BUILT_IN
-from widgets import NumberBox, Picture, picture_info
+from widgets import NumberBox, Picture, picture_info, wrap
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, LARGE_THUMBNAIL = 56, 110
@@ -89,7 +89,7 @@ def _table(columns):
 
 def _cell(text, tooltip=""):
     item = QTableWidgetItem(" ".join(text.split()))
-    item.setToolTip(tooltip)
+    item.setToolTip(wrap(tooltip))
     return item
 
 
@@ -154,7 +154,7 @@ class _Editor(QStyledItemDelegate):
 
     def updateEditorGeometry(self, editor, option, index):
         place = option.rect
-        if isinstance(editor, QPlainTextEdit):
+        if isinstance(editor, QPlainTextEdit) and not isinstance(editor, _Text):
             inside = editor.parent().rect()
             place.setHeight(min(max(150, place.height()), inside.height()))
             place.moveBottom(min(place.bottom(), inside.bottom()))
@@ -168,6 +168,25 @@ class _Editor(QStyledItemDelegate):
                 editor.lineEdit().text() if isinstance(editor, NumberBox) else editor.text())
         if text.strip() != index.data(Qt.UserRole):
             self.edited(index.row(), text.strip())
+
+
+class _Text(QPlainTextEdit):
+    """A long text in a cell, which can be scrolled there. It is only edited if edited is given."""
+
+    def __init__(self, text, edited=None):
+        super().__init__(text, readOnly=edited is None, tabChangesFocus=True)
+        self.setToolTip(wrap(text))
+        if edited:
+            self.setPlaceholderText(REMOVES)
+            self.textChanged.connect(lambda: edited(self.toPlainText().strip()))
+        else:
+            self.setFrameShape(QFrame.NoFrame)
+            self.viewport().setCursor(Qt.ArrowCursor)
+
+    def set_color(self, color):
+        palette = self.palette()
+        palette.setColor(QPalette.Text, color)
+        self.setPalette(palette)
 
 
 class LookupDialog(QDialog):
@@ -667,7 +686,7 @@ class LookupDialog(QDialog):
             item = self.found.item(row, column)
             item.setText(" ".join(text.split()))
             item.setToolTip(lookup.explain_score(result, self.book)
-                            if column == len(texts) - 1 else text)
+                            if column == len(texts) - 1 else wrap(text))
             font = item.font()
             font.setBold(best)
             item.setFont(font)
@@ -790,11 +809,14 @@ class LookupDialog(QDialog):
             self.values.item(row, NEW).setFlags(Qt.ItemIsEnabled | Qt.ItemIsEditable)
             self._set_value(row, new, not old)
             if self._is_long(row, new + old):
-                self.values.item(row, OLD).setText(old)
+                # Both can be read as a whole there, and the found text is also edited there.
+                self.values.setCellWidget(row, OLD, _Text(old))
+                self.values.setCellWidget(row, NEW, _Text(
+                    new, lambda text, r=row: self._edit_value(r, text)))
+                self._set_value(row, new, not old)
                 self.values.setRowHeight(row, widgets.text_height(self._field(row).tag,
                                                                   self.values.fontMetrics()))
-                for column in (NAME, OLD, NEW):
-                    self.values.item(row, column).setTextAlignment(Qt.AlignTop | Qt.AlignLeft)
+                self.values.item(row, NAME).setTextAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.values.blockSignals(False)
 
     def _set_value(self, row, text, ticked):
@@ -804,7 +826,7 @@ class LookupDialog(QDialog):
         new.setData(Qt.UserRole, text)
         shown = text if self._is_long(row, text) else " ".join(text.split())
         new.setText(shown or (REMOVES if old else ""))
-        new.setToolTip(text or new.text())
+        new.setToolTip(wrap(text or new.text()))
         font = new.font()
         font.setItalic(not text)
         new.setFont(font)
@@ -815,6 +837,10 @@ class LookupDialog(QDialog):
                                      QPalette.Text)
         for column in (NAME, OLD, NEW):
             self.values.item(row, column).setForeground(color)
+            if cell := self.values.cellWidget(row, column):
+                cell.set_color(color)
+                if column == NEW:
+                    cell.setToolTip(new.toolTip())
 
     def _kind(self, row):
         return self._field(row).kind

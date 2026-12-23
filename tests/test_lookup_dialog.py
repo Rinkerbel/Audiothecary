@@ -4,9 +4,10 @@ import copy
 import time
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+from PySide6.QtWidgets import QApplication, QLineEdit
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
@@ -18,9 +19,9 @@ import lookup
 from dialogs import TagEditor
 from engine import read_book
 from fields import default_fields
-from lookup_dialog import NAME, NEW, REMOVES, TICK, Choice, LookupDialog, Online
+from lookup_dialog import NAME, NEW, OLD, REMOVES, TICK, Choice, LookupDialog, Online
 from sources import sevenseas
-from widgets import NumberBox, picture_info
+from widgets import NumberBox, picture_info, wrap
 
 
 @pytest.fixture
@@ -237,7 +238,7 @@ def test_found_values_can_be_edited(server, pictures):
     edit(table, row_of(dialog, "Genre"), NEW, QLineEdit, "")
     assert table.item(row_of(dialog, "Genre"), NEW).text() == REMOVES
     assert table.item(row_of(dialog, "Description"), NEW).text() == "One & two\nThree\nfour"
-    edit(table, row_of(dialog, "Description"), NEW, QPlainTextEdit, "Mine")
+    table.cellWidget(row_of(dialog, "Description"), NEW).setPlainText("Mine")
     assert dialog.ticked() == {**values, "author": "J. R. R. Tolkien", "part": "2", "GENRE": "",
                                "LANGUAGE": "British English", "DESCRIPTION": "Mine"}
     # What the book has already changes nothing, so it cannot be ticked.
@@ -441,3 +442,53 @@ def test_editor_opens_at_the_description(pictures):
     assert editor.focusWidget() is editor.fields["DESCRIPTION"] or (
         editor.fields["DESCRIPTION"].isAncestorOf(editor.focusWidget()))
     editor.reject()
+
+
+def test_long_texts_can_be_read(server, pictures):
+    server.answers = [(200, {}, [{**HOBBIT, "summary": "A found line.<br>" * 60}])]
+    old = "<p>Kept <b>as it is</b></p>\n" + "One more line.\n" * 60
+    book = make_book(title="The Hobbit")
+    book.set("DESCRIPTION", old.strip())
+    book.set("narrator", "<i>Somebody</i>")
+    dialog = open_dialog(book)
+    dialog.resize(1200, 800)
+    search(dialog)
+    table, row = dialog.values, row_of(dialog, "Description")
+    current, found = table.cellWidget(row, OLD), table.cellWidget(row, NEW)
+    assert current.toPlainText() == old.strip() and current.isReadOnly() and not found.isReadOnly()
+    # HTML is shown as it is stored, in the same kind of box for both.
+    assert "&lt;b&gt;as it is&lt;/b&gt;" in current.toolTip()
+    assert table.item(row_of(dialog, "Narrator"), OLD).toolTip() == (
+        "<p>&lt;i&gt;Somebody&lt;/i&gt;</p>")
+    for text in (current, found):
+        assert text.toolTip().startswith("<p>") and text.toolTip().count("<br>") == 39
+        assert text.toolTip().endswith(" …</p>")
+
+    def wheel(steps):
+        table.scrollToItem(table.item(row, NEW))
+        QApplication.processEvents()
+        place = QPointF(current.viewport().rect().center())
+        event = QWheelEvent(place, current.viewport().mapToGlobal(place), QPoint(),
+                            QPoint(0, steps * 120), Qt.NoButton, Qt.NoModifier,
+                            Qt.NoScrollPhase, False)
+        QApplication.sendEvent(current.viewport(), event)
+        return event.isAccepted()
+
+    bar = current.verticalScrollBar()
+    wheel(-3)
+    assert bar.value() > 0
+    bar.setValue(0)
+    # At its end it leaves the wheel to the table.
+    assert not wheel(3)
+    assert found.geometry() == table.visualItemRect(table.item(row, NEW))
+
+    found.setPlainText("My own")
+    assert dialog.ticked()["DESCRIPTION"] == "My own" and found.toolTip() == "<p>My own</p>"
+    found.setPlainText("")
+    assert dialog.ticked()["DESCRIPTION"] == "" and found.placeholderText() == REMOVES
+    dialog.reject()
+
+
+def test_wrap():
+    assert wrap("a < b\nc\n\nd") == "<p>a &lt; b<br>c</p><p>d</p>" and wrap(" ") == ""
+    assert len(wrap("x" * 9000)) < 2100

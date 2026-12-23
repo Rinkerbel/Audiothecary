@@ -923,7 +923,7 @@ class Window(QMainWindow):
         row = next((row for row, _ in work if row.running), None)
         self.current.show_parts(row.parts or [] if row else [],
                                 row.book.title or row.book.path.stem if row else "")
-        self.current.setToolTip(row.detail if row else "")
+        self.current.setToolTip(widgets.wrap(row.detail if row else ""))
         for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
             label.setText(f"{bar.share():.0%}" if bar.parts else "")
 

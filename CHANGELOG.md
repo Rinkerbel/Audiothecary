@@ -5,6 +5,8 @@ The text under a version becomes the text of its release on GitHub.
 ## 1.6
 
 - The description of the selected book starts next to the other details, with more room around its divider.
+- Long texts in the online lookup can be scrolled and read as a whole, and the found one is edited in place.
+- The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 
 **Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu
 24.04. Make `voice-audiobook-converter` executable first.

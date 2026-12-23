@@ -1,5 +1,6 @@
 """Small controls that more than one window uses."""
 
+import html
 import re
 from decimal import Decimal
 
@@ -16,6 +17,16 @@ from PySide6.QtWidgets import (
 from sizes import size_text
 
 NUMBER = re.compile(r"\d*\.?\d*")
+
+
+def wrap(text, most=2000, lines=40):
+    """A text for a tooltip, as a box that fits on the screen. HTML in the text is not formatted."""
+    text = text.strip()
+    short = "\n".join(text.split("\n")[:lines])[:most]
+    if not short:
+        return ""
+    short = html.escape(short + (" …" if short != text else ""))
+    return "<p>" + short.replace("\n\n", "</p><p>").replace("\n", "<br>") + "</p>"
 
 
 # The app connects these to its settings.

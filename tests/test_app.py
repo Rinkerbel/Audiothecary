@@ -25,7 +25,7 @@ from settings import load_columns, load_fields, save_columns, save_fields
 from progress import ProgressBar
 from sizes import size_text
 from table import ROW_COLORS, by_date, by_number
-from widgets import DateButton, NumberBox, Picture
+from widgets import DateButton, NumberBox, Picture, wrap
 from book_info import chapters_text
 
 
@@ -875,7 +875,7 @@ def test_selected_book_is_only_shown(window, m4b):
     assert color.red() > color.green()
     path = info.values["File"]
     path.resize(90, path.height())
-    assert "…" in path.text() and path.full == str(m4b) == path.toolTip()
+    assert "…" in path.text() and path.full == str(m4b) and path.toolTip() == wrap(str(m4b))
     starts = []
     window.edit_tags = starts.append
     info.description.mouseDoubleClickEvent(None)
