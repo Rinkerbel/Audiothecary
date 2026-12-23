@@ -23,6 +23,8 @@ The text under a version becomes the text of its release on GitHub.
   shown instead of a title is in italics.
 - **Books that are split into several files become one book.** The app does it by itself where the tags are
   clear, and otherwise with Join into one book. The sound has no gaps, and every file can be a chapter.
+- Selecting a book, double-clicking it and resizing columns respond at once, also in a long list. The cover
+  is read in the background.
 - The chapters of a book can be edited: their names, when they start, and how many there are. The online
   lookup can also bring chapters with their times, for books that have none or other ones.
 - The part of a book without a series is kept and shown. Before, it disappeared when it was typed in.

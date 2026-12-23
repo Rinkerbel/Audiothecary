@@ -71,7 +71,8 @@ def test_drop_a_folder_and_convert(window, m4b):
     assert [r.book.path for r in window.rows] == [m4b]
     assert window.output.text() == str(folder / "Converted")
     assert cell(window, "Series").data() == "Spice and Wolf"
-    assert "J. Michael Tatum" in window.info.text() and not window.cover.picture.isNull()
+    assert "J. Michael Tatum" in window.info.text()
+    wait(lambda: not window.cover.picture.isNull())     # it is read in the background
 
     window.start_button.click()
     wait(lambda: not window.running)
@@ -399,6 +400,7 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
     drop(window, m4b.parent)
     for row, part in zip(window.rows, ["10", "9", "1"]):
         row.book.set("part", part)
+    window.model.refresh()
     part = cell(window, "Part").column()
     window.table.sortByColumn(part, Qt.AscendingOrder)
     assert [cell(window, "Part", i).data() for i in range(3)] == ["1", "9", "10"]
@@ -720,6 +722,7 @@ def test_a_book_without_a_title_shows_its_file_name(window, m4b):
     drop(window, m4b)
     window.rows[0].book.set("title", "")
     window.rows[0].book.set("TITLE", "")
+    window.model.refresh()
     assert cell(window, "Title").data() == m4b.stem and cell(window, "Title").data(Qt.EditRole) == ""
 
 

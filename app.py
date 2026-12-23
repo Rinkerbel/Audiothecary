@@ -33,6 +33,7 @@ import settings
 import source_files
 import theme
 from book_info import BookInfo
+from covers import Covers
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from join_dialog import JoinDialog
@@ -133,6 +134,8 @@ class Window(QMainWindow):
         self.signals.log.connect(self._log)
         self.signals.sources_checked.connect(self._sources_checked)
 
+        self.covers = Covers(lambda book: engine.read_cover(book, self.tools), self)
+        self.covers.ready.connect(lambda _, image, about: self.info.show_cover(image, about))
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
         if note:
@@ -837,13 +840,10 @@ class Window(QMainWindow):
         self.in_place.setEnabled(not self.running and not self.clip.isChecked())
         self.clip.setEnabled(not self.running and not self.in_place.isChecked())
         self.clip_minutes.setEnabled(not self.running and self.clip.isChecked())
-        ready = bool(not self.running and self.rows and self.tools and not self.reading)
         self.start_button.setText("Stop" if self.running else "Convert all")
-        self.start_button.setEnabled(self.running and not self.stop.is_set() or ready)
-        count = len(self.table.selected_rows())
-        self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
-        self.selected_button.setEnabled(ready and count > 0)
-        self.model.locked = self.running
+        self.start_button.setEnabled(self.running and not self.stop.is_set() or self._is_ready())
+        self._count_selected()
+        self.model.lock(self.running)
 
     def _where(self):
         """Where the converted books go."""
@@ -877,7 +877,15 @@ class Window(QMainWindow):
 
     def _selection_changed(self):
         self._show_details()
-        self._refresh()
+        self._count_selected()
+
+    def _count_selected(self):
+        count = len(self.table.selected_rows())
+        self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
+        self.selected_button.setEnabled(self._is_ready() and count > 0)
+
+    def _is_ready(self):
+        return bool(not self.running and self.rows and self.tools and not self.reading)
 
     def _show_log(self, on):
         self.log_button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
@@ -925,13 +933,8 @@ class Window(QMainWindow):
         swapped = [row for row in selected if row.book.looks_swapped()]
         self.swap.setVisible(bool(swapped) and len(swapped) == len(selected))
         self.swap.setEnabled(not self.running)
-        cover = None
-        if len(selected) == 1:
-            try:
-                cover = engine.read_cover(selected[0].book, self.tools)
-            except Exception:
-                pass    # only the preview; converting reports real problems
-        self.info.show_rows(selected, cover)
+        self.info.show_rows(selected, self.covers.find(
+            selected[0].book if len(selected) == 1 else None))
 
     # ---- output folder
 
@@ -1169,6 +1172,7 @@ class Window(QMainWindow):
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
         self.edits.forget(row.book)
+        self.covers.forget()
         if row.book.files:
             self._remember_joins(self.joins.forget, row.book)
         row.book = book

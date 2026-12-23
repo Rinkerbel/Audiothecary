@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+    QBrush, QColor, QFont, QImage, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
     QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
@@ -66,9 +66,14 @@ class Picture(QWidget):
         self.picture, self.text, self.scaled = QPixmap(), "", None
 
     def show_picture(self, data, text="No cover"):
-        """text is shown below the outline of a book if data is no picture."""
+        """data is a file or a QImage. text is shown below the outline of a book if it is neither.
+
+        Without a text, the frame is empty, because the picture still has to be read.
+        """
         self.picture, self.text, self.scaled = QPixmap(), text, None
-        if data:
+        if isinstance(data, QImage):
+            self.picture = QPixmap.fromImage(data)
+        elif data:
             self.picture.loadFromData(data)
         self.update()
 
@@ -105,6 +110,8 @@ class Picture(QWidget):
         side = min(self.width(), self.height()) - 3
         frame = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
         painter.drawRoundedRect(frame, self.ROUND, self.ROUND)
+        if self.text is None:
+            return
         # A closed book, seen from the front.
         book = QRectF(0, 0, side * 0.26, side * 0.34)
         gap, below = side * 0.05, QRectF()

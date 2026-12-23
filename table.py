@@ -2,13 +2,13 @@
 
 import re
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from PySide6.QtCore import (
     QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex,
     QSortFilterProxyModel, Qt, Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPalette
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QMenu, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTableView,
@@ -38,6 +38,7 @@ class Row:
     estimate: float = 0
     saved: object = None        # the tags, cover and chapters that the converted file has
     made: object = None         # the file and the settings it was converted with
+    colored: str = ""           # the status that the list shows
 
     @property
     def running(self):
@@ -142,6 +143,18 @@ def by_date(text):
 # See-through, so that they fit on the rows of a light and of a dark theme.
 GREEN, RED = QColor(40, 180, 90, 70), QColor(230, 60, 50, 75)
 ROW_COLORS = {"Done": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED}
+ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items()}
+CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled
+CAN_EDIT = CAN_SELECT | Qt.ItemIsEditable
+NUMBERS, WORDS = Qt.AlignRight | Qt.AlignVCenter, Qt.AlignLeft | Qt.AlignVCenter
+
+
+class Cell(NamedTuple):
+    text: str           # to edit
+    shown: str          # on one line
+    empty: bool
+    changed: bool       # by the user
+    editable: bool
 
 
 class BookModel(QAbstractTableModel):
@@ -151,10 +164,12 @@ class BookModel(QAbstractTableModel):
         super().__init__()
         self.rows, self.locked = [], False
         self.columns = []
+        self.cells = {}         # what the cells of a row show, see _cells
         self.set_columns(default_columns())
 
     def set_columns(self, fields):
         self.beginResetModel()
+        self.cells.clear()
         self.fields, self.columns = fields, list(map(make_column, fields))
         self.endResetModel()
 
@@ -168,14 +183,44 @@ class BookModel(QAbstractTableModel):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.columns[section].label
 
+    def _cells(self, row):
+        """The cells of a row. They are worked out once, and again when refresh() is called.
+
+        While the list is painted, each of them is asked for many times.
+        """
+        cells = self.cells.get(row)
+        if cells is None:
+            cells = self.cells[row] = self._work_out(row)
+        return cells
+
+    @staticmethod
+    def _original(row):
+        return engine.Book(row.book.path, tags=row.book.original_tags())
+
+    def _work_out(self, row):
+        book, found = row.book, []
+        original = self._original(row) if book.is_edited() else None
+        for column in self.columns:
+            text = column.text(row)
+            shown = " ".join(text.split())[:300]
+            empty = not shown
+            if empty and column.key == "title":
+                shown = book.path.stem      # Voice also shows it for a book without a title
+            changed = bool(original and column.edits
+                           and original.get(column.edits) != book.get(column.edits))
+            # A one-line editor would lose the line breaks of long texts. The tag editor keeps them.
+            found.append(Cell(text, shown, empty, changed, bool(column.edits) and "\n" not in text))
+        return found
+
+    def cell(self, index):
+        return self._cells(self.rows[index.row()])[index.column()]
+
     def data(self, index, role=Qt.DisplayRole):
-        row, column = self.rows[index.row()], self.columns[index.column()]
-        if role == Qt.EditRole:
-            return column.text(row)
         if role == Qt.DisplayRole:
-            text = " ".join(column.text(row).split())[:300]
-            # Voice also shows the file name of a book without a title.
-            return row.book.path.stem if column.key == "title" and not text else text
+            return self.cell(index).shown
+        if role == Qt.EditRole:
+            return self.cell(index).text
+        row, column = self.rows[index.row()], self.columns[index.column()]
         if role == Qt.ToolTipRole:
             if self.is_empty(index):
                 name = column.label if column.label[:2].isupper() else (
@@ -186,27 +231,23 @@ class BookModel(QAbstractTableModel):
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.BackgroundRole and row.status in ROW_COLORS:
-            return QBrush(ROW_COLORS[row.status])
-        if role == Qt.FontRole and column.edits and self._is_changed(row, column):
+            return ROW_BRUSHES[row.status]
+        if role == Qt.FontRole and self.cell(index).changed:
             font = QFont()
             font.setBold(True)
             return font
 
     def is_empty(self, index):
-        return not self.columns[index.column()].text(self.rows[index.row()]).strip()
-
-    @staticmethod
-    def _is_changed(row, column):
-        original = engine.Book(row.book.path, tags=row.book.original_tags())
-        return original.get(column.edits) != row.book.get(column.edits)
+        return self.cell(index).empty
 
     def flags(self, index):
-        flags = Qt.ItemIsSelectable | Qt.ItemIsEnabled
-        # A one-line editor would lose the line breaks of long texts. The tag editor keeps them.
-        if (index.isValid() and self.columns[index.column()].edits and not self.locked
-                and "\n" not in self.columns[index.column()].text(self.rows[index.row()])):
-            flags |= Qt.ItemIsEditable
-        return flags
+        if index.isValid() and not self.locked and self.cell(index).editable:
+            return CAN_EDIT
+        return CAN_SELECT
+
+    def lock(self, on):
+        """While books are converted, nothing can be edited."""
+        self.locked = on
 
     def setData(self, index, value, role=Qt.EditRole):
         row, column = self.rows[index.row()], self.columns[index.column()]
@@ -225,13 +266,31 @@ class BookModel(QAbstractTableModel):
     def remove(self, rows):
         self.beginResetModel()
         self.rows[:] = [row for row in self.rows if row not in rows]
+        self.cells.clear()
         self.endResetModel()
 
     def refresh(self, row=None):
-        if self.rows:
-            first = self.rows.index(row) if row else 0
-            last = first if row else len(self.rows) - 1
-            self.dataChanged.emit(self.index(first, 0), self.index(last, len(self.columns) - 1))
+        """Look at one row or all of them again, and only paint what is different now."""
+        places = [self.rows.index(row)] if row else range(len(self.rows))
+        changed = []            # (row, first column, last column)
+        for place in places:
+            row = self.rows[place]
+            old, new = self.cells.get(row), self._work_out(row)
+            self.cells[row] = new
+            colored, row.colored = row.colored, row.status
+            if old is None or colored != row.status:
+                changed.append((place, 0, len(self.columns) - 1))
+            elif old != new:
+                columns = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
+                changed.append((place, columns[0], columns[-1]))
+        if len(changed) > 20:
+            rows, first, last = zip(*changed)
+            changed = [(min(rows), min(first), max(last))]
+            self.dataChanged.emit(self.index(changed[0][0], changed[0][1]),
+                                  self.index(max(rows), changed[0][2]))
+            return
+        for place, first, last in changed:
+            self.dataChanged.emit(self.index(place, first), self.index(place, last))
 
 
 class Sorter(QSortFilterProxyModel):
@@ -251,6 +310,10 @@ class TintedDelegate(QStyledItemDelegate):
     Columns for numbers get a field for numbers.
     """
 
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.dimmed = {}
+
     def createEditor(self, parent, option, index):
         if self.parent().books.columns[index.column()].number:
             return NumberBox(index.data(Qt.EditRole) or "", parent)
@@ -266,33 +329,54 @@ class TintedDelegate(QStyledItemDelegate):
         elif editor.lineEdit().text() != editor.start:
             model.setData(index, editor.lineEdit().text())
 
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        option.state &= ~QStyle.State_HasFocus      # the row shows where the keyboard is
-        table = self.parent()
-        if table.books.is_empty(table.sorter.mapToSource(index)):
-            # Only here, so that searching, sorting and editing do not see it.
-            title = bool(option.text)       # the name of the file instead of a title
-            option.font.setItalic(title)
-            if not title:
-                option.text = "–"
-                option.features |= QStyleOptionViewItem.HasDisplay
+    def _dim(self, palette, strength):
+        """The palette with a weaker text. It is made once for every palette."""
+        key = palette.cacheKey(), strength
+        if key not in self.dimmed:
+            if len(self.dimmed) > 20:
+                self.dimmed.clear()
+            weak = QPalette(palette)
             for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
                 for role in (QPalette.Text, QPalette.HighlightedText):
-                    color = option.palette.color(group, role)
-                    color.setAlphaF(0.75 if title else 0.6)
-                    option.palette.setColor(group, role, color)
+                    color = weak.color(group, role)
+                    color.setAlphaF(strength)
+                    weak.setColor(group, role, color)
+            self.dimmed[key] = weak
+        return self.dimmed[key]
+
+    def initStyleOption(self, option, index):
+        """Fills in everything itself, because the usual way asks the model for every single thing."""
+        table = self.parent()
+        books, place = table.books, table.sorter.mapToSource(index)
+        row, column = books.rows[place.row()], place.column()
+        cell = books._cells(row)[column]
+        option.index = index
+        option.state &= ~QStyle.State_HasFocus      # the row shows where the keyboard is
+        option.features |= QStyleOptionViewItem.HasDisplay
+        option.displayAlignment = NUMBERS if books.columns[column].right else WORDS
+        option.text = cell.shown or "–"     # only here, so that searching and sorting do not see it
+        if cell.empty:
+            option.palette = self._dim(option.palette, 0.75 if cell.shown else 0.6)
+        if cell.changed or cell.empty and cell.shown:       # the name of the file instead of a title
+            font = QFont(option.font)
+            font.setBold(cell.changed)
+            font.setItalic(cell.empty)
+            option.font, option.fontMetrics = font, QFontMetrics(font)
+        if row.status in ROW_BRUSHES:
+            option.backgroundBrush = ROW_BRUSHES[row.status]
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
         table = self.parent()
         row = table.books.rows[table.sorter.mapToSource(index).row()]
+        if not row.running and row.status not in ROW_COLORS:
+            return
         if row.running and table.books.columns[index.column()].key == "status":
             bar = option.rect.adjusted(3, option.rect.height() - 5, -3, -2)
             painter.fillRect(bar, QColor(128, 128, 128, 90))
             bar.setWidth(round(bar.width() * min(1, row.share)))
             painter.fillRect(bar, option.palette.color(QPalette.Active, QPalette.Highlight))
-        tint = index.data(Qt.BackgroundRole)
+        tint = ROW_BRUSHES.get(row.status)
         if tint and option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, tint)
 

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 from sizes import size_text
 from table import ROW_COLORS, clock
 from theme import follow
-from widgets import Picture, picture_info, wrap
+from widgets import Picture, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
           "alac": "ALAC", "eac3": "E-AC-3", "ac3": "AC-3"}
@@ -257,8 +257,12 @@ class BookInfo(QGroupBox):
         self.description.setPlainText(description)
         self.description.setVisible(bool(description))
 
+    def show_cover(self, image, about):
+        self.cover.show_picture(image)
+        self.values["Cover"].show_text(about or "none")
+
     def show_rows(self, rows, cover=None):
-        """cover is the picture of the book if there is just one."""
+        """cover is a preview of the picture and what is known about it, or None if it comes later."""
         if not rows:
             self._show("")
             self.title.setPlaceholderText("Select a book to see its details")
@@ -321,8 +325,8 @@ class BookInfo(QGroupBox):
         self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
                    f"Read by {book.narrator or 'unknown narrator'}", description, notes, tooltips,
                    **values,
-                   Cover=picture_info(cover) or "none", File=file)
-        self.cover.show_picture(cover)
+                   Cover=(cover[1] or "none") if cover else "", File=file)
+        self.cover.show_picture(*((cover[0],) if cover else (None, None)))
         self.show_status(row)
         self.captions["Status"].show()
         self.status.show()
