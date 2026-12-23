@@ -10,8 +10,8 @@ from PySide6.QtGui import (
     QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QPlainTextEdit, QToolButton,
-    QVBoxLayout, QWidget, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QPlainTextEdit, QStyledItemDelegate,
+    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from sizes import size_text
@@ -229,6 +229,17 @@ class NumberBox(QAbstractSpinBox):
         event.ignore()      # scrolling the window must not change a number
 
 
+class Ticks(QStyledItemDelegate):
+    """Checkboxes that can be seen on a dark background too."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        text, back = (option.palette.color(role) for role in (QPalette.Text, QPalette.Base))
+        if index.flags() & Qt.ItemIsUserCheckable and text.lightness() > back.lightness():
+            option.palette.setColor(QPalette.Base, back.lighter(170))
+            option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
+
+
 def _draw(color, paint):
     picture = QPixmap(32, 32)
     picture.fill(Qt.transparent)
@@ -250,6 +261,37 @@ def _calendar_icon(color):
         for x in (9, 15, 21):
             for y in (17, 22):
                 painter.fillRect(x, y, 3, 3, color)
+    return _draw(color, paint)
+
+
+def puzzle_icon(color, dot=None):
+    """A piece of a jigsaw puzzle, with a dot in the corner if that has a colour."""
+    def paint(painter):
+        piece = QPainterPath()
+        piece.addRect(4, 11, 17, 17)
+        for x, y in ((12.5, 9.5), (22.5, 19.5)):
+            knob = QPainterPath()
+            knob.addEllipse(QPointF(x, y), 4, 4)
+            piece = piece.united(knob)
+        hole = QPainterPath()
+        hole.addEllipse(QPointF(5, 19.5), 3.5, 3.5)
+        hole.addEllipse(QPointF(12.5, 27), 3.5, 3.5)
+        painter.setPen(Qt.NoPen)
+        painter.fillPath(piece.subtracted(hole), color)
+        if dot:
+            painter.setBrush(dot)
+            painter.drawEllipse(QPointF(26, 6), 4.5, 4.5)
+    return _draw(color, paint)
+
+
+def warning_icon(color):
+    """An exclamation mark in a triangle."""
+    def paint(painter):
+        painter.setPen(QPen(color, 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolygon([QPointF(16, 4), QPointF(29, 27), QPointF(3, 27)])
+        painter.setPen(QPen(color, 3, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(16, 12, 16, 18)
+        painter.drawPoint(16, 23)
     return _draw(color, paint)
 
 

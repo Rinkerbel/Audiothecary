@@ -23,8 +23,8 @@ import widgets
 from cover_options import CoverOptions
 from sizes import size_text
 from fields import Field
-from sources import BUILT_IN
-from widgets import NumberBox, Picture, picture_info, wrap
+from source_dialog import open_sources
+from widgets import NumberBox, Picture, Ticks, picture_info, warning_icon, wrap
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, LARGE_THUMBNAIL = 56, 110
@@ -47,18 +47,28 @@ class Choice:
 @dataclass
 class Online:
     """What the lookup can ask, and what was chosen last. The window changes source and region."""
-    sources: dict = field(default_factory=lambda: {s.name: s for s in BUILT_IN})
-    source: str = BUILT_IN[0].name
+    sources: dict = field(default_factory=dict)     # name: Source
+    source: str = ""
     region: str = "us"
     read_cover: Callable = lambda book: None        # gives the picture of a book
     browser: str = ""       # for the window for checks on Linux, a name or a path
+    folder: Path | None = None                      # where the files of the sources are
+    load: Callable = dict                           # reads them again
 
 
 def can_look_up(online, parent):
     """Whether there is a site to ask. Tells the user if not."""
+    online.sources = online.sources or online.load()
     if not online.sources:
-        QMessageBox.information(parent, "Online lookup", "There are no sites to ask. Delete the folder "
-                                "sources next to the app and start the app again to get them back.")
+        box = QMessageBox(QMessageBox.Information, "Online lookup",
+                          "There are no sites to look books up at yet.", QMessageBox.Close, parent)
+        box.setInformativeText("Put the files of the lookup sources that you want in the folder "
+                               "“sources” next to the app, and open the lookup again.")
+        opened = box.addButton("Open sources folder", QMessageBox.ActionRole)
+        opened.setEnabled(online.folder is not None)
+        box.exec()
+        if box.clickedButton() is opened:
+            open_sources(online.folder, parent)
     return bool(online.sources)
 
 
@@ -70,6 +80,7 @@ class View:
     results: list
     clear: bool
     row: int
+    failed: bool
     values: dict                    # tag or field: (text, whether it is ticked)
     cover: bool
     names: lookup.Chapters | None   # with what the user typed
@@ -101,17 +112,6 @@ def _cell(text, tooltip=""):
     return item
 
 
-class _Ticks(QStyledItemDelegate):
-    """Checkboxes that can be seen on a dark background too."""
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        text, back = (option.palette.color(role) for role in (QPalette.Text, QPalette.Base))
-        if index.flags() & Qt.ItemIsUserCheckable and text.lightness() > back.lightness():
-            option.palette.setColor(QPalette.Base, back.lighter(170))
-            option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
-
-
 class _Rows(QStyledItemDelegate):
     """Shows which row is selected, without a frame around one of its cells."""
 
@@ -131,7 +131,7 @@ class _AllBox(QCheckBox):
         self.header.geometriesChanged.connect(self.place)
         palette = self.palette()
         text, back = palette.color(QPalette.Text), palette.color(QPalette.Base)
-        if text.lightness() > back.lightness():         # as in _Ticks
+        if text.lightness() > back.lightness():         # as in Ticks
             palette.setColor(QPalette.Base, back.lighter(170))
             palette.setColor(QPalette.Window, QColor("#c0c0c0"))
             self.setPalette(palette)
@@ -191,6 +191,7 @@ class _Text(QPlainTextEdit):
 
     def __init__(self, text, edited=None):
         super().__init__(text, readOnly=edited is None, tabChangesFocus=True)
+        self.setAcceptDrops(False)      # a saved page is for the whole window
         self.setToolTip(wrap(text))
         if edited:
             self.setPlaceholderText(REMOVES)
@@ -229,6 +230,8 @@ class LookupDialog(QDialog):
         self.heading, self.status = QLabel(), QLabel(wordWrap=True)
         self.heading.setTextFormat(Qt.PlainText)
         self.status.setTextFormat(Qt.PlainText)
+        self.warning, self.failed, self.summary = QLabel(), False, ""
+        self.warning.setAccessibleName("Failed")
         self.text = QLineEdit()
         self.text.setToolTip("Words, an ASIN or an ISBN")
         self.text.returnPressed.connect(self.search)
@@ -261,7 +264,7 @@ class LookupDialog(QDialog):
         for text, tip, action in (
                 ("Open the page here…", "Pass the check in a small window. The app then reads the "
                  "page from it.", self._open_check),
-                ("Open in browser", "To save the page there and open it here",
+                ("Open in browser", "",
                  lambda: webbrowser.open(self.person_address)),
                 ("Open saved page…", "A page that you saved with your browser. You can also drop "
                  "it on this window.", self._choose_page),
@@ -270,6 +273,8 @@ class LookupDialog(QDialog):
             button.setAutoDefault(False)
             button.clicked.connect(lambda _, a=action: a())
             help_line.addWidget(button)
+            if action == self._choose_page:
+                self.saved_button = button
         help_line.addStretch()
         self.person.hide()
         self.setAcceptDrops(True)
@@ -292,7 +297,7 @@ class LookupDialog(QDialog):
                                     | QAbstractItemView.EditKeyPressed)
         self.values.setItemDelegateForColumn(
             NEW, _Editor(self.values, self._edit_value, self._kind))
-        self.values.setItemDelegateForColumn(TICK, _Ticks(self.values))
+        self.values.setItemDelegateForColumn(TICK, Ticks(self.values))
         self.all = _AllBox(self.values)
         self.all.clicked.connect(self._tick_all)
         self.values.setToolTip("Double-click a found value to change it")
@@ -389,7 +394,10 @@ class LookupDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.heading)
         layout.addLayout(line)
-        layout.addWidget(self.status)
+        said = QHBoxLayout()
+        said.addWidget(self.warning, 0, Qt.AlignTop)
+        said.addWidget(self.status, 1)
+        layout.addLayout(said)
         layout.addWidget(self.person)
         layout.addWidget(self.dividers, 1)
         layout.addLayout(bottom)
@@ -496,7 +504,7 @@ class LookupDialog(QDialog):
                       for row in range(self.values.rowCount())}
             self.views[self.here] = View(
                 self.text.text(), self.status.text(), self.results, self.clear,
-                rows[0].row() if rows else 0, values, self.cover.isChecked(),
+                rows[0].row() if rows else 0, self.failed, values, self.cover.isChecked(),
                 None if self.waiting else self.names, self.chapters.isChecked())
         self._stop()
 
@@ -508,7 +516,8 @@ class LookupDialog(QDialog):
         self.person.hide()
         if view := self.views.get(self.here):
             self.text.setText(view.text)
-            self.status.setText(view.status)
+            self.summary = view.status
+            self._say(view.status, view.failed)
             self.last = self.here, view.text.strip()
             self.restoring = view
             self._show(view.results, view.clear, view.row)
@@ -518,12 +527,31 @@ class LookupDialog(QDialog):
         if self.text.text():
             self._search()
         else:
-            self.status.setText("This book has no tags to search with. Type a title.")
+            self._say("This book has no tags to search with. Type a title.")
 
     # ---- a site that wants to see a person
 
-    def _report(self, problem, again, before=""):
-        self.status.setText(before + self._explain(problem))
+    def _say(self, text, failed=False):
+        """Show how it goes. A failure looks different."""
+        self.failed = failed
+        self.status.setText(text)
+        color = QColor()
+        if failed:
+            dark = self.palette().color(QPalette.Window).lightness() < 128
+            color = QColor("#ff9e80" if dark else "#b3261e")
+            self.warning.setPixmap(warning_icon(color).pixmap(18, 18))
+        self.status.setStyleSheet(f"color: {color.name()}" if failed else "")
+        self.warning.setVisible(failed)
+
+    def _report(self, problem, again, what):
+        """Tell what failed, why, and what the user can do."""
+        text = f"{what} {self._explain(problem)}"
+        if isinstance(problem, lookup.NeedsPerson):
+            saved = self.source.reads_saved
+            text += (" Pass the check in a small window" + (", or open a saved page" if saved else "")
+                     + ", with the buttons below.")
+            self.saved_button.setVisible(saved)
+        self._say(text, True)
         if isinstance(problem, lookup.NeedsPerson):
             self.again, self.person_address = again, problem.address
             self._close_reader()        # it only opens after a click
@@ -533,8 +561,9 @@ class LookupDialog(QDialog):
         self._close_reader()
         self.reader = check_window.make_reader(self, self.online.browser, lookup.log)
         if self.reader is None:
-            self.status.setText("There is no window for this on this computer. Open the page in "
-                                "your browser, save it, and open the saved page here.")
+            self._say("There is no window for this on this computer." + (
+                " Open the page in your browser, save it, and open the saved page here."
+                if self.source.reads_saved else ""), True)
             return
         lookup.readers[self.source.name] = self.reader.read
         self.reader_of = self.source.name
@@ -557,11 +586,11 @@ class LookupDialog(QDialog):
         try:
             found = lookup.saved_page(self.source, Path(path).read_bytes())
         except (lookup.LookupFailed, OSError) as error:
-            self.status.setText(str(error))
+            self._say(f"The saved page could not be read. {error}", True)
             return
         self._stop()
         self.person.hide()
-        self.status.setText(f"Read from the saved page {Path(path).name}")
+        self._say(f"Read from the saved page {Path(path).name}")
         self._show([found], lookup.is_clear([found], self.book))
 
     @staticmethod
@@ -579,8 +608,8 @@ class LookupDialog(QDialog):
 
     def _fill_menu(self):
         self.menu.clear()
-        self.menu.addAction("Open a saved page…", self._choose_page).setEnabled(
-            self.source.reads_saved)
+        if self.source.reads_saved:
+            self.menu.addAction("Open a saved page…", self._choose_page)
         self.menu.addAction(f"Clear lookup cache ({size_text(lookup.Kept.size())})",
                             self.clear_cache)
 
@@ -623,7 +652,7 @@ class LookupDialog(QDialog):
         """The button. The same words once more ask the site again instead of the cache."""
         if self.searching:
             self._stop()
-            self.status.setText("Stopped.")
+            self._say("Stopped.")
         elif self.text.text().strip():
             self.here = (self.at, self.source.name, self.region.currentData() or "")
             self._search(self.last == (self.here, self.text.text().strip()))
@@ -637,7 +666,7 @@ class LookupDialog(QDialog):
         self._show([])
         self._read_current()        # stopping the search before this one stopped that too
         self._set_searching(True)
-        self.status.setText(f"Searching {source.name}…")
+        self._say(f"Searching {source.name}…")
         if self.ways and text == self.ways[0].text:
             job = lambda stopped: lookup.find(source, book, region, stopped, fresh)
         else:
@@ -649,15 +678,16 @@ class LookupDialog(QDialog):
     def _searched(self, answer, problem, here, text):
         self._set_searching(False)
         if problem:
-            self._report(problem, self._search)
+            self._report(problem, self._search, f"The search on {self.source.name} failed.")
             return
         self.last = here, text
         way, results = answer
         if not results:
-            self.status.setText("Nothing was found. Try other words or another place.")
+            self._say(f"Nothing was found on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
-        self.status.setText(f"Found {count} by {way.by}: {way.text}")
+        self.summary = f"Found {count} by {way.by}: {way.text}"
+        self._say(self.summary)
         self._show(results, lookup.is_clear(results, self.book))
 
     def _show(self, results, clear=False, row=0):
@@ -766,8 +796,12 @@ class LookupDialog(QDialog):
                 return
             row = self.results.index(result)
             if problem:
-                self._report(problem, self._compare, "Not all details could be read. ")
+                self._report(problem, self._compare,
+                             f"The details from {source.name} could not be read.")
             else:
+                if self.failed:         # with the result that was selected before
+                    self.person.hide()
+                    self._say(self.summary)
                 self.results[row] = detailed
                 self._show_result(row)
             self._show_details(self.results[row])
@@ -802,7 +836,8 @@ class LookupDialog(QDialog):
             return
         self._start(lambda stopped: lookup.chapters(source, result, book, stopped),
                     lambda names, problem: result is self.selected() and self._show_names(
-                        names or lookup.Chapters(note=self._explain(problem))))
+                        names or lookup.Chapters(
+                            note=f"The chapter names could not be read. {self._explain(problem)}")))
 
     def _field(self, row):
         return self.values.item(row, NAME).data(Qt.UserRole)
@@ -953,10 +988,10 @@ class LookupDialog(QDialog):
                 self.options.show_original(data)
                 finish()
             else:
-                self.status.setText(self._explain(problem) if problem else
-                                    "The cover could not be downloaded.")
+                self._say("The cover could not be downloaded."
+                          + (f" {self._explain(problem)}" if problem else ""), True)
                 self.use.setEnabled(True)
 
         self.use.setEnabled(False)
-        self.status.setText("Getting the cover…")
+        self._say("Getting the cover…")
         self._start(lambda stopped: lookup.download_cover(source, result, stopped), with_cover)

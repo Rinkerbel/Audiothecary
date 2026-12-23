@@ -3,6 +3,7 @@
 import json
 import sys
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -12,107 +13,82 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import lookup
 import source_files
-import sources
-from source_files import INDEX, WRITTEN, sha256
-from sources import audnexus, yenpress
+from pack_sources import pack
+from source_files import INDEX, about, install
 
-OWN = Path(sources.__file__).parent
-THREE = ["Audnexus", "Yen Press", "Seven Seas"]
+OWN = Path(__file__).parents[1] / "sources"
 YEN = "yenpress.py"
 
 
-def made(version, name="Yen Press", needs=1, extra=""):
+def made(version, name="Yen Press", needs=1, extra="", address=""):
     return (f"from lookup import Source\nclass A(Source):\n    name = {name!r}\n"
-            f"    version = {version}\n    needs = {needs}\n    hosts = ['https://x.test']\n"
-            f"{extra}\nsource = A()\n").encode()
+            f"    version = {version}\n    needs = {needs}\n    update_url = {address!r}\n"
+            f"    hosts = ['https://x.test']\n{extra}\nsource = A()\n").encode()
 
 
 @pytest.fixture
-def offer(tmp_path):
-    def offer(data, name=YEN):
-        offer.log.clear()
-        return source_files.offer(offer.folder, name, data, sha256(data), offer.log.append)
-    offer.folder, offer.log = tmp_path / "sources", []
-    return offer
+def folder(tmp_path, own_modules):
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    return folder
 
 
-def test_offering_files(offer):
-    file, log = offer.folder / YEN, offer.log
-    assert offer(made(2)) and file.read_bytes() == made(2)
-    assert "Saved the lookup source Yen Press, version 2" in log[0]
-    assert not offer(made(2)) and not log
-    found = sources.load(offer.folder, log.append)
-    assert list(found) == THREE and not log
-    assert found["Yen Press"].version == 2 and found["Audnexus"] is audnexus.source
-    assert not offer(made(1)) and not log                       # an older app
-    assert offer(made(3)) and log == ["Updated the lookup source Yen Press to version 3"]
-    assert file.read_bytes() == made(3) and len(list(offer.folder.iterdir())) == 2
-    assert not offer(made(4, needs=lookup.INTERFACE + 1)) and "newer version of the app" in log[0]
+def offer(data, file=YEN, old=1):
+    return source_files.Offer(file, about(data).name, about(data).version, old, "", data)
 
 
-def test_changed_and_deleted_files_stay_so(offer):
-    file, log = offer.folder / YEN, offer.log
-    offer(made(3))
-    changed = made(3) + b"# mine\n"
-    file.write_bytes(changed)
-    assert not offer(made(3)) and not log
-    assert not offer(made(4)) and "version 4" in log[0] and "is kept" in log[0]
-    assert file.read_bytes() == changed
-    sources.load(offer.folder, log.append)
-    assert "Added the lookup source Yen Press" in log[-1]
-    file.unlink()
-    assert not offer(made(5)) and not file.exists() and not log
-    assert list(sources.load(offer.folder)) == ["Audnexus", "Seven Seas"]
-    (offer.folder / WRITTEN).write_text(json.dumps({name: "" for name in source_files.FILES}))
-    assert sources.load(offer.folder) == {}
+def test_reading_a_file_without_running_it():
+    text = b"""raise SystemExit
+class Other: name = "no"
+class Mine(Other):
+    name, x = "no", 1
+    name = "Mine"
+    version = "3"
+    needs = 2
+    update_url = ("https://x.test/"
+                  "mine.py")
+source = Mine()
+"""
+    assert about(text) == source_files.About("Mine", 1, 2, "https://x.test/mine.py")
+    for bad in (b"def (", b"\0", b"", b"source = 1", b"source = A()", b"<html>"):
+        assert about(bad) == source_files.About()
 
 
-def test_a_lost_or_damaged_record(offer):
-    offer(made(5))
-    (offer.folder / WRITTEN).write_text("[1")
-    assert not offer(made(6)) and "is kept" in offer.log[0]
-    assert not offer(made(5)) and offer(made(6))                # the same file is known again
+def test_loading(folder):
+    (folder / "base.py").write_bytes(made(2, "Base"))
+    (folder / "mine.py").write_text("from sources.base import A\nclass Mine(A):\n    name = 'Mine'\n"
+                                    "source = Mine()")
+    (folder / "bad.py").write_bytes(made(1, extra="1 / 0"))
+    (folder / "newer.py").write_bytes(made(1, needs=lookup.INTERFACE + 1))
+    log, problems = [], {}
+    found = source_files.load(folder, log.append, problems)
+    assert list(found) == ["Base", "Mine"] and found["Base"].version == 2 and len(log) == 4
+    assert "ZeroDivisionError" in problems["bad.py"] and "line 8" in problems["bad.py"]
+    assert "newer version of the app" in problems["newer.py"]
+    assert len(list(folder.iterdir())) == 4                     # nothing else was made
+    (folder / "base.py").write_bytes(made(3, "Base"))
+    source_files.forget()
+    assert source_files.load(folder)["Base"].version == 3
+    assert source_files.load(folder / "missing") == {}
 
 
-def test_wrong_files_are_refused(tmp_path):
-    for name, expected in ((YEN, "0" * 64), ("../yenpress.py", sha256(made(5))),
-                           ("__init__.py", sha256(made(5))), ("a.exe", sha256(made(5)))):
-        with pytest.raises(ValueError):
-            source_files.offer(tmp_path / "sources", name, made(5), expected)
-    assert not list(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize("data", [made(9, extra="1 / 0"), made(9, needs=lookup.INTERFACE + 1)])
-def test_the_app_has_its_own_when_a_file_fails(tmp_path, data):
-    (tmp_path / YEN).write_bytes(data)
-    log = []
-    assert sources.load(tmp_path, log.append)["Yen Press"] is yenpress.source
-    assert "inside the app is used instead" in log[0]
-
-
-def test_the_packed_app_writes_its_sources(tmp_path, monkeypatch):
-    folder, log = tmp_path / "sources", []
-    source_files.offer_own(folder, log.append)
-    assert not folder.exists() and not log                      # not packed
-    packed = tmp_path / "packed" / "source-files"
-    packed.mkdir(parents=True)
-    for file in source_files.FILES:
-        (packed / file).write_bytes((OWN / file).read_bytes())
-    monkeypatch.setattr(sys, "_MEIPASS", str(packed.parent), raising=False)
-    source_files.offer_own(folder, log.append)
-    assert len(log) == 3 and {f.name for f in folder.glob("*.py")} == set(source_files.FILES)
-    log.clear()
-    (folder / "mine.py").write_text(
-        "from sources.sevenseas import SevenSeas\nclass Mine(SevenSeas):\n    name = 'Mine'\n"
-        "source = Mine()")
-    found = sources.load(folder, log.append)
-    assert list(found) == [*THREE, "Mine"] and len(log) == 1
-    assert found["Audnexus"] is not audnexus.source
-    (tmp_path / "file").write_text("")
-    log.clear()
-    source_files.offer_own(tmp_path / "file", log.append)
-    assert len(log) == 3 and "cannot be saved" in log[0]
-    assert list(sources.load(tmp_path / "file")) == THREE
+def test_installing(folder):
+    known, file = {}, folder / YEN
+    install(folder, offer(made(1), old=None), known)
+    assert file.read_bytes() == made(1) and known[YEN][0] == 1
+    file.write_bytes(made(1) + b"# mine")
+    install(folder, offer(made(2)), known)
+    install(folder, offer(made(3)), known)
+    assert file.read_bytes() == made(3) and known[YEN][0] == 3
+    assert (folder / (YEN + ".old")).read_bytes() == made(1) + b"# mine"        # still there
+    assert (folder / (YEN + ".old2")).read_bytes() == made(2)
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    with pytest.raises(ValueError, match="ZeroDivisionError"):
+        install(folder, offer(made(4, extra="1 / 0")), known)
+    with pytest.raises(ValueError):
+        install(folder, offer(b"1 / 0", "new.py", None), known)
+    assert before == {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert known[YEN][0] == 3 and source_files.load(folder)["Yen Press"].version == 3
 
 
 @pytest.fixture
@@ -121,7 +97,9 @@ def github(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             running.asked.append((self.path, dict(self.headers)))
-            data = running.files.get(self.path.removeprefix("/main/"))
+            data = running.files.get(self.path[1:])
+            if data == "slow":
+                running.wait.wait(5)
             if isinstance(data, str):
                 self.send_response(302)
                 self.send_header("Location", data)
@@ -133,93 +111,128 @@ def github(monkeypatch):
         def log_message(self, *_):
             pass
 
-    def put(name, data, **other):
-        running.index[name] = {"version": source_files.number(data, "version"), "needs": 1,
-                               "sha256": sha256(data), **other}
-        running.files.update({name: data, INDEX: json.dumps(running.index).encode()})
-
     running = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    running.asked, running.files, running.index, running.put = [], {}, {}, put
-    monkeypatch.setattr(source_files, "PLACE", f"http://127.0.0.1:{running.server_port}/main/")
+    running.asked, running.files, running.wait = [], {INDEX: b"[]"}, threading.Event()
+    running.address = f"http://127.0.0.1:{running.server_port}/"
+    monkeypatch.setattr(source_files, "PLACE", running.address)
+    monkeypatch.setattr(source_files, "SCHEMES", ("http",))
     threading.Thread(target=running.serve_forever, daemon=True).start()
     yield running
+    running.wait.set()
     running.shutdown()
     running.server_close()
 
 
 @pytest.fixture
-def update(offer):
-    def update():
-        update.log, update.debug = [], []
-        return source_files.update(offer.folder, update.log.append, update.debug.append)
-    return update
+def check(folder, github):
+    """Checks one file, yenpress.py. The state of it, or of all files."""
+    def check(every=False, online=True):
+        problems = {}
+        source_files.forget()
+        source_files.load(folder, problems=problems)
+        check.debug = []
+        states, check.remark, check.known = source_files.check(
+            folder, check.known, problems, online, check.debug.append)
+        return states if every else next((s for s in states if s.file == YEN), None)
+    check.known = {}
+    return check
 
 
-def test_updating_from_github(offer, github, update):
-    offer(made(1))
-    github.put(YEN, made(3))
-    github.put("other.py", made(1, "Other"))
-    assert update() and not update.debug
-    assert update.log[0] == "Updated the lookup source Yen Press to version 3" and len(update.log) == 2
-    assert list(sources.load(offer.folder)) == [*THREE, "Other"]
-    path, headers = github.asked[0]
-    assert path == "/main/index.json" and set(headers) <= {"Accept-Encoding", "Host", "User-Agent",
-                                                            "Connection"}
-    github.asked.clear()
-    assert not update() and len(github.asked) == 1 and not update.log       # only the list
+def test_every_status(folder, github, check, monkeypatch):
+    file, mine = folder / YEN, lambda n, **more: made(n, address=github.address + YEN, **more)
+    file.write_bytes(made(1))
+    assert check().status == "No update address"
+    file.write_bytes(mine(1))
+    assert check(online=False).status == "Not checked" and not github.asked[1:]
+    state = check()
+    assert state.status == "Update address not reachable (error 404)" and not state.offer
+    assert not state.broken and "404" in check.debug[0]
+    github.files[YEN] = b"<html>"
+    assert check().status == "Answer is not a source file"
+    github.files[YEN] = b" " * (source_files.MOST + 1)
+    assert "too large" in check().status
+    github.files[YEN] = mine(1)
+    state = check()
+    assert (state.name, state.version, state.status) == ("Yen Press", 1, "Up to date")
+    assert set(github.asked[-1][1]) <= {"Accept-Encoding", "Host", "User-Agent", "Connection"}
+    github.files[YEN] = mine(3)
+    state = check()
+    assert state.status == "Version 3 available" and state.offer.data == mine(3)
+    assert state.offer.old == 1 and not state.offer.changed and file.read_bytes() == mine(1)
+    file.write_bytes(mine(1).replace(b"\n", b"\r\n"))               # as Git writes it on Windows
+    assert not check().offer.changed
+    github.files[YEN] = mine(1)
+    file.write_bytes(mine(1) + b"# mine")
+    assert check().status == check(online=False).status == "You changed this file"
+    github.files[YEN] = mine(4)
+    state = check()
+    assert state.status == "You changed this file, version 4 available" and state.offer.changed
+    github.files[YEN] = mine(5, needs=lookup.INTERFACE + 1)
+    state = check()
+    assert "needs a newer version of this app" in state.status and not state.offer
+    file.write_bytes(mine(1, extra="1 / 0"))
+    state = check(online=False)
+    assert state.broken and state.status.startswith("Cannot be loaded: ZeroDivisionError")
+    github.files[YEN] = mine(6)                                     # that can be repaired
+    state = check()
+    assert state.broken and "version 6 available" in state.status.lower() and state.offer
+    github.files[YEN] = made(7, address="http://other.test/yenpress.py")
+    assert "later updates will come from other.test" in check().status
 
-    (offer.folder / "other.py").unlink()
-    (offer.folder / YEN).write_bytes(made(3) + b"# mine")
-    github.put(YEN, made(4))
-    assert not update() and "is kept" in update.log[0] and not update.debug
-    assert not (offer.folder / "other.py").exists()
-    assert (offer.folder / YEN).read_bytes() == made(3) + b"# mine"
+
+def test_addresses_that_do_not_answer(folder, github, check, monkeypatch):
+    file = folder / YEN
+    file.write_bytes(made(1, address="http://127.0.0.1:1/x.py"))
+    assert check().status == "Update address not reachable (no connection)"
+    monkeypatch.setattr(source_files, "PATIENCE", 0.3)
+    github.files["slow.py"] = "slow"
+    file.write_bytes(made(1, address=github.address + "slow.py"))
+    assert check().status == "Update address not reachable (took too long)"
+    github.files["moved.py"] = "ftp://127.0.0.1/x.py"
+    file.write_bytes(made(1, address=github.address + "moved.py"))
+    assert "is not an https address" in check().status
+    github.files["moved.py"], github.files["there.py"] = github.address + "there.py", made(2)
+    assert check().offer.version == 2
+    monkeypatch.undo()
+    for bad in ("http://x.test/x.py", "file:///c:/x.py", "x.py", "https://"):
+        with pytest.raises(ValueError):
+            source_files._check(bad)
 
 
-def test_updates_that_fail_are_only_for_the_debug_log(offer, github, update, monkeypatch):
-    offer(made(1))
-    fails = lambda part: (not update() and not update.log and len(update.debug) == 1
-                          and part in update.debug[0])
-    assert fails("404")
-    for index, part in ((b"{", "JSON"), (b"[]", "not a list of files"), (b"\xff", "Unicode"),
-                        (b'{"yenpress.py": 1}', "TypeError"), (b'{"yenpress.py": {}}', "KeyError"),
-                        (b" " * (source_files.MOST + 1), "too large"),
-                        ("http://127.0.0.1:1/index.json", "302")):
+def test_default_sources_that_are_not_there(folder, github, check):
+    assert check(every=True) == [] and not check.remark
+    github.files[INDEX] = json.dumps([YEN]).encode()
+    assert check() is None                                          # its file is not there
+    github.files[YEN] = made(2)
+    state = check()
+    assert state.version is None and state.status == "Not installed, version 2 available"
+    assert state.name == "Yen Press" and state.offer.old is None and not state.offer.deleted
+    install(folder, state.offer, check.known)
+    assert check().status == "No update address"
+    (folder / YEN).unlink()
+    assert check().offer.deleted
+    for index in (b"{", b"{}", b"[1]", b'["../evil.py"]', b'["a/b.py"]', b'["x.exe"]', b"\xff", None,
+                  b'["https://x.test/a.py"]', b'["__init__.py"]'):
         github.files[INDEX] = index
-        assert fails(part), update.debug
-    github.put(YEN, made(2), sha256="0" * 64)
-    assert fails("not the expected file")
-    github.index.clear()
-    for name in ("../evil.py", "a/b.py", "c:\\x.py", "x.exe", "__init__.py", "https://x.test/a.py"):
-        github.index.clear()
-        github.put(name, made(2))
-        assert fails("not a name")
-    assert {f.name for f in offer.folder.iterdir()} == {YEN, WRITTEN}
-    assert (offer.folder / YEN).read_bytes() == made(1)
-    monkeypatch.setattr(source_files, "PLACE", "http://127.0.0.1:1/")
-    assert fails("URLError")
+        github.asked.clear()
+        assert check(every=True) == [] and len(github.asked) == 1
+        assert "default sources could not be read" in check.remark and len(check.debug) == 1
+    assert "(error 404)" in f"{(github.files.update({INDEX: None}), check(True), check.remark)}"
 
 
-def test_a_source_for_a_newer_app(offer, github, update):
-    offer(made(1))
-    github.put(YEN, made(2), needs=lookup.INTERFACE + 1)
-    assert not update() and "needs a newer version of the app" in update.log[0]
-    assert len(github.asked) == 1
-    github.put("broken.py", b"1 / 0")                           # the others still work
-    github.put(YEN, made(2))
-    assert update() and list(sources.load(offer.folder)) == THREE
-
-
-def test_the_index_fits_the_files(tmp_path):
-    """If this fails, raise the version of the source and run: python source_files.py"""
-    index = json.loads((OWN / INDEX).read_text("utf-8"))
-    assert index == source_files.make_index(OWN) and set(index) >= set(source_files.FILES)
+def test_the_sources_of_this_repository():
+    files = sorted(path.name for path in OWN.glob("*.py"))
+    assert json.loads((OWN / INDEX).read_text("utf-8")) == files and len(files) == 3
     assert source_files.PLACE.startswith("https://raw.githubusercontent.com/")
-    (tmp_path / YEN).write_bytes(made(1))
-    source_files.main(tmp_path)
-    (tmp_path / YEN).write_bytes(made(1) + b"# changed")
-    with pytest.raises(SystemExit, match="raise its version"):
-        source_files.main(tmp_path)
-    (tmp_path / YEN).write_bytes(made(2))
-    source_files.main(tmp_path)
-    assert json.loads((tmp_path / INDEX).read_text())[YEN]["version"] == 2
+    for file in files:
+        found = about((OWN / file).read_bytes())
+        assert found.update_url == source_files.PLACE + file and found.name and found.version >= 1
+        assert found.needs <= lookup.INTERFACE
+
+
+def test_the_zip_has_the_sources(tmp_path, own_modules):
+    with zipfile.ZipFile(pack(tmp_path / "x.zip")) as packed:
+        packed.extractall(tmp_path / "sources")
+    log = []
+    assert list(source_files.load(tmp_path / "sources", log.append)) == [
+        "Audnexus", "Seven Seas", "Yen Press"], log

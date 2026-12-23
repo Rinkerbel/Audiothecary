@@ -117,6 +117,7 @@ class Source:
     name = ""                   # as shown in the list of sources
     version = 1                 # goes up with every change of the file
     needs = 1                   # the INTERFACE of the app that the file needs
+    update_url = ""             # the https address where the newest version of the file is
     about = ""                  # a short tooltip
     hosts = ()                  # the only places it may ask, such as "https://api.audnex.us"
     regions = {}                # code: name, if the user can choose between several stores
@@ -739,13 +740,19 @@ def browser_address(source, found):
 def saved_page(source, data):
     """The book on a page that the user saved with a browser."""
     page = data.decode("utf-8", errors="replace")
+    if not source.reads_saved:
+        raise LookupFailed(f"{source.name} cannot read saved pages.")
+    # Chrome and Edge write where a page is from. Firefox does not, but most pages say it too.
+    links = [link for link in re.findall(r"<link\b[^>]*>", page, re.IGNORECASE)
+             if re.search(r"""\brel\s*=\s*["']?canonical\b""", link, re.IGNORECASE)]
     address = re.search(r"saved from url=\(\d+\)(\S+)", page) or re.search(
-        r'<link[^>]*rel="canonical"[^>]*href="([^"]+)"', page)
-    if not source.reads_saved or not address:
+        r"""\bhref\s*=\s*["']?([^"'\s>]+)""", links[0] if links else "", re.IGNORECASE)
+    if not address:
         raise LookupFailed(f"This is not a page that can be read for {source.name}.")
-    Web(source).check(address[1])
-    _answers[address[1], None] = data
-    found = details(source, Found(address[1], address=address[1]))
+    address = html.unescape(address[1])
+    Web(source).check(address)
+    _answers[address, None] = data
+    found = details(source, Found(address, address=address))
     if not found.values.get("title"):
         raise LookupFailed("There is no book on this page.")
     return found

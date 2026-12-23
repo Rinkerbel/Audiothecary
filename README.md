@@ -65,19 +65,22 @@ cover, chapters and length), and one that does not match is reported as failed a
   show the first.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
 
-## Update the sites of the lookup
+## The sites of the lookup
 
-The app saves its own three sites as files in a folder called `sources` next to itself, and uses them from
-there. So a site can be fixed by replacing its file, without a new version of the app.
+The app comes without sites. They are small Python files, called sources, in a folder `sources` next to the
+app. For Audnexus, Yen Press and Seven Seas, unpack `lookup-sources.zip` from the release there, or copy the
+`.py` files from [sources](sources). If the lookup has no sites yet, it has a button that opens the folder.
 
-- When it starts, the app looks for newer files on GitHub in the background. If that does not work, it goes
-  on with the files it has, and only the debug log mentions it. To turn it off, close the app and put
-  `update_sources=false` under `[Lookup]` in `settings.ini`.
-- A file that you changed is never overwritten. The log says when there is a newer one.
-- A site whose file you delete stays away. Delete the whole folder to get all of them back as they come with
-  the app, but keep a copy of your own files.
-- If a file does not work or the folder cannot be written to, the app uses the one it has inside, and the
-  log says so.
+The piece of a puzzle in the lower right corner of the app shows what is installed, with the version and the
+status. **Check again** also finds files that you just put in the folder.
+
+- When it starts, the app asks the update address of every source whether there is a newer version. If there
+  is, it asks you first. After **Not now** it does not ask again for that version, but the piece of the puzzle
+  stays orange. It is red if a source cannot be loaded.
+- The file before an update is kept, as `name.py.old`. If the new one does not work, the old one comes back.
+- A file that you changed is not ticked for an update by itself.
+- To only look when you click **Check again**, close the app and put `update_sources=false` under `[Lookup]`
+  in `settings.ini`.
 
 ## Add a site to the lookup
 
@@ -104,6 +107,11 @@ class Example(Source):
 
 source = Example()
 ```
+
+Three more lines in the class make updates work: `version`, a whole number that goes up with every change,
+`update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in
+[lookup.py](lookup.py) that the file was written for. Write them as plain values, because the app reads them
+without running the file. A source can build on another one with `from sources.sevenseas import SevenSeas`.
 
 `Source` in [lookup.py](lookup.py) lists what else a site can have, such as details from another page or
 chapter names. [sources/yenpress.py](sources/yenpress.py) reads a web page. The app itself sorts the

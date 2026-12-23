@@ -29,8 +29,8 @@ CHECK = re.compile(r"captcha|challenge-platform|not a robot|verify (?:that )?you
 SCRIPT = ("JSON.stringify({address: location.href, type: document.contentType, "
           "text: (document.querySelector('pre') || document.body || {}).textContent || '', "
           "html: document.documentElement.outerHTML})")
-FAILED = "The page could not be opened in a window. You can save it with your browser instead."
-CLOSED = "The window was closed before the page was there. You can also open a saved page."
+FAILED = "The page could not be opened in a window."
+CLOSED = "The window was closed before the page was there."
 folder = None       # where the window keeps its cookies
 
 

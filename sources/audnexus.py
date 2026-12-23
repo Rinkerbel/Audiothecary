@@ -19,6 +19,8 @@ class Audnexus(Source):
     name = "Audnexus"
     version = 1
     needs = 1
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+                  "sources/audnexus.py")
     about = "The audiobooks of Audible, with chapter names"
     hosts = (ADDRESS, COVERS)
     # Every store has its own books, and often another ASIN for the same one.

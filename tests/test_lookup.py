@@ -15,12 +15,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import lookup
-import sources
+import source_files
 from engine import Book
 from lookup import LookupFailed, Search
 from sources import audnexus, sevenseas, yenpress
 
 AUDNEXUS = audnexus.source
+DEFAULTS = [AUDNEXUS, yenpress.source, sevenseas.source]
 
 HOBBIT = {
     "asin": "B0099RKI5W", "title": "The Hobbit", "isbn": "9781470337582", "language": "english",
@@ -67,7 +68,7 @@ def server(monkeypatch):
     for module in (yenpress, sevenseas):
         monkeypatch.setattr(module, "SITE", running.address)
     monkeypatch.setattr(yenpress, "SEARCH", running.address)
-    for source in sources.BUILT_IN:
+    for source in DEFAULTS:
         monkeypatch.setattr(source, "hosts", (running.address,), raising=False)
         monkeypatch.setattr(source, "pause", 0, raising=False)
     yield running
@@ -389,7 +390,7 @@ def test_ways_depend_on_the_source():
     assert lookup.typed("B0099RKI5W", yenpress.source).by == "your text"
 
 
-def test_own_sources(tmp_path):
+def test_own_sources(tmp_path, own_modules):
     good = ("from lookup import Source\nclass A(Source):\n    name = {!r}\n    hosts = {}\n"
             "source = A()")
     for file, text in {"mine": good.format("Mine", ["https://x.test"]),
@@ -397,14 +398,12 @@ def test_own_sources(tmp_path):
                        "host": good.format("Host", repr("https://x.test"))}.items():
         (tmp_path / f"{file}.py").write_text(text)
     log = []
-    names = list(sources.load(tmp_path, log.append))
-    assert names == ["Audnexus", "Yen Press", "Seven Seas", "Mine"]
+    assert list(source_files.load(tmp_path, log.append)) == ["Mine"]
     log = "\n".join(log)
-    assert "broken.py cannot be used, line 2: ZeroDivisionError" in log
-    for part in ("nothing.py cannot", "spelling.py cannot", "host.py cannot", "source Mine from"):
+    assert "broken.py cannot be loaded: ZeroDivisionError" in log
+    for part in ("nothing.py cannot", "spelling.py cannot", "host.py cannot", "source Mine, version 1"):
         assert part in log
-    assert list(sources.load(tmp_path / "missing")) == names[:3]
-    assert list(sources.load(Path(sources.__file__).parent)) == names[:3]
+    assert source_files.load(tmp_path / "missing") == {}
 
 
 class Strange(lookup.Source):
@@ -458,12 +457,12 @@ def test_unusable_answers():
             lookup.chapters(Strange(answer), result(), book)
 
 
-def test_readme_example_works(tmp_path):
+def test_readme_example_works(tmp_path, own_modules):
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     code = readme.partition("```python\n")[2].partition("```")[0]
     (tmp_path / "example.py").write_text(code, encoding="utf-8")
     log = []
-    assert len(sources.load(tmp_path, log.append)) == 4, log
+    assert list(source_files.load(tmp_path, log.append)) == ["Example"], log
 
 
 def test_answers_stay_on_disk(server, tmp_path, monkeypatch):

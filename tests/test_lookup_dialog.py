@@ -2,17 +2,18 @@
 
 import copy
 import time
+from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QLineEdit, QStyle, QStyleOptionViewItem, QWidget
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
 from test_lookup import (  # noqa: F401
-    HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
+    DEFAULTS, HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
 )
 import app
 import lookup
@@ -20,7 +21,7 @@ from dialogs import TagEditor
 from engine import read_book
 from fields import default_fields
 from lookup_dialog import NAME, NEW, OLD, REMOVES, TICK, Choice, LookupDialog, Online
-from sources import sevenseas
+from sources import audnexus, sevenseas
 from widgets import NumberBox, picture_info, wrap
 
 
@@ -37,6 +38,7 @@ def pictures(monkeypatch, cover):  # noqa: F811
 
 
 def open_dialog(*books, covers_only=False, **options):
+    options = {"sources": {s.name: s for s in DEFAULTS}, "source": "Audnexus", **options}
     dialog = LookupDialog(list(books), default_fields(), Online(**options), None, covers_only)
     dialog.show()
     return dialog
@@ -149,7 +151,8 @@ def test_several_books(server, pictures):
     wait(dialog.use.isEnabled)
     dialog.use.click()
     wait(lambda: not dialog.searching)
-    assert "Nothing was found" in dialog.status.text() and dialog.finish.isEnabled()
+    assert "Nothing was found on Audnexus" in dialog.status.text() and dialog.finish.isEnabled()
+    assert not dialog.warning.isVisible()       # that is no failure
     dialog.skip.click()
     wait(lambda: not dialog.searching)
     dialog.cover.setChecked(True)
@@ -164,7 +167,9 @@ def test_problem_and_own_words(server, pictures, monkeypatch):
     server.answers = [(500, {}, {}), (200, {}, [HOBBIT]), (404, {}, {})]
     dialog = open_dialog(make_book(title="The Hobbit"), region="de")
     search(dialog)
-    assert "error 500" in dialog.status.text() and dialog.go.text() == "Search"
+    assert "failed" in dialog.status.text() and "error 500" in dialog.status.text()
+    assert dialog.go.text() == "Search" and dialog.warning.isVisible()
+    assert not dialog.person.isVisible()
     dialog.text.setText("bilbo")
     search(dialog)
     assert server.asked[1][1] == {"q": ["bilbo"], "region": ["de"]}
@@ -369,7 +374,11 @@ def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     server.answers = [(202, {}, b"captcha")]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), source="Seven Seas")
     search(dialog)
-    assert "you are a person" in dialog.status.text() and dialog.person.isVisible()
+    text = dialog.status.text()
+    assert text.startswith("The search on Seven Seas failed.") and "you are a person" in text
+    assert "or open a saved page" in text and dialog.person.isVisible()
+    assert dialog.warning.isVisible() and "color" in dialog.status.styleSheet()
+    assert dialog.saved_button.isVisible()
     monkeypatch.setattr("check_window.make_reader", lambda *_: None)
     dialog._open_check()
     assert "save it" in dialog.status.text()
@@ -380,9 +389,67 @@ def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     dialog.open_page(page)
     wait(dialog.use.isEnabled)
     assert rows(dialog.found)[0][4] == "11:00 (-4 min)" and not dialog.person.isVisible()
+    assert not dialog.warning.isVisible() and not dialog.status.styleSheet()
     page.write_text("something else")
     dialog.open_page(page)
     assert "cannot be read" in dialog.status.text() or "not a page" in dialog.status.text()
+    dialog.reject()
+
+
+def test_a_source_without_saved_pages(server, pictures, tmp_path):
+    server.answers = [(403, {}, b"")]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    text = dialog.status.text()
+    assert "The search on Audnexus failed." in text and "small window" in text and "saved" not in text
+    assert dialog.person.isVisible() and not dialog.saved_button.isVisible()
+    dialog._fill_menu()
+    assert len(dialog.menu.actions()) == 1
+    page = tmp_path / "book.html"
+    page.write_text("<html>")
+    dialog.open_page(page)
+    assert "Audnexus cannot read saved pages" in dialog.status.text() and dialog.failed
+    dialog.reject()
+
+
+def test_details_that_fail(server, pictures):
+    seas = {"link": server.address + "/books/x/", "title": {"rendered": "The Hobbit (Audiobook)"}}
+    other = {"link": server.address + "/books/y/", "title": {"rendered": "Hobbit 2"}}
+    server.answers = [(200, {}, [seas, other]), (400, {}, b""),
+                      (200, {}, b'<h2 class="topper">Hobbit 2</h2>')]
+    dialog = open_dialog(make_book(title="The Hobbit"), source="Seven Seas")
+    search(dialog)
+    dialog.found.selectRow(0)
+    wait(lambda: dialog.failed)
+    assert dialog.status.text().startswith("The details from Seven Seas could not be read.")
+    dialog.found.selectRow(1)
+    wait(lambda: not dialog.failed)
+    assert dialog.status.text().startswith("Found 2 books") and not dialog.warning.isVisible()
+    dialog.reject()
+
+
+def test_drop_a_page_anywhere(server, pictures, tmp_path, monkeypatch):
+    server.answers = [(200, {}, [{**HOBBIT, "summary": "long " * 200}]), (404, {}, {})]
+    dialog = open_dialog(make_book(title="The Hobbit", DESCRIPTION="old " * 200))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    page = tmp_path / "book.html"
+    page.write_text("<html>")
+    got = []
+    monkeypatch.setattr(dialog, "open_page", got.append)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(page))])
+    seen = [w for w in dialog.findChildren(QWidget) if w.isVisible() and w.window() is dialog]
+    assert len(seen) > 40
+    for widget in seen:
+        got.clear()
+        middle = QPointF(widget.rect().center())
+        enter = QDragEnterEvent(middle.toPoint(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        QApplication.sendEvent(widget, enter)
+        assert enter.isAccepted(), widget
+        QApplication.sendEvent(widget, QDropEvent(middle, Qt.CopyAction, mime, Qt.LeftButton,
+                                                  Qt.NoModifier))
+        assert [Path(p) for p in got] == [page], widget
     dialog.reject()
 
 
@@ -401,7 +468,8 @@ def test_source_that_never_answers(server, pictures, monkeypatch):
     monkeypatch.setattr(sevenseas.source, "search", lambda *_: time.sleep(1), raising=False)
     dialog = open_dialog(make_book(title="x"), source="Seven Seas")
     search(dialog)
-    assert dialog.status.text() == "Seven Seas takes too long. Try again later."
+    assert dialog.status.text() == ("The search on Seven Seas failed. Seven Seas takes too long. "
+                                    "Try again later.")
     dialog.reject()
 
 
@@ -421,7 +489,7 @@ def test_menu_of_a_result(server, pictures, monkeypatch):
     server.answers = [(200, {}, [HOBBIT])]
     dialog = open_dialog(make_book(title="The Hobbit"))
     search(dialog)
-    monkeypatch.setattr("sources.audnexus.ADDRESS", "https://api.audnex.us")
+    monkeypatch.setattr(audnexus, "ADDRESS", "https://api.audnex.us")
     monkeypatch.setattr(dialog.source, "hosts", ("https://api.audnex.us",))
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)

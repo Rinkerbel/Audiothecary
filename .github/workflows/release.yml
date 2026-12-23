@@ -155,5 +155,6 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
           chmod +x dist/voice-audiobook-converter
+          python3 pack_sources.py
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "Voice Audiobook Converter $version" --notes-file notes.md

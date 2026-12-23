@@ -9,7 +9,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QMenu, QStyle, QStyledItemDelegate, QTableView,
+    QAbstractItemView, QHeaderView, QMenu, QStyle, QStyledItemDelegate,
+    QStyleOptionViewItem, QTableView,
 )
 
 import engine
@@ -72,12 +73,13 @@ FILE_COLUMNS = {
     "Container": (120, lambda r: r.book.container),
     "Codec": (60, lambda r: r.book.codec),
     "Codec profile": (90, lambda r: r.book.profile),
-    "Bitrate": (75, lambda r: f"{r.book.bitrate // 1000} kbps", lambda r: r.book.bitrate),
-    "Sample rate": (85, lambda r: f"{r.book.sample_rate} Hz", lambda r: r.book.sample_rate),
-    "Channels": (65, lambda r: str(r.book.channels), lambda r: r.book.channels),
+    "Bitrate": (75, lambda r: f"{r.book.bitrate // 1000} kbps" if r.book.bitrate else "", lambda r: r.book.bitrate),
+    "Sample rate": (85, lambda r: f"{r.book.sample_rate} Hz" if r.book.sample_rate else "",
+                    lambda r: r.book.sample_rate),
+    "Channels": (65, lambda r: str(r.book.channels or ""), lambda r: r.book.channels),
     "Channel layout": (100, lambda r: r.book.channel_layout),
     "Chapters": (65, lambda r: str(len(r.book.chapters)), lambda r: len(r.book.chapters)),
-    "Length": (70, lambda r: clock(r.book.duration), lambda r: r.book.duration),
+    "Length": (70, lambda r: clock(r.book.duration) if r.book.duration else "", lambda r: r.book.duration),
     "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
@@ -164,6 +166,11 @@ class BookModel(QAbstractTableModel):
             # Voice also shows the file name of a book without a title.
             return row.book.path.stem if column.key == "title" and not text else text
         if role == Qt.ToolTipRole:
+            if self.is_empty(index):
+                name = column.label if column.label[:2].isupper() else (
+                    column.label[:1].lower() + column.label[1:])
+                return ("No title. This is the file name, as Voice shows it."
+                        if column.key == "title" else f"No {name}")
             return wrap(row.detail if column.key == "status" and row.detail else column.text(row))
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
@@ -173,6 +180,9 @@ class BookModel(QAbstractTableModel):
             font = QFont()
             font.setBold(True)
             return font
+
+    def is_empty(self, index):
+        return not self.columns[index.column()].text(self.rows[index.row()]).strip()
 
     @staticmethod
     def _is_changed(row, column):
@@ -217,6 +227,9 @@ class Sorter(QSortFilterProxyModel):
     def lessThan(self, left, right):
         model = self.sourceModel()
         rows, column = model.rows, model.columns[left.column()]
+        empty = [model.is_empty(index) for index in (left, right)]
+        if empty[0] != empty[1]:        # empty cells are last in both directions
+            return empty[self.sortOrder() == Qt.AscendingOrder]
         key = column.sort or (lambda row: natural(column.text(row)))
         return key(rows[left.row()]) < key(rows[right.row()])
 
@@ -245,6 +258,18 @@ class TintedDelegate(QStyledItemDelegate):
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         option.state &= ~QStyle.State_HasFocus      # the row shows where the keyboard is
+        table = self.parent()
+        if table.books.is_empty(table.sorter.mapToSource(index)):
+            # Only here, so that searching, sorting and editing do not see it.
+            title = bool(option.text)       # the name of the file instead of a title
+            option.font.setItalic(title)
+            if not title:
+                option.text = "–"
+                option.features |= QStyleOptionViewItem.HasDisplay
+            for role in (QPalette.Text, QPalette.HighlightedText):
+                color = option.palette.color(role)
+                color.setAlphaF(0.75 if title else 0.5)
+                option.palette.setColor(QPalette.All, role, color)
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)

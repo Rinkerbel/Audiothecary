@@ -15,6 +15,8 @@ class YenPress(Source):
     name = "Yen Press"
     version = 1
     needs = 1
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+                  "sources/yenpress.py")
     about = "The audiobooks of Yen Audio. No lengths or chapter names."
     hosts = (SITE, SEARCH, PICTURES)
     by_people = False

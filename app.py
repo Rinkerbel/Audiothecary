@@ -1,5 +1,6 @@
 """The window of the audiobook converter. The converting itself is in engine.py."""
 
+import json
 import logging
 import os
 import shutil
@@ -29,13 +30,13 @@ import check_window
 import lookup
 import settings
 import source_files
-import sources
 from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from made import MadeStore
 import widgets
 from lookup_dialog import LookupDialog, Online, can_look_up
+from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from sizes import size_text
 from table import BookModel, BookTable, Row, clock
@@ -91,7 +92,7 @@ class Signals(QObject):
     replaced = Signal(object, object)
     all_done = Signal()
     log = Signal(str)
-    new_sources = Signal()
+    sources_checked = Signal(int, object)
 
 
 class Window(QMainWindow):
@@ -127,19 +128,21 @@ class Window(QMainWindow):
         self.signals.replaced.connect(self._replaced)
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
-        self.signals.new_sources.connect(self._load_sources)
+        self.signals.sources_checked.connect(self._sources_checked)
 
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
         if note:
             self._log(note)
         lookup.log = self.signals.log.emit      # it is used from other threads
-        source_files.offer_own(SOURCES, self._log)
-        places = sources.load(SOURCES, self._log)
+        self.source_states, self.source_remark, self.source_check = [], "", 0
+        self.sources_window = None
+        places = self._load_sources()
         self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places), ""), str),
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
-                             self.store.value("Lookup/browser", "", str))
+                             self.store.value("Lookup/browser", "", str), SOURCES,
+                             self._load_sources)
         self._find_ffmpeg()
         self._show_details()
         self._refresh()
@@ -341,6 +344,9 @@ class Window(QMainWindow):
         grid.addWidget(self.selected_button, 6, 2, 1, 2)
         grid.addWidget(self.left, 7, 0, 1, 4)
         grid.addWidget(self.log_button, 8, 0)
+        self.puzzle = SourcesButton()
+        self.puzzle.clicked.connect(lambda: self.show_sources())
+        grid.addWidget(self.puzzle, 8, 3, Qt.AlignRight)
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -500,22 +506,94 @@ class Window(QMainWindow):
                 self._edited(rows)
             self._remember_lookup()
 
-    def update_sources(self):
-        """Look for newer files of the lookup sources, without anyone waiting for it."""
+    # ---- newer files of the lookup sources
+
+    def _stored(self, name):
+        try:
+            found = json.loads(self.store.value(f"Lookup/{name}", "{}", str))
+            return found if isinstance(found, dict) else {}
+        except ValueError:
+            return {}
+
+    def _load_sources(self):
+        source_files.forget()
+        self.source_problems = {}
+        return source_files.load(SOURCES, self._log, self.source_problems)
+
+    def check_sources(self, online=True):
+        """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
+        known, problems = self._stored("known_files"), dict(self.source_problems)
+        self.source_check += 1
+        number = self.source_check
+
         def debug(text):
             if self.debugging.is_set():
                 self.signals.log.emit(text)
 
         def work():
-            if (source_files.update(SOURCES, self.signals.log.emit, debug)
-                    and not self.closing.is_set()):
-                self.signals.new_sources.emit()
+            found = source_files.check(SOURCES, known, problems, online, debug)
+            if not self.closing.is_set():
+                self.signals.sources_checked.emit(number, found)
 
-        if self.store.value("Lookup/update_sources", True, bool):
-            threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=work, daemon=True).start()
 
-    def _load_sources(self):
-        self.lookup.sources = sources.load(SOURCES, self._log)
+    def _sources_checked(self, number, found):
+        if number != self.source_check:
+            return          # a later one is on its way
+        self.source_states, self.source_remark, known = found
+        self.store.setValue("Lookup/known_files", json.dumps(known))
+        self.puzzle.show_states(self.source_states)
+        if self.sources_window:
+            self.sources_window.show_states(self.source_states, self.source_remark)
+            return
+        refused = self._stored("refused_files")
+        if (any(refused.get(offer.file) != offer.version for offer in news(self.source_states))
+                and not self.running and not QApplication.activeModalWidget()):
+            self.show_sources(asking=True)
+
+    def show_sources(self, asking=False):
+        window = self.sources_window = SourcesDialog(self, asking)
+        window.show_states(self.source_states, self.source_remark)
+        window.again.clicked.connect(self._check_sources_again)
+        window.update_button.clicked.connect(lambda: self._use_sources(window.chosen()))
+        window.open_folder.clicked.connect(lambda: open_sources(SOURCES, window))
+        window.finished.connect(self._sources_closed)
+        window.open()
+
+    def _check_sources_again(self):
+        self.sources_window.show_checking()
+        self.lookup.sources = self._load_sources()
+        self.check_sources()
+
+    def _sources_closed(self):
+        self._refuse_sources()
+        self.sources_window.deleteLater()
+        self.sources_window = None
+
+    def _refuse_sources(self):
+        """Do not ask again about what the user saw and did not take."""
+        self.store.setValue("Lookup/refused_files", json.dumps(
+            {**self._stored("refused_files"),
+             **{offer.file: offer.version for offer in news(self.source_states)}}))
+
+    def _use_sources(self, chosen):
+        known, failed = self._stored("known_files"), []
+        for offer in chosen:
+            try:
+                source_files.install(SOURCES, offer, known)
+            except (OSError, ValueError) as error:
+                failed.append(f"{offer.name}: {error}")
+                self._log(f"Version {offer.version} of the lookup source {offer.name} does not work, so "
+                          f"nothing was changed: {error}")
+            else:
+                self._log(f"Added the lookup source {offer.name}" if offer.old is None else
+                          f"Updated the lookup source {offer.name} to version {offer.version}")
+        self.store.setValue("Lookup/known_files", json.dumps(known))
+        self._refuse_sources()
+        self._check_sources_again()
+        if failed:
+            QMessageBox.warning(self.sources_window, "Lookup sources", "These do not work, so nothing "
+                                "was changed for them:\n\n" + "\n".join(failed))
 
     def _remember_lookup(self):
         self.store.setValue("Lookup/source", self.lookup.source)
@@ -1109,8 +1187,9 @@ def main():
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.showMaximized() if window.start_maximized else window.show()
-    if hasattr(sys, "_MEIPASS"):        # from the source code, Git updates them
-        window.update_sources()
+    # From the source code, Git updates them.
+    window.check_sources(hasattr(sys, "_MEIPASS")
+                         and window.store.value("Lookup/update_sources", True, bool))
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])
     sys.exit(app.exec())

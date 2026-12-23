@@ -64,10 +64,9 @@ PySide6-Addons has the small window in which you can show a site that you are a 
 `hooks` makes sure that only that part ends up in the exe. When you run the app from the code, it also
 works without PySide6-Addons, but then you save such a page with your browser instead.
 
-The other file in `hooks` packs the lookup sources as files too. The app writes them to `sources` next to
-itself. When you change one, raise its `version` and run `python source_files.py`, which updates
-`sources/index.json`. The app looks at that list on the `main` branch when it starts, so a changed source
-reaches everyone who uses the app as soon as it is pushed there.
+The lookup sources are not in the app. `python pack_sources.py` puts them in `dist/lookup-sources.zip`. When
+you change one, raise its `version`. The app looks at the files on the `main` branch, so everyone who has the
+source is asked to update as soon as it is pushed there. A new file also has to be in `sources/index.json`.
 
 ## Build the Linux file
 

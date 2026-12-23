@@ -21,10 +21,12 @@ from engine import OpusSettings
 import settings
 from cover_options import convert
 from fields import Field, default_columns, default_fields, info_column, problem
+import source_files
+from test_source_files import made
 from settings import load_columns, load_fields, save_columns, save_fields
 from progress import ProgressBar
 from sizes import size_text
-from table import ROW_COLORS, by_date, by_number
+from table import ROW_COLORS, Row, by_date, by_number
 from widgets import DateButton, NumberBox, Picture, wrap
 from book_info import chapters_text
 
@@ -973,34 +975,136 @@ def test_no_frame_around_a_cell(window, m4b):
     assert window.table.findChildren(QLineEdit)     # editing still works
 
 
-def test_new_sources_while_the_app_runs(window, tmp_path, monkeypatch):
-    calls = []
+@pytest.fixture
+def update(window, tmp_path, monkeypatch, own_modules):  # noqa: F811
+    """Checks with made-up states as the answer. Gives the window with them, if there is one."""
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    (folder / "x.py").write_bytes(made(1, "X"))
+    monkeypatch.setattr(app, "SOURCES", folder)
 
-    def update(folder, log, debug):
-        calls.append(folder)
+    def check(place, known, problems, online, debug):
+        update.calls += 1
         debug("only for the debug log")
-        log("Updated the lookup source X to version 2")
-        return True
+        return update.states, "", {**known, "x.py": [1, ""]}
 
-    monkeypatch.setattr(app.source_files, "update", update)
-    monkeypatch.setattr(app, "SOURCES", tmp_path / "sources")
-    window.store.setValue("Lookup/update_sources", False)
-    window.update_sources()
-    window.store.setValue("Lookup/update_sources", True)
-    before = window.lookup.sources
-    window.update_sources()
-    wait(lambda: window.lookup.sources is not before)
-    assert calls == [tmp_path / "sources"] and "Audnexus" in window.lookup.sources
+    def update(*states, action=window.check_sources):
+        update.states, before = list(states), window.source_check
+        action()
+        wait(lambda: update.calls == window.source_check > before)
+        for _ in range(10):
+            QApplication.processEvents()
+            time.sleep(0.01)
+        return window.sources_window
+
+    update.calls = 0
+    monkeypatch.setattr(app.source_files, "check", check)
+    return update
+
+
+def state_of(version, data=None, file="x.py", old=1, **more):
+    offer = source_files.Offer(file, "X", version, old, "https://x.test/x.py",
+                               data or made(version, "X"), **more)
+    return source_files.State(file, "X", old, "https://x.test/x.py", f"Version {version} available",
+                              offer=offer)
+
+
+def test_newer_sources_are_only_used_after_a_yes(window, update):
+    fine = source_files.State("x.py", "X", 1, "", "Up to date")
+    assert not update(fine) and window.puzzle.toolTip() == "Lookup sources"
+    quiet = window.puzzle.color
+    question = update(state_of(2))
+    assert question.isVisible() and question.update_button.isEnabled()
+    assert [question.table.item(0, c).text() for c in range(1, 6)] == [
+        "X", "1", "x.py", "x.test", "Version 2 available"]
+    question.reject()
+    file = app.SOURCES / "x.py"
+    assert file.read_bytes() == made(1, "X") and window.sources_window is None
+    assert "1 update" in window.puzzle.toolTip() and window.puzzle.color != quiet
+    assert not update(state_of(2))                          # it was refused before
+    assert not update(state_of(3, deleted=True)) and "update" not in window.puzzle.toolTip()
+    window.running = True
+    assert not update(state_of(3)) and "1 update" in window.puzzle.toolTip()
+    window.running = False
+    question = update(state_of(3))
+    assert update(fine, action=question.update_button.click) is question
+    assert file.read_bytes() == made(3, "X") and window.lookup.sources["X"].version == 3
+    assert not question.update_button.isEnabled() and window.puzzle.color == quiet
+    question.reject()
     text = window.log.toPlainText()
-    assert "to version 2" in text and "only for the debug log" not in text
+    assert "Updated the lookup source X to version 3" in text and "only for the debug" not in text
 
 
-def test_no_sites_to_ask(window, monkeypatch):
+def test_window_with_the_sources(window, update, monkeypatch):
     said = []
-    monkeypatch.setattr(app.QMessageBox, "information", lambda *a: said.append(a[2]))
-    window.lookup.sources = {}
-    assert not app.can_look_up(window.lookup, window) and "no sites" in said[0]
+    monkeypatch.setattr(app.QMessageBox, "warning", lambda *a: said.append(a[2]))
+    broken = source_files.State("b.py", "", 1, "", "Cannot be loaded: x", broken=True)
+    assert not update(broken) and "1 cannot be loaded" in window.puzzle.toolTip()
+    states = [state_of(2, changed=True), state_of(5, file="y.py", old=None),
+              state_of(5, b"1 / 0", "z.py", None), state_of(1, file="d.py", old=None, deleted=True)]
+    question = update(*states)
+    ticks = [question.table.item(row, 0).checkState() == Qt.Checked for row in range(4)]
+    assert ticks == [False, True, True, False]
+    update(*states, action=question.update_button.click)
+    assert "ZeroDivisionError" in said[0] and not (app.SOURCES / "z.py").exists()
+    assert (app.SOURCES / "y.py").exists() and (app.SOURCES / "x.py").read_bytes() == made(1, "X")
+    question.reject()
+    window.puzzle.click()
+    question = window.sources_window
+    (app.SOURCES / "late.py").write_bytes(made(1, "Late"))
+    update(action=question.again.click)
+    assert "Late" in window.lookup.sources and "no sources yet" in question.remark.text()
+    question.reject()
+
+
+def test_no_sites_to_ask(window, tmp_path, monkeypatch):
+    said, opened = [], []
+
+    def answer(box):
+        said.append(box.text())
+        next(b for b in box.buttons() if b.text() == "Open sources folder").click()
+
+    monkeypatch.setattr("lookup_dialog.QMessageBox.exec", answer)
+    monkeypatch.setattr("source_dialog.QDesktopServices.openUrl", opened.append)
+    window.lookup.sources, window.lookup.load = {}, dict
+    window.lookup.folder = tmp_path / "sources"
     editor = TagEditor([engine.Book(Path("x.m4b"))], window, window.fields, window.lookup)
     editor.look_up()
-    assert len(said) == 2
+    assert "no sites" in said[0] and (tmp_path / "sources").is_dir()
+    assert Path(opened[0].toLocalFile()) == tmp_path / "sources"
+    window.lookup.load = lambda: {"X": 1}               # files that came while the app was open
+    assert app.can_look_up(window.lookup, window) and len(said) == 1
     editor.deleteLater()
+
+
+def test_empty_cells(window):
+    books = [("b.m4b", {"title": "B", "author": "Zed"}), ("a file.m4b", {}),
+             ("c.m4b", {"title": "C", "author": "Ann"})]
+    for name, tags in books:
+        book = engine.Book(Path(name))
+        for tag, text in tags.items():
+            book.set(tag, text)
+        window.model.add(Row(book))
+    table, keys = window.table, [c.key for c in window.model.columns]
+    author, title, length = (keys.index(key) for key in ("author", "title", "length"))
+
+    def option(row, column):
+        found = QStyleOptionViewItem()
+        found.palette = table.palette()
+        table.itemDelegate().initStyleOption(found, table.sorter.index(row, column))
+        return found
+
+    names = lambda: [row.book.path.name for row in table.ordered_rows()]
+    table.sortByColumn(author, Qt.AscendingOrder)
+    assert names() == ["c.m4b", "b.m4b", "a file.m4b"]
+    table.sortByColumn(author, Qt.DescendingOrder)
+    assert names() == ["b.m4b", "c.m4b", "a file.m4b"]
+    assert option(0, author).text == "Zed" and option(2, author).text == "–"
+    assert option(2, author).palette.text().color().alphaF() < 0.6
+    assert option(0, author).palette.text().color().alphaF() == 1
+    index = table.sorter.index(2, author)
+    assert index.data() == index.data(Qt.EditRole) == "" and index.data(Qt.ToolTipRole) == "No author"
+    assert option(2, title).text == "a file" and option(2, title).font.italic()
+    assert not option(0, title).font.italic()
+    assert "file name" in table.sorter.index(2, title).data(Qt.ToolTipRole)
+    assert option(0, length).text == "–"

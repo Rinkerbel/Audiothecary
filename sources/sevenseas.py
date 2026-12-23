@@ -12,6 +12,8 @@ class SevenSeas(Source):
     name = "Seven Seas"
     version = 1
     needs = 1
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+                  "sources/sevenseas.py")
     about = "The audiobooks of Seven Seas. No ISBNs or chapter names."
     hosts = (SITE,)
     exact = ()
