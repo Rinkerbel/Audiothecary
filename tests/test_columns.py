@@ -130,3 +130,50 @@ def test_headings_of_the_join_window(window):
     head = [dialog.table.horizontalHeaderItem(n).textAlignment() for n in range(4)]
     assert head[3] & int(Qt.AlignRight) and not any(int(a) & int(Qt.AlignRight) for a in head[:3])
     assert dialog.table.horizontalHeader().defaultAlignment() & Qt.AlignLeft
+
+
+def check_no_hole(table):
+    header, end = table.horizontalHeader(), 0
+    for index in map(header.logicalIndex, range(header.count())):
+        if table.isColumnHidden(index):
+            assert header.sectionSize(index) == 0
+            continue
+        assert header.sectionPosition(index) == end
+        end += header.sectionSize(index)
+    assert header.length() == end
+    wanted = sum(table.widths.get(c.key, c.width) for n, c in enumerate(table.books.columns)
+                 if not table.isColumnHidden(n))
+    assert end == max(wanted, table.viewport().width())
+
+
+def test_hiding_a_column_leaves_no_hole(window):
+    window.resize(1900, 900)
+    QApplication.processEvents()
+    table = window.table
+    header = table.horizontalHeader()
+    check_no_hole(table)
+    shown = [n for n in map(header.logicalIndex, range(header.count())) if not table.isColumnHidden(n)]
+    widths = [table.columnWidth(n) for n in shown[:-1]]
+    for index in (shown[1], shown[len(shown) // 2], shown[-1], shown[0]):
+        table._show_column(index, False)
+        check_no_hole(table)
+    table.restore_layout(table.layout_state())
+    check_no_hole(table)
+    window.set_columns(table.ordered_columns())
+    check_no_hole(table)
+    header.moveSection(header.visualIndex(shown[2]), 0)
+    check_no_hole(table)
+    again = BookTable(BookModel())
+    again.resize(table.size())
+    again.show()
+    again.restore_layout(settings.load_layout(window.store))
+    QApplication.processEvents()
+    check_no_hole(again)
+    header.moveSection(0, header.visualIndex(shown[1]))
+    for index in (shown[0], shown[-1], shown[1], shown[len(shown) // 2]):
+        table._show_column(index, True)
+        check_no_hole(table)
+    assert [table.columnWidth(n) for n in shown[:-1]] == widths
+    table._show_column(shown[1], False)
+    table.reset_columns()
+    check_no_hole(table)

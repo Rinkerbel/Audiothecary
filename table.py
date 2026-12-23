@@ -634,7 +634,7 @@ class BookTable(QTableView):
             column = self.books.columns[index]
             header.moveSection(header.visualIndex(index), position)
             self.setColumnWidth(index, column.width)
-            self.setColumnHidden(index, not column.shown)
+            self._hide_column(index, not column.shown)
         self.filling = False
         self.setSortingEnabled(True)
         header.setSortIndicator(-1, Qt.AscendingOrder)      # the order in which they were added
@@ -653,8 +653,15 @@ class BookTable(QTableView):
         menu.addAction("Customize columns…", self.customize.emit)
         return menu
 
+    def _hide_column(self, index, hidden):
+        """Qt changes the width of a column before it counts as hidden. _fill_view must not answer that,
+        or the column would keep its place."""
+        before, self.filling = self.filling, True
+        self.setColumnHidden(index, hidden)
+        self.filling = before
+
     def _show_column(self, index, on):
-        self.setColumnHidden(index, not on)
+        self._hide_column(index, not on)
         self._fill_view()
 
     def layout_state(self):
@@ -678,7 +685,7 @@ class BookTable(QTableView):
                 width = usual       # nobody chose it
             self.widths[key] = max(20, int(width))
             self.setColumnWidth(index, self.widths[key])
-            self.setColumnHidden(index, not shown)
+            self._hide_column(index, not shown)
         self.filling = False
         key, descending = state["sort"]
         header.setSortIndicator(keys.index(key) if key in keys else -1,
