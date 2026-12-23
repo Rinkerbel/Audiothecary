@@ -158,7 +158,7 @@ class BookInfo(QGroupBox):
         self.problem.hide()
         self.arrow = QToolButton(autoRaise=True)
         self.arrow.setArrowType(Qt.DownArrow)
-        self.arrow.setToolTip("Collapse the book details")
+        self._name_arrow("Collapse the book details")
         self.arrow.clicked.connect(lambda: self.collapse(not self.is_collapsed))
         font = self.title.font()
         font.setPointSizeF(font.pointSizeF() * 1.45)
@@ -227,7 +227,7 @@ class BookInfo(QGroupBox):
             self.open_height = self.height()
         self.is_collapsed = on
         self.arrow.setArrowType(Qt.RightArrow if on else Qt.DownArrow)
-        self.arrow.setToolTip("Show the book details" if on else "Collapse the book details")
+        self._name_arrow("Show the book details" if on else "Collapse the book details")
         for widget in (self.author, self.narrator, self.splitter):
             widget.setVisible(not on)
         self.people.setVisible(on)
@@ -241,6 +241,10 @@ class BookInfo(QGroupBox):
             self.setMaximumHeight(self.minimumSizeHint().height())
         self.cover.fit()
         self.collapsed.emit(on)
+
+    def _name_arrow(self, text):
+        self.arrow.setToolTip(text)
+        self.arrow.setAccessibleName(text)      # for screen readers
 
     def _show_problem(self, text=None):
         if text is not None:
