@@ -1,0 +1,171 @@
+"""Tests for settings.ini, the sizes of the windows and what the main window shows."""
+
+import json
+
+import pytest
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QApplication
+
+from test_app import cell, drop, wait, window  # noqa: F401  (window is a fixture)
+from test_engine import cover, m4b  # noqa: F401
+import app
+import settings
+from engine import OpusSettings
+from fields import Field, default_columns, default_fields
+from table import make_column
+
+OPUS = {"container": "opus", "mode": "music", "bandwidth": "auto", "bitrate": 48, "vbr": "off",
+        "complexity": 5, "frame_length": 2.5, "packet_loss": 3, "dtx": True,
+        "disable_phase_inversion": False}
+
+
+def open_ini(path):
+    return QSettings(str(path), QSettings.IniFormat)
+
+
+def old_store(path):
+    """What version 1.3 wrote."""
+    store = open_ini(path)
+    columns = [make_column(f) for f in default_columns() if f.name != "ISBN"]
+    state = [[c.key, 111 if c.key == "author" else c.width, c.shown] for c in columns]
+    state.insert(0, state.pop(3))       # the series first
+    for name, value in {
+            "output": "C:\\Books\\Converted", "processes": 7, "split": False, "detailed_log": True,
+            "cover_compress": False, "cover_quality": 55, "lookup_source": "Yen Press",
+            "lookup_region": "de", "opus": json.dumps(OPUS),
+            "columns": json.dumps({"columns": state, "sort": ["title", True]}),
+            "fields": json.dumps([[f.label, f.name, f.kind] for f in default_fields()[:-3]]
+                                 + [["Größe, x", "SIZE", "number"]])}.items():
+        store.setValue(name, value)
+    store.sync()
+    return store
+
+
+def test_settings_of_an_older_version(tmp_path):
+    before = old_store(tmp_path / "settings.ini")
+    text = (tmp_path / "settings.ini").read_bytes()
+    assert "settings-old.ini" in settings.update(before)
+    assert (tmp_path / "settings-old.ini").read_bytes() == text
+    store = open_ini(tmp_path / "settings.ini")
+    assert settings.load_opus(store) == OpusSettings(**OPUS)
+    assert settings.load_fields(store) == default_fields()[:-3] + [
+        Field("Größe, x", "SIZE", "number")]
+    layout = settings.load_layout(store)
+    assert [c[0] for c in layout["columns"][:3]] == ["series", "title", "author"]
+    assert layout["columns"][2][1] == 111 and layout["sort"] == ["title", True]
+    assert "isbn" in [c[0] for c in layout["columns"]]
+    assert store.value("Conversion/output_folder") == "C:\\Books\\Converted"
+    assert store.value("Conversion/processes", 0, int) == 7
+    assert store.value("Conversion/split_books", True, bool) is False
+    assert store.value("Log/detailed", False, bool) is True
+    assert store.value("Cover/quality", 0, int) == 55
+    assert store.value("Cover/format") == "Original"
+    assert store.value("Lookup/source") == "Yen Press" and store.value("Lookup/store") == "de"
+    assert not store.childKeys() and settings.update(store) == ""
+    ini = (tmp_path / "settings.ini").read_text(encoding="utf-8")
+    assert "[Opus]" in ini and "bitrate=48" in ini and "{" not in ini and "@" not in ini
+    assert "02=Title, title, text, 250, shown" in ini
+
+
+def test_damaged_settings(tmp_path):
+    store = open_ini(tmp_path / "settings.ini")
+    for name in ("opus", "columns", "fields", "column_list"):
+        store.setValue(name, '{"columns": [["title"')
+    store.sync()
+    settings.update(store)
+    assert settings.load_opus(store) == OpusSettings()
+    assert settings.load_fields(store) == default_fields()
+    assert settings.load_columns(store) == default_columns()
+    assert settings.load_layout(store) is None
+    # What somebody typed into the new file and cannot be used is left out.
+    for name, value in {"Opus/bitrate": "lots", "Opus/complexity": 99, "Opus/mode": "MUSIC",
+                        "Opus/dtx": "maybe", "Columns/01": "Title",
+                        "TagFields/01": ["a", "b"]}.items():
+        store.setValue(name, value)
+    assert settings.load_opus(store) == OpusSettings(mode="music")
+    assert settings.load_columns(store) == default_columns()
+    assert settings.load_fields(store) == default_fields()
+
+
+def test_a_file_that_is_no_settings_file(tmp_path):
+    (tmp_path / "settings.ini").write_bytes(b"\x00\xff[[broken\n=\n%%%")
+    QApplication.instance() or QApplication([])
+    window = app.Window(open_ini(tmp_path / "settings.ini"))
+    assert window.settings == OpusSettings()
+    window.close()
+
+
+def visible_width(table):
+    header = table.horizontalHeader()
+    return sum(header.sectionSize(i) for i in range(header.count()))
+
+
+def test_columns_fill_the_view(window, m4b):  # noqa: F811
+    drop(window, m4b)
+    table = window.table
+    QApplication.processEvents()
+    assert visible_width(table) == table.viewport().width()
+    assert not table.horizontalScrollBar().isVisible()
+    title, status = (cell(window, name).column() for name in ("Title", "Status"))
+    table.setColumnWidth(title, 100)
+    assert visible_width(table) == table.viewport().width()
+    table.setColumnWidth(title, 2000)
+    assert table.columnWidth(status) == 165 and visible_width(table) > table.viewport().width()
+    table.setColumnWidth(title, 100)
+    # Another last column gets the space, and what is saved is the width without it.
+    table._show_column(status, False)
+    assert visible_width(table) == table.viewport().width()
+    assert ["status", 165, False] in table.layout_state()["columns"]
+    window.resize(window.width() - 60, window.height())
+    QApplication.processEvents()
+    assert visible_width(table) == table.viewport().width()
+
+
+def test_sizes_are_remembered(window):  # noqa: F811
+    window.resize(1700, 760)
+    window.info.splitter.setSizes([400, 300])
+    dividers = window.info.splitter.sizes()
+    window.close()
+    again = app.Window(window.store)
+    assert (again.width(), again.height()) == (1700, 760)
+    again.show()
+    QApplication.processEvents()
+    assert abs(again.info.splitter.sizes()[0] - dividers[0]) < 25
+    again.close()
+    window.store.setValue("Window/main_position", [90000, 90000])   # that screen is gone
+    lost = app.Window(window.store)
+    assert lost.x() < 5000
+
+
+def test_details_of_books(window, m4b, tmp_path):  # noqa: F811
+    import shutil
+    other = tmp_path / "other.m4b"
+    shutil.copyfile(m4b, other)
+    drop(window, m4b, other)
+    window.rows[1].book.set("title", "Other")
+    window.rows[1].book.set("DESCRIPTION", "Something\n\nlong")
+    window.table.selectRow(1)
+    text = window.info.text()
+    for part in ("Other", "Something\n\nlong", "AAC LC", "kHz", "M4B", str(other), " JPEG, "):
+        assert part in text
+    window.table.selectAll()
+    text = window.info.text()
+    assert "2 books selected" in text and "2 of 2 books have one" in text and "in total" in text
+    assert "J. Michael Tatum" in text and "ouble-click" not in text
+    window.table.clearSelection()
+    assert window.info.cover.picture.isNull() and "books" not in window.info.text()
+
+
+@pytest.mark.parametrize("remove", [True, False])
+def test_finished_books_leave_the_list(window, m4b, tmp_path, remove):  # noqa: F811
+    broken = tmp_path / "broken.m4b"
+    broken.write_bytes(m4b.read_bytes())
+    drop(window, m4b, broken)
+    window.rows[1].book.path = tmp_path / "gone.m4b"
+    window.remove_done.setChecked(remove)
+    window.start_button.click()
+    wait(lambda: not window.running)
+    assert [r.status for r in window.rows] == (["Failed"] if remove else ["Done", "Failed"])
+    assert ("Removed from the list" in window.left.text()) == remove
+    assert m4b.exists()
+    assert app.Window(window.store).remove_done.isChecked() == remove

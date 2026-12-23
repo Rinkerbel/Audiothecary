@@ -14,7 +14,7 @@ class SevenSeas(Source):
     hosts = (SITE,)
     exact = ()
     by_people = False
-    has_details = True
+    has_details = reads_saved = True
 
     def search(self, way, region, web):
         # It looks for every word as it is written, so punctuation would get in the way.
@@ -31,6 +31,9 @@ class SevenSeas(Source):
                                     "DESCRIPTION": plain((book.get("content") or {})
                                                          .get("rendered"))}))
 
+    def is_page(self, page):
+        return 'id="volume-meta"' in page
+
     def details(self, found, web):
         page = web.page(found.address)
         if not page:
@@ -44,9 +47,15 @@ class SevenSeas(Source):
         series = one_line(re.sub(r".*>", "", between(about, "Series:", "</a>"), flags=re.DOTALL))
         cover = re.search(r'<img[^>]* src="([^"]+)"', between(page, 'id="volume-cover"', "</div>"))
         asin = re.search(r"audible\.com/pd/[^\"]*?/([A-Z0-9]{10})\b", page)
+        title = one_line(between(page, 'class="topper">', "</h2>")).removeprefix("Book:")
+        title = " ".join(title.replace("(Audiobook)", " ").split())
+        text = [one_line(p) for p in re.findall(r'<p class="wp-block-paragraph">(.*?)</p>', about,
+                                                re.DOTALL)]
+        known = filled({"title": title, "part": volume(title),
+                        "DESCRIPTION": "\n\n".join(filter(None, text))})
         return replace(
             found, minutes=minutes, cover=cover[1] if cover else "",
-            values={**found.values, **filled({
+            values={**known, **found.values, **filled({
                 "author": one_line(creators[0]) if creators else "",
                 "narrator": one_line(narrators[1]) if narrators else "",
                 "series": re.sub(r"\s*\((?:light novel|audiobook|novel)\)$", "", series,

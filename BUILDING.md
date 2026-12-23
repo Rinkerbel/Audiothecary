@@ -41,8 +41,12 @@ Linux:
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
-PyInstaller into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
+PyInstaller and PySide6-Addons into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
 Close the app first if it runs from that file.
+
+PySide6-Addons has the small window in which you can show a site that you are a person. The file in
+`hooks` makes sure that only that part ends up in the exe. When you run the app from the code, it also
+works without PySide6-Addons, but then you save such a page with your browser instead.
 
 ## Build the Linux file
 
@@ -50,7 +54,7 @@ This has to be done on Linux, because PyInstaller only builds for the system it 
 from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`. Then, in this folder:
 
 ```sh
-.venv/bin/python -m pip install pyinstaller
+.venv/bin/python -m pip install -r requirements-build.txt
 .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
     --add-data "$PWD/icon.ico:." \
     --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \

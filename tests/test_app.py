@@ -17,10 +17,10 @@ import app
 import engine
 from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
-from fields import (
-    Field, default_columns, default_fields, info_column, load_columns, load_fields, problem,
-    save_columns, save_fields,
-)
+import settings
+from cover_options import convert
+from fields import Field, default_columns, default_fields, info_column, problem
+from settings import load_columns, load_fields, save_columns, save_fields
 from progress import SegmentedBar
 from table import ROW_COLORS, by_date, by_number
 from widgets import DateButton, NumberBox
@@ -66,7 +66,7 @@ def test_drop_a_folder_and_convert(window, m4b):
     assert [r.book.path for r in window.rows] == [m4b]
     assert window.output.text() == str(folder / "Converted")
     assert cell(window, "Series").data() == "Spice and Wolf"
-    assert "J. Michael Tatum" in window.details.text() and not window.cover.pixmap().isNull()
+    assert "J. Michael Tatum" in window.info.text() and not window.cover.picture.isNull()
 
     window.start_button.click()
     wait(lambda: not window.running)
@@ -114,6 +114,32 @@ def test_every_option_is_available_in_every_mode(window):
         assert all(w.isEnabled() for w in (dialog.constrained, dialog.loss, dialog.dtx))
     dialog.vbr.setChecked(False)
     assert not dialog.constrained.isEnabled()       # it means nothing there
+
+
+def test_opus_window(window, m4b):
+    sizes = []
+    dialog = OpusDialog(OpusSettings(), size=lambda s: sizes.append(s.bitrate) or f"{s.bitrate}")
+    dialog.show()
+    assert not dialog.advanced.isVisible() and dialog.changes.text() == "all as usual"
+    assert dialog.bitrates[32].isChecked() and not dialog.restore.isEnabled()
+    dialog.bitrates[48].click()
+    assert dialog.settings().bitrate == 48 and dialog.size_text.text() == "48"
+    assert dialog.bitrates[48].isChecked() and not dialog.bitrates[32].isChecked()
+    dialog.fold.click()
+    assert dialog.advanced.isVisible()
+    dialog.complexity.setValue(5)
+    dialog.constrained.setChecked(True)
+    assert dialog.changes.text() == "changed: variable bitrate constrained, complexity 5"
+    assert "bitrate 48 kbps" in dialog.restore.toolTip()
+    texts = [label.text() for label in dialog.advanced.findChildren(QLabel)]
+    assert not any("ecommended" in text for text in texts)
+    dialog.restore.click()
+    assert dialog.settings() == OpusSettings() and dialog.bitrates[32].isChecked()
+    dialog.reject()
+    changed = OpusDialog(OpusSettings(complexity=5))
+    changed.show()
+    assert changed.advanced.isVisible()         # what differs is not hidden
+    changed.reject()
 
 
 def test_nothing_is_selected_at_the_start(window):
@@ -385,7 +411,7 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
 def test_standard_fields_and_the_rest(window, m4b):
     names = [f.label for f in default_fields()]
     assert names == ["Title", "Author", "Narrator", "Series", "Part", "Genre", "Release date",
-                     "Publisher", "Language", "ASIN", "Description"]
+                     "Publisher", "Language", "ASIN", "ISBN", "Description"]
     drop(window, m4b)
     editor = TagEditor([window.rows[0].book])
     others = [editor.others.item(r, 0).text() for r in range(editor.others.rowCount())]
@@ -446,7 +472,7 @@ def test_own_columns(window, m4b):
     window.close()
     again = app.Window(window.store)
     assert shown_columns(again) == shown_columns(window)
-    assert [c.name for c in load_columns(window.store)][1] == "RTNG"
+    assert [c.name for c in load_columns(window.store)][-1] == "RTNG"
     again.deleteLater()
 
 
@@ -499,14 +525,14 @@ def test_fields_window(window):
     dialog.move(1)
     assert [f.name for f in dialog.fields][:2] == ["author", "title"]
     dialog.add()
-    dialog.table.item(11, 0).setText("Rating")
-    dialog.table.item(11, 1).setText("my rating")
-    dialog.table.cellWidget(11, 2).setCurrentIndex(2)
+    dialog.table.item(12, 0).setText("Rating")
+    dialog.table.item(12, 1).setText("my rating")
+    dialog.table.cellWidget(12, 2).setCurrentIndex(2)
     dialog.accept()
     assert dialog.result() and dialog.fields[-1] == Field("Rating", "MY RATING", "number")
-    dialog.table.selectRow(11)
+    dialog.table.selectRow(12)
     dialog.remove()
-    assert len(dialog.fields) == 11
+    assert len(dialog.fields) == 12
     dialog.restore()
     assert dialog.fields == default_fields()
 
@@ -606,14 +632,13 @@ def test_an_older_column_layout_still_loads(window):
 
 
 def test_columns_are_remembered(window):
-    column = cell(window, "Publisher").column()
     menu = window.table.column_menu()
     next(a for a in menu.actions() if a.text() == "Publisher").trigger()
     window.table.horizontalHeader().moveSection(1, 0)
     state = window.table.layout_state()
     window.close()
     again = app.Window(window.store)
-    assert not again.table.isColumnHidden(column) and again.table.layout_state() == state
+    assert not again.table.isColumnHidden(cell(again, "Publisher").column()) and again.table.layout_state() == state
     again.deleteLater()
 
 
@@ -622,18 +647,44 @@ def test_cover_dialog(window, cover):
     image.fill(0)
     buffer.open(QBuffer.WriteOnly)
     image.save(buffer, "BMP")
-    dialog = CoverDialog(bytes(buffer.data()), compress=False)
-    assert dialog.compress.isChecked() and dialog.data.startswith(b"\xff\xd8")
-    assert CoverDialog(cover, compress=False).data == cover
-    small, big = CoverDialog(cover, quality=50), CoverDialog(cover, quality=95)
-    assert len(small.data) < len(big.data)
-    before = big.data
-    big.slider.setValue(50)
-    assert big.data == before       # it waits until the slider rests
-    wait(lambda: big.data == small.data, 5)
-    big.slider.setValue(95)
-    big.accept()                    # OK does not have to wait
-    assert big.data == before
+    window.store.setValue("Cover/format", "Original")
+    dialog = CoverDialog(bytes(buffer.data()), window)
+    assert dialog.options.kind.currentText() == "JPEG"      # a BMP cannot stay as it is
+    dialog.accept()
+    assert dialog.data.startswith(b"\xff\xd8")
+    dialog = CoverDialog(cover, window)
+    dialog.accept()
+    assert dialog.data == cover
+    dialog = CoverDialog(cover, window)
+    options = dialog.options
+    options.kind.setCurrentText("PNG")
+    options.kind.activated.emit(2)
+    assert options.data == cover        # it waits a moment
+    wait(lambda: options.data.startswith(b"\x89PNG"), 5)
+    assert ", PNG, " in options.after.text() and not options.slider.isEnabled()
+    options.kind.setCurrentText("JPEG")
+    options.kind.activated.emit(1)
+    options.slider.setValue(20)
+    dialog.accept()                     # OK does not have to wait
+    assert dialog.data.startswith(b"\xff\xd8") and len(dialog.data) < len(cover)
+    assert window.store.value("Cover/quality", 0, int) == 20
+
+
+def test_converting_a_cover(window, cover):
+    image, buffer = QImage(300, 200, QImage.Format_ARGB32), QBuffer()
+    image.fill(0)
+    buffer.open(QBuffer.WriteOnly)
+    image.save(buffer, "PNG")
+    png = bytes(buffer.data())
+    assert convert(png) == png and convert(cover, "Original", 10, 5000) == cover
+    white = QImage.fromData(convert(png, "JPEG"))
+    assert white.pixelColor(5, 5).lightness() > 250     # instead of black
+    small = convert(png, "Original", 90, 150)
+    assert small.startswith(b"\x89PNG") and QImage.fromData(small).width() == 150
+    assert QImage.fromData(small).height() == 100
+    assert QImage.fromData(convert(png, "PNG", 90, 1000)).width() == 300    # never larger
+    assert convert(cover, "JPEG", 100) == cover     # nothing to gain
+    assert convert(b"no picture", "JPEG") == b"no picture"
 
 
 def test_clicks_and_keys_in_the_list(window, m4b, monkeypatch):

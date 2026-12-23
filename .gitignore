@@ -14,6 +14,9 @@ __pycache__/
 # Settings and edits, which the app saves next to itself
 /settings.ini
 /settings.ini.lock
+/settings-old.ini
+/lookup-cache/
+/check-window/
 /edits.json
 /edits.tmp
 /cover-*

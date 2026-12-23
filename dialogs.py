@@ -4,23 +4,25 @@ import copy
 import html
 from dataclasses import replace
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
+    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 import engine
+import settings
+from cover_options import CoverOptions
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
 from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
 from lookup_dialog import Choice, LookupDialog, Online
-from widgets import DateButton, NumberBox, is_number, size_text
+from widgets import DateButton, LongText, NumberBox, Picture, is_number
 
 
 def wrap(text):
@@ -31,45 +33,19 @@ def wrap(text):
 # ---------------------------------------------------------------- Opus settings
 
 class OpusDialog(QDialog):
-    """All options of the Opus encoder."""
+    """All options of the Opus encoder. The three that matter most are always visible.
 
-    def __init__(self, settings, parent=None):
+    size(settings) gives a line about the size of the books with these settings.
+    """
+
+    NAMES = {"bandwidth": "bandwidth", "vbr": "variable bitrate", "complexity": "complexity",
+             "frame_length": "frame length", "packet_loss": "packet loss",
+             "dtx": "discontinuous transmission", "disable_phase_inversion": "phase inversion"}
+
+    def __init__(self, chosen, parent=None, size=None):
         super().__init__(parent)
         self.setWindowTitle("Opus settings")
-
-        self.mode = QComboBox()
-        for label, value in MODES:
-            self.mode.addItem(label, value)
-        self.bandwidth = QComboBox()
-        for label, value in BANDWIDTHS:
-            self.bandwidth.addItem(label, value)
-        self.container = QComboBox()
-        self.container.addItem(".m4b", "m4b")
-        self.container.addItem(".opus", "opus")
-        basic = QGroupBox("Basic settings")
-        form = QFormLayout(basic)
-        self._form_row(form, "Encoder mode:", self.mode,
-                       "Auto: switches between Opus's speech and music methods throughout the "
-                       "file.\n\n"
-                       "Voice (recommended): clearer speech at low bitrates.\n\n"
-                       "Music: better for music, weaker for speech at low bitrates.")
-        self._form_row(form, "Bandwidth:", self.bandwidth,
-                       "Highest sound frequency kept. Lower sounds duller. Recommended: Auto.")
-        self._form_row(form, "File type:", self.container,
-                       "m4b (recommended): widest tag support.\n\n"
-                       "opus: fallback for players that cannot play Opus in m4b.")
-
-        self.vbr = QCheckBox("Enable variable bitrate encoding")
-        self.constrained = QCheckBox("Constrain bitrate to target value")
-        self.vbr.setToolTip(wrap("Uses more data for complex sound and less for simple sound. "
-                                 "Recommended: on."))
-        self.constrained.setToolTip(wrap("Limits how far the bitrate can rise for a moment. Has "
-                                         "little or no effect on speech. Recommended: off."))
-        self.vbr.toggled.connect(self.constrained.setEnabled)
-        variable = QGroupBox("Variable bitrate")
-        box = QVBoxLayout(variable)
-        box.addWidget(self.vbr)
-        box.addWidget(self.constrained)
+        self.size_of = size or (lambda _: "")
 
         self.bitrate, self.bitrate_box = QSlider(Qt.Horizontal), QSpinBox()
         for control in (self.bitrate, self.bitrate_box):
@@ -77,45 +53,167 @@ class OpusDialog(QDialog):
         self.bitrate_box.setSuffix(" kbps")
         self.bitrate.valueChanged.connect(self.bitrate_box.setValue)
         self.bitrate_box.valueChanged.connect(self.bitrate.setValue)
-        self.complexity, complexity_label = self._slider(0, 10, str)
-        self.phase = QCheckBox("Disable intensity stereo phase inversion")
-        self.phase.setToolTip(wrap("Can help when stereo sounds hollow on a mono speaker. "
-                                   "Recommended: off."))
-        quality = QGroupBox("Quality")
-        grid = QGridLayout(quality)
-        self._row(grid, 0, "Bitrate:", self.bitrate, self.bitrate_box,
-                  "Higher sounds better and makes larger files. Recommended for speech: 32 kbps.")
-        self._row(grid, 1, "Complexity:", self.complexity, complexity_label,
-                  "Higher sounds better but converts slower. Recommended: 10.")
-        grid.addWidget(self.phase, 2, 0, 1, 3)
+        self.bitrates = {}
+        quick = QHBoxLayout()
+        for number in (24, 32, 48, 64):
+            button = QPushButton(str(number), checkable=True, autoDefault=False)
+            button.setToolTip(f"{number} kbps")
+            button.clicked.connect(lambda _, n=number: self._pick(n))
+            quick.addWidget(button)
+            self.bitrates[number] = button
+        quick.addStretch()
+        self.mode, self.container, self.bandwidth = QComboBox(), QComboBox(), QComboBox()
+        for box, choices in ((self.mode, MODES), (self.bandwidth, BANDWIDTHS),
+                             (self.container, [(".m4b", "m4b"), (".opus", "opus")])):
+            for label, value in choices:
+                box.addItem(label, value)
+        self.size_text = QLabel()
 
+        top = QGridLayout()
+        top.setColumnStretch(1, 1)
+        self._row(top, 0, "Bitrate:", self.bitrate, self.bitrate_box,
+                  "Higher sounds better and makes larger files.")
+        top.addLayout(quick, 1, 1, 1, 2)
+        self._hint(top, 2, "Recommended for speech: 32 kbps.")
+        self._row(top, 3, "Encoder mode:", self.mode, None,
+                  "Auto: switches between Opus's speech and music methods throughout the file.\n\n"
+                  "Voice: clearer speech at low bitrates.\n\n"
+                  "Music: better for music, weaker for speech at low bitrates.")
+        self._hint(top, 4, "Recommended: Voice, for clearer speech at low bitrates.")
+        self._row(top, 5, "File type:", self.container, None,
+                  "Both hold the same sound. They differ in how players read their tags.")
+        self._hint(top, 6, "Recommended: .m4b, for the widest tag support. Use .opus for players "
+                           "that cannot play Opus in m4b.")
+        self._row(top, 7, "Size:", self.size_text, None, "An estimate from the average bitrate")
+
+        self.vbr = QCheckBox("Variable bitrate")
+        self.constrained = QCheckBox("Constrain the bitrate")
+        self.vbr.toggled.connect(self.constrained.setEnabled)
+        self.complexity, complexity_label = self._slider(0, 10, str)
         self.frame, frame_label = self._slider(
             0, len(FRAME_LENGTHS) - 1, lambda i: f"{FRAME_LENGTHS[i]:g} ms")
         self.loss, loss_label = self._slider(0, 100, lambda v: f"{v}%")
-        self.dtx = QCheckBox("Enable discontinuous transmission")
-        self.dtx.setToolTip(wrap("Sends almost no data during silence, which can make background "
-                                 "sound cut in and out. Recommended: off."))
-        stream = QGroupBox("Stream")
-        grid = QGridLayout(stream)
-        self._row(grid, 0, "Frame length:", self.frame, frame_label,
-                  "Sound per packet. Shorter means less delay, which files do not need. "
-                  "Recommended: 20 ms.")
-        self._row(grid, 1, "Expected packet loss:", self.loss, loss_label,
-                  "Protection for unreliable network connections. Recommended for files: 0%.")
-        grid.addWidget(self.dtx, 2, 0, 1, 3)
+        self.dtx = QCheckBox("Discontinuous transmission")
+        self.phase = QCheckBox("Disable intensity stereo phase inversion")
+        self.advanced = QWidget()
+        grid = QGridLayout(self.advanced)
+        grid.setContentsMargins(18, 0, 0, 0)
+        grid.setColumnStretch(1, 1)
+        for row, (caption, widget, value, tip) in enumerate((
+                ("Bandwidth:", self.bandwidth, None,
+                 "The highest sound frequency that is kept. Lower sounds duller."),
+                (None, self.vbr, None,
+                 "Uses more data for complex sound and less for simple sound."),
+                (None, self.constrained, None,
+                 "Limits how far the bitrate can rise for a moment."),
+                ("Complexity:", self.complexity, complexity_label,
+                 "Higher sounds better but converts slower."),
+                ("Frame length:", self.frame, frame_label,
+                 "Sound per packet. Shorter means less delay and more overhead."),
+                ("Expected packet loss:", self.loss, loss_label,
+                 "Adds protection for unreliable network connections."),
+                (None, self.dtx, None, "Sends almost no data during silence. Background sound can "
+                                       "cut in and out."),
+                (None, self.phase, None,
+                 "Can help when stereo sounds hollow on a mono speaker."))):
+            if caption:
+                self._row(grid, 2 * row, caption, widget, value, tip)
+            else:
+                widget.setToolTip(wrap(tip))
+                grid.addWidget(widget, 2 * row, 0, 1, 3)
+            self._hint(grid, 2 * row + 1, tip, 1 if caption else 0)
+
+        self.fold = QToolButton(text="Advanced", checkable=True, autoRaise=True)
+        self.fold.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.fold.toggled.connect(self._unfold)
+        self.changes = QLabel()
+        self.changes.setForegroundRole(QPalette.PlaceholderText)
+        line = QHBoxLayout()
+        line.addWidget(self.fold)
+        line.addWidget(self.changes, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
                                    | QDialogButtonBox.RestoreDefaults)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(
-            lambda: self.show_settings(OpusSettings()))
+        self.restore = buttons.button(QDialogButtonBox.RestoreDefaults)
+        self.restore.clicked.connect(lambda: self.show_settings(OpusSettings()))
 
         layout = QVBoxLayout(self)
-        for widget in (basic, variable, quality, stream, buttons):
-            layout.addWidget(widget)
-        self.setMinimumWidth(460)
-        self.show_settings(settings)
+        layout.addLayout(top)
+        layout.addLayout(line)
+        layout.addWidget(self.advanced)
+        layout.addStretch()
+        layout.addWidget(buttons)
+        self.setMinimumWidth(500)
+        self.show_settings(chosen)
+        self.fold.setChecked(bool(self.differences(self.NAMES)))
+        self._unfold(self.fold.isChecked())
+        for signal in (self.bitrate.valueChanged, self.mode.currentIndexChanged,
+                       self.container.currentIndexChanged, self.bandwidth.currentIndexChanged,
+                       self.vbr.toggled, self.constrained.toggled, self.complexity.valueChanged,
+                       self.frame.valueChanged, self.loss.valueChanged, self.dtx.toggled,
+                       self.phase.toggled):
+            signal.connect(self._changed)
+
+    def _pick(self, bitrate):
+        self.bitrate.setValue(bitrate)
+        self._changed()
+
+    def _unfold(self, on):
+        self.fold.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.advanced.setVisible(on)
+        if not on:
+            QTimer.singleShot(0, self, self.adjustSize)
+
+    def differences(self, names):
+        """What is not as in the defaults, as text."""
+        now, usual, texts = self.settings(), OpusSettings(), []
+        for name in names:
+            value = getattr(now, name)
+            if value == getattr(usual, name):
+                continue
+            if name == "bandwidth":
+                value = self.bandwidth.currentText()
+            elif name == "disable_phase_inversion":
+                value = "off"
+            elif value is True:
+                value = "on"
+            elif name == "frame_length":
+                value = f"{value:g} ms"
+            elif name == "packet_loss":
+                value = f"{value}%"
+            elif name == "bitrate":
+                value = f"{value} kbps"
+            texts.append(f"{names[name]} {value}")
+        return texts
+
+    def _changed(self, *_):
+        for number, button in self.bitrates.items():
+            chosen = number == self.bitrate.value()
+            button.setChecked(chosen)
+            palette = self.palette()
+            if chosen:      # a pressed button alone is hard to see on a dark background
+                palette.setColor(QPalette.Button, palette.color(QPalette.Highlight))
+                palette.setColor(QPalette.ButtonText, palette.color(QPalette.HighlightedText))
+            button.setPalette(palette)
+        self.size_text.setText(self.size_of(self.settings()) or "No books in the list")
+        advanced = self.differences(self.NAMES)
+        self.changes.setText("changed: " + ", ".join(advanced) if advanced else "all as usual")
+        self.changes.setToolTip(wrap(self.changes.text()))
+        everything = self.differences({"bitrate": "bitrate", "mode": "encoder mode",
+                                       "container": "file type", **self.NAMES})
+        self.restore.setEnabled(bool(everything))
+        self.restore.setToolTip(wrap(
+            "Changes back to the defaults. Now different: " + ", ".join(everything) + "."
+            if everything else "Everything is as in the defaults."))
+
+    @staticmethod
+    def _hint(grid, row, text, column=1):
+        label = QLabel(text, wordWrap=True)
+        label.setForegroundRole(QPalette.PlaceholderText)
+        label.setIndent(0 if column else 22)
+        grid.addWidget(label, row, column, 1, 3 - column)
 
     @staticmethod
     def _slider(low, high, text):
@@ -126,20 +224,15 @@ class OpusDialog(QDialog):
         return slider, label
 
     @staticmethod
-    def _form_row(form, text, widget, tip):
-        label = QLabel(text, toolTip=wrap(tip))
-        widget.setToolTip(wrap(tip))
-        form.addRow(label, widget)
-
-    @staticmethod
-    def _row(grid, row, text, slider, value, tip):
+    def _row(grid, row, text, widget, value, tip):
         label = QLabel(text)
-        for widget in (label, slider, value):
-            widget.setToolTip(wrap(tip))
+        for part in filter(None, (label, widget, value)):
+            part.setToolTip(wrap(tip))
         grid.addWidget(label, row, 0)
-        grid.addWidget(slider, row, 1)
-        grid.addWidget(value, row, 2)
-        value.setMinimumWidth(80)
+        grid.addWidget(widget, row, 1, 1, 1 if value else 2)
+        if value:
+            grid.addWidget(value, row, 2)
+            value.setMinimumWidth(80)
 
     def show_settings(self, s):
         self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode)))
@@ -155,6 +248,7 @@ class OpusDialog(QDialog):
                             if s.frame_length in FRAME_LENGTHS else FRAME_LENGTHS.index(20))
         self.loss.setValue(s.packet_loss)
         self.dtx.setChecked(s.dtx)
+        self._changed()
 
     def settings(self):
         vbr = "off"
@@ -189,6 +283,9 @@ class TagEditor(QDialog):
                             else f"Edit tags: {books[0].title or books[0].path.name}")
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setMinimumHeight(120)
+        self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.splitter.addWidget(self.scroll)
         self._fill({})
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -209,10 +306,13 @@ class TagEditor(QDialog):
         bottom.addWidget(customize)
         bottom.addWidget(box)
         outer = QVBoxLayout(self)
-        outer.addWidget(self.scroll, 1)
+        outer.addWidget(self.splitter, 1)
         outer.addWidget(self.note)
         outer.addLayout(bottom)
-        self.resize(720, 720)
+        self.resize(720, 760)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setSizes([520, 170])
+        settings.keep_size(self, "tag_editor", dividers=self.splitter)
 
     def _fill(self, typed):
         """Build the form. typed holds what was changed already, as tag or field: text."""
@@ -222,19 +322,17 @@ class TagEditor(QDialog):
             values = {book.get(field.name) for book in self.books}
             text = values.pop() if len(values) == 1 else None
             if field.kind == "long" or "\n" in (text or ""):
-                edit = QPlainTextEdit(text or "")
-                edit.setTabChangesFocus(True)
-                edit.setFixedHeight(edit.fontMetrics().lineSpacing() * 4 + 16)
+                shown = LongText(text or "", field.tag)
+                edit = shown.edit
             else:
-                edit = QLineEdit(text or "")
-            shown = edit
+                shown = edit = QLineEdit(text or "")
             if field.kind == "number" and isinstance(edit, QLineEdit):
                 shown = NumberBox(text or "")
                 edit = shown.lineEdit()
             self.fields[field.name] = edit
             row = QHBoxLayout()
             row.addWidget(shown, 1)
-            if shown is not edit and not is_number(text or ""):
+            if isinstance(shown, NumberBox) and not is_number(text or ""):
                 row.addWidget(QLabel("Not a plain number. It stays unless you change it."))
             if field.kind == "date" and isinstance(edit, QLineEdit):
                 row.addWidget(DateButton(edit))
@@ -259,7 +357,7 @@ class TagEditor(QDialog):
         self.others.setColumnWidth(0, 200)
         self.others.verticalHeader().hide()
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.others.setMinimumHeight(170)
+        self.others.setMinimumHeight(70)
         self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
@@ -285,12 +383,22 @@ class TagEditor(QDialog):
         buttons.addWidget(add)
         buttons.addWidget(remove)
 
-        inside = QWidget()
+        inside, lower = QWidget(), QWidget()
         layout = QVBoxLayout(inside)
         layout.addLayout(form)
+        layout.addStretch()
+        self.scroll.setWidget(inside)
+        layout = QVBoxLayout(lower)
+        layout.setContentsMargins(9, 0, 9, 0)
         layout.addLayout(buttons)
         layout.addWidget(self.others, 1)
-        self.scroll.setWidget(inside)
+        sizes = self.splitter.sizes()
+        if self.splitter.count() > 1:
+            old = self.splitter.widget(1)
+            old.setParent(None)
+            old.deleteLater()
+        self.splitter.addWidget(lower)
+        self.splitter.setSizes(sizes)
 
     def _show_note(self):
         text = "The converted book gets these tags. The original file is not changed."
@@ -563,73 +671,28 @@ class ColumnsDialog(ListDialog):
 
 # ---------------------------------------------------------------- cover
 
-def to_jpeg(image, quality):
-    flat = QImage(image.size(), QImage.Format_RGB32)
-    flat.fill(QColor("white"))      # JPEG has no transparency
-    painter = QPainter(flat)
-    painter.drawImage(0, 0, image)
-    painter.end()
-    data = QByteArray()
-    buffer = QBuffer(data)
-    buffer.open(QIODevice.WriteOnly)
-    flat.save(buffer, "JPEG", quality)
-    return data.data()
-
-
 class CoverDialog(QDialog):
-    """Shows a new cover and offers to compress it. The result is in self.data."""
+    """Shows a new cover and offers to convert it. The result is in self.data."""
 
-    def __init__(self, original, compress=True, quality=90, parent=None):
+    def __init__(self, original, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Cover")
-        self.original, self.data = original, original
-        self.image = QImage.fromData(original)
-        # Audiobook files only hold these two kinds.
-        self.usable = original.startswith((b"\x89PNG", b"\xff\xd8"))
-        self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setFixedSize(320, 320)
-        self.compress = QCheckBox("Compress as JPEG")
-        self.compress.setChecked(compress or not self.usable)
-        self.compress.setEnabled(self.usable)
-        self.slider, self.quality = QSlider(Qt.Horizontal), QSpinBox(suffix="%")
-        for control in (self.slider, self.quality):
-            control.setRange(10, 100)
-            control.setValue(quality)
-        self.slider.valueChanged.connect(self.quality.setValue)
-        self.quality.valueChanged.connect(self.slider.setValue)
-        # Compressing takes a moment, so wait until the slider rests.
-        self.pause = QTimer(self, singleShot=True, interval=250)
-        self.pause.timeout.connect(self.update_result)
-        self.quality.valueChanged.connect(lambda: self.pause.start())
-        self.compress.toggled.connect(self.update_result)
-        self.result = QLabel()
-        grid = QGridLayout()
-        grid.addWidget(self.compress, 0, 0, 1, 3)
-        grid.addWidget(QLabel("Quality:"), 1, 0)
-        grid.addWidget(self.slider, 1, 1)
-        grid.addWidget(self.quality, 1, 2)
-        grid.addWidget(self.result, 2, 0, 1, 3)
+        self.data = original
+        self.preview = Picture()
+        self.preview.setMinimumSize(280, 280)
+        self.options = CoverOptions()
+        self.options.changed.connect(lambda: self.preview.show_picture(self.options.data))
+        self.options.show_original(original)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.preview, 0, Qt.AlignCenter)
-        layout.addLayout(grid)
+        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.options)
         layout.addWidget(box)
-        self.update_result()
+        self.resize(420, 520)
+        settings.keep_size(self, "cover")
 
     def accept(self):
-        if self.pause.isActive():
-            self.update_result()
+        self.data = self.options.result()
         super().accept()
-
-    def update_result(self):
-        self.pause.stop()
-        on = self.compress.isChecked()
-        self.slider.setEnabled(on)
-        self.quality.setEnabled(on)
-        self.data = to_jpeg(self.image, self.quality.value()) if on else self.original
-        self.result.setText(f"{self.image.width()} × {self.image.height()} pixels. "
-                            f"Before: {size_text(self.original)}. Now: {size_text(self.data)}.")
-        self.preview.setPixmap(QPixmap.fromImage(QImage.fromData(self.data)).scaled(
-            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))

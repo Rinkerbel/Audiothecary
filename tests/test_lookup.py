@@ -1,9 +1,11 @@
 """Tests for the online lookup. They talk to a server on this computer, not to the real sites."""
 
 import json
+import os
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -207,7 +209,7 @@ def test_waits_when_asked_to(server, monkeypatch):
 
 @pytest.mark.parametrize("answer, message", [
     ((503, {}, {}), "error 503"), ((400, {}, {}), "error 400"),
-    ((403, {}, {}), "does not let apps"), ((202, {}, b"captcha"), "does not let apps"),
+    ((403, {}, {}), "does not let the app"), ((202, {}, b"captcha"), "you are a person"),
     ((200, {}, b"<html>"), "cannot be read")])
 def test_problems(server, monkeypatch, answer, message):
     monkeypatch.setattr(lookup, "TRIES", 1)
@@ -462,3 +464,61 @@ def test_readme_example_works(tmp_path):
     (tmp_path / "example.py").write_text(code, encoding="utf-8")
     log = []
     assert len(sources.load(tmp_path, log.append)) == 4, log
+
+
+def test_answers_stay_on_disk(server, tmp_path, monkeypatch):
+    kept = lookup.Kept
+    monkeypatch.setattr(kept, "folder", tmp_path / "cache")
+    server.answers = [(200, {}, {"a": 1}), (404, {}, {}), (200, {}, {"a": 2}), (200, {}, {"b": 1})]
+    web, address = lookup.Web(audnexus.source), server.address
+
+    def after_a_new_start(path, web=web):
+        lookup._answers.clear()
+        return web.json(address + path)
+
+    assert after_a_new_start("/a") == after_a_new_start("/a") == {"a": 1}
+    assert after_a_new_start("/none") is None and after_a_new_start("/none") is None
+    assert len(server.asked) == 2
+    assert after_a_new_start("/a", lookup.Web(audnexus.source, fresh=True)) == {"a": 2}
+    assert after_a_new_start("/a") == {"a": 2} and len(server.asked) == 3
+    for path in kept.files():               # two days later only what was found is still there
+        os.utime(path, (time.time() - 2 * 86400,) * 2)
+    assert after_a_new_start("/a") == {"a": 2} and len(server.asked) == 3
+    assert after_a_new_start("/none") == {"b": 1}
+    monkeypatch.setattr(kept, "MOST", 8)    # the oldest one has to go
+    kept._make_room()
+    assert len(kept.files()) == 1 and kept.size() == 8
+    kept.clear()
+    assert not kept.files() and not lookup._answers
+
+
+def test_problems_and_keys_are_not_kept(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(lookup.Kept, "folder", tmp_path / "cache")
+    server.answers = [(202, {}, b"captcha"), (200, {}, b"<p>search-abcdefghij0123456789xyz</p>")]
+    with pytest.raises(lookup.NeedsPerson) as problem:
+        lookup.Web(sevenseas.source).page(server.address + "/x")
+    assert problem.value.address == server.address + "/x" and not lookup.Kept.files()
+    lookup.Web(yenpress.source).page(server.address + "/y")
+    assert [b"search-" in p.read_bytes() for p in lookup.Kept.files()] == [False]
+
+
+def test_page_from_a_window(server, monkeypatch):
+    """After a check, everything of that source comes through the window, and nothing else does."""
+    seen = []
+
+    def reader(address, stopped, is_page):
+        seen.append((address, is_page('<div id="volume-meta">'), is_page("<p>Are you there?</p>")))
+        return b"<p>read</p>"
+
+    monkeypatch.setitem(lookup.readers, "Seven Seas", reader)
+    assert lookup.Web(sevenseas.source).page(server.address + "/x") == "<p>read</p>"
+    assert seen == [(server.address + "/x", True, False)] and not server.asked
+
+
+def test_little_to_compare_is_not_certain():
+    title_only = make_book(title="The Hobbit", duration=0)
+    sure = make_book(title="The Hobbit", author="J. R. R. Tolkien")
+    found = result(664, title="The Hobbit", author="J. R. R. Tolkien")
+    assert lookup.score(found, sure) == 1 and 0.8 < lookup.score(found, title_only) < 0.95
+    text = lookup.explain_score(found, title_only)
+    assert "Title: 100%" in text and "little to compare" in text and "author" in text

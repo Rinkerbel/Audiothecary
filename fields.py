@@ -1,6 +1,5 @@
 """The two lists that can be customized: the fields of the tag editor and the columns of the list."""
 
-import json
 from dataclasses import dataclass
 
 import engine
@@ -42,7 +41,7 @@ def default_fields():
             Field("Series", "series"), Field("Part", "part", "number"), Field("Genre", "GENRE"),
             Field("Release date", "DATE", "date"), Field("Publisher", "PUBLISHER"),
             Field("Language", "LANGUAGE"), Field("ASIN", "ASIN"),
-            Field("Description", "DESCRIPTION", "long")]
+            Field("ISBN", "ISBN"), Field("Description", "DESCRIPTION", "long")]
 
 
 def info_column(label):
@@ -76,34 +75,3 @@ def problem(fields, required=VOICE_FIELDS):
     missing = [name for name in required if name not in {f.name for f in fields}]
     return f"The line for {STORED_AS.get(missing[0], missing[0])} is missing." if missing else ""
 
-
-def _load(store, key, default, required):
-    try:
-        fields = [Field(label, name, kind) for label, name, kind
-                  in json.loads(store.value(key, "", str))]
-        kinds = {kind for _, kind in KINDS}
-        info = {column.name for column in map(info_column, INFO_KINDS)}
-        usable = all(f.kind in kinds and (not f.is_info or f.name in info) for f in fields)
-        return default if not usable or problem(fields, required) else fields
-    except (AttributeError, TypeError, ValueError):
-        return default
-
-
-def _save(store, key, fields):
-    store.setValue(key, json.dumps([[f.label, f.name, f.kind] for f in fields], ensure_ascii=False))
-
-
-def load_fields(store):
-    return _load(store, "fields", default_fields(), VOICE_FIELDS)
-
-
-def save_fields(store, fields):
-    _save(store, "fields", fields)
-
-
-def load_columns(store):
-    return _load(store, "column_list", default_columns(), ["title"])
-
-
-def save_columns(store, columns):
-    _save(store, "column_list", columns)
