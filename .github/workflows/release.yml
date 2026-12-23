@@ -1,10 +1,13 @@
 # Builds and tests the app for Windows and Linux. A tag such as v1.4 also publishes a release, with
 # the text for that version from CHANGELOG.md. It can be started by hand to only build and test.
+# A change of the ffmpeg folder on main only builds ffmpeg, because every tag can use the cache of main.
 name: Build and release
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: ["ffmpeg/**"]        # does not count for tags
   workflow_dispatch:
 
 permissions:
@@ -12,7 +15,7 @@ permissions:
 
 concurrency:
   group: ${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   version:
@@ -65,6 +68,7 @@ jobs:
           retention-days: 1
 
   app:
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     needs: ffmpeg
     strategy:
       fail-fast: false
@@ -87,6 +91,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
       - uses: actions/download-artifact@v8
         with:
           name: ffmpeg-${{ runner.os }}

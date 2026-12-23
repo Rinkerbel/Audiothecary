@@ -55,7 +55,7 @@ PKG_CONFIG_LIBDIR="$work/out/lib/pkgconfig" ./configure "${cross[@]}" \
     --enable-decoder=aac,aac_latm,mp3float,mp2float,libopus,vorbis,flac,alac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,mjpeg,png,bmp,webp \
     --enable-parser=aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3,mjpeg,png,webp \
     --enable-encoder=libopus,pcm_s16le \
-    --enable-filter=aresample,aformat,anull,atrim,abuffer,abuffersink \
+    --enable-filter=concat,aresample,aformat,anull,atrim,abuffer,abuffersink \
     --enable-bsf=aac_adtstoasc
 make -j "$(nproc)"
 for tool in ffmpeg ffprobe; do
