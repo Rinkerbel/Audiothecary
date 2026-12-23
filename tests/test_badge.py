@@ -77,12 +77,12 @@ def test_the_text_ends_before_the_badge(window):
     before = [badge(window, row, width) for width in range(wide, 5, -1)]
     kinds = [text for n, text in enumerate(before) if not n or before[n - 1] != text]
     assert kinds == ["12 files", "12", ""]
-    for width in range(60, wide, 7):
+    for width in range(20, wide, 3):
         text, taken, _ = window.table.itemDelegate()._badge(row, width)
         how = option(window, index, width)
         if taken:
             assert how.fontMetrics.horizontalAdvance(how.text) <= width - taken
-            assert how.text.endswith("…") or how.text == row.book.title
+            assert len(how.text) >= 4 and how.text.endswith("…") or how.text == row.book.title
 
 
 @pytest.mark.parametrize("status", ["Ready", "Done", "Failed"])

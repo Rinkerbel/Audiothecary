@@ -10,7 +10,7 @@ import settings
 from engine import Book
 from fields import Field, default_columns
 from join_dialog import JoinDialog
-from table import WIDER, BookModel, BookTable, Row, make_column
+from table import OLDER_WIDTHS, WIDER, BookModel, BookTable, Row, make_column
 from test_app import cell, window       # noqa: F401  (a fixture)
 from widgets import PADDING, NumberBox
 
@@ -111,18 +111,31 @@ def test_the_width_for_the_whole_text(full):
     assert delegate.inset > 0
 
 
-def test_widths_from_before(window):
-    table, name = window.table, "title"
+@pytest.mark.parametrize("extra", [0, WIDER], ids=["rc3", "rc4"])
+def test_widths_from_before(window, extra):
+    table = window.table
     now = {column.key: column.width for column in window.model.columns}
-    old = {"sort": ["", False], "columns": [["title", now["title"] - WIDER, True], ["author", 222, True]]}
+    old = {"sort": ["", False], "columns": [
+        ["title", OLDER_WIDTHS["title"] + extra, True], ["author", 222, True],
+        ["length", now["length"] - WIDER + extra, True]]}
     table.restore_layout(old)
-    assert table.widths["title"] == now["title"] and table.widths["author"] == 222
-    table.widths[name] = now[name] - WIDER      # chosen now, so it stays
+    assert [table.widths[name] for name in ("title", "author", "length")] == [now["title"], 222, now["length"]]
+    table.widths["title"] = OLDER_WIDTHS["title"] + extra       # chosen now, so it stays
     window._save_columns()
-    assert settings.load_layout(window.store)["padded"]
     again = BookTable(BookModel())
     again.restore_layout(settings.load_layout(window.store))
-    assert again.widths[name] == now[name] - WIDER
+    assert again.widths["title"] == OLDER_WIDTHS["title"] + extra
+
+
+def test_the_usual_columns_fit_beside_a_scroll_bar(window):
+    window.resize(1200, 700)
+    for number in range(60):
+        window.model.add(Row(Book(Path(f"C:/x/{number}.m4b"), duration=3600, size=10)))
+    window._refresh()
+    QApplication.processEvents()
+    assert window.table.verticalScrollBar().isVisible()
+    assert not window.table.horizontalScrollBar().isVisible()
+    assert sum(column.width for column in window.model.columns if column.shown) <= 1160
 
 
 def test_headings_of_the_join_window(window):

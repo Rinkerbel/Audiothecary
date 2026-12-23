@@ -65,7 +65,10 @@ def joined_from(book, most=10):
     return "\n".join([f"Joined from {len(names)} files:", *names[:most], *more])
 
 
-WIDER = 12          # than the columns were before cells had more padding
+WIDER = 12          # than the numbers below, because cells got more padding later
+LAYOUT = 2          # goes up when the usual widths change
+# What was usual before, without WIDER, for columns that are narrower now.
+OLDER_WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "status": 165}
 
 
 @dataclass
@@ -108,12 +111,12 @@ FILE_COLUMNS = {
     "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
-    "Status": (165, lambda r: status(r)),
+    "Status": (143, lambda r: status(r)),
 }
 # Amounts end on one line, so that they can be compared. Other numbers are more like a name.
 AMOUNTS = {"length", "size", "new size", "bitrate", "sample rate"}
 INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
-WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "LANGUAGE": 70}
+WIDTHS = {"title": 218, "author": 113, "narrator": 113, "series": 118, "part": 38, "LANGUAGE": 70}
 SHOWN = {"title", "author", "narrator", "series", "part",
          *(INFO + name for name in ("chapters", "length", "size", "new size", "status"))}
 DEFAULT_NAMES = [column.name for column in default_columns()]
@@ -421,7 +424,8 @@ class TintedDelegate(QStyledItemDelegate):
     def _badge(self, row, width):
         """The text of the badge of a joined book, how wide it is, and its font.
 
-        In a narrow column it is only the number, or nothing at all.
+        In a narrow column it is only the number, or nothing at all if the title would not have room
+        for a few letters.
         """
         font, count = self.parent().font(), len(row.book.files)
         key = font.key(), count
@@ -431,10 +435,14 @@ class TintedDelegate(QStyledItemDelegate):
             small = QFont(font)
             small.setPointSizeF(font.pointSizeF() * 0.9)
             metrics = QFontMetrics(small)
-            self.badges[key] = small, [(text, metrics.horizontalAdvance(text) + metrics.ascent()
+            bold = QFont(font)
+            bold.setBold(True)
+            self.badges[key] = small, QFontMetrics(bold).horizontalAdvance("Some…"), [(text, metrics.horizontalAdvance(text) + metrics.ascent()
                                         + 4 * self.GAP) for text in (f"{count} files", str(count))]
-        font, (long, short) = self.badges[key]
-        text, taken = long if long[1] <= 0.4 * width else short if short[1] <= 0.6 * width else ("", 0)
+        font, least, (long, short) = self.badges[key]
+        room = width - 2 * PADDING - least
+        text, taken = (long if long[1] <= min(0.4 * width, room) else
+                       short if short[1] <= min(0.6 * width, room) else ("", 0))
         return text, taken, font
 
     def _paint_badge(self, painter, option, row, right):
@@ -611,7 +619,7 @@ class BookTable(QTableView):
         before = {column[0]: column for column in state["columns"]}
         self.books.set_columns(fields)
         self.reset_columns()
-        self.restore_layout({"padded": True, "sort": state["sort"], "columns": [
+        self.restore_layout({"layout": LAYOUT, "sort": state["sort"], "columns": [
             before.get(c.key, [c.key, c.width, c.shown]) for c in self.books.columns]})
         select = QItemSelectionModel.Select | QItemSelectionModel.Rows
         for row in chosen:
@@ -666,7 +674,7 @@ class BookTable(QTableView):
 
     def layout_state(self):
         header, columns = self.horizontalHeader(), self.books.columns
-        return {"padded": True, "columns": [[columns[i].key, self.widths.get(columns[i].key, columns[i].width),
+        return {"layout": LAYOUT, "columns": [[columns[i].key, self.widths.get(columns[i].key, columns[i].width),
                              not self.isColumnHidden(i)]
                             for i in map(header.logicalIndex, range(len(columns)))],
                 "sort": [columns[header.sortIndicatorSection()].key
@@ -681,7 +689,8 @@ class BookTable(QTableView):
             index = keys.index(key)
             header.moveSection(header.visualIndex(index), position)
             usual = self.books.columns[index].width
-            if not state.get("padded") and int(width) == usual - WIDER:
+            older = OLDER_WIDTHS.get(key, usual - WIDER)
+            if state.get("layout", 0) < LAYOUT and int(width) in (older, older + WIDER):
                 width = usual       # nobody chose it
             self.widths[key] = max(20, int(width))
             self.setColumnWidth(index, self.widths[key])
