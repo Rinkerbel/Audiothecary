@@ -662,6 +662,14 @@ class BookTable(QTableView):
         self.selectionModel().select(
             chosen, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
 
+    def show_row(self, row):
+        self.select_rows([row])
+        index = self.sorter.mapFromSource(self.books.index(self.books.rows.index(row), 0))
+        self.selectionModel().setCurrentIndex(
+            index.siblingAtColumn(max(self.currentIndex().column(), 0)),
+            QItemSelectionModel.NoUpdate)
+        self.scrollTo(self.currentIndex())
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if not self.books.rows:

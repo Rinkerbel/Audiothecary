@@ -41,8 +41,10 @@ The text under a version becomes the text of its release on GitHub.
 - **The list of books is still there after a restart.** Books whose files are not where they were are red and
   say File not found. **Remove missing
   books** in the right-click menu takes all of them out of the list.
-- The tag editor for several books has Back and Next: first all books at once, then a page for each of them.
-  Alt+Left and Alt+Right do the same, and the cursor stays in its field.
+- The tag editor of one book has Back and Next, which save it and go through the books in the order of the
+  list. Alt+Left and Alt+Right do the same, and the cursor stays in its field. Cancel only discards the changes
+  to the book that is shown.
+- Looking up the covers of several books saves each one when you choose it, so Cancel keeps the ones before.
 - There is no frame around a single cell any more in the other tables where whole rows are selected.
 - The window for joining always shows all choices for the chapters and says how many come out. Merging puts a
   chapter that goes on in the next file together again.

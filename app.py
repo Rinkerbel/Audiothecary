@@ -753,11 +753,16 @@ class Window(QMainWindow):
     def edit_tags(self, start=""):
         rows = self._editable_rows()
         if rows:
+            # In the order that the list has now. Saving a book may give it another place.
+            order = [row for row in self.table.ordered_rows() if row.status != MISSING]
+            by_book = {id(row.book): row for row in order}
             editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup,
-                               start)
+                               start, [row.book for row in order])
             editor.fields_changed.connect(self.set_fields)
-            if editor.exec():
-                self._edited(rows)
+            editor.saved.connect(lambda books: self._edited([by_book[id(b)] for b in books]))
+            editor.exec()
+            if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
+                self.table.show_row(last)
             self._remember_lookup()
 
     # ---- newer files of the lookup sources
@@ -857,10 +862,12 @@ class Window(QMainWindow):
         rows = self._editable_rows()
         if rows and can_look_up(self.lookup, self):
             dialog = LookupDialog([row.book for row in rows], self.fields, self.lookup, self, True)
-            if dialog.exec():
-                for number, choice in dialog.chosen.items():
-                    rows[number].book.set_cover(choice.cover)
-                self._edited(rows)
+
+            def use(number, choice):
+                rows[number].book.set_cover(choice.cover)
+                self._edited([rows[number]])
+            dialog.taken.connect(use)
+            dialog.exec()
             self._remember_lookup()
 
     def set_fields(self, fields):

@@ -64,8 +64,9 @@ the list, right-click it and choose **Remove missing books**.
 ## Edit tags
 
 - Double-click a book, or right-click it, for the tag editor. With several books selected, it edits
-  all of them at once; **Next** and **Back** (Alt+Right and Alt+Left) go to a page for each book, and OK
-  saves all pages. Click a cell of a selected row, or press F2, to edit it in the list.
+  all of them at once. With one book, **Next** and **Back** (Alt+Right and Alt+Left) save it and go
+  through the books in the order of the list. **Cancel** only discards the changes to the book that is
+  shown. Click a cell of a selected row, or press F2, to edit it in the list.
 - The arrow at the top right of the selected book collapses its details, so that a small screen has more
   room for the list. A warning sign there says if something is wrong with the book.
 - Click the cover to choose another one. Right-click it to look one up online, or to convert, shrink,

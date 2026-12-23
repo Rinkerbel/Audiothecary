@@ -218,6 +218,8 @@ class LookupDialog(QDialog):
     covers_only, there is nothing else to choose.
     """
 
+    taken = Signal(int, object)     # the number of a book and its Choice
+
     def __init__(self, books, fields, online=None, parent=None, covers_only=False):
         super().__init__(parent)
         self.online = online or Online()
@@ -394,11 +396,15 @@ class LookupDialog(QDialog):
         self.skip.clicked.connect(self.skip_book)
         self.skip.setToolTip("Takes nothing over for this book")
         self.finish.clicked.connect(self.accept)
-        self.finish.setToolTip("Keeps what you took over so far and leaves out the other books")
+        self.finish.setToolTip("Leaves out the other books" if covers_only else
+                               "Keeps what you took over so far and leaves out the other books")
         for button in (self.back, self.skip, self.finish):
             button.setVisible(several)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
+        if several:
+            cancel.setToolTip("Changes nothing for this book. The covers of the books before it are "
+                              "saved." if covers_only else "Leaves out all of these books")
         bottom = QHBoxLayout()
         bottom.addWidget(QLabel("Your files do not change until you save and convert."), 1)
         for button in (self.back, self.use, self.skip, self.finish, cancel):
@@ -1057,6 +1063,7 @@ class LookupDialog(QDialog):
             if self.cover.isChecked():
                 choice.cover = self.options.result()
             self.chosen[self.at] = choice
+            self.taken.emit(self.at, choice)
             self.next_book()
 
         if not self.cover.isChecked() or self.options.original:
