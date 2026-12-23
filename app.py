@@ -30,12 +30,14 @@ import check_window
 import lookup
 import settings
 import source_files
+import theme
 from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from made import MadeStore
 import widgets
 from lookup_dialog import LookupDialog, Online, can_look_up
+from theme import ThemeButton, follow
 from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from sizes import size_text
@@ -144,8 +146,9 @@ class Window(QMainWindow):
                              self.store.value("Lookup/browser", "", str), SOURCES,
                              self._load_sources)
         self._find_ffmpeg()
-        self._show_details()
         self._refresh()
+        self._show_details()
+        follow(self, color_boxes)       # when the theme changes
 
     @property
     def rows(self):
@@ -346,7 +349,12 @@ class Window(QMainWindow):
         grid.addWidget(self.log_button, 8, 0)
         self.puzzle = SourcesButton()
         self.puzzle.clicked.connect(lambda: self.show_sources())
-        grid.addWidget(self.puzzle, 8, 3, Qt.AlignRight)
+        corner = QHBoxLayout()
+        corner.addStretch()
+        self.theme = ThemeButton(self.store)
+        corner.addWidget(self.theme)
+        corner.addWidget(self.puzzle)
+        grid.addLayout(corner, 8, 2, 1, 2)
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -1161,10 +1169,16 @@ class Window(QMainWindow):
             event.ignore()
 
 
-def use_style(app):
-    app.setStyle("Fusion")  # follows the light or dark setting of the system
-    # On Windows, Qt fills boxes in blue also when they are not ticked.
-    app.setPalette(app.palette(), "QCheckBox")
+def color_boxes():
+    """On Windows, Qt fills boxes in blue also when they are not ticked."""
+    if QApplication.palette("QCheckBox") != QApplication.palette():
+        QApplication.setPalette(QApplication.palette(), "QCheckBox")
+
+
+def use_style(app, name="auto"):
+    app.setStyle("Fusion")
+    theme.use(name)
+    color_boxes()
 
 
 def main():
@@ -1175,8 +1189,8 @@ def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
-    use_style(app)
     store, note = open_store()
+    use_style(app, store.value("Window/theme", "auto", str))
     window = Window(store)
     window._log(note)
 

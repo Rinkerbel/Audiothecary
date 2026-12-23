@@ -21,6 +21,7 @@ from fields import (
     info_column, name_of, problem,
 )
 from lookup_dialog import Choice, LookupDialog, Online, can_look_up
+from theme import follow
 from widgets import DateButton, LongText, NumberBox, Picture, is_number, wrap
 
 
@@ -149,6 +150,7 @@ class OpusDialog(QDialog):
                        self.frame.valueChanged, self.loss.valueChanged, self.dtx.toggled,
                        self.phase.toggled):
             signal.connect(self._changed)
+        follow(self, self._color)
 
     def _pick(self, bitrate):
         self.bitrate.setValue(bitrate)
@@ -182,15 +184,20 @@ class OpusDialog(QDialog):
             texts.append(f"{names[name]} {value}")
         return texts
 
-    def _changed(self, *_):
+    def _color(self):
         for number, button in self.bitrates.items():
             chosen = number == self.bitrate.value()
-            button.setChecked(chosen)
-            palette = self.palette()
+            usual, palette = self.palette(), QPalette()
             if chosen:      # a pressed button alone is hard to see on a dark background
-                palette.setColor(QPalette.Button, palette.color(QPalette.Highlight))
-                palette.setColor(QPalette.ButtonText, palette.color(QPalette.HighlightedText))
+                palette.setColor(QPalette.Button, usual.color(QPalette.Active, QPalette.Highlight))
+                palette.setColor(QPalette.ButtonText,
+                                 usual.color(QPalette.Active, QPalette.HighlightedText))
             button.setPalette(palette)
+
+    def _changed(self, *_):
+        for number, button in self.bitrates.items():
+            button.setChecked(number == self.bitrate.value())
+        self._color()
         self.size_text.setText(self.size_of(self.settings()) or "No books in the list")
         advanced = self.differences(self.NAMES)
         self.changes.setText("changed: " + ", ".join(advanced) if advanced else "all as usual")

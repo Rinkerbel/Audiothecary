@@ -15,6 +15,7 @@ The text under a version becomes the text of its release on GitHub.
   it into a folder called `sources` next to the app.
 - The piece of a puzzle in the corner opens a window with the sources, their versions and their status. The
   app looks for newer ones when it starts, and asks before it uses them.
+- A button in the corner switches between the light theme, the dark theme and that of the system.
 - The lookup says clearly when a search failed and why, and offers saved pages only where they can be read.
 - Empty cells in the list of books have a dim dash and are always last when you sort. A file name that is
   shown instead of a title is in italics.

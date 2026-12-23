@@ -6,15 +6,17 @@ from decimal import Decimal
 
 from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QIcon, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+    QBrush, QColor, QFont, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
     QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QPlainTextEdit, QStyledItemDelegate,
-    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit,
+    QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from drawing import draw
 from sizes import size_text
+from theme import follow
 
 NUMBER = re.compile(r"\d*\.?\d*")
 
@@ -240,17 +242,6 @@ class Ticks(QStyledItemDelegate):
             option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
 
 
-def _draw(color, paint):
-    picture = QPixmap(32, 32)
-    picture.fill(Qt.transparent)
-    painter = QPainter(picture)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(color, 2))
-    paint(painter)
-    painter.end()
-    return QIcon(picture)
-
-
 def _calendar_icon(color):
     def paint(painter):
         painter.setRenderHint(QPainter.Antialiasing, False)
@@ -261,7 +252,7 @@ def _calendar_icon(color):
         for x in (9, 15, 21):
             for y in (17, 22):
                 painter.fillRect(x, y, 3, 3, color)
-    return _draw(color, paint)
+    return draw(color, paint)
 
 
 def puzzle_icon(color, dot=None):
@@ -281,7 +272,7 @@ def puzzle_icon(color, dot=None):
         if dot:
             painter.setBrush(dot)
             painter.drawEllipse(QPointF(26, 6), 4.5, 4.5)
-    return _draw(color, paint)
+    return draw(color, paint)
 
 
 def warning_icon(color):
@@ -292,7 +283,7 @@ def warning_icon(color):
         painter.setPen(QPen(color, 3, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(16, 12, 16, 18)
         painter.drawPoint(16, 23)
-    return _draw(color, paint)
+    return draw(color, paint)
 
 
 def _arrow_icon(color, left):
@@ -300,7 +291,7 @@ def _arrow_icon(color, left):
         painter.setPen(QPen(color, 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         tip, back = (12, 20) if left else (20, 12)
         painter.drawPolyline([QPointF(back, 8), QPointF(tip, 16), QPointF(back, 24)])
-    return _draw(color, paint)
+    return draw(color, paint)
 
 
 class Calendar(QCalendarWidget):
@@ -309,8 +300,12 @@ class Calendar(QCalendarWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
-        palette = self.palette()
-        text, bar = palette.color(QPalette.Text), palette.color(QPalette.Button)
+        follow(self, self._color)
+
+    def _color(self):
+        usual, palette = QApplication.palette(), QPalette()
+        text, bar, on_bar = (usual.color(role) for role in (
+            QPalette.Text, QPalette.Button, QPalette.ButtonText))
         chosen = QColor("#2f6fb5")      # white is easy to read on it, in light and in dark
         for group in (QPalette.Active, QPalette.Inactive):
             palette.setColor(group, QPalette.AlternateBase, bar)
@@ -332,10 +327,10 @@ class Calendar(QCalendarWidget):
         self.setDateTextFormat(QDate.currentDate(), today)
         self.findChild(object, "qt_calendar_navigationbar").setStyleSheet(
             f"#qt_calendar_navigationbar {{ background: {bar.name()}; }}"
-            f"QToolButton {{ color: {palette.color(QPalette.ButtonText).name()}; }}")
+            f"QToolButton {{ color: {on_bar.name()}; }}")
         for name, left in (("prevmonth", True), ("nextmonth", False)):
             self.findChild(QToolButton, "qt_calendar_" + name).setIcon(
-                _arrow_icon(palette.color(QPalette.ButtonText), left))
+                _arrow_icon(on_bar, left))
 
 
 class DateButton(QToolButton):
@@ -344,7 +339,8 @@ class DateButton(QToolButton):
     def __init__(self, edit):
         super().__init__(toolTip="Pick a date")
         self.edit = edit
-        self.setIcon(_calendar_icon(self.palette().color(QPalette.ButtonText)))
+        follow(self, lambda: self.setIcon(
+            _calendar_icon(self.palette().color(QPalette.ButtonText))))
         self.setFocusPolicy(Qt.NoFocus)
         self.calendar = Calendar()
         self.calendar.clicked.connect(self.pick)

@@ -3,12 +3,13 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy, QSplitter,
-    QTextBrowser, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
+    QSplitter, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from sizes import size_text
 from table import ROW_COLORS, clock
+from theme import follow
 from widgets import Picture, picture_info, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
@@ -37,7 +38,7 @@ class Value(QLineEdit):
         self.setMinimumWidth(40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setFocusPolicy(Qt.ClickFocus)
-        palette = self.palette()
+        palette = QPalette()
         palette.setColor(QPalette.Base, Qt.transparent)
         self.setPalette(palette)
         self.setTextMargins(-2, 0, 0, 0)
@@ -78,7 +79,7 @@ class Description(QTextBrowser):
         self.setToolTip("Double-click to edit")
         self.viewport().setAutoFillBackground(False)
         self.viewport().setCursor(Qt.ArrowCursor)
-        palette = self.palette()
+        palette = QPalette()
         palette.setColor(QPalette.Base, Qt.transparent)
         self.setPalette(palette)
         self.document().setDocumentMargin(2)
@@ -140,6 +141,7 @@ class BookInfo(QGroupBox):
 
     def __init__(self):
         super().__init__("Selected book")
+        self.tint = None
         self.cover = Cover()
         self.cover.setCursor(Qt.PointingHandCursor)
         self.cover.setToolTip("Click to choose another cover. Right-click for more.")
@@ -198,6 +200,7 @@ class BookInfo(QGroupBox):
         layout = QHBoxLayout(self)
         layout.addWidget(self.cover)
         layout.addLayout(right, 1)
+        follow(self.status, self._color_status)
 
     @staticmethod
     def _caption(name):
@@ -210,8 +213,12 @@ class BookInfo(QGroupBox):
         """In the colours of the list."""
         self.status.setText(" ".join(filter(None, [
             row.status, "" if row.running else row.detail and "– " + row.detail])))
-        palette, dark = self.palette(), self.palette().color(QPalette.Window).lightness() < 128
-        tint = ROW_COLORS.get(row.status)
+        self.tint = ROW_COLORS.get(row.status)
+        self._color_status()
+
+    def _color_status(self):
+        palette, dark = QPalette(), QApplication.palette().color(QPalette.Window).lightness() < 128
+        tint = self.tint
         if tint:
             color = QColor.fromHsv(tint.hue(), 130 if dark else 220, 225 if dark else 130)
             palette.setColor(QPalette.WindowText, color)

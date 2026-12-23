@@ -10,8 +10,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox,
+    QPlainTextEdit, QPushButton, QSplitter,
     QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -24,6 +25,7 @@ from cover_options import CoverOptions
 from sizes import size_text
 from fields import Field
 from source_dialog import open_sources
+from theme import follow
 from widgets import NumberBox, Picture, Ticks, picture_info, warning_icon, wrap
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
@@ -129,13 +131,16 @@ class _AllBox(QCheckBox):
         self.setFocusPolicy(Qt.StrongFocus)
         self.header.sectionResized.connect(self.place)
         self.header.geometriesChanged.connect(self.place)
-        palette = self.palette()
-        text, back = palette.color(QPalette.Text), palette.color(QPalette.Base)
+        follow(self, self._color)
+        self.show_state(0, 0)
+
+    def _color(self):
+        usual, palette = QApplication.palette(), QPalette()
+        text, back = usual.color(QPalette.Text), usual.color(QPalette.Base)
         if text.lightness() > back.lightness():         # as in Ticks
             palette.setColor(QPalette.Base, back.lighter(170))
             palette.setColor(QPalette.Window, QColor("#c0c0c0"))
-            self.setPalette(palette)
-        self.show_state(0, 0)
+        self.setPalette(palette)
 
     def place(self):
         size = self.sizeHint()
@@ -201,7 +206,7 @@ class _Text(QPlainTextEdit):
             self.viewport().setCursor(Qt.ArrowCursor)
 
     def set_color(self, color):
-        palette = self.palette()
+        palette = QPalette()
         palette.setColor(QPalette.Text, color)
         self.setPalette(palette)
 
@@ -406,6 +411,7 @@ class LookupDialog(QDialog):
         settings.keep_size(self, "cover_lookup" if covers_only else "lookup",
                            dividers=self.dividers, sides=self.sides)
         self.next_book()
+        follow(self, self._color)
 
     # ---- work that waits for the internet
 
@@ -886,14 +892,27 @@ class LookupDialog(QDialog):
         differs = text != old
         tick.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if differs else Qt.NoItemFlags)
         tick.setCheckState(Qt.Checked if differs and ticked else Qt.Unchecked)
+        self._color_row(row)
+        if cell := self.values.cellWidget(row, NEW):
+            cell.setToolTip(new.toolTip())
+
+    def _color_row(self, row):
+        """What would not change anything is dim."""
+        differs = self.values.item(row, NEW).data(Qt.UserRole) != self.book.get(self._field(row).name)
         color = self.palette().color(QPalette.Active if differs else QPalette.Disabled,
                                      QPalette.Text)
         for column in (NAME, OLD, NEW):
             self.values.item(row, column).setForeground(color)
             if cell := self.values.cellWidget(row, column):
                 cell.set_color(color)
-                if column == NEW:
-                    cell.setToolTip(new.toolTip())
+
+    def _color(self):
+        """The theme has changed."""
+        self._say(self.status.text(), self.failed)
+        self.values.blockSignals(True)
+        for row in range(self.values.rowCount()):
+            self._color_row(row)
+        self.values.blockSignals(False)
 
     def _kind(self, row):
         return self._field(row).kind

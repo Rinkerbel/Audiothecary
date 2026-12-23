@@ -123,6 +123,8 @@ results, keeps answers for a week, and waits between requests.
   the tag editor. The app remembers them, the columns and the size of its windows.
 - Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
   columns…** in that menu adds columns for other tags or properties of the file.
+- The sun and moon in the lower right corner switch between the light theme, the dark one and that of the
+  system.
 - A book counts as converted when there is a file with its name where it would go.
 - Sizes are in the units of your system: MiB on Windows, like in Explorer, and MB on Linux.
 - One book is encoded in several parts at once and joined at quiet moments. The log says

@@ -73,13 +73,15 @@ FILE_COLUMNS = {
     "Container": (120, lambda r: r.book.container),
     "Codec": (60, lambda r: r.book.codec),
     "Codec profile": (90, lambda r: r.book.profile),
-    "Bitrate": (75, lambda r: f"{r.book.bitrate // 1000} kbps" if r.book.bitrate else "", lambda r: r.book.bitrate),
+    "Bitrate": (75, lambda r: f"{r.book.bitrate // 1000} kbps" if r.book.bitrate else "",
+                lambda r: r.book.bitrate),
     "Sample rate": (85, lambda r: f"{r.book.sample_rate} Hz" if r.book.sample_rate else "",
                     lambda r: r.book.sample_rate),
     "Channels": (65, lambda r: str(r.book.channels or ""), lambda r: r.book.channels),
     "Channel layout": (100, lambda r: r.book.channel_layout),
     "Chapters": (65, lambda r: str(len(r.book.chapters)), lambda r: len(r.book.chapters)),
-    "Length": (70, lambda r: clock(r.book.duration) if r.book.duration else "", lambda r: r.book.duration),
+    "Length": (70, lambda r: clock(r.book.duration) if r.book.duration else "",
+               lambda r: r.book.duration),
     "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
@@ -266,10 +268,11 @@ class TintedDelegate(QStyledItemDelegate):
             if not title:
                 option.text = "–"
                 option.features |= QStyleOptionViewItem.HasDisplay
-            for role in (QPalette.Text, QPalette.HighlightedText):
-                color = option.palette.color(role)
-                color.setAlphaF(0.75 if title else 0.5)
-                option.palette.setColor(QPalette.All, role, color)
+            for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+                for role in (QPalette.Text, QPalette.HighlightedText):
+                    color = option.palette.color(group, role)
+                    color.setAlphaF(0.75 if title else 0.6)
+                    option.palette.setColor(group, role, color)
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
@@ -352,8 +355,9 @@ class BookTable(QTableView):
                        for b, t in zip(base.getRgb()[:3], text.getRgb()[:3])))
         # Setting it causes another palette change, which then ends here.
         if palette.color(QPalette.AlternateBase) != mix:
-            palette.setColor(QPalette.AlternateBase, mix)
-            self.setPalette(palette)
+            changed = QPalette()
+            changed.setColor(QPalette.AlternateBase, mix)
+            self.setPalette(changed)
 
     def changeEvent(self, event):
         super().changeEvent(event)

@@ -2,13 +2,14 @@
 
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QEvent, QSize, Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
 )
 
+from theme import follow
 from widgets import Ticks, puzzle_icon, wrap
 
 COLUMNS = ["", "Source", "Version", "File", "Updates from", "Status"]
@@ -35,6 +36,8 @@ class SourcesButton(QToolButton):
         super().__init__(autoRaise=True)
         self.setIconSize(QSize(20, 20))
         self.setAccessibleName("Lookup sources")
+        self.color = ""
+        follow(self, self._paint)
         self.show_states([])
 
     def show_states(self, states):
@@ -53,11 +56,6 @@ class SourcesButton(QToolButton):
         quiet = self.palette().color(QPalette.PlaceholderText)
         color = QColor(self.color) if self.color else quiet
         self.setIcon(puzzle_icon(color, color if self.color else None))
-
-    def changeEvent(self, event):
-        if event.type() == QEvent.PaletteChange:
-            self._paint()
-        super().changeEvent(event)
 
 
 class SourcesDialog(QDialog):

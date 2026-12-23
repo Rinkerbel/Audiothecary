@@ -1100,7 +1100,12 @@ def test_empty_cells(window):
     table.sortByColumn(author, Qt.DescendingOrder)
     assert names() == ["b.m4b", "c.m4b", "a file.m4b"]
     assert option(0, author).text == "Zed" and option(2, author).text == "–"
-    assert option(2, author).palette.text().color().alphaF() < 0.6
+    empty = option(2, author)       # it owns the palette
+    dim, usual = empty.palette, table.palette()
+    assert dim.text().color().alphaF() < 0.7
+    for group in (QPalette.Active, QPalette.Inactive):      # a selection without focus has others
+        for role in (QPalette.Text, QPalette.HighlightedText):
+            assert dim.color(group, role).rgb() == usual.color(group, role).rgb()
     assert option(0, author).palette.text().color().alphaF() == 1
     index = table.sorter.index(2, author)
     assert index.data() == index.data(Qt.EditRole) == "" and index.data(Qt.ToolTipRole) == "No author"
