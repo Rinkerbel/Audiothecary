@@ -452,6 +452,10 @@ class Book:
         else:
             self.tags.pop(name, None)
 
+    def can_swap(self):
+        """Whether swapping would change anything. With only one name, that one moves to the other."""
+        return self.get("author") != self.get("narrator")
+
     def swap_author_and_narrator(self):
         author, narrator = self.get("author"), self.get("narrator")
         self.set("author", narrator)

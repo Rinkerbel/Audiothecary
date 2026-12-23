@@ -152,6 +152,38 @@ def test_nothing_is_selected_at_the_start(window):
     assert window.swap.isHidden() and not window.rows
 
 
+def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
+    folder = tmp_path / "two"
+    folder.mkdir()
+    for name in ("a.m4b", "b.m4b"):
+        shutil.copyfile(m4b, folder / name)
+    drop(window, folder)
+    window.table.selectAll()
+
+    def names(row, author, narrator):
+        row.book.set("author", author)
+        row.book.set("narrator", narrator)
+        row.saved = row.edits()
+
+    def entry(text):
+        return next(a for a in window._book_menu().actions() if a.text().startswith(text))
+
+    first, second = window.rows
+    for author, narrator, changes in (("", "", False), ("Ann", "Ann", False), ("Ann", "Bob", True),
+                                      ("Ann", "", True), ("", "Bob", True)):
+        names(first, author, narrator)
+        names(second, "", "")
+        assert entry("Swap").isEnabled() == changes, (author, narrator)
+    entry("Swap").trigger()         # only the narrator, and only in the first book
+    assert (first.book.get("author"), first.book.get("narrator")) == ("Bob", "")
+    assert second.book.get("author") == second.book.get("narrator") == ""
+
+    window.table.selectRow(0)
+    assert entry("Show in").isEnabled()
+    window.table.selected_rows()[0].book.path.unlink()
+    assert not entry("Show in").isEnabled()
+
+
 def test_size_after_a_short_test(window, m4b):
     """The size of a short test must not stay behind as the size of the whole book."""
     drop(window, m4b)

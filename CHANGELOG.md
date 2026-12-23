@@ -35,6 +35,8 @@ The text under a version becomes the text of its release on GitHub.
   description, narrator, ASIN and ISBN are also found on its newer pages, and the cover of a saved page.
 - The arrow beside the title of the selected book collapses its details, for small screens.
 - Books without a cover show the same drawn book everywhere, without "No cover" in it.
+- Entries of the right-click menu that would change nothing are greyed out, such as swapping the author and
+  narrator of a book that has neither.
 - A click on a column sorts the results of the lookup.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 

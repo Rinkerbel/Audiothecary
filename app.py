@@ -722,7 +722,7 @@ class Window(QMainWindow):
         settings.save_columns(self.store, self.table.ordered_columns(), self.table.layout_state())
 
     def swap_author_and_narrator(self):
-        rows = self._editable_rows()
+        rows = [row for row in self._editable_rows() if row.book.can_swap()]
         for row in rows:
             row.book.swap_author_and_narrator()
         self._edited(rows)
@@ -790,7 +790,8 @@ class Window(QMainWindow):
         free = bool(rows) and not self.running
         one = len(rows) == 1
         menu.addAction("Edit tags…", lambda: self.edit_tags()).setEnabled(free)
-        menu.addAction("Swap author and narrator", self.swap_author_and_narrator).setEnabled(free)
+        menu.addAction("Swap author and narrator", self.swap_author_and_narrator).setEnabled(
+            free and any(row.book.can_swap() for row in rows))
         menu.addAction("Choose cover…", self.choose_cover).setEnabled(free)
         menu.addAction("Undo all edits", self.undo_edits).setEnabled(
             free and any(row.book.is_edited() for row in rows))
@@ -805,7 +806,8 @@ class Window(QMainWindow):
             free and self.start_button.isEnabled())
         menu.addSeparator()
         menu.addAction("Show in Explorer" if sys.platform == "win32" else "Show in folder",
-                       lambda: self._reveal(rows[0].book.originals[0])).setEnabled(one)
+                       lambda: self._reveal(rows[0].book.originals[0])).setEnabled(
+            one and rows[0].book.originals[0].exists())
         target = self._targets().get(rows[0]) if one else None
         menu.addAction("Show converted file", lambda: self._reveal(target)).setEnabled(
             bool(target and target.exists()))
