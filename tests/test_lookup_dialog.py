@@ -201,7 +201,7 @@ def test_editor_saves_only_with_ok(window, m4b, pictures):  # noqa: F811
     editor.use_found(chosen)
     assert editor.fields["PUBLISHER"].text() == "Recorded Books"
     assert editor.fields["LANGUAGE"].text() == "Typed"
-    assert "cover and chapter names" in editor.note.text()
+    assert "cover and chapters" in editor.note.text()
     editor.reject()
     assert vars(book) == vars(before)
 

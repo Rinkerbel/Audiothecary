@@ -167,6 +167,16 @@ class _Handle(QWidget):
         self.released.emit()
 
 
+class LogView(QPlainTextEdit):
+    """Stays at the end, also when its size changes, unless the user has scrolled away from it."""
+
+    def __init__(self, **options):
+        super().__init__(**options)
+        self.at_end, bar = True, self.verticalScrollBar()
+        bar.valueChanged.connect(lambda value: setattr(self, "at_end", value >= bar.maximum()))
+        bar.rangeChanged.connect(lambda _, last: self.at_end and bar.setValue(last))
+
+
 class LongText(QWidget):
     """A field for long text, which can be dragged higher. The height is remembered by name."""
 

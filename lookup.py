@@ -22,6 +22,8 @@ from math import isfinite
 from pathlib import Path
 from statistics import median
 
+from engine import chapter_problem
+
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
 # In a file name only what looks like B0099RKI5W counts. In a tag it can also be a number.
 # What a source can use of the app. It goes up when a source could need something new.
@@ -102,6 +104,8 @@ class ChapterList:
     names: list
     intro: float = 0            # seconds before the book that the user's file may not have
     accurate: bool = True
+    outro: float = 0            # the same, for the end
+    length: float = 0           # of everything, if it is known
 
 
 class Source:
@@ -454,7 +458,7 @@ def _checked_chapters(source, theirs):
     if theirs is None:
         return None
     if (not isinstance(theirs, ChapterList) or not isinstance(theirs.starts, (list, tuple))
-            or not isinstance(theirs.names, (list, tuple)) or not _is_number(theirs.intro)
+            or not isinstance(theirs.names, (list, tuple)) or not all(map(_is_number, (theirs.intro, theirs.outro, theirs.length)))
             or len(theirs.starts) != len(theirs.names) or len(theirs.names) > MOST_CHAPTERS
             or not all(map(_is_number, theirs.starts))
             or not all(isinstance(n, str) and len(n) <= 1000 for n in theirs.names)):
@@ -512,6 +516,7 @@ SAME_START = 4      # seconds that a chapter may be away from where it should be
 @dataclass
 class Chapters:
     names: list = field(default_factory=list)   # empty if there is nothing to offer
+    starts: list = field(default_factory=list)  # only if the times are new too
     note: str = ""                              # why there is nothing, or what to look out for
     suggested: bool = False
 
@@ -520,32 +525,61 @@ def _is_generic(name):
     return bool(_GENERIC.fullmatch(name.strip()))
 
 
+def _with_times(theirs, book, sure):
+    """All their chapters instead of those of the book, if the book is as long as theirs."""
+    if not theirs.length or not book.duration:
+        return None
+    # What they have more than the book, with what would have to be left out at the start for that.
+    ways = [(0, 0), (theirs.intro, theirs.intro), (theirs.outro, 0),
+            (theirs.intro + theirs.outro, theirs.intro)]
+    more = theirs.length - book.duration
+    usual, shift = min(ways, key=lambda way: abs(more - way[0]))
+    starts = [round(max(0, start - shift), 3) for start in theirs.starts]
+    if abs(more - usual) > SAME_START or starts[0] > theirs.intro + SAME_START:
+        return None
+    starts[0] = 0
+    if chapter_problem([(start, "") for start in starts], book.duration):
+        return None
+    note = (f"These take the place of the {len(book.chapters)} chapters of this book, with other times."
+            if book.chapters else "This book has no chapters, so these bring their times.")
+    if not theirs.accurate:
+        note += " They may be inaccurate."
+    return Chapters([" ".join(name.split()) or f"Chapter {number}"
+                     for number, name in enumerate(theirs.names, 1)], starts, note,
+                    sure and theirs.accurate and not book.chapters)
+
+
 def chapters(source, found, book, stopped=None):
-    """The names a source has for the chapters of this book, if they clearly belong to them."""
+    """The names a source has for the chapters of this book, if they clearly belong to them.
+
+    If it has other chapters than the book, they come with their times.
+    """
     if not source.has_chapters:
         return Chapters(note=f"{source.name} has no chapter names.")
-    if not book.chapters:
-        return Chapters(note="This book has no chapters.")
     theirs = _checked_chapters(source, source.chapters(found, Web(source, stopped)))
     if not theirs or not theirs.names:
         return Chapters(note=f"{source.name} has no chapters for this book.")
+    sure = score(found, book) >= 0.8
     if len(theirs.names) != len(book.chapters):
-        return Chapters(note=f"Not offered: {source.name} has {len(theirs.names)} chapters, and "
-                             f"this book has {len(book.chapters)}.")
+        why = (f"{source.name} has {len(theirs.names)} chapters, and this book has {len(book.chapters)}."
+               if book.chapters else "this book has no chapters, and another length than the one of "
+                                     f"{source.name}.")
+        return _with_times(theirs, book, sure) or Chapters(note=f"Not offered: {why}")
     # Without Audible's spoken intro, everything after the first chapter is a few seconds earlier.
     away = [their - start for their, (start, _) in zip(theirs.starts, book.chapters)]
     shift, most = median(away[1:]) if len(away) > 1 else 0, theirs.intro + SAME_START
     if (abs(shift) > most or abs(away[0]) > most
             or any(abs(seconds - shift) > SAME_START for seconds in away[1:])):
-        return Chapters(note=f"Not offered: the chapters of {source.name} start at other times.")
+        return _with_times(theirs, book, sure) or Chapters(
+            note=f"Not offered: the chapters of {source.name} start at other times.")
     names = [" ".join(name.split()) for name in theirs.names]
     if all(_is_generic(name) or _CREDITS.fullmatch(name) for name in names):
         return Chapters(note=f"Not offered: {source.name} only has numbered chapters too.")
     if names == book.chapter_names:
         return Chapters(note=f"The chapters already have the names that {source.name} has.")
     note = "" if theirs.accurate else f"{source.name} says that these may be inaccurate."
-    return Chapters(names, note, theirs.accurate and all(map(_is_generic, book.chapter_names))
-                    and score(found, book) >= 0.8)
+    return Chapters(names, note=note, suggested=theirs.accurate and sure
+                    and all(map(_is_generic, book.chapter_names)))
 
 
 # ---------------------------------------------------------------- how to look for a book

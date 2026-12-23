@@ -19,6 +19,8 @@ The text under a version becomes the text of its release on GitHub.
 - The lookup says clearly when a search failed and why, and offers saved pages only where they can be read.
 - Empty cells in the list of books have a dim dash and are always last when you sort. A file name that is
   shown instead of a title is in italics.
+- The chapters of a book can be edited: their names, when they start, and how many there are. The online
+  lookup can also bring chapters with their times, for books that have none or other ones.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 
 **Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu

@@ -21,7 +21,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
+    QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -307,8 +307,8 @@ class Window(QMainWindow):
         self.log_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.log_button.setArrowType(Qt.RightArrow)
         self.log_button.toggled.connect(self._show_log)
-        self.log = QPlainTextEdit(readOnly=True, maximumBlockCount=5000)
-        self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.log = widgets.LogView(readOnly=True, maximumBlockCount=5000)
+        self.log.setLineWrapMode(widgets.LogView.NoWrap)
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.log.setMinimumHeight(60)
         self.debug, self.debugging = QCheckBox("Debug log"), threading.Event()

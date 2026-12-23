@@ -35,7 +35,7 @@ class Row:
     parts: list | None = None   # (seconds done, seconds in total) for every part
     new_size: int = 0           # of the converted file, 0 without one that still counts
     estimate: float = 0
-    saved: object = None        # the tags and cover that the converted file has
+    saved: object = None        # the tags, cover and chapters that the converted file has
     made: object = None         # the file and the settings it was converted with
 
     @property
@@ -43,7 +43,8 @@ class Row:
         return self.status.startswith("Converting") or self.status in engine.STAGES
 
     def edits(self):
-        return {name: list(values) for name, values in self.book.tags.items()}, self.book.new_cover
+        return ({name: list(values) for name, values in self.book.tags.items()},
+                self.book.new_cover, list(self.book.chapters))
 
     def has_unsaved_edits(self):
         return self.book.is_edited() if self.saved is None else self.saved != self.edits()

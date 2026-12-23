@@ -256,6 +256,26 @@ def test_new_lines_do_not_disturb_reading_the_log(window):
     assert bar.value() == 5 and window.log.textCursor().selectedText() == chosen != ""
 
 
+def test_low_log_opens_at_the_end(window):
+    for number in range(9):
+        window._log(f"a long line {number} " * 40)
+    window.log_height = 1
+    window.log.setMaximumHeight(60)
+    window.log_button.click()
+    QApplication.processEvents()
+    bar = window.log.verticalScrollBar()
+    assert 0 < bar.value() == bar.maximum()
+    window._log("one more")
+    window.log.setMaximumHeight(100)
+    QApplication.processEvents()
+    assert 0 < bar.value() == bar.maximum()
+    bar.setValue(2)
+    window._log("one more")
+    window.log.setMaximumHeight(60)
+    QApplication.processEvents()
+    assert bar.value() == 2 < bar.maximum()
+
+
 def test_debug_log_during_a_run(window, m4b, tmp_path):
     assert not window.debug.isChecked()
     drop(window, m4b)

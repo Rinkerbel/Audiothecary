@@ -9,11 +9,12 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
-    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 import engine
 import settings
+from chapter_editor import ChapterEditor
 from cover_options import CoverOptions
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
 from fields import (
@@ -289,6 +290,14 @@ class TagEditor(QDialog):
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.splitter.addWidget(self.scroll)
         self._fill({})
+        self.tabs = self.chapters = None
+        if len(books) == 1:
+            self.chapters = ChapterEditor(books[0])
+            self.chapters.changed.connect(self._count_chapters)
+            self.tabs = QTabWidget()
+            self.tabs.addTab(self.splitter, "Tags")
+            self.tabs.addTab(self.chapters, "")
+            self._count_chapters()
         self.note = QLabel()
         self.note.setWordWrap(True)
         self._show_note()
@@ -308,7 +317,7 @@ class TagEditor(QDialog):
         bottom.addWidget(customize)
         bottom.addWidget(box)
         outer = QVBoxLayout(self)
-        outer.addWidget(self.splitter, 1)
+        outer.addWidget(self.tabs or self.splitter, 1)
         outer.addWidget(self.note)
         outer.addLayout(bottom)
         self.resize(720, 760)
@@ -405,10 +414,13 @@ class TagEditor(QDialog):
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
 
+    def _count_chapters(self):
+        self.tabs.setTabText(1, f"Chapters ({len(self.chapters.chapters)})")
+
     def _show_note(self):
-        text = "The converted book gets these tags. The original file is not changed."
+        text = "The converted book gets what is here. The original file is not changed."
         extra = {"cover": any(c.cover is not None for c in self.online.values()),
-                 "chapter names": any(c.chapters for c in self.online.values())}
+                 "chapters": any(c.chapters for c in self.online.values())}
         if len(self.books) > 1 and self.online:
             text += f" OK also saves what was found online for {len(self.online)} of these books."
         elif any(extra.values()):
@@ -428,8 +440,10 @@ class TagEditor(QDialog):
                 book.set(name, text)
             if choice.cover is not None:
                 book.set_cover(choice.cover)
-            if choice.chapters:
-                book.set_chapter_names(choice.chapters)
+            if self.chapters:
+                self.chapters.apply(book)       # also what was found online
+            elif choice.chapters:
+                choice.use_chapters(book)
 
     def look_up(self):
         self.setFocus()     # finishes a cell that is still being typed in
@@ -447,9 +461,14 @@ class TagEditor(QDialog):
                 # Show them in the fields, where they can still be changed.
                 self._fill({**dict(self.changes()), **values})
                 values = {}
+                if choice.starts:
+                    self.chapters.show_chapters(list(zip(choice.starts, choice.chapters)))
+                elif choice.chapters:
+                    self.chapters.set_names(choice.chapters)
+            new = choice if choice.chapters else before
             self.online[number] = Choice(
                 values, before.cover if choice.cover is None else choice.cover,
-                choice.chapters or before.chapters)
+                new.chapters, new.starts)
         self._show_note()
 
     def customize(self):
@@ -523,6 +542,10 @@ class TagEditor(QDialog):
                 QMessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
                                                   "Choose another name.")
                 return
+        if self.chapters and (text := self.chapters.problem()):
+            self.tabs.setCurrentIndex(1)
+            QMessageBox.warning(self, "Chapters", text)
+            return
         self._apply(self.books, changes)
         super().accept()
 

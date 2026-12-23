@@ -26,6 +26,7 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 
+from chapter_file import chapter_file
 from languages import language_code
 
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
@@ -307,7 +308,7 @@ class Book:
     file_has_cover: bool = False
     file_cover_size: int = 0
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
-    file_chapters: list = field(default_factory=list)   # with the names that are in the file
+    file_chapters: list = field(default_factory=list)   # as they are in the file
 
     def __post_init__(self):
         self.file_chapters = list(self.chapters)
@@ -456,11 +457,17 @@ class Book:
         return [name for _, name in self.chapters]
 
     def set_chapter_names(self, names):
-        """Rename all chapters. Their times always stay as they are in the file."""
-        if len(names) != len(self.file_chapters):
+        """Rename all chapters, which keep their times."""
+        if len(names) != len(self.chapters):
             raise ValueError("There must be one name for every chapter.")
         self.chapters = [(start, " ".join(name.split()))
-                         for (start, _), name in zip(self.file_chapters, names)]
+                         for (start, _), name in zip(self.chapters, names)]
+
+    def set_chapters(self, chapters):
+        """Other chapters, as (start in seconds, name)."""
+        if problem := chapter_problem(chapters, self.duration):
+            raise ValueError(problem)
+        self.chapters = [(start, " ".join(name.split())) for start, name in chapters]
 
     def original_tags(self):
         return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
@@ -473,6 +480,16 @@ class Book:
         self.tags = self.original_tags()
         self.has_cover, self.new_cover = self.file_has_cover, None
         self.chapters = list(self.file_chapters)
+
+
+def chapter_problem(chapters, duration):
+    """Why these chapters cannot be used, or an empty text."""
+    starts = [start for start, _ in chapters]
+    if any(later - start < 0.0009 for start, later in zip(starts, starts[1:])):
+        return "Every chapter must start after the one before."
+    if starts and (starts[0] < 0 or duration and starts[-1] >= duration):
+        return "Every chapter must start inside the book."
+    return ""
 
 
 def _fill_in(book):
@@ -747,8 +764,6 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         stage(WRITING)
         if book.get("LANGUAGE") and not audio_language(book):
             log(f"The language {book.get('LANGUAGE')!r} is not known, so only the tag has it")
-        if settings.container == "m4b":
-            _name_chapters(job, part, book.file_chapters, skip=1)   # the first group is done
         with job.step("Writing the tags"):
             _write_tags(book, part, tools, limit)
         stage(CHECKING)
@@ -774,7 +789,7 @@ def update_tags(book, target, tools, clip_minutes=0):
         if _kind(target) == "mp4":
             job = _Job(book, OpusSettings(), tools, limit, None, threading.Event(),
                        lambda text: None)
-            _name_chapters(job, part, read_book(part, tools).chapters)
+            _update_chapters(job, part)
         _write_tags(book, part, tools, limit)
         _check(book, part, tools, limit)
         os.replace(part, target)
@@ -837,57 +852,61 @@ def _container_args(job, path):
     return args + ["-f", "mp4", str(path)]
 
 
-# Windows allows about 32,000 characters in one command.
-LONGEST_NAMES = 20_000
+@contextmanager
+def _chapter_args(job, target):
+    """The second input, which has the chapters. Only for m4b, because _write_tags does .opus.
 
-
-def _name_args(job, before):
-    """What gives the chapters of an m4b file their new names, in groups for one command each.
-
-    before has the chapters with the names they would get otherwise.
+    The other tags are left out here, because _write_tags adds them all.
     """
-    groups, size = [[]], 0
-    for number, ((start, name), (_, old)) in enumerate(zip(job.book.chapters, before)):
-        if name == old or job.limit and start >= job.limit:
-            continue
-        if size > LONGEST_NAMES:
-            groups.append([])
-            size = 0
-        groups[-1] += [f"-metadata:c:{number}", f"title={name}"]
-        size += len(name) + 30
-    return groups
+    if job.settings.container == "opus":
+        yield ["-map_chapters", "-1", "-map_metadata", "-1"]
+        return
+    path = target.with_name(target.name + ".chapters")
+    chapters = [c for c in job.book.chapters if not job.limit or c[0] < job.limit]
+    try:
+        path.write_bytes(chapter_file(chapters, job.length))
+        # A plain "-map_metadata -1" would also remove the names of the chapters.
+        yield ["-f", "matroska", "-i", str(path), "-map_chapters", "1", "-map_metadata:g", "-1"]
+    finally:
+        path.unlink(missing_ok=True)
 
 
-def _name_chapters(job, path, before, skip=0):
-    """Give the chapters of a finished m4b file their names. The audio is copied as it is."""
-    for args in _name_args(job, before)[skip:]:
-        if args:
-            renamed = path.with_name(path.name + ".new")
-            try:
-                _ffmpeg(job, ["-i", str(path), "-map", "0:a:0", "-map_chapters", "0",
-                              "-map_metadata:g", "-1", "-c", "copy", *args,
-                              *_container_args(job, renamed)], "", lambda seconds: None,
-                        job.cancelled.is_set, "error")
-                os.replace(renamed, path)
-            finally:
-                renamed.unlink(missing_ok=True)
+def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
+    """Put finished audio into an m4b file with the chapters of the book."""
+    with _chapter_args(job, target) as chapters:
+        command = ["-i", str(source), *chapters, "-map", "0:a:0", "-c", "copy"]
+        if job.limit:
+            command += ["-t", str(job.limit)]
+        # "error" hides a harmless warning about the frame size.
+        _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
+                job.cancelled.is_set, "error", priority)
+
+
+def _update_chapters(job, path):
+    """Give a finished m4b file the chapters of the book, if it has others."""
+    want = [c for c in job.book.chapters if not job.limit or c[0] < job.limit]
+    there = read_book(path, job.tools).chapters
+    if len(want) == len(there) and all(abs(a[0] - b[0]) < 0.002 and a[1] == b[1]
+                                       for a, b in zip(want, there)):
+        return
+    changed = path.with_name(path.name + ".new")
+    try:
+        _copy_with_chapters(job, path, changed)
+        os.replace(changed, path)
+    finally:
+        changed.unlink(missing_ok=True)
 
 
 def _encode(job, part):
-    command = ["-i", str(job.book.path), "-map", "0:a:0",
-               "-map_chapters", "0" if job.settings.container == "m4b" else "-1",
-               # Only the book's own tags are left out here (_write_tags adds them). A plain
-               # "-map_metadata -1" would also remove the chapter names.
-               "-map_metadata:g", "-1", *_encoder_args(job)]
-    if job.limit:
-        command += ["-t", str(job.limit)]
-    if job.settings.container == "m4b":
-        command += _name_args(job, job.book.file_chapters)[0]
     job.progress([(0, job.length)])
     started = time.monotonic()
-    _ffmpeg(job, command + _container_args(job, part), "",
-            lambda seconds: job.progress([(min(seconds, job.length), job.length)]),
-            job.cancelled.is_set)
+    with _chapter_args(job, part) as chapters:
+        command = ["-i", str(job.book.path), *chapters, "-map", "0:a:0", *_encoder_args(job)]
+        if job.limit:
+            command += ["-t", str(job.limit)]
+        _ffmpeg(job, command + _container_args(job, part), "",
+                lambda seconds: job.progress([(min(seconds, job.length), job.length)]),
+                job.cancelled.is_set)
     job.log(f"Encoded {_clock(job.length)} in {time.monotonic() - started:.1f} s")
 
 
@@ -1075,16 +1094,9 @@ def _encode_in_parts(job, target, count, pool, queued):
             _join([f.result() for f in futures], [round(s / frame) for s in starts], run_up,
                   round(frame * 48000), joined)
         if job.settings.container == "m4b":
-            command = ["-i", str(joined), "-i", str(job.book.path), "-map", "0:a:0",
-                       "-map_chapters", "1", "-map_metadata:g", "-1", "-c", "copy"]
-            if job.limit:
-                command += ["-t", str(job.limit)]
-            command += _name_args(job, job.book.file_chapters)[0]
-            # "error" hides a harmless warning about the frame size.
+            # It is short, and would otherwise wait for the encoders of the next books.
             with job.step("Putting the audio into the m4b file"):
-                # It is short, and would otherwise wait for the encoders of the next books.
-                _ffmpeg(job, command + _container_args(job, target), "", lambda seconds: None,
-                        job.cancelled.is_set, "error", NO_WINDOW)
+                _copy_with_chapters(job, joined, target, NO_WINDOW)
 
 
 def _read_packets(path):

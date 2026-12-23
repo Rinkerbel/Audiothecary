@@ -42,6 +42,11 @@ def server(monkeypatch):
     """answers is a list of (code, headers, body), and asked the requests that came in."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            waiting = running.answers[0][2] if running.answers else None
+            if self.path.split("?")[0].endswith("/chapters") and not isinstance(waiting, dict):
+                # The test is not about chapters, and this answer is for the next question.
+                self.send_error(404)
+                return
             running.asked.append((urlsplit(self.path).path, parse_qs(urlsplit(self.path).query),
                                   dict(self.headers)))
             code, headers, body = running.answers.pop(0)
@@ -86,7 +91,7 @@ def make_book(name="x.m4b", duration=664 * 60, **tags):
 def with_chapters(starts, names):
     book = make_book(title="The Hobbit", author="J.R.R. Tolkien")
     book.file_chapters = list(zip(starts, names))
-    book.set_chapter_names(names)
+    book.set_chapters(book.file_chapters)
     return book
 
 
@@ -122,7 +127,7 @@ def test_numbered_chapters_are_not_offered(server):
     assert "numbered" in lookup.chapters(AUDNEXUS, result(), book).note
     other = lookup.Found("y", "us")
     assert "no chapters for this" in lookup.chapters(AUDNEXUS, other, book).note
-    assert "has no chapters" in lookup.chapters(AUDNEXUS, result(), make_book(title="x")).note
+    assert "book has no chapters" in lookup.chapters(AUDNEXUS, result(), make_book(title="x")).note
 
 
 def test_generic_names():

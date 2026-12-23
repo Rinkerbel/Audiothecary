@@ -36,14 +36,17 @@ cover, chapters and length), and one that does not match is reported as failed a
   all of them. Click a cell of a selected row, or press F2, to edit it in the list.
 - Click the cover to choose another one. Right-click it to look one up online, or to convert, shrink,
   save or remove it.
+- **Chapters** in the tag editor of one book changes their names and when they start. You can also add and
+  remove chapters, number all, and paste a list of names.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
-  converting it again only updates its tags.
+  converting it again only updates its tags, cover and chapters.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
   the words in the search field are sent, and the store for Audnexus.
 - You choose the book and tick what to take over, also the cover and the names of the chapters, which
-  keep their times. Double-click a found value to change it first. A found cover can be saved as JPEG or
+  keep their times. If the book has other chapters or none, and is as long as the one that was found, you
+  can also take over the chapters with their times. Double-click a found value to change it first. A found cover can be saved as JPEG or
   PNG and made smaller.
 - With several books, **Back** goes to the book before, with what you chose there. Another site or store
   is searched at once, and what was found before is still there when you return to it.

@@ -17,7 +17,7 @@ def _names(people):
 
 class Audnexus(Source):
     name = "Audnexus"
-    version = 1
+    version = 2
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/audnexus.py")
@@ -78,10 +78,13 @@ class Audnexus(Source):
     def chapters(self, found, web):
         data = web.json(f"{ADDRESS}/books/{found.key}/chapters", region=found.region) or {}
         chapters = data.get("chapters") or []
-        return ChapterList([(c.get("startOffsetMs") or 0) / 1000 for c in chapters],
-                           [str(c.get("title") or "") for c in chapters],
-                           (data.get("brandIntroDurationMs") or 0) / 1000,
-                           data.get("isAccurate") is not False)
+        found = ChapterList([(c.get("startOffsetMs") or 0) / 1000 for c in chapters],
+                            [str(c.get("title") or "") for c in chapters],
+                            (data.get("brandIntroDurationMs") or 0) / 1000,
+                            data.get("isAccurate") is not False)
+        found.outro = (data.get("brandOutroDurationMs") or 0) / 1000
+        found.length = (data.get("runtimeLengthMs") or 0) / 1000
+        return found
 
 
 source = Audnexus()

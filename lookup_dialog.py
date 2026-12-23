@@ -25,6 +25,7 @@ from cover_options import CoverOptions
 from sizes import size_text
 from fields import Field
 from source_dialog import open_sources
+from table import clock
 from theme import follow
 from widgets import NumberBox, Picture, Ticks, picture_info, warning_icon, wrap
 
@@ -44,6 +45,13 @@ class Choice:
     values: dict = field(default_factory=dict)      # tag or field: text
     cover: bytes | None = None                      # None: it stays as it is
     chapters: list | None = None                    # all names, or None
+    starts: list | None = None                      # their times, if those are new too
+
+    def use_chapters(self, book):
+        if self.starts:
+            book.set_chapters(list(zip(self.starts, self.chapters)))
+        elif self.chapters:
+            book.set_chapter_names(self.chapters)
 
 
 @dataclass
@@ -942,14 +950,19 @@ class LookupDialog(QDialog):
         self.tabs.setTabText(1, f"Chapter names ({len(names.names)})" if names.names
                              else "Chapter names")
         self.names_table.setRowCount(len(names.names))
-        for row, (new, (start, old)) in enumerate(zip(names.names, self.book.chapters)):
-            seconds = int(start)
-            clock = f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
-            for column, text in enumerate((clock, old)):
+        for row, new in enumerate(names.names):
+            if names.starts:
+                start, old = names.starts[row], "" if self.book.chapters else "none"
+            else:
+                start, old = self.book.chapters[row]
+            for column, text in enumerate((clock(start), old)):
                 item = _cell(text, text)
                 item.setFlags(Qt.ItemIsEnabled)
                 self.names_table.setItem(row, column, item)
             self._set_name(row, new)
+        self.chapters.setText("Replace the chapters and their times" if names.starts
+                              else "Replace the chapter names")
+        self.chapters.setToolTip("" if names.starts else "The chapters keep their times")
         self.chapters.setEnabled(bool(names.names))
         self.chapters.setChecked(names.suggested if ticked is None else ticked)
         self._ticks_changed()
@@ -990,7 +1003,7 @@ class LookupDialog(QDialog):
         self.setFocus()     # finishes a cell that is still being typed in
         choice, result, source = Choice(self.ticked()), self.selected(), self.source
         if self.chapters.isChecked():
-            choice.chapters = self.names.names
+            choice.chapters, choice.starts = self.names.names, self.names.starts or None
 
         def finish():
             if self.cover.isChecked():

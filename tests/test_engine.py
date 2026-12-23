@@ -203,11 +203,35 @@ def test_other_names_of_a_tag():
     assert book.tags == {"DATE": ["2022-03-16"], "RELEASEDATE": ["2010"]}
 
 
-def test_many_new_chapter_names(tmp_path, monkeypatch):
+@pytest.mark.parametrize("container", ["m4b", "opus"])
+@pytest.mark.parametrize("parts", [1, 2])
+def test_new_chapter_times(tmp_path, container, parts):
+    book = read_book(make_source(tmp_path, "a.mp3" if parts == 1 else "a.flac", [10, 10, 10],
+                                 "libmp3lame" if parts == 1 else "flac"), TOOLS)
+    settings, plain = OpusSettings(container=container), tmp_path / f"plain.{container}"
+    convert(book, plain, settings, TOOLS)
+    for new in ([(0, "One"), (12.345, "Two"), (20, ""), (25.5, "é狼")], [], [(0, "All")]):
+        book.set_chapters(new)
+        target = convert(book, tmp_path / f"x.{container}", settings, TOOLS, parts=parts,
+                         pool=ThreadPoolExecutor(2))
+        heard = sound(plain)
+        update_tags(book, plain, TOOLS)         # without encoding it again
+        assert sound(plain).startswith(heard)
+        for file in (target, plain):
+            found = read_book(file, TOOLS).chapters
+            assert [name for _, name in found] == [name for _, name in new]
+            assert all(abs(a[0] - b[0]) < 0.002 for a, b in zip(found, new))
+    assert book.is_edited() and not list(tmp_path.glob("*.new")) + list(tmp_path.glob("*.chapters"))
+    for wrong in ([(0, ""), (0, "")], [(5, ""), (3, "")], [(0, ""), (31, "")], [(-1, "")]):
+        with pytest.raises(ValueError):
+            book.set_chapters(wrong)
+    assert book.chapters == [(0, "All")]
+
+
+def test_many_new_chapter_names(tmp_path):
     """More names than fit in one command."""
-    monkeypatch.setattr(engine, "LONGEST_NAMES", 5000)
     book = read_book(make_source(tmp_path, "a.m4b", [0.5] * 300, "aac"), TOOLS)
-    book.set_chapter_names([f"The name of number {n}" for n in range(300)])
+    book.set_chapter_names([f"The name of number {n}" * 9 for n in range(300)])
     target = convert(book, tmp_path / "x.m4b", OpusSettings(), TOOLS)
     assert read_book(target, TOOLS).chapter_names == book.chapter_names
 
