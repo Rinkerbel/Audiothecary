@@ -4,9 +4,9 @@ import html
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPalette, QPen,
+    QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen,
     QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
@@ -42,15 +42,22 @@ def save(name, value):
     pass
 
 
+PICTURES = ((b"\xff\xd8", "JPEG"), (b"\x89PNG", "PNG"), (b"GIF8", "GIF"), (b"BM", "BMP"),
+            (b"II*\0", "TIFF"), (b"MM\0*", "TIFF"))
+
+
 def picture_info(data):
-    """Such as "2400 × 2400, JPEG, 512 kB". Empty if this is no picture."""
-    buffer = QBuffer()
-    buffer.setData(data or b"")
-    reader = QImageReader(buffer)
-    size, kind = reader.size(), bytes(reader.format()).decode().upper()
-    if not size.isValid():
+    """Such as "2400 × 2400, JPEG, 512 kB". Empty if this is no picture.
+
+    Not with a QImageReader on a QBuffer: Qt then calls Python while it holds its lock for pictures, and the
+    whole app freezes if another thread reads a picture at that moment.
+    """
+    data = data or b""
+    image = QImage.fromData(data)
+    if image.isNull():
         return ""
-    return f"{size.width()} × {size.height()}, {kind}, {size_text(len(data))}"
+    kind = "WEBP" if data[:4] == b"RIFF" else next((name for start, name in PICTURES if data.startswith(start)), "")
+    return ", ".join(filter(None, [f"{image.width()} × {image.height()}", kind, size_text(len(data))]))
 
 
 def is_number(text):

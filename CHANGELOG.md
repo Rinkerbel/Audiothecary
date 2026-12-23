@@ -7,6 +7,7 @@ The text under a version becomes the text of its release on GitHub.
 - **Stop works at once in every step,** also while the app reads or measures a file, looks for quiet moments,
   joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
   finished book in its place is not interrupted.
+- The app no longer freezes when two covers are read at the same moment.
 - The log says when ffmpeg gets no further for 3 minutes, in which step and with which file.
 - **The settings below the book details are tidier.** One list says where the books go: the output folder, next to
   the originals, or in their place. The buttons for converting are together at the bottom.
