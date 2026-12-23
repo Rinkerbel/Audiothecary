@@ -117,15 +117,17 @@ class OpusSettings:
         return args
 
     def estimate(self, seconds, cover=0):
-        """The size to expect in bytes: the audio, the cover and about 4 bytes per packet."""
-        # With a variable bitrate, Opus does not land exactly on the target. These are averages
-        # measured with narration.
+        """The size to expect in bytes: the audio, the cover and what the container adds per packet."""
+        # With a variable bitrate, Opus does not land exactly on the target. These are measured with
+        # narration. At 32 kbps it was 0.95 to 1 for eleven long books and 0.85 to 0.93 for shorter ones.
         share = 1
         if self.vbr != "off":
-            share = 1.06 if self.mode == "music" else 0.92
+            share = 1.06 if self.mode == "music" else 0.98
             if self.bitrate >= 56:      # from here on, all modes use the music method for speech
                 share = 1 if self.bitrate < 80 else 0.92
-        return seconds * (self.bitrate * 125 * share + 4000 / self.frame_length) + cover
+        # An .m4b file has a table with 4 bytes for the size of every packet.
+        packet = 4 if self.container == "m4b" else 1.5
+        return seconds * (self.bitrate * 125 * share + packet * 1000 / self.frame_length) + cover
 
     def summary(self):
         mode = {"on": "VBR", "constrained": "constrained VBR", "off": "CBR"}[self.vbr]
@@ -289,6 +291,7 @@ def _names_to_mp4(name, values):
 
 # This is in every file from here, in the place for the program that made it.
 MAKER = "Voice Audiobook Converter"
+WHOLE_DATE = "RELEASEDATE"
 
 
 def _derived(tags):
@@ -321,6 +324,40 @@ def _without_derived(tags):
         if name in tags and _derived(others).get(name) == tags[name]:
             tags = others
     return tags
+
+
+def _split_date(tags):
+    """Only the year as the date, and the whole date in a tag of its own.
+
+    Audiobookshelf counts with what is in the date, so that has to be a number.
+    """
+    book = Book(Path(), tags=tags)
+    values = tags.get(book.tag_of("DATE"), [])
+    if not values or not re.match(r"\d{4}", values[0].strip()):
+        return tags
+    tags, year = dict(tags), [values[0].strip()[:4]]
+    tags["DATE"] = year
+    if values == year:
+        tags.pop(WHOLE_DATE, None)
+    else:
+        tags[WHOLE_DATE] = list(values)
+    return tags
+
+
+def _join_date(tags):
+    """The opposite, for a file from here. If another program changed the date, that one counts."""
+    if WHOLE_DATE not in tags or not tags.get("DATE"):
+        return tags
+    tags = dict(tags)
+    whole, year = tags.pop(WHOLE_DATE), tags["DATE"][0]
+    if len(year) == 4 and whole[0].strip().startswith(year):
+        tags["DATE"] = whole
+    return tags
+
+
+def _for_players(tags):
+    """The tags as they are written into a converted book."""
+    return _split_date({**tags, **_derived(tags)})
 
 
 def _split_genres(values):
@@ -437,9 +474,12 @@ class Book:
         order = VARIANTS.get(name, [])
         found = [tag for tag in self.tags
                  if tag == name or re.sub(r"[\s_-]", "", tag) in order]
-        # Often DATE is only the year, and another tag has the whole date.
+        # Often DATE is only the year, and another tag has the whole date. If the years differ, that
+        # one is about something else, or was left behind when a program changed the year.
+        year = re.match(r"\d{4}", self.tag("DATE"))
         whole = [tag for tag in found if name == "DATE"
-                 and re.match(r"\d{4}-\d\d-\d\d", self.tag(tag))]
+                 and re.match(r"\d{4}-\d\d-\d\d", self.tag(tag))
+                 and (not year or self.tag(tag).startswith(year[0]))]
         return sorted(found, key=lambda tag: (tag not in whole, tag != name,
                                               order and order.index(re.sub(r"[\s_-]", "", tag))))
 
@@ -660,7 +700,7 @@ def read_book(path, tools, subfolder=Path()):
         book.file_tags = _mp4_to_names(atoms) or {
             name: values for name, values in from_ffprobe.items() if name != "LANGUAGE"}
         if atoms.get("\xa9too") == [MAKER]:
-            book.file_tags = _without_derived(book.file_tags)
+            book.file_tags = _join_date(_without_derived(book.file_tags))
             if "GENRE" in book.file_tags:
                 book.file_tags["GENRE"] = _split_genres(book.file_tags["GENRE"])
         book.has_cover = bool(atoms.get("covr"))
@@ -669,7 +709,7 @@ def read_book(path, tools, subfolder=Path()):
         opus = OggOpus(path)
         book.file_tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
         if opus.get("ENCODER") == [MAKER]:
-            book.file_tags = _without_derived(book.file_tags)
+            book.file_tags = _join_date(_without_derived(book.file_tags))
         book.has_cover = "metadata_block_picture" in opus
     else:
         book.file_tags = from_ffprobe
@@ -990,13 +1030,16 @@ def save_tags(book, tools):
         file.add_tags()
     before = book.original_tags()
     if book.tags != before:
-        raw = _mp4_to_names(file.tags) if mp4 else {k.upper(): list(v) for k, v in file.items()}
+        raw = _mp4_to_names(file.tags) if mp4 else _keep({k.upper(): list(v) for k, v in file.items()})
+        maker = file.tags.get("\xa9too") if mp4 else file.get("ENCODER")
         # A value that followed from the other tags still does.
         others = {name: {n: v for n, v in before.items() if n != name} for name in before}
         tags = {name: values for name, values in book.tags.items()
                 if values != before.get(name) or _derived(others[name]).get(name) != values}
         tags.update(_derived(tags))
-        for name in {**before, **book.tags, **tags}:
+        if maker == [MAKER] or book.get("DATE") != replace(book, tags=before).get("DATE"):
+            tags = _split_date(tags)
+        for name in {**raw, **before, **book.tags, **tags}:
             values = tags.get(name, [])
             if values == raw.get(name, []) or name == "GENRE" and values == before.get(name):
                 continue
@@ -1684,7 +1727,7 @@ def _mp4_atoms(book, tools):
     """Everything the tag list of an m4b file should hold for this book."""
     # From the same kind of file, take over the whole set as it is, then apply the differences.
     atoms = dict(MP4(book.path).tags or {}) if _kind(book.path) == "mp4" else {}
-    before, tags = _mp4_to_names(atoms), {**book.tags, **_derived(book.tags)}
+    before, tags = _mp4_to_names(atoms), _for_players(book.tags)
     if genres := _split_genres(tags.get("GENRE", [])):
         # Of several values, ffprobe and Voice only read the first.
         tags["GENRE"] = ["; ".join(genres)]
@@ -1768,7 +1811,7 @@ def _write_tags(book, part, tools, limit):
     target.delete()
     target = OggOpus(part)
     _put_chapters(target, [c for c in book.chapters if not limit or c[0] < limit])
-    for name, values in {**book.tags, **_derived(book.tags), "ENCODER": [MAKER]}.items():
+    for name, values in {**_for_players(book.tags), "ENCODER": [MAKER]}.items():
         target[_vorbis_key(name)] = values
     cover = read_cover(book, tools)
     if cover:
@@ -1794,7 +1837,7 @@ def compare(book, target, tools, limit=0):
         want, there = _mp4_to_names(atoms), _mp4_to_names(MP4(target).tags)
     else:
         want = {_vorbis_key(name): values
-                for name, values in {**book.tags, **_derived(book.tags)}.items()}
+                for name, values in _for_players(book.tags).items()}
         there = _keep({key.upper(): list(values) for key, values in OggOpus(target).items()})
     lost = sorted(name for name in {**want, **there} if there.get(name) != want.get(name))
     if lost:

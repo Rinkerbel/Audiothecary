@@ -37,7 +37,8 @@ class Field:
 
 
 def default_fields():
-    return [Field("Title", "title"), Field("Author", "author"), Field("Narrator", "narrator"),
+    return [Field("Title", "title"), Field("Subtitle", "SUBTITLE"), Field("Author", "author"),
+            Field("Narrator", "narrator"),
             Field("Series", "series"), Field("Part", "part", "number"), Field("Genre", "GENRE"),
             Field("Release date", "DATE", "date"), Field("Publisher", "PUBLISHER"),
             Field("Language", "LANGUAGE"), Field("ASIN", "ASIN"),
@@ -49,7 +50,8 @@ def info_column(label):
 
 
 def default_columns():
-    tags = [Field(f.label, f.name, "text" if f.kind == "long" else f.kind) for f in default_fields()]
+    tags = [Field(f.label, f.name, "text" if f.kind == "long" else f.kind) for f in default_fields()
+            if f.name != "SUBTITLE"]
     return tags + [info_column(label) for label in INFO_KINDS]
 
 

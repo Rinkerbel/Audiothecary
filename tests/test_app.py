@@ -447,7 +447,7 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
 
 def test_standard_fields_and_the_rest(window, m4b):
     names = [f.label for f in default_fields()]
-    assert names == ["Title", "Author", "Narrator", "Series", "Part", "Genre", "Release date",
+    assert names == ["Title", "Subtitle", "Author", "Narrator", "Series", "Part", "Genre", "Release date",
                      "Publisher", "Language", "ASIN", "ISBN", "Description"]
     drop(window, m4b)
     editor = TagEditor([window.rows[0].book])
@@ -560,16 +560,16 @@ def test_fields_window(window):
     dialog.table.selectRow(0)
     assert not dialog.remove_button.isEnabled() and not dialog.up.isEnabled()
     dialog.move(1)
-    assert [f.name for f in dialog.fields][:2] == ["author", "title"]
+    assert [f.name for f in dialog.fields][:2] == ["SUBTITLE", "title"]
     dialog.add()
-    dialog.table.item(12, 0).setText("Rating")
-    dialog.table.item(12, 1).setText("my rating")
-    dialog.table.cellWidget(12, 2).setCurrentIndex(2)
+    dialog.table.item(13, 0).setText("Rating")
+    dialog.table.item(13, 1).setText("my rating")
+    dialog.table.cellWidget(13, 2).setCurrentIndex(2)
     dialog.accept()
     assert dialog.result() and dialog.fields[-1] == Field("Rating", "MY RATING", "number")
-    dialog.table.selectRow(12)
+    dialog.table.selectRow(13)
     dialog.remove()
-    assert len(dialog.fields) == 12
+    assert len(dialog.fields) == 13
     dialog.restore()
     assert dialog.fields == default_fields()
 

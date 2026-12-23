@@ -121,3 +121,102 @@ def test_an_older_file_gets_them_without_encoding(plain, tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_encode", None)
     update_tags(plain, target, TOOLS)
     assert ffprobe(target)["title"] == "The Tale" and not engine.compare(plain, target, TOOLS)
+
+
+def raw_tags(path):
+    """The tags as other programs see them."""
+    if path.suffix == ".m4b":
+        return engine._mp4_to_names(MP4(path).tags)
+    return {name.upper(): values for name, values in OggOpus(path).items()}
+
+
+def change(path, **tags):
+    """Like another program does, which knows nothing of the other tags."""
+    file = MP4(path) if path.suffix == ".m4b" else OggOpus(path)
+    for name, value in tags.items():
+        file["\xa9day" if path.suffix == ".m4b" and name == "DATE" else name] = [value]
+    file.save()
+
+
+@pytest.mark.parametrize("ending", ["m4b", "opus"])
+def test_date(plain, tmp_path, ending):
+    plain.set("DATE", "2023-05-01")
+    target = convert(plain, tmp_path / f"x.{ending}", OpusSettings(container=ending), TOOLS)
+    there = raw_tags(target)
+    assert there["DATE"] == ["2023"] and there["RELEASEDATE"] == ["2023-05-01"]
+    assert ffprobe(target)["date"] == "2023"
+    # Here it is one date again, and nothing looks edited or different.
+    again = read_book(target, TOOLS)
+    assert again.get("DATE") == "2023-05-01" and "RELEASEDATE" not in again.tags
+    assert not again.is_edited() and not engine.compare(plain, target, TOOLS)
+    assert not engine.needs_update(plain, target, TOOLS)
+    # Another program that only knows the year changes that one.
+    change(target, DATE="1999")
+    again = read_book(target, TOOLS)
+    assert again.get("DATE") == "1999" and not again.is_edited()
+
+
+@pytest.mark.parametrize("ending", ["m4b", "opus"])
+@pytest.mark.parametrize("typed, date, whole", [
+    ("2024-02-03", ["2024"], ["2024-02-03"]), ("2024", ["2024"], None), ("", None, None),
+    ("May 2024", ["May 2024"], None)])
+def test_date_written_into_the_file_itself(plain, tmp_path, ending, typed, date, whole):
+    plain.set("DATE", "2023-05-01")
+    target = convert(plain, tmp_path / f"x.{ending}", OpusSettings(container=ending), TOOLS)
+    book = read_book(target, TOOLS)
+    book.set("DATE", typed)
+    engine.save_tags(book, TOOLS)
+    there = raw_tags(target)
+    assert there.get("DATE") == date and there.get("RELEASEDATE") == whole
+    again = read_book(target, TOOLS)
+    assert again.get("DATE") == typed and not again.is_edited()
+
+
+@pytest.mark.parametrize("ending", ["m4b", "opus"])
+def test_an_older_file_gets_the_year(plain, tmp_path, monkeypatch, ending):
+    plain.set("DATE", "2023-05-01")
+    with monkeypatch.context() as old:
+        old.setattr(engine, "_split_date", lambda tags: tags)
+        target = convert(plain, tmp_path / f"x.{ending}", OpusSettings(container=ending), TOOLS)
+    assert raw_tags(target)["DATE"] == ["2023-05-01"] and engine.needs_update(plain, target, TOOLS)
+    update_tags(plain, target, TOOLS)
+    assert raw_tags(target)["DATE"] == ["2023"] and not engine.needs_update(plain, target, TOOLS)
+
+
+def test_the_date_of_another_program_stays(plain, tmp_path):
+    """Until the date itself is edited."""
+    path = tmp_path / "x.opus"
+    convert(plain, path, OpusSettings(container="opus"), TOOLS)
+    change(path, DATE="2023-05-01", ENCODER="Other")
+    book = read_book(path, TOOLS)
+    book.set("author", "New")
+    engine.save_tags(book, TOOLS)
+    assert raw_tags(path)["DATE"] == ["2023-05-01"] and "RELEASEDATE" not in raw_tags(path)
+    book = read_book(path, TOOLS)
+    book.set("DATE", "2023-05-02")
+    engine.save_tags(book, TOOLS)
+    assert raw_tags(path)["DATE"] == ["2023"]
+    again = read_book(path, TOOLS)
+    assert again.get("DATE") == "2023-05-02" and not again.is_edited()
+
+
+@pytest.mark.parametrize("ending", ["m4b", "opus"])
+def test_a_sort_order_that_no_longer_follows_is_removed(plain, tmp_path, ending):
+    target = convert(plain, tmp_path / f"x.{ending}", OpusSettings(container=ending), TOOLS)
+    assert "ALBUMSORT" in raw_tags(target)
+    book = read_book(target, TOOLS)
+    book.set("series", "")
+    engine.save_tags(book, TOOLS)
+    assert "ALBUMSORT" not in raw_tags(target)
+
+
+@pytest.mark.parametrize("container, seconds, cover, size", [
+    ("m4b", 108_910, 700_000, 436_391_031), ("m4b", 81_958, 700_000, 344_216_259),    # finished books
+    ("m4b", 90_791, 700_000, 367_590_849)])
+def test_estimated_size_of_long_books(container, seconds, cover, size):
+    assert abs(OpusSettings(container=container).estimate(seconds, cover) / size - 1) < 0.04
+
+
+def test_opus_files_add_less():
+    m4b, opus = (OpusSettings(container=name).estimate(1000) for name in ("m4b", "opus"))
+    assert m4b - opus == pytest.approx(1000 * 50 * 2.5)

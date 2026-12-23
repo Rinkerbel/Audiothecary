@@ -31,7 +31,10 @@ The text under a version becomes the text of its release on GitHub.
   bar is red if a book failed.
 - **More players and servers understand the converted books**, such as Audiobookshelf. They get a title, an album
   artist and a sort order that keeps a series in order, if they have none. In `.m4b` files the publisher is also
-  where other programs look, all genres are found, and the file says that it is an audiobook.
+  where other programs look, all genres are found, and the file says that it is an audiobook. The date is only the
+  year there, with the whole date in a tag of its own.
+- The tag editor has a field for the subtitle, unless you customized its fields.
+- The expected size fits long books better. It was several percent too low.
 - **Update tags** writes the tags, cover and chapters into the converted books, for the selected ones or the whole
   list. A `.m4b`, `.m4a`, `.mp4` or `.opus` file without a converted book gets its edits itself, so the app is also
   a tag editor for finished books. Nothing is encoded, and the files keep their names.

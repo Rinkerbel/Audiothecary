@@ -109,7 +109,8 @@ def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
     if container == "m4b":
         # And what test_players.py is about.
         more = {"aART": ["Isuna Hasekura"], "soal": ["Spice and Wolf 01 - Spice and Wolf, Vol. 1"],
-                "stik": [2], "pgap": True, "\xa9too": [engine.MAKER]}
+                "stik": [2], "pgap": True, "\xa9too": [engine.MAKER], "\xa9day": ["2022"],
+                "----:com.apple.iTunes:RELEASEDATE": [b"2022-03-15"]}
         assert dict(MP4(target).tags) == {**MP4(m4b).tags, **more}
 
 

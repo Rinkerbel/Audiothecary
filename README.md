@@ -124,7 +124,8 @@ follow when you change the title, author, series or part:
 - **Voice:** the title as album, the author as artist, the narrator as composer, and `SERIES` with
   `SERIES-PART`.
 - **Audiobookshelf:** in `.m4b` files, the publisher also as a tag with that name, and all genres in one tag with
-  `;` between them. In `.opus` files each genre is a tag of its own.
+  `;` between them. In `.opus` files each genre is a tag of its own. The date is only the year, because
+  Audiobookshelf cannot use more, and the whole date is in `RELEASEDATE`. The app shows them as one.
 - **Other players:** the title as title too, the author as album artist, and a sort order such as `Series 02 -
   Title`. Values that the book has already are not replaced. An `.m4b` file is also marked as an audiobook that plays without gaps.
 
