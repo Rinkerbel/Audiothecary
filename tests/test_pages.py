@@ -257,7 +257,7 @@ def test_only_the_page_in_sight_is_built(window, monkeypatch):
     books = [make_book(title=str(n)) for n in range(200)]
     editor = TagEditor(books[:1], window, in_list=books)
     built = []
-    monkeypatch.setattr(dialogs, "ChapterEditor", lambda book: built.append(book) or ChapterEditor(book))
+    monkeypatch.setattr(dialogs, "ChapterEditor", lambda book, *more: built.append(book) or ChapterEditor(book))
     editor.go_to(1)
     editor.go_to(2)
     assert len(built) == 2 and editor.tabs.count() == 2

@@ -222,7 +222,7 @@ def test_default_sources_that_are_not_there(folder, github, check):
 
 def test_the_sources_of_this_repository():
     files = sorted(path.name for path in OWN.glob("*.py"))
-    assert json.loads((OWN / INDEX).read_text("utf-8")) == files and len(files) == 3
+    assert json.loads((OWN / INDEX).read_text("utf-8")) == files and len(files) == 7
     assert source_files.PLACE.startswith("https://raw.githubusercontent.com/")
     for file in files:
         found = about((OWN / file).read_bytes())
@@ -235,4 +235,4 @@ def test_the_zip_has_the_sources(tmp_path, own_modules):
         packed.extractall(tmp_path / "sources")
     log = []
     assert list(source_files.load(tmp_path / "sources", log.append)) == [
-        "Audnexus", "Seven Seas", "Yen Press"], log
+        "AudioSilo", "Audnexus", "Hardcover", "Open Library", "RanobeDB", "Seven Seas", "Yen Press"], log

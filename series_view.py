@@ -532,12 +532,13 @@ class SeriesView(QAbstractScrollArea):
     # ---- events
 
     def tooltip(self, point):
-        """Why a book failed, or a title that may not fit."""
+        """Why a book failed or needs attention, or a title that may not fit."""
         row, _ = self.place_at(point.y())
         if not row:
             return ""
         if point.x() >= self._columns(self.viewport().width())[2]:
-            return wrap(row.detail) if ROW_COLORS.get(row.status) == RED or row.running else ""
+            tells = ROW_COLORS.get(row.status) == RED or row.running or look.needs_attention(row)
+            return wrap(look.status_tip(row)) if tells else ""
         bold = QFont(self.font())
         bold.setBold(True)
         end = next(x for x in self._columns(self.viewport().width()) if x is not None)

@@ -41,6 +41,15 @@ def _paint(painter, name, color):
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 7.5, 12, 12.8)
             painter.drawPoint(QPointF(12, 16.3))
+        case "attention":
+            _line(painter, 12, 3.5, 21.5, 20, 2.5, 20, 12, 3.5)
+            _line(painter, 12, 9.5, 12, 14)
+            painter.drawPoint(QPointF(12, 17))
+        case "check":
+            _line(painter, 3.5, 6, 5.5, 8, 9, 4)
+            _line(painter, 3.5, 15, 5.5, 17, 9, 13)
+            _line(painter, 12.5, 6.5, 20.5, 6.5)
+            _line(painter, 12.5, 15.5, 20.5, 15.5)
         case "waiting":
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 7, 12, 12, 15.2, 14)
@@ -236,6 +245,16 @@ def status_icon(row):
     return "busy" if row.running else ICONS.get(row.status, "ready")
 
 
+def needs_attention(row):
+    """Whether Check books has something to say about a book that was not converted yet."""
+    return bool(row.remarks) and row.status == "Ready"
+
+
+def status_tip(row):
+    """What the mouse shows on the status of a book: why it failed, or what to look at."""
+    return "\n".join(row.remarks) if needs_attention(row) else row.detail
+
+
 def paint_bar(painter, rect, share, color, back):
     """A thin bar with round ends."""
     round_ = rect.height() / 2
@@ -283,10 +302,11 @@ def halves(rect, metrics):
 
 def paint_status(painter, rect, row, palette, font, small):
     """An icon with a word. Books in work have a bar, and those that failed say why."""
-    kind, metrics = status_icon(row), painter.fontMetrics()
+    kind, metrics = "attention" if needs_attention(row) else status_icon(row), painter.fontMetrics()
     strong = palette.color(QPalette.Active, QPalette.Text)
     weak = faint(palette, 0.68)
-    color = {"good": tone(palette, "good"), "bad": tone(palette, "bad"), "busy": working(palette)}.get(kind, weak)
+    color = {"good": tone(palette, "good"), "bad": tone(palette, "bad"), "busy": working(palette),
+             "attention": tone(palette, "odd")}.get(kind, weak)
     side = 18
     paint_icon(painter, kind, QRectF(rect.left(), rect.top() + (rect.height() - side) / 2, side, side), color)
     room = QRectF(rect).adjusted(side + 8, 0, 0, 0)

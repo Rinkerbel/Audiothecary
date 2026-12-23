@@ -159,4 +159,4 @@ them.
 
 `python check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
 at home, because some sites refuse the computers of clouds. New files in `sources` are
-included by themselves, and a book in `BOOKS` in that file makes the check of one more thorough.
+included by themselves. Add `--ask-key` to also check those that need a key, which you then type. A book in `BOOKS` in that file makes the check of one more thorough.

@@ -1,0 +1,218 @@
+"""Reads the title, author, series and so on from the name of a file and its folders. No window code."""
+
+import re
+
+# What a pattern can hold: the name in %…%, the field that it fills, and what is written there.
+PLACES = {"title": "title", "author": "author", "narrator": "narrator", "series": "series", "part": "part",
+          "year": "DATE", "genre": "GENRE", "publisher": "PUBLISHER", "asin": "ASIN", "isbn": "ISBN", "skip": ""}
+_SHAPES = {"part": r"\d+(?:[.,]\d+)?", "year": r"\d{4}", "asin": r"[A-Za-z0-9]{10}", "isbn": r"[\dXx-]{10,17}"}
+PATTERNS = ["%author% - %title%", "%author% - %series% %part% - %title%", "%series% %part% - %title%",
+            "%part% - %title%", "%title% - %author%", "%author%/%title%", "%author%/%series%/%title%",
+            "%author%/%series%/%part% - %title%"]
+_NUMBER = r"(?:\d{1,3}(?:[.,]\d{1,2})?)"
+_WORD = r"(?:books?|bk|vol(?:ume)?s?|parts?|pt|band|teil|deel|boek|tome|libro)"
+_PART = re.compile(rf"(?:{_WORD}[\s._#]*|#\s*)?({_NUMBER})\.?", re.IGNORECASE)
+_WITH_WORD = re.compile(rf"(.+?)[\s,;:(\[-]+(?:{_WORD}[\s._#]*|#\s*)({_NUMBER})[)\]]?", re.IGNORECASE)
+_VOLUME = re.compile(rf"(.+?)[\s,(\[-]+(?:{_WORD}[\s._#]*|#\s*)({_NUMBER})[)\]]?(?:\s*:\s.+)?", re.IGNORECASE)
+_SERIES = re.compile(rf"(.+?)[\s,]+({_NUMBER})", re.IGNORECASE)
+_NOISE = re.compile(r"(?:(?:un)?abridged|audio ?books?|complete|retail|m4b|m4a|mp3|opus|flac|aax?|"
+                    r"\d{2,3}\s*kb(?:ps|/s)?|\d{2}(?:\.\d)?\s*khz|mono|stereo|chapterized|chaptered)"
+                    r"(?:[\s,+&-]+(?:(?:un)?abridged|audio ?books?|m4b|mp3|\d{2,3}\s*kb(?:ps|/s)?))*", re.IGNORECASE)
+_NO_NAMES = {"audio", "book", "output", "full", "track", "file"}
+_READ_BY = re.compile(r"[\s,(\[-]*\b(?:read|narrated|performed|gelesen|voorgelezen) (?:by|von|door)[\s:]+([^()\[\]{}]+?)"
+                      r"\s*(?:[)\]]|$| - )", re.IGNORECASE)
+
+
+def _simple(text):
+    return re.sub(r"[\W_]+", " ", text.casefold()).strip()
+
+
+def _tidy(text):
+    """A name without underscores, or dots that stand for spaces."""
+    if " " not in text:
+        text = text.replace("_", " ")
+        if len(re.findall(r"[^\W\d]\.(?=\w)", text)) > 1:
+            text = re.sub(r"(?<=\w)\.(?=\w)", " ", text)
+    else:           # what Windows does not allow in a name: "Vol. 1_ The Tale" and "So What_"
+        text = re.sub(r"(?<=\w)_(?= \w)", ":", text)
+        text = re.sub(r"(?<=\w)_(?=,|$)", "?", text)
+    return " ".join(text.split()).strip(" -,;")
+
+
+def levels(book):
+    """The folders that were dropped with the book, and its own name, the file last."""
+    if book.files:      # the names of the files are those of its parts, so its folder says what it is
+        folders = list(book.subfolder.parts)
+        return folders or [book.path.parent.name]
+    return [*book.subfolder.parts, book.path.stem]
+
+
+def all_levels(book):
+    """The same, with all folders above."""
+    path = book.path.parent if book.files else book.path.with_suffix("")
+    return [part for part in path.parts if part != path.anchor]
+
+
+# ---------------------------------------------------------------- with a pattern
+
+def compile_pattern(pattern):
+    """The expression for a pattern such as %author% - %title%. A / stands for a folder.
+
+    Raises ValueError with what is wrong with it.
+    """
+    names = re.findall(r"%(\w*)%", pattern)
+    for name in names:
+        if name.casefold() not in PLACES:
+            raise ValueError(f"%{name}% is not known.")
+    used = [name.casefold() for name in names if name.casefold() != "skip"]
+    if not used:
+        raise ValueError("The pattern needs a field, such as %title%.")
+    if len(set(used)) < len(used):
+        raise ValueError("Every field can be there once.")
+    if re.search(r"%\w+%%\w+%", pattern):
+        raise ValueError("There must be something between two fields.")
+    text = ""
+    for piece in re.split(r"(%\w+%)", pattern.strip().strip("/\\")):
+        match = re.fullmatch(r"%(\w+)%", piece)
+        if match:
+            name = match[1].casefold()
+            text += r"[^/]+?" if name == "skip" else rf"(?P<{name}>{_SHAPES.get(name, '[^/]+?')})"
+        else:
+            text += re.sub(r"(?:\\ )+", r"\\s+", re.escape(piece.replace("\\", "/")))
+    return re.compile(text, re.IGNORECASE)
+
+
+def with_pattern(book, pattern):
+    """Field: text for a book whose name has this form, or nothing."""
+    expression = compile_pattern(pattern)
+    depth = pattern.strip().strip("/\\").replace("\\", "/").count("/") + 1
+    parts = all_levels(book)[-depth:]
+    match = expression.fullmatch("/".join(parts)) or expression.fullmatch("/".join(map(_tidy, parts)))
+    if not match:
+        return {}
+    return _checked({PLACES[name]: _tidy(text) for name, text in match.groupdict().items()})
+
+
+# ---------------------------------------------------------------- without one
+
+def _take_marks(text, found):
+    """Takes everything out of a name that is easy to know, such as [B0…], {Narrator} and (2012)."""
+    def person(match):
+        if not re.search(r"\d", match[1]):
+            found.setdefault("narrator", _tidy(match[1]))
+            return " "
+        return match[0]
+    text = re.sub(r"\{([^{}]+)\}", person, text)
+    if match := _READ_BY.search(text):
+        found.setdefault("narrator", _tidy(match[1]))
+        text = text[:match.start()] + (" - " if match[0].endswith(" - ") else " ") + text[match.end():]
+
+    def inside(match):
+        mark = match[1].strip()
+        if re.fullmatch(r"(?:ASIN[\s.:_-]*)?(B0[0-9A-Z]{8})", mark):
+            found.setdefault("ASIN", mark[-10:])
+        elif re.fullmatch(r"(?:ISBN[\s.:_-]*)?97[89][\d-]{10,14}", mark):
+            found.setdefault("ISBN", re.sub(r"\D", "", mark)[-13:])
+        elif re.fullmatch(r"(?:1[5-9]|20)\d\d", mark):
+            found.setdefault("DATE", mark)
+        elif not _NOISE.fullmatch(mark):
+            return match[0]
+        return " "
+    text = re.sub(r"[(\[]([^()\[\]]+)[)\]]", inside, text)
+    return _tidy(re.sub(r"(?:\s|_)+(?:un)?abridged$", "", text.strip(), flags=re.IGNORECASE))
+
+
+def _series_in(text):
+    """(series, part) of "The Tale, Book 3" or "The Tale #3"."""
+    match = _WITH_WORD.fullmatch(text)
+    return (_tidy(match[1]), match[2]) if match else None
+
+
+def guess(book, people=()):
+    """Field: text for what the name of a book most likely says. people are names of known authors."""
+    known = {_simple(name) for name in people} - {""}
+    found = {}
+    *folders, name = levels(book)
+    if folders and (_NOISE.fullmatch(_tidy(name)) or _simple(name) in _NO_NAMES):
+        name = folders.pop()
+    pieces = [piece for piece in re.split(r"\s+[-–—]\s+", _take_marks(name, found)) if piece]
+    pieces = [re.sub(r"^[(\[]([^()\[\]]+)[)\]]$", r"\1", piece) for piece in pieces]
+    rest = []
+    for piece in pieces:
+        if re.fullmatch(r"(?:1[5-9]|20)\d\d", piece) and len(pieces) > 2 and "DATE" not in found:
+            found["DATE"] = piece
+        elif (match := _PART.fullmatch(piece)) and len(pieces) > 1 and "part" not in found:
+            found["part"] = match[1]
+            if rest and len(pieces) > 2 and len(rest) == 2:
+                found["series"] = rest.pop()        # Author - Series - 3 - Title
+        elif len(pieces) > 1 and "series" not in found and (both := _series_in(piece)):
+            found["series"], found["part"] = both
+        else:
+            rest.append(piece)
+    if len(rest) == 3 and "series" not in found:
+        found["series"] = rest.pop(1)
+        if match := _SERIES.fullmatch(found["series"]):
+            found["series"], found["part"] = match[1], match[2]
+    if len(rest) == 2:
+        if _simple(rest[1]) in known and _simple(rest[0]) not in known:
+            rest.reverse()
+        if ("part" in found and "series" not in found and _PART.fullmatch(pieces[1])
+                and _simple(rest[0]) not in known):
+            found["series"] = rest.pop(0)           # Series - 3 - Title
+        elif "series" not in found and "part" not in found and (match := _SERIES.fullmatch(rest[0])):
+            found["series"], found["part"] = match[1], match[2]     # Series 3 - Title
+            rest.pop(0)
+        else:
+            found["author"] = rest.pop(0)
+    title = " - ".join(rest)
+    if title and "part" not in found and (match := re.fullmatch(r"(\d{1,2}(?:\.\d)?)(?:\.\s+|\)\s*|\s+)(\D.*)", title)) \
+            and (match[1].startswith("0") or "." in title[:len(match[1]) + 1] or ")" in title[:len(match[1]) + 1]):
+        found["part"], title = match[1], match[2]
+    if "author" not in found and (match := re.fullmatch(r"(.+?) by ([^()]+)", title)) \
+            and (_simple(match[2]) in known or _looks_like_person(match[2])):
+        title, found["author"] = match[1], match[2]
+    if title:
+        if "series" not in found and (match := re.fullmatch(r"(.+?)\s*[(\[](.+)[)\]]", title)) \
+                and (both := _series_in(match[2])):
+            title = match[1]                        # Title (Series, Book 3)
+            found["series"], found["part"] = both
+        elif "series" not in found and "part" not in found and (match := _VOLUME.fullmatch(title)):
+            found["series"], found["part"] = _tidy(match[1]), match[2]      # it stays in the title too
+        found["title"] = _tidy(title)
+    _from_folders([_take_marks(folder, {}) for folder in folders], found, known)
+    return _checked(found)
+
+
+def _looks_like_person(text):
+    words = text.split()
+    return 2 <= len(words) <= 5 and all(word[0].isupper() or word in ("van", "de", "von", "der", "den", "la", "le")
+                                        for word in words) and not re.search(r"\d", text) \
+        and words[0] not in ("The", "A", "An", "Der", "Die", "Das", "De", "Het", "Een")
+
+
+def _from_folders(folders, found, known):
+    """Author/Series/Title is how nearly every program keeps audiobooks."""
+    same = {_simple(found.get(name, "")) for name in ("title", "author", "series")} - {""}
+    folders = [folder for folder in folders if folder]
+    while folders and (_simple(folders[-1]) == _simple(found.get("title", ""))
+                       or found.get("title") and _simple(found["title"]) in _simple(folders[-1])
+                       and len(folders) > 1 and _simple(folders[-1]) not in known):
+        folders.pop()
+    new = [folder for folder in folders if _simple(folder) not in same]
+    if len(folders) >= 2:
+        author, series = folders[-2:]
+        if _simple(author) in same - {_simple(found.get("author", ""))}:
+            return
+        found.setdefault("author", author)
+        if series in new:
+            found.setdefault("series", series)
+    elif new and "author" not in found and (_simple(new[0]) in known or _looks_like_person(new[0])):
+        found["author"] = new[0]
+    elif new and "author" in found and "part" in found:
+        found.setdefault("series", new[0])
+
+
+def _checked(found):
+    if "part" in found:
+        found["part"] = re.sub(r"^0+(?=\d)", "", found["part"].replace(",", "."))
+    return {name: text for name, text in found.items() if name and text}

@@ -88,8 +88,7 @@ the list, right-click it and choose **Remove missing books**.
 - The arrow at the top right of the selected book collapses its details, so that a small screen has more
   room for the list. A warning sign there says if something is wrong with the book.
 - Click the cover to choose another one, look one up online, or convert, shrink, save or remove it.
-- **Chapters** in the tag editor of one book changes their names and when they start. You can also add and
-  remove chapters, number all, and paste a list of names.
+- **Chapters** in the tag editor of one book changes their names and when they start, see below.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags, cover and chapters.
 - **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
@@ -130,6 +129,51 @@ the list, right-click it and choose **Remove missing books**.
 - Several genres are separated with `;`, and several authors or narrators with a comma.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
 
+### The chapters of a book
+
+- **Play** plays the start of the selected chapter. **Play up to it** plays the three seconds before it, which should
+  end in silence. The buttons beside them move the start. **Snap to pause** looks for the most likely pause nearby,
+  and **‹ Pause** and **Pause ›** go to the one before or after. On Linux, playing needs `pw-play`, `paplay` or `aplay`.
+- **Fit to recording** moves all chapters to the pauses of your recording, for example after they came from the online
+  lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The first
+  chapter is always locked, because it starts with the book.
+  A warning sign shows where the pause is not clear. If the chapters do not match the pauses at all, they are
+  probably from another reading of the book, and nothing is changed.
+- **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
+  listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
+  Chapters that it is less sure of get a warning sign. There are two ways:
+  - **On this computer,** free and private. You download one of the [Whisper](https://github.com/openai/whisper) models
+    once, from tiny (31 MB) to large-v3-turbo (1.5 GB), and the app runs it with
+    [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer. A long book can
+    take from minutes to more than an hour, and the processor is busy all that time. Another model for whisper.cpp also
+    appears in the list if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`. With
+    an NVIDIA graphics card, that can do the work, which is much quicker. On Windows this needs another version of
+    whisper.cpp, of 671 MB. On Linux, install whisper.cpp yourself first.
+  - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a
+    slow computer, and usually costs a few cents. Short pieces of the book are sent there. The key is kept as plain
+    text in `settings.ini`. Claude is not among them, because it does not take sound.
+  - **At another address** that works like OpenAI (`/audio/transcriptions`), such as a server of your own.
+
+  **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
+  give it the names of the chapters, for example from an e-book. It then also finds chapters where the reader only
+  says the name, and writes the names as they are in the list.
+
+  Near the end of the book it listens for words such as "This concludes" or "You have been listening to", and starts a
+  chapter "End credits" there. It cannot find credits with only music.
+
+  For several books at once, select them in the main list and choose **Find chapters by listening…** in the menu of the
+  right mouse button. They are done one after another. After that you tick the books that get their new chapters.
+  **Stop** keeps the books that were done, and you can go on with the others.
+
+  **Get list** asks the service which models it has, and you can also type the name of a model. **Requests a minute** keeps
+  the app under the limit of a free account.
+- **Change names…** numbers with a pattern, finds and replaces, changes upper and lower case, removes characters or
+  moves the names to other chapters. It changes the selected chapters if there are several, or all. Voice puts a number
+  before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
+- **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
+  one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
+- **Undo** and **Redo** go through all changes, and **Undo all** brings back the chapters of the file.
+
 ### What is written for which app
 
 All tags of the book are kept. These are added or written in another way, only in the converted file, and
@@ -143,11 +187,36 @@ follow when you change the title, author, series or part:
 - **Other players:** the title as title too, the author as album artist, and a sort order such as `Series 02 -
   Title`. Values that the book has already are not replaced. An `.m4b` file is also marked as an audiobook that plays without gaps.
 
+## Fill in and check tags
+
+- **Fill in from files…** in the menu of a book guesses its tags from the names of the file and its folders. Choose a
+  pattern such as `%author% - %series% %part% - %title%` if the guess is wrong. A `/` stands for a folder. It also
+  reads `metadata.json` (Audiobookshelf), OPF files (calibre), `desc.txt`, `reader.txt` and a cover next to the book. In a
+  folder with several books, only files with the name of the book count.
+- **Check books…** lists what may need attention. **What to check** turns checks on and off, and **Hide** is for a remark
+  that is fine as it is.
+- **From series** in the tag editor lists the last volumes of series, also of books that you converted before.
+- In the online lookup, **Several sites** puts together what the sites say about the same recording. The button next to it
+  chooses which sites. The most common value
+  counts, or else that of the best match. **All clear matches…** does this for many books and only fills empty fields.
+
 ## The sites of the lookup
 
 The app comes without sites. They are small Python files, called sources, in the folder `sources` with
-the files of the app. For Audnexus, Yen Press and Seven Seas, unpack `lookup-sources.zip` from the release there, or copy the
+the files of the app. For the sites in the table below, unpack `lookup-sources.zip` from the release there, or copy the
 `.py` files from [sources](sources). If the lookup has no sites yet, it has a button that opens the folder.
+
+| Site | What it is good for |
+|---|---|
+| Audnexus | The audiobooks of Audible, with chapters |
+| AudioSilo | Another large list of audiobooks, with chapters |
+| RanobeDB | Light novels, with their narrators |
+| Hardcover | Books of all kinds. Needs a free key of your own |
+| Yen Press, Seven Seas | The audiobooks of these publishers |
+| Open Library | Chapter names of some printed books, for **From a file… > Look for the printed book…** |
+
+For Hardcover, make a key with the scope `read:catalog` in your account there. Then click **Settings…** next to Hardcover in
+the window with the plugins. The app keeps the key as plain text in `settings.ini`, so do not share that file.
 
 The piece of a puzzle in the lower right corner of the app shows what is installed, with the version and the
 status. **Open sources folder** makes the folder and opens it. **Check again** also finds files that you just put in the folder.
@@ -193,6 +262,8 @@ Three more lines in the class make updates work: `version`, a whole number that 
 `update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in
 [lookup.py](lookup.py) that the file was written for. Write them as plain values, because the app reads them
 without running the file. A source can build on another one with `from sources.sevenseas import SevenSeas`.
+
+A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.
 
 `Source` in [lookup.py](lookup.py) lists what else a site can have, such as details from another page or
 chapter names. [sources/yenpress.py](sources/yenpress.py) reads a web page. The app itself sorts the

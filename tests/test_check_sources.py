@@ -36,3 +36,15 @@ def test_blocked_is_not_changed(monkeypatch):
     assert fail(lookup.LookupFailed("New cannot be reached.")) == "blocked"
     assert fail(lookup.LookupFailed("New sent an answer that cannot be read.")) == "CHANGED"
     assert fail(KeyError("title")) == "CHANGED"
+
+
+def test_a_typed_key_is_only_given_to_the_source(monkeypatch, capsys):
+    source = New()
+    source.options = (lookup.Option("key", "API key", True),)
+    monkeypatch.setattr(check_sources.getpass, "getpass", lambda text: " made-up ")
+    check_sources.ask_for_keys(source)
+    assert source.option("key") == "made-up" and "made-up" not in capsys.readouterr().out
+    monkeypatch.setattr(check_sources.getpass, "getpass", lambda text: "")      # a console that cannot paste into it
+    monkeypatch.setattr("builtins.input", lambda text: "pasted ")
+    check_sources.ask_for_keys(source)
+    assert source.option("key") == "pasted" and "pasted" not in capsys.readouterr().out

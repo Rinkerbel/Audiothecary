@@ -1,0 +1,789 @@
+"""Tests for finding chapters by what is said after the pauses. The recognition itself is always made up here."""
+
+import hashlib
+import http.server
+import io
+import json
+import random
+import shutil
+import stat
+import sys
+import threading
+import time
+import zipfile
+
+import pytest
+from PySide6.QtCore import Qt
+
+import chapter_editor
+import listen_dialog
+import listening
+import settings
+import speech
+import widgets
+from chapter_editor import ChapterEditor
+from engine import Book, Cancelled
+from listen_books import ListenToBooks
+from listen_dialog import ListenDialog
+from listening import Heading, Spot, chain_of, find, heading, result_of
+from pauses import Pause
+from test_app import drop, wait, window  # noqa: F401
+from test_chapter_tools import recording
+from test_engine import TOOLS, cover, m4b  # noqa: F401
+
+
+# ---------------------------------------------------------------- what is said
+
+@pytest.mark.parametrize("text, name, number", [
+    ("Chapter 1. An Unexpected Party. In a hole in the ground there lived", "Chapter 1: An Unexpected Party", 1),
+    ("Chapter Twenty-Three. He ran down the hill. Then", "Chapter 23", 23),
+    ("chapter one hundred and five the storm", "Chapter 105", 105),
+    ("Chapter IV. The storm came over the hills. It", "Chapter 4", 4),
+    ("Part Two. Chapter Five. The Road. It was dark and", "Part 2, Chapter 5: The Road", 5),
+    ("The Two Towers. Chapter 7. It was", "Chapter 7", 7),
+    ("Kapitel siebenundzwanzig. Es war", "Kapitel 27", 27),
+    ("Hoofdstuk tweeëntwintig. De", "Hoofdstuk 22", 22),
+    ("Chapitre vingt-et-un. Il", "Chapitre 21", 21),
+    ("Capítulo treinta y dos. Era", "Capítulo 32", 32),
+    ("[Music] Epilogue. Years later", "Epilogue", 0),
+    ("Part Three. The Return of the King. It", "Part 3: The Return of the King", 0)])
+def test_headings(text, name, number):
+    assert heading(text) == Heading(name, number)
+
+
+@pytest.mark.parametrize("text", [
+    "", "In chapter 3 we saw that", "He read the chapter five times.", "One of the men said", "12 men came in.",
+    "I. The beginning", "Part of the reason was", "The prologue was long."])
+def test_no_headings(text):
+    assert heading(text) is None
+
+
+def test_only_a_number_is_not_sure():
+    assert heading("Twelve. The morning was cold and") == Heading("Chapter 12", 12, False)
+
+
+# ---------------------------------------------------------------- what belongs together
+
+def hits(*numbers, sure=True):
+    return [(100 * place, Heading(f"Chapter {number}", number, sure)) for place, number in enumerate(numbers, 1)]
+
+
+def test_the_chapters_count_up():
+    found = [head.number for _, head in chain_of(hits(1, 2, 40, 3, 4, 2, 5, 6))]
+    assert found == [1, 2, 3, 4, 5, 6]
+
+
+def test_parts_that_count_from_one_again():
+    assert [head.number for _, head in chain_of(hits(1, 2, 3, 4, 1, 2, 3))] == [1, 2, 3, 4, 1, 2, 3]
+
+
+def test_a_number_alone_needs_a_neighbour():
+    said = [*hits(1, 2, 3), (450, Heading("Chapter 9", 9, False)), (500, Heading("Chapter 4", 4, False))]
+    assert [head.number for _, head in chain_of(said)] == [1, 2, 3, 4]
+
+
+def test_the_first_chapter_starts_where_it_is_said():
+    """Not at the beginning of the file, where a publisher or the title is announced."""
+    result = result_of([(12.5, Heading("Chapter 1", 1)), *hits(2, 3, 4)], 1000)
+    assert result.chapters[:2] == [(0, "Opening"), (12.5, "Chapter 1")]
+    assert result_of([(1.5, Heading("Chapter 1", 1)), *hits(2, 3, 4)], 1000).chapters[0] == (0, "Chapter 1")
+
+
+def test_a_piece_that_goes_on_after_the_next_pause():
+    said = [(0, Heading("Chapter 1", 1)), (6, Heading("Chapter 1", 1)), *hits(2, 3, 4)]
+    assert [start for start, _ in result_of(said, 1000).chapters] == [0, 6, 100, 200, 300]
+    said[0] = (0, Heading("Part 1, Chapter 1", 1))
+    assert result_of(said, 1000).chapters[0] == (0, "Part 1, Chapter 1")
+
+
+def test_short_pauses_count_at_the_beginning():
+    found = [Pause(10, 10.7), Pause(200, 200.7), Pause(300, 303)]
+    assert [round(spot.mark) for spot in listening.first_spots(found, 4000)] == [0, 10, 303]
+
+
+def test_own_words():
+    words = listening.Words(["Letter", " day ", ""])
+    assert words.heading("Letter five. Dear Tom, I") == Heading("Letter 5", 5)
+    assert words.heading("Chapter 3. It was") == Heading("Chapter 3", 3)
+    assert words.heading("Day. It was") == Heading("Day")
+    assert words.heading("Letter to my son.") is None and heading("Letter five. Dear Tom, I") is None
+
+
+LIST = ["Prologue", "1. Loomings", "2. The Carpet-Bag", "Chapter 3: The Spouter-Inn", "Knights and Squires", "Epilogue"]
+
+
+@pytest.mark.parametrize("text, place", [
+    ("Prologue. The wind", 1), ("Chapter 1. Lumings. Call me", 2), ("The Carpet Bag. I stuffed", 3),
+    ("Chapter three, the Spouter Inn. Entering", 4), ("Knights and Squires the chief mate", 5),
+    ("Chapter 4. The chief", 5), ("Epilogue. The drama", 6), ("Knights rode out", 0), ("He carried a bag. It was", 0),
+    ("Chapter 9. It was", 0), ("", 0)])
+def test_names_of_a_list(text, place):
+    found = listening.Names(LIST).find(text)
+    assert (found.number, found.name) == (place, LIST[place - 1]) if place else found is None
+
+
+def test_find_with_a_list():
+    """The names are read without a number, and one of them is missing."""
+    found = [Pause(n * 100, n * 100 + 3) for n in range(9)]
+    names = ["The Storm", "A Letter from Home", "The Old Mill", "Winter", "The Last Road"]
+    said = dict(zip([0, 100, 300, 400, 600], [f"{name}. It was dark. And" for name in names]))
+    said[400] = "He went away."
+    result = find(found, 900, lambda spots, _: [said.get(int(spot.mark) // 100 * 100, "Then he") for spot in spots],
+                  names=names)
+    assert [name for _, name in result.chapters] == ["The Storm", "A Letter from Home", "The Old Mill", "The Last Road"]
+    assert "Not heard: Winter." in result.note
+    other = find(found, 900, lambda spots, _: [f"Chapter {int(spot.mark) // 100 + 1}. It was" for spot in spots],
+                 names=["Prologue", *(["Track 5"] * 3)])
+    assert other.chapters[1][1] == "Chapter 2" and "did not match the list" in other.note
+
+
+def test_missing_and_doubtful():
+    result = result_of([*hits(1, 2, 4), (900, Heading("Epilogue"))], 1000)
+    assert result.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4"),
+                               (900, "Epilogue")]
+    assert result.missing == [3] and result.doubtful == [300] and "Not heard: 3." in result.note
+
+
+def test_chance_is_no_chapter():
+    assert not result_of(hits(5, 9), 1000).chapters
+
+
+def book_of(chapters, luck, quiet=()):
+    """The pauses of a book of made-up length, and what is said after them."""
+    found, said, now = [], {}, 0.0
+    for chapter in range(1, chapters + 1):
+        length = 1.8 if chapter in quiet else 3
+        found.append(Pause(now, now + length))
+        said[found[-1].mark if now else 0] = f"Chapter {chapter}. It was a dark night. And"
+        now += length
+        for _ in range(40):
+            now += luck.uniform(5, 30)
+            length = luck.uniform(0.4, 2)
+            found.append(Pause(now, now + length))
+            said[found[-1].mark] = "He said nothing about it."
+            now += length
+    return found, said, now
+
+
+def test_find_goes_from_long_to_short_pauses():
+    """Two chapters come after a short pause, and are found when they turn out to be missing."""
+    found, said, duration = book_of(20, random.Random(1), quiet=(5, 6))
+    asked = []
+
+    def hear(spots, progress):
+        asked.extend(spots)
+        return [said[spot.mark if spot.listen else 0] for spot in spots]
+    result = find(found, duration, hear)
+    assert [name for _, name in result.chapters] == [f"Chapter {n}" for n in range(1, 21)]
+    assert not result.missing
+    assert len(asked) == len(set(asked)) < listening.expected(duration)[1] < len(found) / 2
+
+
+def test_find_without_announcements():
+    found, said, duration = book_of(5, random.Random(1))
+    result = find(found, duration, lambda spots, _: ["Then it rained."] * len(spots))
+    assert not result.chapters and "may not announce" in result.note and result.heard[0] == (0, "Then it rained.")
+
+
+@pytest.mark.parametrize("text", [
+    "The end.", "This concludes Wizard's First Rule by", "You have been listening to Stone of Tears", "End of Stone of Tears.",
+    "This has been a production of the National Library Service.", "We hope you have enjoyed this book.",
+    "This book was recorded in the studios of", "Copyright 1994 by", "[Music] Here ends the book"])
+def test_endings(text):
+    assert listening.is_ending(text)
+
+
+@pytest.mark.parametrize("text", [
+    "", "The end of the road was near.", "End of side one. Turn the tape", "End of tape 4.", "You have heard the rumors",
+    "I hope you have enjoyed your stay", "Thank you for listening.", "The ending was sad.", "This was a book he knew"])
+def test_no_endings(text):
+    assert not listening.is_ending(text)
+
+
+@pytest.mark.parametrize("said, name", [
+    ({5100: "This concludes the book."}, "End credits"), ({5100: "Then he slept."}, "Chapter 5"),
+    ({900: "The end."}, "Chapter 5"), ({5100: "The end.", 5150: "You have been listening to it"}, "End credits")])
+def test_end_of_the_last_chapter(said, name):
+    """The pauses near the end are short, so the usual rounds would not need them."""
+    said = {**{n * 1000: f"Chapter {n + 1}. It was" for n in range(5)}, **said}
+    pauses = [Pause(time - 1, time + 1) for time in sorted(said) if 0 < time < 5000]
+    pauses += [Pause(time - 0.7, time) for time in (5050, 5100, 5150)]
+    result = find(pauses, 5200, lambda spots, _: [
+        next((text for time, text in said.items() if abs(spot.mark - time) < 2), "Then") for spot in spots])
+    assert len(result.chapters) == (6 if name == "End credits" else 5) and result.chapters[-1][1] == name
+    assert result.note.startswith(f"{len(result.chapters)} chapters were found.")
+    if name == "End credits":
+        assert abs(result.chapters[-1][0] - 5100) < 2
+
+
+# ---------------------------------------------------------------- the program on this computer
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    """A program that takes what whisper-cli takes, and says how long every piece is."""
+    program = tmp_path / "bin" / "whisper-cli"
+    program.parent.mkdir()
+    program.write_text(f"""#!{sys.executable}
+import sys, wave
+given = sys.argv[1:]
+print(given, file=open({str(tmp_path / 'asked')!r}, "a"))
+names = [given[n + 1] for n, word in enumerate(given) if word == "-f"]
+targets = [given[n + 1] for n, word in enumerate(given) if word == "-of"]
+if "broken" in open(given[given.index("-m") + 1]).read():
+    sys.exit("error: failed to initialize whisper context")
+for name, target in zip(names, targets):
+    with wave.open(name) as sound:
+        assert (sound.getframerate(), sound.getnchannels(), sound.getsampwidth()) == (16000, 1, 2)
+        open(target + ".txt", "w").write(f" {{round(sound.getnframes() / 16000)}} seconds\\n")
+""")
+    program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(speech.shutil, "which", lambda name: str(program))
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    shelf = speech.Shelf(tmp_path / "speech")
+    shelf.folder.mkdir()
+    (shelf.folder / speech.MODELS[0].file_name).write_text("model")
+    return shelf
+
+
+needs_scripts = pytest.mark.skipif(sys.platform == "win32", reason="the made-up program is a script")
+
+
+@needs_scripts
+def test_local(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(speech, "TOGETHER", 2)
+    book, shares = recording(tmp_path / "a.wav", [20, 1, 5]), []
+    engine = speech.Local(fake, speech.MODELS[0], "nl")
+    said = engine.hear(book, [Spot(0, 0), Spot(15, 15), Spot(25.5, 25.5)], TOOLS, shares.append)
+    assert [text.strip() for text in said] == ["8 seconds", "8 seconds", "1 seconds"]
+    assert shares[-1] == 1 and shares == sorted(shares)
+    asked = (tmp_path / "asked").read_text().splitlines()
+    assert len(asked) == 2 and "'-l', 'nl'" in asked[0]
+
+
+@needs_scripts
+def test_graphics_card(tmp_path, fake):
+    book = recording(tmp_path / "a.wav", [20])
+    engine = speech.Local(fake, speech.MODELS[0], gpu=True)
+    engine.hear(book, [Spot(0, 0)], TOOLS)
+    assert engine.used_gpu is False         # the made-up program does not say that it did
+    speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    with_card, without = (tmp_path / "asked").read_text().splitlines()
+    assert "'-ng'" not in with_card and "'-ng'" in without
+    program = tmp_path / "bin" / "whisper-cli"
+    program.write_text(program.read_text() + "\nprint('init_gpu: using CUDA0 backend', file=sys.stderr)\n")
+    engine.used_gpu = None
+    engine.hear(book, [Spot(0, 0)], TOOLS)
+    assert engine.used_gpu
+
+
+@needs_scripts
+def test_local_problem_and_stop(tmp_path, fake):
+    book = recording(tmp_path / "a.wav", [20])
+    (fake.folder / speech.MODELS[0].file_name).write_text("broken")
+    with pytest.raises(speech.SpeechFailed, match="failed to initialize"):
+        speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(Cancelled):
+        speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS.until(stop))
+
+
+def test_what_was_heard_is_kept():
+    class Engine:
+        name, asked, together = "x", [], 20
+
+        def hear(self, book, spots, tools, progress):
+            self.asked += spots
+            if len(self.asked) > 20:
+                raise speech.SpeechFailed("limit")
+            return [str(spot.mark) for spot in spots]
+    memory, spots = {}, [Spot(n, n) for n in range(30)]
+    engine = speech.Remembering(Engine(), memory)
+    with pytest.raises(speech.SpeechFailed):
+        engine.hear(None, spots, None)
+    assert len(memory["x"]) == 20
+    Engine.asked = []
+    assert speech.Remembering(Engine(), memory).hear(None, spots, None) == [str(n) for n in range(30)]
+    assert Engine.asked == spots[20:]
+
+
+# ---------------------------------------------------------------- at a site
+
+@pytest.fixture
+def site():
+    """A site on this computer. answers has what it says, one after another: (code, headers, content)."""
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"] or 0))
+            server.asked.append((self.headers, body))
+            server.paths.append(self.path)
+            code, headers, content = server.answers.pop(0) if len(server.answers) > 1 else server.answers[0]
+            self.send_response(code)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(json.dumps(content).encode())
+
+        do_GET = do_POST
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    server.asked, server.paths, server.answers = [], [], [(200, {}, {"text": "Chapter 1."})]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.service = speech.replace(speech.SERVICES[0], base=f"http://127.0.0.1:{server.server_port}/v1")
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def test_cloud(tmp_path, site):
+    book, shares = recording(tmp_path / "a.wav", [30]), []
+    site.answers.insert(0, (429, {"Retry-After": "0"}, {"error": {"message": "slow down"}}))
+    said = speech.Cloud(site.service, "made-up", "de").hear(
+        book, [Spot(0, 0), Spot(9, 9)], TOOLS, shares.append)
+    assert said == ["Chapter 1."] * 2 and shares[-1] == 1 and len(site.asked) == 3
+    headers, body = site.asked[0]
+    assert headers["Authorization"] == "Bearer made-up"
+    assert b'name="language"\r\n\r\nde\r\n' in body and b"whisper-large-v3-turbo" in body and b"RIFF" in body
+    assert b"a.wav" not in body
+
+
+def test_several_languages(site):
+    _, body, _ = speech.Cloud(speech.SERVICES[1], "x", "nl")._question(b"")
+    assert b'name="languages[]"' in body and b'name="language"' not in body
+
+
+@pytest.mark.parametrize("code, headers, content, text", [
+    (401, {}, {}, "did not accept your key"),
+    (302, {"Location": "http://127.0.0.1:1/"}, {}, "refused this"),
+    (400, {}, {"error": {"message": "bad sound"}}, "bad sound"),
+    (400, {}, {"error": "odd"}, "refused this"),
+    (429, {"Retry-After": "3600"}, {}, "limit of your account"),
+    (429, {}, {"error": {"code": "insufficient_quota"}}, "no credit")])
+def test_cloud_problems(tmp_path, site, code, headers, content, text):
+    site.answers = [(code, headers, content)]
+    with pytest.raises(speech.SpeechFailed, match=text) as problem:
+        speech.Cloud(site.service, "made-up").hear(recording(tmp_path / "a.wav", [9]), [Spot(0, 0)], TOOLS)
+    assert "made-up" not in str(problem.value) and len(site.asked) == 1
+
+
+def test_gemini(tmp_path, site):
+    service = speech.replace(speech.SERVICES[2], base=site.service.base)
+    site.answers = [(200, {}, {"candidates": [{"content": {"parts": [
+        {"text": "Chapter"}, {"audioTranscription": {"text": "One."}}]}}]})]
+    book = recording(tmp_path / "a.wav", [9])
+    assert speech.Cloud(service, "made-up", "de").hear(book, [Spot(0, 0)], TOOLS) == ["Chapter One."]
+    headers, body = site.asked[0]
+    asked = json.loads(body)
+    assert site.paths == ["/v1/models/gemini-transcribe-1:generateContent"] and headers["x-goog-api-key"] == "made-up"
+    assert asked["generationConfig"] == {"audioTranscriptionConfig": {"languageCodes": ["de"]}}
+    assert len(asked["contents"][0]["parts"]) == 1
+    site.answers = [(200, {}, {"candidates": [{"finishReason": "STOP"}]})]
+    assert speech.Cloud(service, "made-up", model="gemini-3.8-flash").hear(book, [Spot(0, 0)], TOOLS) == [""]
+    assert "word for word" in json.loads(site.asked[1][1])["contents"][0]["parts"][1]["text"]
+
+
+def google(kind, value, delay):
+    return (429, {}, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "QuotaFailure", "violations": [{"quotaId": kind, "quotaValue": value}]}, "odd",
+        {"@type": "RetryInfo", "retryDelay": delay}]}})
+
+
+def test_limits_of_gemini(tmp_path, site):
+    """It waits as long as Google says, for all requests, and then keeps to the limit that it was told."""
+    service, book = speech.replace(speech.SERVICES[2], base=site.service.base), recording(tmp_path / "a.wav", [30])
+    good = (200, {}, {"candidates": [{"content": {"parts": [{"text": "Yes."}]}}]})
+    site.answers = [google("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "601", "0.2s"), good]
+    cloud, began = speech.Cloud(service, "x"), time.monotonic()
+    assert cloud.hear(book, [Spot(n, n) for n in range(5)], TOOLS) == ["Yes."] * 5
+    assert time.monotonic() - began > 0.7 and cloud.pace.between == 0.1 and len(site.asked) == 6
+    site.answers = [google("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "300", "20s")]
+    with pytest.raises(speech.SpeechFailed, match="limit for today"):
+        speech.Cloud(service, "x").hear(book, [Spot(0, 0)], TOOLS)
+
+
+def test_requests_are_spread(tmp_path, site):
+    began = time.monotonic()
+    cloud = speech.Cloud(site.service, "x", per_minute=300)
+    cloud.hear(recording(tmp_path / "a.wav", [30]), [Spot(n, n) for n in range(6)], TOOLS)
+    assert 0.95 < time.monotonic() - began < 5
+
+
+def test_deepseek(tmp_path, site):
+    service = speech.replace(speech.SERVICES[3], base=site.service.base)
+    said = speech.Cloud(service, "made-up", "de").hear(recording(tmp_path / "a.wav", [9]), [Spot(0, 0)], TOOLS)
+    assert said == ["Chapter 1."] and site.paths == ["/v1/v1/tools/asr"] and b'name="model"' not in site.asked[0][1]
+
+
+def test_without_a_key(tmp_path, site):
+    other = speech.SERVICES[-1]
+    cloud = speech.Cloud(other, "", "", "my-model", site.service.base)
+    assert cloud.hear(recording(tmp_path / "a.wav", [9]), [Spot(0, 0)], TOOLS) == ["Chapter 1."]
+    assert "Authorization" not in site.asked[0][0] and b"my-model" in site.asked[0][1]
+    site.answers = [(401, {}, {})]
+    with pytest.raises(speech.SpeechFailed, match="127.0.0.1.* wants a key"):
+        cloud.models(TOOLS)
+
+
+@pytest.mark.parametrize("number, answer, names", [
+    (0, {"data": [{"id": "llama"}, {"id": "whisper-large-v3"}, {"id": "x-transcribe"}]}, ["whisper-large-v3", "x-transcribe"]),
+    (-1, {"data": [{"id": "my-model"}, None, {}]}, ["my-model"]),
+    (-1, {"odd": 1}, []),
+    (2, {"models": [{"name": "models/" + name, "supportedGenerationMethods": ways} for name, ways in (
+        ("gemini-transcribe-1", ["generateContent"]), ("gemini-3.8-flash", ["generateContent"]),
+        ("gemini-3.8-flash-tts", ["generateContent"]), ("gemini-transcribe-live-1", ["bidiGenerateContent"]),
+        ("embedding-9", ["embedContent"]))]}, ["gemini-3.8-flash", "gemini-transcribe-1"])])
+def test_list_of_models(site, number, answer, names):
+    site.answers = [(200, {}, answer)]
+    assert speech.Cloud(speech.SERVICES[number], "x", base=site.service.base).models(TOOLS)[0] == names
+
+
+@pytest.mark.parametrize("typed, base", [
+    ("https://example.com/v1/", "https://example.com/v1"), ("example.com", "https://example.com/v1"),
+    ("https://example.com/v1/audio/transcriptions", "https://example.com/v1"),
+    ("http://localhost:8000", "http://localhost:8000/v1"), ("http://192.168.1.5:9000/api", "http://192.168.1.5:9000/api"),
+    ("http://example.com/v1", ""), ("ftp://example.com", ""), ("", ""), ("two words", ""), ("http://a:b", ""),
+    ("https://me:secret@example.com", "")])
+def test_addresses(typed, base):
+    if base:
+        assert speech.base_of(typed) == base
+    else:
+        with pytest.raises(speech.SpeechFailed):
+            speech.base_of(typed)
+
+
+def test_prices():
+    groq, router = speech.SERVICES[0], speech.SERVICES[4]
+    assert groq.price("whisper-large-v3-turbo", 360) == pytest.approx(0.04)
+    assert router.price("anything", 100) is None
+
+
+# ---------------------------------------------------------------- downloads
+
+class Answer(io.BytesIO):
+    headers = {}
+
+
+def test_downloads(tmp_path, monkeypatch):
+    content = b"model" * 1000
+    download = speech.Download("https://example.com/x", len(content), "sha1", hashlib.sha1(content).hexdigest())
+    monkeypatch.setattr(speech, "_open", lambda address: Answer(content))
+    target, shares = tmp_path / "new" / "x.bin", []
+    speech.fetch(download, target, progress=shares.append)
+    assert target.read_bytes() == content and shares[-1] == 1
+    with pytest.raises(speech.SpeechFailed, match="not the file that was expected"):
+        speech.fetch(speech.replace(download, check="0"), tmp_path / "y.bin")
+    with pytest.raises(Cancelled):
+        speech.fetch(download, tmp_path / "y.bin", stopped=lambda: True)
+    assert not list(tmp_path.glob("y*"))
+
+
+def test_windows_also_gets_the_program(tmp_path, monkeypatch):
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as file:
+        file.writestr("Release/whisper-cli.exe", "x")
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped, progress: (
+        target.parent.mkdir(exist_ok=True),
+        target.write_bytes(packed.getvalue() if download is speech.PROGRAM else b"model"), progress(1)))
+    shelf, model, shares = speech.Shelf(tmp_path / "speech"), speech.MODELS[1], []
+    assert [name for _, name in shelf.needed(model)] == ["program.zip", model.file_name]
+    shelf.get(model, progress=shares.append)
+    assert shelf.program().endswith("whisper-cli.exe") and shelf.model(model) and not shelf.needed(model)
+    assert shares[-1] == 1 and not (shelf.folder / "program.zip").exists()
+    assert [download for download, _ in shelf.needed(model, gpu=True)] == [speech.GPU_PROGRAM]
+    monkeypatch.setattr(speech, "PROGRAM", speech.GPU_PROGRAM)
+    shelf.get(model, gpu=True)
+    assert "program-gpu" in shelf.program(gpu=True) and "program-gpu" not in shelf.program()
+    shelf.remove(model)
+    assert not shelf.program() and not shelf.program(gpu=True) and shelf.needed(model)
+
+
+# ---------------------------------------------------------------- the window
+
+@pytest.fixture
+def listener(window, tmp_path, monkeypatch):  # noqa: F811
+    """A window for a book of four chapters, with a site that knows what is said."""
+    book = recording(tmp_path / "a.wav", [20, 2, 20, 1.2, 20, 2, 20, 2, 20])
+    book.chapters = [(0, "All")]
+    said = {0: "Chapter 1.", 22: "Chapter 2. The Boy. And", 43: "Then he", 65: "Chapter 3.", 87: "Chapter 4."}
+
+    def hear(self, book, spots, tools, progress):
+        return [next(text for time, text in said.items() if abs(spot.mark - time) < 1) for spot in spots]
+    monkeypatch.setattr(speech.Cloud, "hear", hear)
+    monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
+    dialog = ListenDialog(book, TOOLS)
+    dialog.said = said
+    yield dialog
+    dialog.work.stop()
+
+
+def choose(dialog, key):
+    dialog.where.setCurrentIndex(1 + [service.key for service in speech.SERVICES].index(key))
+
+
+def test_window(listener):
+    choose(listener, "groq")
+    assert not listener.key_line.isHidden() and not listener.go.isEnabled()
+    assert "$0.0" in listener.about.text() and "are sent to Groq" in listener.about.text()
+    listener.key.setText(" made-up ")
+    listener.start()
+    assert listener.cancel.text() == "Stop"
+    wait(lambda: not listener.work.busy, 20)
+    assert listener.result() == ListenDialog.Accepted
+    assert [name for _, name in listener.result_.chapters] == ["Chapter 1", "Chapter 2: The Boy", "Chapter 3", "Chapter 4"]
+    assert listener.pauses and settings.store.value("Speech/groq_key") == "made-up"
+
+
+def test_window_without_announcements(listener):
+    listener.said.update(dict.fromkeys(listener.said, "And then he"))
+    choose(listener, "openai")
+    listener.key.setText("made-up")
+    listener.start()
+    wait(lambda: not listener.work.busy, 20)
+    assert not listener.result() and "may not announce" in listener.note.text()
+    assert "And then he" in listener.heard.toPlainText() and listener.go.isEnabled()
+
+
+def test_window_stops(listener, monkeypatch):
+    never = threading.Event()
+    monkeypatch.setattr(speech.Cloud, "hear", lambda *_: never.wait(20))
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.start()
+    listener.reject()
+    never.set()
+    assert not listener.work.busy and listener.cancel.text() == "Cancel" and "Stopped" in listener.note.text()
+
+
+def test_window_tells_what_the_computer_needs(listener, monkeypatch):
+    listener.local_model.setCurrentIndex(4)
+    assert "1700 MB" in listener.about.text() and "a guess" in listener.about.text()
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    listener._refresh()
+    assert listener.go.text() == "Download 555 MB and start" and listener.go.isEnabled()
+    listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
+    listener._refresh()
+    assert "going by the last time" in listener.about.text()
+
+
+def test_delete_a_download(listener, monkeypatch):
+    model = speech.MODELS[0]
+    listener.shelf.folder.mkdir()
+    (listener.shelf.folder / model.file_name).write_text("model")
+    listener._fill_local(model.key)
+    listener._refresh()
+    assert listener.local_model.currentText().startswith("✓") and "downloaded" in listener.local_model.currentText()
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *_: widgets.MessageBox.Yes)
+    listener.remove.click()
+    assert not listener.shelf.model(model) and "31 MB" in listener.local_model.currentText()
+
+
+def test_an_own_model(listener):
+    listener.shelf.folder.mkdir()
+    (listener.shelf.folder / "ggml-dutch.bin").write_text("model")
+    listener._fill_local("dutch")
+    listener._refresh()
+    assert "dutch" in listener.local_model.currentText() and listener.remove.isHidden()
+    assert listener.local_model.currentData() is not None and listener.about.text()
+
+
+def test_window_with_the_graphics_card(listener, monkeypatch):
+    assert listener.gpu.isHidden() == (not listener.can_gpu)
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    listener.can_gpu = True
+    listener._refresh()
+    assert not listener.gpu.isHidden() and "graphics card does the work" in listener.about.text()
+    assert listener.go.text() == "Download 852 MB and start"
+    listener.gpu.setChecked(False)
+    assert listener.go.text() == "Download 189 MB and start" and "processor is busy" in listener.about.text()
+
+
+def test_window_with_names(listener, tmp_path, monkeypatch):
+    file = tmp_path / "names.txt"
+    file.write_text("The Hill\nThe Boy\nThe Mill\nThe Road\n")
+    listener.said.update({0: "Chapter 1.", 22: "The Boy. And"})
+    monkeypatch.setattr(listen_dialog.QFileDialog, "getOpenFileName", lambda *_: (str(file), ""))
+    listener.names.setCurrentIndex(listener.names.count() - 1)
+    listener._chose_names(listener.names.currentIndex())
+    assert listener.names.currentText() == "The 4 names in names.txt"
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.words.setText("Letter")
+    listener.start()
+    wait(lambda: not listener.work.busy, 20)
+    assert [name for _, name in listener.result_.chapters] == ["The Hill", "The Boy", "The Mill", "The Road"]
+    assert ListenDialog(listener.book, TOOLS).words.text() == "Letter"
+
+
+def test_names_of_the_book(listener):
+    dialog = ListenDialog(listener.book, TOOLS, names=["One", "Two", "Three"])
+    assert dialog.names.itemData(1) == ["One", "Two", "Three"] and listener.names.count() == 2
+
+
+@pytest.mark.parametrize("spent, share, text", [
+    (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, "About 10 seconds left."), (60, 0.2, "About 4 minutes left."),
+    (60, 1, "")])
+def test_time_left(spent, share, text):
+    assert listen_dialog.time_left(spent, share) == text
+
+
+def test_window_gets_the_models(listener, site):
+    choose(listener, "other")
+    assert not listener.get_list.isEnabled() and not listener.go.isEnabled()
+    listener.address.setText("http://example.com")
+    listener.ask_models()
+    assert "https://" in listener.note.text() and not listener.work.busy
+    listener.address.setText(site.service.base)
+    site.answers = [(200, {}, {"data": [{"id": "whisper-b"}, {"id": "whisper-a"}]})]
+    listener.ask_models()
+    wait(lambda: not listener.work.busy, 20)
+    assert [listener.model.itemText(n) for n in range(listener.model.count())] == ["whisper-a", "whisper-b"]
+    assert not listener.go.isEnabled()
+    listener.model.setCurrentIndex(1)
+    assert listener.go.isEnabled() and "that address" in listener.about.text()
+    listener.start()
+    wait(lambda: not listener.work.busy, 20)
+    assert listener.result_.chapters
+    again = ListenDialog(listener.book, TOOLS)
+    assert (again.service.key, again.model.currentText(), again.address.text()) == (
+        "other", "whisper-b", site.service.base)
+
+
+def test_requests_a_minute(listener):
+    choose(listener, "gemini")
+    assert listener.per_minute.value() == 25 and "With 25 requests a minute" in listener.about.text()
+    listener.per_minute.setValue(5)
+    listener._keep()
+    choose(listener, "openai")
+    assert listener.per_minute.value() == 0 and "few minutes" in listener.about.text()
+    choose(listener, "gemini")
+    assert listener.per_minute.value() == 5
+
+
+def test_every_service_has_what_it_needs(listener):
+    for service in speech.SERVICES:
+        choose(listener, service.key)
+        assert listener.model.currentText() == service.model
+        assert listener.model_line.isHidden() == (service.key == "deepseek")
+        assert listener.address_line.isHidden() == (service.key != "other")
+    choose(listener, "openrouter")
+    assert "does not know what this model costs" in listener.about.text()
+
+
+def test_the_first_chapter_is_locked(window, tmp_path):  # noqa: F811
+    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=[(0, "One"), (500, "Two")]), TOOLS)
+    first, second = editor.table.item(0, chapter_editor.LOCK), editor.table.item(1, chapter_editor.LOCK)
+    assert first.checkState() == Qt.Checked and not first.flags() & Qt.ItemIsEnabled
+    assert second.checkState() == Qt.Unchecked and second.flags() & Qt.ItemIsUserCheckable
+
+
+def test_editor_shows_what_was_found(window, tmp_path, monkeypatch):  # noqa: F811
+    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=[(0, "All")]), TOOLS)
+
+    def found(dialog):
+        dialog.pauses, dialog.result_ = [Pause(1, 2)], result_of(hits(1, 2, 4), 1000)
+        return 1
+    monkeypatch.setattr(ListenDialog, "exec", found)
+    editor.listen_button.click()
+    assert [name for _, name in editor.chapters] == ["Opening", "Chapter 1", "Chapter 2", "Chapter 4"]
+    assert editor.doubtful == {300} and "Not heard: 3." in editor.note.text() and editor.pauses
+    editor.go_back()
+    assert editor.chapters == [(0, "All")]
+
+
+# ---------------------------------------------------------------- several books
+
+@pytest.fixture
+def several(listener, tmp_path):
+    """Three books of which the second cannot be read, and the third has chapters."""
+    other = recording(tmp_path / "c.wav", [20, 2, 20, 1.2, 20, 2, 20, 2, 20])
+    other.chapters, listener.book.chapters = [(0, "One"), (30, "Two")], []
+    dialog = ListenToBooks([listener.book, Book(tmp_path / "gone.wav", duration=100), other], TOOLS)
+    choose(dialog, "groq")
+    dialog.key.setText("made-up")
+    dialog.said = listener.said
+    yield dialog
+    dialog.work.stop()
+
+
+def cells(dialog, column):
+    return [dialog.table.item(row, column).text() for row in range(dialog.table.rowCount())]
+
+
+def test_several_books(several):
+    assert several.use.isHidden() and several.names.isHidden() and "These 3 books" in several.about.text()
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert cells(several, 3) == ["4", "", "4"] and cells(several, 4)[1]
+    assert "in 2 of 3 books" in several.note.text() and not several.go.isHidden()
+    assert [book for book, _ in several.taken()] == [several.books[0]]
+    several.table.item(2, 0).setCheckState(Qt.Checked)
+    assert [len(chapters) for _, chapters in several.taken()] == [4, 4]
+    several.table.item(0, 0).setCheckState(Qt.Unchecked)
+    several.table.item(2, 0).setCheckState(Qt.Unchecked)
+    assert not several.use.isEnabled()
+    several.use.setEnabled(True)
+    several.accept()
+    assert several.result() == ListenDialog.Accepted
+
+
+def test_a_wrong_key_stops_all_books(several, monkeypatch):
+    asked = []
+
+    def hear(self, book, *_):
+        asked.append(book)
+        raise speech.SpeechFailed("The key is wrong.")
+    monkeypatch.setattr(speech.Cloud, "hear", hear)
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert len(asked) == 1 and several.note.text() == "The key is wrong." and not several.results
+    assert several.known[0]
+
+
+def test_stop_keeps_the_books_that_are_done(several, monkeypatch):
+    hear, go_on = speech.Cloud.hear, threading.Event()
+
+    def slow(self, book, spots, tools, progress):
+        if book is several.books[2] and not go_on.is_set():
+            while True:
+                tools.check() if hasattr(tools, "check") else time.sleep(0.05)
+                if several.work.stopped.is_set():
+                    raise Cancelled
+        return hear(self, book, spots, tools, progress)
+    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    several.start()
+    wait(lambda: 0 in several.results and several.known.get(1, 0) is None, 20)
+    several.reject()
+    assert "are kept" in several.note.text() and not several.use.isHidden() and list(several.results) == [0]
+    go_on.set()
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert sorted(several.results) == [0, 2]
+
+
+def test_every_book_has_its_language(several, monkeypatch):
+    used = []
+    monkeypatch.setattr(speech.Cloud, "hear", lambda self, book, spots, *_: used.append(
+        (self.language, self.pace)) or [""] * len(spots))
+    monkeypatch.setattr(listen_dialog, "audio_language", lambda book: "nld" if book is several.books[0] else "eng")
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert {language for language, _ in used} == {"nl", "en"} and len({id(pace) for _, pace in used}) == 1
+
+
+def test_chapters_of_the_selected_books(window, m4b, tmp_path, monkeypatch):  # noqa: F811
+    books = []
+    shutil.copy(m4b, tmp_path / "another.m4b")
+    drop(window, m4b, tmp_path / "another.m4b")
+    window.table.selectAll()
+
+    def run(dialog):
+        books.extend(dialog.books)
+        return True
+    monkeypatch.setattr(ListenToBooks, "exec", run)
+    monkeypatch.setattr(ListenToBooks, "taken", lambda dialog: [(dialog.books[1], [(0, "One"), (5, "Two")])])
+    window.find_chapters()
+    assert len(books) == 2 and books[1].chapters == [(0, "One"), (5, "Two")] and books[1].is_edited()
+    assert not books[0].is_edited()

@@ -1,6 +1,9 @@
 """Asks every lookup source for a book that it is known to have, and says what no longer works.
 
     python check_sources.py
+    python check_sources.py --ask-key       also asks you for keys, such as the one of Hardcover
+
+A key that you type is not saved, and only shown if the hidden line stays empty.
 
 A site can change without anything changing here, so this is worth doing every week, from a PC at home:
 some sites refuse the computers of GitHub and other clouds. For every source it prints one of these:
@@ -17,6 +20,7 @@ that is also in BOOKS is checked more thoroughly.
 It only fails if a source is CHANGED.
 """
 
+import getpass
 import sys
 import traceback
 from pathlib import Path
@@ -29,6 +33,8 @@ BOOKS = {
     "audnexus.py": ("B08G9PRS1K", ["title", "author", "narrator", "DATE", "ASIN", "cover"]),
     "yenpress.py": ("Overlord", ["title", "author", "narrator", "ISBN", "DATE", "cover"]),
     "sevenseas.py": ("Mushoku Tensei", ["title", "author", "narrator", "DATE", "cover"]),
+    "ranobedb.py": ("Overlord", ["title", "author", "narrator", "ISBN", "DATE", "cover"]),
+    "hardcover.py": ("The Martian", ["title", "author", "narrator", "DATE", "cover"]),
 }
 # For every other source: one of these must be there. They are of different kinds, because many
 # sites only have some.
@@ -56,12 +62,9 @@ def check(source, text, wanted):
 
 def check_new(source):
     """The same for a source that is not in BOOKS: whether it knows any well-known book."""
-    # Not every version of the app has these three.
-    if not getattr(source, "is_ready", lambda: True)():
-        return "untested", "it needs settings, such as a key of your own"
     region = next(iter(source.regions), "")
     for title, author in WELL_KNOWN:
-        if getattr(source, "finds_books", True):
+        if source.finds_books:
             results = lookup.search(source, lookup.typed(title, source), region, fresh=True)
             if results and (name := lookup.details(source, results[0]).values.get("title")):
                 return "works", f"{name} (only a simple check, because it is not in BOOKS)"
@@ -70,7 +73,19 @@ def check_new(source):
     return "untested", "it knows none of the well-known books, so add one to BOOKS in check_sources.py"
 
 
+def ask_for_keys(source):
+    """Not every console can paste into a hidden line, so after an empty one it asks once more in the open."""
+    for option in source.options:
+        text = getpass.getpass(f"{option.label} for {source.name} (Enter to skip): ").strip()
+        if not text:
+            text = input("Nothing arrived. Paste it here, where it can be seen, or Enter to skip: ").strip()
+        source.set_to[option.name] = text
+        print(f"{len(text)} characters arrived." if text else "Skipped.")
+
+
 def outcome(name, source):
+    if not source.is_ready():
+        return "untested", "it needs settings, such as a key of your own"
     try:
         return check(source, *BOOKS[name]) if name in BOOKS else check_new(source)
     except lookup.NeedsPerson as error:
@@ -89,6 +104,9 @@ def main():
     folder, problems = Path(__file__).resolve().parent / "sources", {}
     sources = {Path(sys.modules[type(source).__module__].__file__).name: source
                for source in source_files.load(folder, problems=problems).values()}
+    if "--ask-key" in sys.argv[1:]:
+        for source in sources.values():
+            ask_for_keys(source)
     rows = [(name, "CHANGED", f"cannot be loaded: {text}") for name, text in problems.items()]
     rows += [(name, *outcome(name, source)) for name, source in sources.items()]
     for name, result, text in rows:

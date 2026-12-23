@@ -3,7 +3,7 @@
 import ctypes.wintypes
 import json
 import logging
-import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,10 +26,13 @@ from PySide6.QtWidgets import (
 )
 
 import book_list
+import checks
 import engine
+import fill
 import check_window
 import data_folder
 import joining
+import listen_dialog
 import lookup
 import settings
 import source_files
@@ -37,16 +40,20 @@ import theme
 from book_info import BookInfo
 from book_list import ListStore
 from covers import Covers
+import suggestions
+from check_dialog import CheckDialog
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import COVERS, EditStore
+from fill_dialog import FillDialog
 from join_dialog import JoinDialog
 from joining import JoinStore
 from made import MadeStore
 import widgets
 from look import Thumbs, change_icon, give_icon
+from listen_books import ListenToBooks
 from lookup_dialog import LookupDialog, Online, can_look_up
 from theme import ThemeButton, follow
-from source_dialog import SourcesButton, SourcesDialog, news, open_sources
+from source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from series_view import SeriesView
 from sizes import size_text
@@ -111,6 +118,7 @@ class Signals(QObject):
     sources_checked = Signal(int, object)
     list_loaded = Signal(object, int)
     files_checked = Signal(object)
+    remarks = Signal(int, object)
 
 
 class _NoWheel(QComboBox):
@@ -134,8 +142,12 @@ class Window(QMainWindow):
         folder = Path(store.fileName()).parent
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
+        listen_dialog.folder = folder / "speech"
         self.edits, self.made = EditStore(folder), MadeStore(folder)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
+        self.volumes = suggestions.Volumes(folder)
+        self.look_again, self.remark_check = QTimer(self, singleShot=True, interval=700), 0
+        self.look_again.timeout.connect(self._look_for_remarks)
         self.changing_view = False
         self.restoring, self.checking, self.checked = False, False, time.monotonic()
         self.unchecked, self.output_away, self.left_out = False, False, 0
@@ -169,6 +181,7 @@ class Window(QMainWindow):
         self.signals.sources_checked.connect(self._sources_checked)
         self.signals.list_loaded.connect(self._list_loaded)
         self.signals.files_checked.connect(self._files_checked)
+        self.signals.remarks.connect(self._show_remarks)
 
         self.covers = Covers(lambda book: engine.read_cover(book, self.tools), self)
         self.covers.ready.connect(lambda _, image, about: self.info.show_cover(image, about))
@@ -188,7 +201,7 @@ class Window(QMainWindow):
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
                              self.store.value("Lookup/browser", "", str), self.sources,
-                             self._load_sources)
+                             self._load_sources, set(self.store.value("Lookup/left_out", "", str).split("|")) - {""})
         self._find_ffmpeg()
         self._refresh()
         self._show_details()
@@ -217,7 +230,10 @@ class Window(QMainWindow):
         self.add_files.clicked.connect(self._choose_files)
         self.add_folder.clicked.connect(self._choose_folder)
         self.clear.clicked.connect(self._clear)
-        for button, name in ((self.add_files, "add file"), (self.add_folder, "add folder"), (self.clear, "clear")):
+        self.check = QPushButton("Check books…")
+        self.check.clicked.connect(self.check_books)
+        for button, name in ((self.add_files, "add file"), (self.add_folder, "add folder"), (self.clear, "clear"),
+                             (self.check, "check")):
             give_icon(button, name)
         self.count = widgets.ShortLabel()
         self.as_table, self.as_series = QToolButton(), QToolButton()
@@ -237,7 +253,7 @@ class Window(QMainWindow):
         give_icon(self.series_options, "settings")
         self.series_options.hide()
         top = QHBoxLayout()
-        for button in (self.add_files, self.add_folder, self.clear):
+        for button in (self.add_files, self.add_folder, self.clear, self.check):
             top.addWidget(button)
         top.addStretch()
         top.addWidget(self.count)
@@ -793,6 +809,7 @@ class Window(QMainWindow):
     # ---- editing
 
     def _edited(self, rows):
+        self.look_again.start()
         try:
             self.edits.remember([row.book for row in rows])
         except OSError as error:
@@ -868,13 +885,100 @@ class Window(QMainWindow):
             order = [row for row in self.ordered_rows() if row.status != MISSING]
             by_book = {id(row.book): row for row in order}
             editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup,
-                               start, [row.book for row in order])
+                               start, [row.book for row in order], self.tools, self.volumes.all(),
+                               [row.book for row in self.rows])
             editor.fields_changed.connect(self.set_fields)
             editor.saved.connect(lambda books: self._edited([by_book[id(b)] for b in books]))
             editor.exec()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
             self._remember_lookup()
+
+    def fill_in(self):
+        """Tags from the names of the files and from what other programs put next to them."""
+        rows = self._editable_rows()
+        if not rows:
+            return
+        dialog = FillDialog([row.book for row in rows], self)
+        if dialog.exec():
+            chosen = dialog.chosen()
+            failed = fill.apply(chosen)
+            books = {id(offer.book) for offer in chosen}
+            self._edited([row for row in rows if id(row.book) in books])
+            if failed:
+                MessageBox.warning(self, NAME, "\n".join(failed))
+
+    def find_chapters(self):
+        """Chapters from what is said, for one book in the tag editor and for several in a window of their own."""
+        rows = self._editable_rows()
+        if len(rows) == 1:
+            self.edit_tags("listen")
+            return
+        dialog = ListenToBooks([row.book for row in rows], self.tools, self) if rows else None
+        if dialog and dialog.exec():
+            taken = {id(book): chapters for book, chapters in dialog.taken()}
+            for row in rows:
+                if id(row.book) in taken:
+                    row.book.chapters = taken[id(row.book)]
+            self._edited([row for row in rows if id(row.book) in taken])
+
+    def check_books(self):
+        """What may need attention before converting. Every remark opens the tag editor or the covers."""
+        rows = [row for row in self.ordered_rows() if row.status != MISSING]
+        saved = self._stored_checks()
+        dialog = CheckDialog([row.book for row in rows], saved.get("kinds"), saved.get("hidden", ()), self)
+        by_book = {id(row.book): row for row in rows}
+
+        def edit(book, field):
+            self.show_row(by_book[id(book)])
+            self.choose_cover() if field == "cover" else self.edit_tags(field)
+        def swap(book):
+            book.swap_author_and_narrator()
+            self._edited([by_book[id(book)]])
+        dialog.edit.connect(edit)
+        dialog.swap.connect(swap)
+        dialog.changed.connect(lambda: self.store.setValue("Check/state", json.dumps(
+            {"kinds": sorted(dialog.kinds), "hidden": sorted(dialog.hidden)}, ensure_ascii=False)))
+        dialog.exec()
+        self.look_again.start()
+
+    def _look_for_remarks(self):
+        """The warning signs in the list. In the background, because a long list takes seconds."""
+        if self.running or self.reading or self.closing.is_set():
+            return
+        rows, saved = [row for row in self.rows if row.status != MISSING], self._stored_checks()
+        self.remark_check += 1
+        number, books = self.remark_check, [row.book for row in rows]
+
+        def work():
+            try:
+                found = checks.check(books, saved.get("kinds"))
+            except Exception as error:      # a book that changes in the meantime. Then it looks again anyway
+                self.signals.log.emit(f"The books could not be checked: {error}")
+                return
+            if not self.closing.is_set():
+                self.signals.remarks.emit(number, found)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_remarks(self, number, found):
+        if number != self.remark_check:
+            return
+        hidden, remarks = {tuple(entry) for entry in self._stored_checks().get("hidden", ())}, {}
+        for book, remark in found:
+            if CheckDialog.entry(book, remark) not in hidden:
+                remarks.setdefault(id(book), []).append(remark.text)
+        for row in self.rows:
+            row.remarks = tuple(remarks.get(id(row.book), ()))
+        self.table.viewport().update()
+        self.series.viewport().update()
+
+    def _stored_checks(self):
+        try:
+            found = json.loads(self.store.value("Check/state", "{}", str))
+            hidden = [entry for entry in found.get("hidden", []) if len(entry) == 3]
+            return {"kinds": found.get("kinds"), "hidden": hidden}
+        except (ValueError, TypeError, AttributeError):
+            return {}
 
     # ---- newer files of the lookup sources
 
@@ -888,7 +992,24 @@ class Window(QMainWindow):
     def _load_sources(self):
         source_files.forget()
         self.source_problems = {}
-        return source_files.load(self.sources, self._log, self.source_problems)
+        found = source_files.load(self.sources, self._log, self.source_problems)
+        for source in found.values():
+            source.set_to = {option.name: self.store.value(self._option_key(source, option.name), "", str)
+                             for option in source.options}
+        return found
+
+    @staticmethod
+    def _option_key(source, name):
+        return "SourceOptions/" + re.sub(r"\W+", "_", f"{source.name} {name}")
+
+    def _set_options(self, source):
+        """The settings of a source, such as a key. The log never has them."""
+        dialog = OptionsDialog(source, self.sources_window)
+        if dialog.exec():
+            for name, text in dialog.values().items():
+                key = self._option_key(source, name)
+                self.store.setValue(key, text) if text else self.store.remove(key)
+                source.set_to[name] = text
 
     def check_sources(self, online=True):
         """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
@@ -922,7 +1043,8 @@ class Window(QMainWindow):
             self.show_sources(asking=True)
 
     def show_sources(self, asking=False):
-        window = self.sources_window = SourcesDialog(self, asking)
+        window = self.sources_window = SourcesDialog(self, asking, lambda: self.lookup.sources)
+        window.asks_options.connect(self._set_options)
         window.show_states(self.source_states, self.source_remark)
         window.again.clicked.connect(self._check_sources_again)
         window.update_button.clicked.connect(lambda: self._use_sources(window.chosen()))
@@ -968,6 +1090,7 @@ class Window(QMainWindow):
     def _remember_lookup(self):
         self.store.setValue("Lookup/source", self.lookup.source)
         self.store.setValue("Lookup/store", self.lookup.region)
+        self.store.setValue("Lookup/left_out", "|".join(sorted(self.lookup.left_out)))
 
     def look_up_cover(self):
         rows = self._editable_rows()
@@ -1074,6 +1197,8 @@ class Window(QMainWindow):
         free, here = bool(self._editable_rows()), all(row.status != MISSING for row in rows)
         one = len(rows) == 1
         menu.addAction("Edit tags…", lambda: self.edit_tags()).setEnabled(free)
+        menu.addAction("Fill in from files…", self.fill_in).setEnabled(free)
+        menu.addAction("Find chapters by listening…", self.find_chapters).setEnabled(free and here and bool(self.tools))
         menu.addAction("Swap author and narrator", self.swap_author_and_narrator).setEnabled(
             free and any(row.book.can_swap() for row in rows))
         menu.addAction("Choose cover…", self.choose_cover).setEnabled(free)
@@ -1118,6 +1243,7 @@ class Window(QMainWindow):
         return row.book.duration
 
     def _refresh(self):
+        self.look_again.start()
         self.summary.show_text(self.settings.summary())
         if not self.running:
             self._look_at_targets()
@@ -1135,6 +1261,7 @@ class Window(QMainWindow):
         for widget in (self.add_files, self.add_folder):
             widget.setEnabled(not self.running and self.tools is not None)
         self.clear.setEnabled(not self.running and bool(self.rows))
+        self.check.setEnabled(not self.running and bool(self.rows))
         for widget in (self.opus_button, self.replace, self.split, self.processes, self.place,
                        self.output, self.browse):
             widget.setEnabled(not self.running)
@@ -1658,6 +1785,10 @@ class Window(QMainWindow):
             self._show_details()
 
     def _remember_made(self, row, target):
+        try:
+            self.volumes.remember(row.book)
+        except OSError as error:
+            self._log(f"series.json could not be written: {error}")
         try:
             self.made.remember(row.book, target)
         except OSError as error:

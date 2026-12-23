@@ -41,6 +41,7 @@ class Row:
     saved: object = None        # the tags, cover and chapters that the converted file has
     made: object = None         # the file and the settings it was converted with
     there: bool = False         # whether it has a converted file
+    remarks: tuple = ()         # what Check books says about it
     colored: str = ""           # the status that the list shows
 
     @property
@@ -275,7 +276,7 @@ class BookModel(QAbstractTableModel):
 
     def _tooltip(self, index, row, column):
         if not self.is_empty(index):
-            return row.detail if column.key == "status" and row.detail else column.text(row)
+            return column.key == "status" and look.status_tip(row) or column.text(row)
         if column.key == "title":
             return "No title. This is the file name, as Voice shows it."
         if column.key == "files":

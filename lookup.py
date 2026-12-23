@@ -27,7 +27,7 @@ from engine import chapter_problem
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
 # In a file name only what looks like B0099RKI5W counts. In a tag it can also be a number.
 # What a source can use of the app. It goes up when a source could need something new.
-INTERFACE = 1
+INTERFACE = 2
 
 ASIN = re.compile(r"(?<![A-Z0-9])B(?=[A-Z]*\d)[A-Z0-9]{9}(?![A-Z0-9])")
 ASIN_IN_TAG = re.compile(r"B[A-Z0-9]{9}|\d{9}[\dX]")
@@ -96,6 +96,9 @@ class Found:
     cover: str = ""             # the address of the picture
     thumbnail: str = ""         # of a small one, if there is one
     values: dict = field(default_factory=dict)      # one of VALUES: its text
+    # Only of the app itself, for results of several sites. See combine.py.
+    choices: dict = field(default_factory=dict)     # one of VALUES: (text, site) pairs, the best one first
+    parts: list = field(default_factory=list)       # (site, Found) pairs
 
 
 @dataclass
@@ -106,6 +109,24 @@ class ChapterList:
     accurate: bool = True
     outro: float = 0            # the same, for the end
     length: float = 0           # of everything, if it is known
+
+
+@dataclass(frozen=True)
+class Option:
+    """Something that the user can set for a source, such as a key of their own."""
+    name: str
+    label: str
+    secret: bool = False        # shown as dots
+    help: str = ""              # one line below it
+    address: str = ""           # an https page where the user can get it
+
+
+@dataclass
+class NameList:
+    """The chapter names of one edition of a printed book."""
+    about: str                  # which edition it is
+    names: list
+    starts: list = field(default_factory=list)      # in seconds, if it is an audiobook that has them
 
 
 class Source:
@@ -134,7 +155,25 @@ class Source:
     has_chapters = False        # whether there is chapters()
     reads_saved = False         # whether details() is enough for a page that the user saved
     pages = ()                  # hosts of page_of(), if they are not in hosts
+    options = ()                # of Option, for the settings of this source. Needs INTERFACE 2
+    finds_books = True          # False if it only has names()
+    has_names = False           # whether there is names()
     secret = ""                 # what in an answer is not kept on disk, as a pattern
+
+    def __init__(self):
+        self.set_to = {}        # what the user chose for the options, which the app puts here
+
+    def option(self, name):
+        """What the user chose for an option, or an empty text."""
+        return str(getattr(self, "set_to", {}).get(name, "")).strip()
+
+    def is_ready(self):
+        """Whether it can be asked. Not without a key that it needs, for example."""
+        return True
+
+    def names(self, title, author, web):
+        """A list of NameList for a book on paper, the best one first."""
+        return []
 
     def search(self, way, region, web):
         """A list of Found for a Search. The app sorts them and checks an ISBN."""
@@ -384,6 +423,12 @@ class Web:
                     wait = int(asked) if asked.isdigit() else 5
                     if wait > LONGEST_WAIT:
                         raise LookupFailed(problem) from None
+                elif error.code == 401:
+                    raise LookupFailed(f"{name} did not accept your key. Look at the settings of {name} "
+                                       "under Plugins.") from None
+                elif error.code == 403 and "Authorization" in headers:
+                    raise LookupFailed(f"{name} does not allow this with your key. It may need other "
+                                       "permissions.") from None
                 elif error.code == 403 or error.headers.get("cf-mitigated"):
                     raise NeedsPerson(f"{name} does not let the app read this at the moment "
                                       f"(error {error.code}).", address) from None
@@ -406,6 +451,8 @@ class Web:
 
 
 def download_cover(source, found, stopped=None, small=False):
+    if found.parts:
+        return source.download_cover(found, stopped, small)
     address = (found.thumbnail or found.cover) if small else found.cover
     return Web(source, stopped).data(address, picture=True) if address else None
 
@@ -521,6 +568,7 @@ class Chapters:
     starts: list = field(default_factory=list)  # only if the times are new too
     note: str = ""                              # why there is nothing, or what to look out for
     suggested: bool = False
+    exact_starts: list = field(default_factory=list)    # as the site has them, if starts are estimates
 
 
 def _is_generic(name):
@@ -568,11 +616,12 @@ def _with_times(theirs, book, sure, name):
         note += " They may be inaccurate."
     if not exact:
         note += (f" Your book is {_in_words(abs(more))} {'shorter' if more > 0 else 'longer'} than the one of "
-                 f"{name}, so these times are estimates. Check a few of them in the Chapters tab of the tag "
-                 "editor.")
+                 f"{name}, so these times are estimates. Fit to recording in the Chapters tab of the tag "
+                 "editor moves them to the pauses.")
     return Chapters([" ".join(title.split()) or f"Chapter {number}"
                      for number, title in enumerate(theirs.names, 1)], starts, note,
-                    sure and theirs.accurate and exact and not book.chapters)
+                    sure and theirs.accurate and exact and not book.chapters,
+                    [] if exact else [0, *(max(0, start - shift) for start in theirs.starts[1:])])
 
 
 def chapters(source, found, book, stopped=None):
@@ -580,6 +629,8 @@ def chapters(source, found, book, stopped=None):
 
     If it has other chapters than the book, they come with their times.
     """
+    if found.parts:
+        return source.chapters_of(found, book, stopped)
     if not source.has_chapters:
         return Chapters(note=f"{source.name} has no chapter names.")
     theirs = _checked_chapters(source, source.chapters(found, Web(source, stopped)))
@@ -774,6 +825,8 @@ def _wanted(book):
 
 def search(source, way, region, book=None, stopped=None, fresh=False):
     """The books that one search finds, the best one first."""
+    if hasattr(source, "ask"):
+        return source.ask(book, region, stopped, fresh, way)[1]
     web = Web(source, stopped, fresh)
     results = source.search(replace(way, book=_wanted(book)) if book else way, region, web)
     if not isinstance(results, (list, tuple)):
@@ -794,13 +847,34 @@ def find(source, book, region, stopped=None, fresh=False, start=0):
 
     Returns it with the results.
     """
+    if hasattr(source, "ask"):
+        return source.ask(book, region, stopped, fresh)
     for way in searches(book, source)[start:]:
         if results := search(source, way, region, book, stopped, fresh):
             return way, results
     return None, []
 
 
-def details(source, found, stopped=None):
+def book_names(source, title, author, stopped=None):
+    """The checked NameLists of a source for a book on paper."""
+    found = source.names(title, author, Web(source, stopped))
+    if not isinstance(found, (list, tuple)):
+        raise LookupFailed(f"{source.name} sent chapters that cannot be used.")
+    good = []
+    for one in found[:MOST_RESULTS]:
+        if (isinstance(one, NameList) and isinstance(one.about, str) and isinstance(one.names, (list, tuple))
+                and 0 < len(one.names) <= MOST_CHAPTERS
+                and all(isinstance(name, str) and len(name) <= 1000 for name in one.names)):
+            timed = (isinstance(one.starts, (list, tuple)) and len(one.starts) == len(one.names)
+                     and all(map(_is_number, one.starts)))
+            good.append(NameList(one_line(one.about)[:300], [" ".join(name.split()) for name in one.names],
+                                 list(one.starts) if timed else []))
+    return good
+
+
+def details(source, found, stopped=None, book=None):
+    if found.parts:
+        return source.details_of(found, book, stopped)
     if not source.has_details:
         return found
     return _checked(source, source.details(found, Web(source, stopped))) or found
@@ -808,6 +882,8 @@ def details(source, found, stopped=None):
 
 def browser_address(source, found):
     """The page about this book, or nothing. Only a page of the site itself is ever opened."""
+    if found.parts:
+        return source.address_of(found)
     address = source.page_of(found)
     if not isinstance(address, str) or not address.startswith("https://"):
         return ""

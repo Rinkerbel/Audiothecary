@@ -1,0 +1,358 @@
+"""Tests for finding pauses, moving chapters to them, changing many names and reading chapters from files."""
+
+import json
+import random
+import wave
+import zipfile
+from array import array
+
+import pytest
+from PySide6.QtCore import Qt
+
+import chapter_editor
+import chapter_fit
+import chapter_import
+import pauses
+import widgets
+from chapter_editor import LOCK, NAME, START, ChapterEditor, NamesDialog
+from chapter_names import change_case, cut, in_voice, move, number_all, replace_text, roman, words
+from engine import Book
+from names_dialog import ChangeNames
+from test_app import wait, window  # noqa: F401
+from test_engine import TOOLS
+
+RATE = 8000
+
+
+def recording(path, stretches, hiss=30):
+    """A .wav file that is loud and quiet in turn, for so many seconds each. Gives a Book of it."""
+    luck, sound = random.Random(1), array("h")
+    loud = array("h", (luck.randint(-9000, 9000) for _ in range(RATE)))
+    quiet = array("h", (luck.randint(-hiss, hiss) for _ in range(RATE)))
+    for number, seconds in enumerate(stretches):
+        source, count = quiet if number % 2 else loud, round(seconds * RATE)
+        sound.extend((source * (count // RATE + 1))[:count])
+    with wave.open(str(path), "wb") as file:
+        file.setparams((1, 2, RATE, 0, "NONE", ""))
+        file.writeframes(sound.tobytes())
+    return Book(path, duration=len(sound) / RATE, sample_rate=RATE)
+
+
+def reading(path, chapters=8, hiss=30, seed=3):
+    """A book with short pauses between sentences and long ones between chapters. Gives where those begin."""
+    luck, stretches, starts, now = random.Random(seed), [], [0.0], 0
+    for chapter in range(chapters):
+        for sentence in range(luck.randint(8, 24)):
+            stretches += [luck.uniform(2, 7), luck.uniform(0.45, 0.95)]
+        stretches[-1] = luck.uniform(2.2, 3)
+        now = sum(stretches)
+        starts.append(now - pauses.BEFORE_SPEECH)
+    return recording(path, stretches, hiss), starts[:-1]
+
+
+# ---------------------------------------------------------------- pauses
+
+@pytest.mark.parametrize("hiss", [0, 30, 900])
+def test_pauses(tmp_path, hiss):
+    """Also on a tape that hisses in its pauses."""
+    book = recording(tmp_path / "a.wav", [5, 1, 4, 0.2, 3, 2, 5], hiss)
+    found = pauses.everywhere(book, TOOLS)
+    assert [(p.start, p.length) for p in found] == [
+        (pytest.approx(5, abs=0.06), pytest.approx(1, abs=0.1)),
+        (pytest.approx(13.2, abs=0.06), pytest.approx(2, abs=0.1))]
+    assert found[1].mark == pytest.approx(14.95, abs=0.06)
+    assert pauses.around(book, 14, TOOLS, 5)[-1].start == pytest.approx(13.2, abs=0.06)
+
+
+def test_pause_over_the_edge_of_a_piece(tmp_path, monkeypatch):
+    monkeypatch.setattr(pauses, "PIECE", 10)
+    shares = []
+    found = pauses.everywhere(recording(tmp_path / "a.wav", [9, 2, 14]), TOOLS, shares.append)
+    assert len(found) == 1 and found[0].length == pytest.approx(2, abs=0.1) and shares[-1] == 1
+
+
+def test_book_of_several_files(tmp_path):
+    files = [recording(tmp_path / "1.wav", [4, 1, 3]), recording(tmp_path / "2.wav", [2, 1.5, 4])]
+    book = Book(tmp_path / "both", duration=15.5, files=files)
+    assert [round(p.start) for p in pauses.everywhere(book, TOOLS)] == [4, 10]
+    assert len(pauses.sound(book, 7, 9, TOOLS)) == pytest.approx(2 * pauses.RATE, abs=4)
+    with wave.open(__import__("io").BytesIO(pauses.clip(book, 7, 9, TOOLS))) as file:
+        assert file.getnframes() / file.getframerate() == pytest.approx(2, abs=0.01)
+
+
+# ---------------------------------------------------------------- moving chapters to them
+
+def test_fit(tmp_path):
+    book, true = reading(tmp_path / "a.wav")
+    found = pauses.everywhere(book, TOOLS)
+    # Theirs has a longer introduction, and an advertisement in the middle.
+    theirs = [0, *(start + (6 if n < 4 else 17) for n, start in enumerate(true[1:]))]
+    result = chapter_fit.fit(theirs, found, book.duration)
+    assert result.fits and result.starts == pytest.approx(true, abs=0.1) and not any(result.doubtful)
+    # The same if they are only estimates, and with a chapter that is known.
+    share = book.duration / (book.duration + 17)
+    estimated = [start * share for start in theirs]
+    assert chapter_fit.fit(estimated, found, book.duration, {3: true[3]}, [theirs]).starts == \
+        pytest.approx(true, abs=0.1)
+
+
+@pytest.mark.parametrize("seed", range(4, 9))
+def test_another_reading_does_not_fit(tmp_path, seed):
+    book, _ = reading(tmp_path / "a.wav")
+    other, starts = reading(tmp_path / "b.wav", seed=seed)
+    found = pauses.everywhere(book, TOOLS)
+    assert not chapter_fit.fit([s * book.duration / other.duration for s in starts], found, book.duration).fits
+
+
+# ---------------------------------------------------------------- the editor
+
+@pytest.fixture
+def editor(window, tmp_path):  # noqa: F811
+    book, true = reading(tmp_path / "a.wav")
+    book.chapters = [(0, "Chapter 1"), *((start + 3, f"Name {n}") for n, start in enumerate(true[1:], 2))]
+    book.file_chapters = list(book.chapters)
+    editor = ChapterEditor(book, TOOLS)
+    editor.true = true
+    yield editor
+    editor.stop()
+
+
+def ready(editor):
+    wait(lambda: not editor.work.busy, 20)
+
+
+def test_snap_and_nudge(editor):
+    row = editor.table.selectRow
+    assert not editor.snap_button.isEnabled()
+    row(0)
+    assert editor.play_button.isEnabled() and not editor.snap_button.isEnabled()
+    row(2)
+    editor.snap_button.click()
+    ready(editor)
+    assert editor.chapters[2][0] == pytest.approx(editor.true[2], abs=0.1) and "earlier" in editor.note.text()
+    before = editor.chapters[2][0]
+    editor.nudges[2].click()
+    assert editor.chapters[2][0] == pytest.approx(before + 0.1)
+    editor.pause_after.click()
+    ready(editor)
+    assert editor.chapters[2][0] > before + 1
+    editor.pause_before.click()
+    ready(editor)
+    assert editor.chapters[2][0] == pytest.approx(before, abs=0.1)
+
+
+def test_undo_and_redo(editor):
+    first = list(editor.chapters)
+    editor.table.selectRow(1)
+    editor.nudge(1)
+    editor.number()
+    last = list(editor.chapters)
+    editor.step_back.click()
+    editor.step_back.click()
+    assert editor.chapters == first and not editor.step_back.isEnabled()
+    editor.step_on.click()
+    editor.step_on.click()
+    assert editor.chapters == last and not editor.step_on.isEnabled()
+    editor.undo()
+    editor.step_back.click()        # that can be undone too
+    assert editor.chapters == last
+
+
+def test_fit_in_the_editor(editor):
+    editor.table.item(3, LOCK).setCheckState(Qt.Checked)
+    locked = editor.chapters[3][0]
+    editor.fit_button.click()
+    assert editor.fit_button.text() == "Stop" and not editor.add_button.isEnabled()
+    ready(editor)
+    starts = [start for start, _ in editor.chapters]
+    assert starts[3] == locked and editor.locked == {locked}
+    assert starts[1:3] + starts[4:] == pytest.approx(editor.true[1:3] + editor.true[4:], abs=0.1)
+    assert "moved to a pause" in editor.note.text() and editor.fit_button.text() == "Fit to recording"
+    editor.step_back.click()
+    assert editor.chapters == editor.original
+    editor.show_chapters([(n * 31, str(n)) for n in range(8)], locked=())
+    editor.fit()
+    ready(editor)
+    assert "another reading" in editor.note.text() and editor.chapters[1][0] == 31
+    editor.show_chapters(editor.chapters[:3])
+    editor.fit()
+    assert "at least 5" in editor.note.text()
+
+
+def test_stop_listening(editor, monkeypatch):
+    def slow(book, tools, progress):
+        while True:
+            tools.go_on()
+    monkeypatch.setattr(pauses, "everywhere", slow)
+    editor.fit_button.click()
+    editor.fit_button.click()
+    assert "Stopped" in editor.note.text() and editor.add_button.isEnabled()
+
+
+def test_play(editor, monkeypatch):
+    played = []
+    monkeypatch.setattr(editor.player, "play", lambda content, seconds: played.append((content[:4], seconds)))
+    monkeypatch.setattr(editor.player, "playing", lambda: True)
+    editor.table.selectRow(1)
+    editor.lead_button.click()
+    ready(editor)
+    assert played == [(b"RIFF", 3)] and editor.play_button.text() == "Stop playing"
+    editor.play_button.click()
+    assert editor.play_button.text() == "Play"
+
+    def fails(*_):
+        raise OSError("no player")
+    monkeypatch.setattr(editor.player, "play", fails)
+    editor.play_button.click()
+    ready(editor)
+    assert "no player" in editor.note.text()
+
+
+def test_without_ffmpeg(window):  # noqa: F811
+    book = Book(duration=100, path=None, chapters=[(0, "a"), (50, "b")])
+    editor = ChapterEditor(book)
+    editor.table.selectRow(1)
+    assert not any(b.isEnabled() for b in (editor.play_button, editor.snap_button, editor.fit_button))
+    assert editor.nudges[0].isEnabled()
+
+
+# ---------------------------------------------------------------- names
+
+def test_in_voice(editor):
+    """The examples of ChapterNameTest.kt in Voice."""
+    for name, number in (("001", 1), ("01", 16), ("  ", 1), ("003.m4a", 3), ("Chapter 3", 3), ("Kapitel 03", 3),
+                         ("Track_3", 3), ("CD3", 3), ("3. Kapitel", 3), ("Глава 3", 3), ("Kapitel", 3),
+                         ("01 - Kapitel 1", 1)):
+        assert in_voice(name, number, 20) == "", name
+    for name, number, shown in (
+            ("The Signal.mp3", 1, "The Signal"), ("Kapitel 1", 2, "Kapitel 1"), ("Track 03", 5, "Track 03"),
+            ("03 - The Signal", 3, "The Signal"), ("3 - The Signal", 3, "The Signal"),
+            ("3_Static.m4a", 3, "Static"), ("0007 The Lighthouse", 7, "The Lighthouse"),
+            ("03 - The Signal", 4, "03 - The Signal"), ("1 Mose", 1, "1 Mose"), ("1. Akt", 1, "1. Akt"),
+            ("5-Minute Stories", 5, "5-Minute Stories"), ("1:23 - Speech", 1, "1:23 - Speech"),
+            ("1-01 Arrival", 1, "1-01 Arrival"), ("01-01 Arrival", 1, "01-01 Arrival"),
+            ("Teil 2, Kapitel 3", 14, "Teil 2, Kapitel 3"), ("Chapter One", 1, "Chapter One")):
+        assert in_voice(name, number, 20) == shown
+    assert in_voice("Echoes", 1, 1) == ""
+    assert "Voice shows" not in editor.table.item(1, NAME).toolTip()
+    editor.table.item(1, NAME).setText("Chapter 2")
+    assert "Voice shows: 2" in editor.table.item(1, NAME).toolTip()
+
+
+def test_changing_names():
+    assert number_all(["A", ""], "Chapter {n}: {title}", 9, "I, II, III") == ["Chapter IX: A", "Chapter X"]
+    assert number_all(["A"], "{title} {n}", 21, "One, Two, Three") == ["A Twenty-one"]
+    assert [roman(n) for n in (4, 9, 14, 49, 90)] == ["IV", "IX", "XIV", "XLIX", "XC"]
+    assert words(0) == "Zero" and words(342) == "Three hundred forty-two"
+    assert replace_text(["a.b", "AB"], "A.", "x\\1") == ["x\\1b", "AB"]
+    assert replace_text(["1 - One"], r"^(\d+) - ", r"\1. ", pattern=True) == ["1. One"]
+    assert replace_text(["Aa"], "a", "", match_case=True) == ["A"]
+    assert change_case(["THE LORD OF THE RINGS", "chapter ii: a NEW hope", "don't look IN"], "Title Case") == [
+        "The Lord of the Rings", "Chapter II: A New Hope", "Don't Look In"]
+    assert change_case(["THE ÉND"], "Sentence case") == ["The énd"] and change_case([""], "Title Case") == [""]
+    assert cut(["abc", "a"], 2) == ["c", ""] and cut(["abc"], 1, True) == ["ab"] and cut(["ab"], 0, True) == ["ab"]
+    assert move(["a", "b", "c"], 1) == ["", "a", "b"] and move(["a", "b", "c"], -1) == ["b", "c", ""]
+    assert move(["a"], -5) == [""]
+
+
+def test_change_names_window(window):  # noqa: F811
+    dialog = ChangeNames(["one", "two", "three"], [1, 2])
+    assert dialog.names() == ["one", "Chapter 1: two", "Chapter 2: three"]
+    dialog.what.setCurrentText("Find and replace")
+    assert not dialog.box.button(dialog.box.StandardButton.Ok).isEnabled()
+    dialog.old.setText("t")
+    dialog.new.setText("T")
+    assert dialog.names() == ["one", "Two", "Three"] and "2 of 2" in dialog.note.text()
+    dialog.old.setText("(")
+    dialog.expression.setChecked(True)
+    assert "cannot be used" in dialog.note.text() and dialog.names() == ["one", "two", "three"]
+
+
+# ---------------------------------------------------------------- files
+
+NAV = """<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>
+<li><a href="c.xhtml">Cover</a></li><li><a href="1.xhtml">Chapter 1: <i>Wolf</i> &amp;&nbsp;Spice</a></li>
+<li><span>Part Two</span><ol><li><a href="2.xhtml">Chapter 2</a></li></ol></li>
+<li><a href="n.xhtml">Yen Newsletter</a></li></ol></nav>
+<nav epub:type="landmarks"><ol><li><a href="x">Start</a></li></ol></nav></html>"""
+NCX = """<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+<navPoint><navLabel><text>Copyright</text></navLabel><navPoint><navLabel><text>One</text></navLabel></navPoint>
+</navPoint></navMap></ncx>"""
+
+
+def epub(path, nav=True):
+    item = ('<item href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>' if nav else "")
+    with zipfile.ZipFile(path, "w") as book:
+        book.writestr("META-INF/container.xml", '<container xmlns="urn:x"><rootfiles>'
+                      '<rootfile full-path="OEBPS/book.opf"/></rootfiles></container>')
+        book.writestr("OEBPS/book.opf", f'<package xmlns="http://www.idpf.org/2007/opf"><manifest>'
+                      f'<item href="toc.ncx" media-type="application/x-dtbncx+xml"/>{item}</manifest></package>')
+        book.writestr("OEBPS/nav.xhtml", NAV)
+        book.writestr("OEBPS/toc.ncx", NCX)
+    return path
+
+
+def test_epub(tmp_path):
+    found = chapter_import.read(epub(tmp_path / "a.epub"))
+    assert found.names == ["Chapter 1: Wolf & Spice", "Part Two", "Chapter 2"] and not found.starts
+    assert found.left_out == ["Cover", "Yen Newsletter"]
+    found = chapter_import.read(epub(tmp_path / "b.epub", nav=False))
+    assert found.names == ["One"] and found.left_out == ["Copyright"]
+    (tmp_path / "c.epub").write_bytes(b"no zip")
+    with pytest.raises(chapter_import.CannotRead):
+        chapter_import.read(tmp_path / "c.epub")
+
+
+CUE = 'TITLE "Book"\nFILE "a.mp3" MP3\n TRACK 01 AUDIO\n  TITLE "One"\n  INDEX 01 00:00:00\n' \
+      ' TRACK 02 AUDIO\n  TITLE "Two"\n  INDEX 00 61:00:00\n  INDEX 01 61:02:30\n'
+
+
+@pytest.mark.parametrize("name, text, names, starts", [
+    ("a.cue", CUE, ["One", "Two"], [0, 3662.4]),
+    ("a.txt", "One\n\n Two \n", ["One", "Two"], []),
+    ("a.txt", "0:00 One\n1:01:02.5 - Two, too\n", ["One", "Two, too"], [0, 3662.5]),
+    ("a.csv", "number,start,title\n1,0:00:00,One\n2,0:10:00,\"Two, too\"\n", ["One", "Two, too"], [0, 600]),
+    ("a.csv", "One;0\nTwo;90.5\n", ["One", "Two"], [0, 90.5]),
+    ("a.tsv", "start_ms\ttitle\n0\tOne\n1500\tTwo\n", ["One", "Two"], [0, 1.5]),
+    ("a.json", json.dumps({"chapters": [{"title": "One", "startOffsetMs": 0},
+                                        {"title": "Two", "startOffsetMs": 2000}]}), ["One", "Two"], [0, 2]),
+    ("a.json", json.dumps({"chapters": [{"title": "Two", "start": 5}, {"title": "One", "start": 0}]}),
+     ["One", "Two"], [0, 5]),
+    ("a.json", '["One"]', ["One"], [])])
+def test_lists(tmp_path, name, text, names, starts):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    found = chapter_import.read(tmp_path / name)
+    assert found.names == names and found.starts == pytest.approx(starts)
+
+
+@pytest.mark.parametrize("name, text", [("a.txt", ""), ("a.json", "{"), ("a.json", "[1]"), ("a.pdf", "x"),
+                                        ("a.json", '{"chapters": 5}'), ("a.cue", "x")])
+def test_files_without_chapters(tmp_path, name, text):
+    (tmp_path / name).write_text(text)
+    with pytest.raises(chapter_import.CannotRead):
+        chapter_import.read(tmp_path / name)
+
+
+def test_files_in_the_editor(editor, tmp_path, monkeypatch):
+    epub(tmp_path / "a.epub")
+    menus = []
+    monkeypatch.setattr(widgets, "open_menu", lambda menu, _: menus.append([a.text() for a in menu.actions()]))
+    editor.file_button.click()
+    assert menus[0][0] == "a.epub"
+    shown = []
+
+    def accept(dialog):
+        shown.append(dialog)
+        return 1
+    monkeypatch.setattr(NamesDialog, "exec", accept)
+    editor.read_file(tmp_path / "a.epub")
+    assert "3 names for 8 chapters" in shown[0].note.text() and editor.chapters[1][1] == "Part Two"
+    (tmp_path / "x.csv").write_text("0:01,One\n1:00,Two\n")
+    editor.read_file(tmp_path / "x.csv")
+    assert editor.chapters == [(0, "One"), (60, "Two")] and "2 chapters" in editor.note.text()
+    (tmp_path / "x.csv").write_text("0:00,One\n99:00:00,Two\n")
+    editor.read_file(tmp_path / "x.csv")
+    assert "do not fit" in editor.note.text() and len(editor.chapters) == 2
+    editor.show_chapters([])
+    editor.read_file(tmp_path / "a.epub")
+    assert "only has names" in editor.note.text()

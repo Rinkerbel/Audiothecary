@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOpt
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 import app
 import engine
+import lookup
 from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
 import settings
@@ -1035,7 +1036,7 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     quiet = window.puzzle.color
     question = update(state_of(2))
     assert question.isVisible() and question.update_button.isEnabled()
-    assert [question.table.item(0, c).text() for c in range(1, 6)] == [
+    assert [question.table.item(0, c).text() for c in (1, 2, 3, 4, 6)] == [
         "X", "1", "x.py", "x.test/x.py", "Version 2 available"]
     question.reject()
     file = window.sources / "x.py"
@@ -1092,7 +1093,7 @@ def test_no_sites_to_ask(window, tmp_path, monkeypatch):
     editor.look_up()
     assert "no sites" in said[0] and (tmp_path / "sources").is_dir()
     assert Path(opened[0].toLocalFile()) == tmp_path / "sources"
-    window.lookup.load = lambda: {"X": 1}               # files that came while the app was open
+    window.lookup.load = lambda: {"X": lookup.Source()}               # files that came while the app was open
     assert app.can_look_up(window.lookup, window) and len(said) == 1
     editor.deleteLater()
 

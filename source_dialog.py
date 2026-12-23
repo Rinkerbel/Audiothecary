@@ -1,19 +1,20 @@
 """The window with the lookup sources: what is installed, and whether there is something newer."""
 
-from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
+    QAbstractItemView, QCheckBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
 )
 
 import sites
 from theme import follow
 import widgets
-from widgets import MessageBox, Ticks, puzzle_icon, wrap
+from widgets import MessageBox, OkCancel, Ticks, puzzle_icon, wrap
 
-COLUMNS = ["", "Source", "Version", "File", "Updates from", "Status"]
+COLUMNS = ["", "Source", "Version", "File", "Updates from", "", "Status"]
 STATUS = len(COLUMNS) - 1
+SETTINGS = STATUS - 1
 
 
 def news(states):
@@ -58,13 +59,56 @@ class SourcesButton(QToolButton):
         self.setIcon(puzzle_icon(color, color if self.color else None))
 
 
-class SourcesDialog(QDialog):
-    """With asking, it came by itself because there is something new."""
+class OptionsDialog(QDialog):
+    """The settings of one source. values() has what was typed, by the name of the option."""
 
-    def __init__(self, parent=None, asking=False):
+    def __init__(self, source, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Settings of {source.name}")
+        self.edits, form = {}, QFormLayout()
+        for option in source.options:
+            edit = self.edits[option.name] = QLineEdit(source.option(option.name))
+            line = QHBoxLayout()
+            line.addWidget(edit, 1)
+            if option.secret:
+                edit.setEchoMode(QLineEdit.Password)
+                show = QCheckBox("Show")
+                show.toggled.connect(lambda on, e=edit: e.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+                line.addWidget(show)
+            if option.address.startswith("https://"):
+                get = QPushButton("Get one…")
+                get.setAutoDefault(False)
+                get.setToolTip(wrap(option.address))
+                get.clicked.connect(lambda _=False, a=option.address: QDesktopServices.openUrl(QUrl(a)))
+                line.addWidget(get)
+            form.addRow(option.label + ":", line)
+            if option.help:
+                form.addRow(QLabel(option.help, wordWrap=True))
+        note = QLabel("The app keeps this as plain text in settings.ini on this computer, and gives it only to "
+                      f"{source.name}.", wordWrap=True)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(note)
+        layout.addStretch()
+        layout.addWidget(OkCancel(self))
+        self.resize(520, self.sizeHint().height())
+
+    def values(self):
+        return {name: edit.text().strip() for name, edit in self.edits.items()}
+
+
+class SourcesDialog(QDialog):
+    """With asking, it came by itself because there is something new.
+
+    sources() gives the loaded ones by name, and asks_options is told about one whose settings are wanted.
+    """
+
+    asks_options = Signal(object)
+
+    def __init__(self, parent=None, asking=False, sources=dict):
         super().__init__(parent)
         self.setWindowTitle("Lookup sources")
-        self.states = []
+        self.states, self.sources = [], sources
         title = QLabel("Updates for lookup sources")
         font = title.font()
         font.setBold(True)
@@ -147,15 +191,26 @@ class SourcesDialog(QDialog):
             version = "" if state.version is None else str(state.version)
             for column, (text, tip) in enumerate((
                     (state.name or state.file, state.name), (version, ""), (state.file, state.file),
-                    (sites.place(state.address).label, state.address), (state.status, state.status)), 1):
+                    (sites.place(state.address).label, state.address), ("", ""), (state.status, state.status)), 1):
                 item = QTableWidgetItem(" ".join(text.split())[:300])
                 item.setToolTip(wrap(tip) if tip else "")
                 item.setFlags(Qt.ItemIsEnabled)
                 self.table.setItem(row, column, item)
+            source = None if state.broken else self.sources().get(state.name)
+            if source is not None and source.options:
+                button = QPushButton("Settings…")
+                button.setAutoDefault(False)
+                button.clicked.connect(lambda _=False, s=source: self.asks_options.emit(s))
+                self.table.setCellWidget(row, SETTINGS, button)
+            else:
+                self.table.removeCellWidget(row, SETTINGS)
         self.table.blockSignals(False)
         for column in range(1, STATUS):
             self.table.resizeColumnToContents(column)
-            self.table.setColumnWidth(column, min(330 if column == STATUS - 1 else 230, self.table.columnWidth(column) + 12))
+            if column == SETTINGS:
+                asks = any(self.table.cellWidget(row, column) for row in range(len(states)))
+                self.table.setColumnHidden(column, not asks)
+            self.table.setColumnWidth(column, min(330 if column == STATUS - 2 else 230, self.table.columnWidth(column) + 12))
         self.remark.setText(remark or ("" if states else "There are no sources yet. Put their files "
                                        "in the folder and choose Check again."))
         self.remark.setVisible(bool(self.remark.text()))

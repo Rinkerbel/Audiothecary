@@ -424,15 +424,6 @@ def heading(painter, rect, color, draw_it):
     column_line(painter, rect, color)
 
 
-class LinedHeader(QHeaderView):
-    """The headings of a small table, with the lines of its grid."""
-
-    def paintSection(self, painter, rect, index):
-        grid = self.style().styleHint(QStyle.SH_Table_GridLineColor, QStyleOptionViewItem(), self.parent())
-        heading(painter, rect, QColor.fromRgb(grid & 0xffffffff),
-                lambda wider: super(LinedHeader, self).paintSection(painter, wider, index))
-
-
 class Header(QHeaderView):
     """Headings that begin or end where the text of their cells does.
 
@@ -444,6 +435,12 @@ class Header(QHeaderView):
         super().__init__(Qt.Horizontal, parent)
         self.setSectionsClickable(True)
         self.setHighlightSections(False)
+
+    def padding(self):
+        return PADDING
+
+    def line(self):
+        return line_color(self.palette())
 
     def _is_right(self, index):
         found = self.model().headerData(index, Qt.Horizontal, Qt.TextAlignmentRole)
@@ -465,8 +462,8 @@ class Header(QHeaderView):
         def draw_it(wider):
             option.rect = wider
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
-        heading(painter, rect, line_color(self.palette()), draw_it)
-        right, inside = self._is_right(index), rect.adjusted(PADDING, 0, -PADDING, 0)
+        heading(painter, rect, self.line(), draw_it)
+        right, inside = self._is_right(index), rect.adjusted(self.padding(), 0, -self.padding(), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
             painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
@@ -484,14 +481,26 @@ class Header(QHeaderView):
 
     def sectionSizeFromContents(self, index):
         size = super().sectionSizeFromContents(index)
-        size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * PADDING + 2)
+        size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * self.padding() + 2)
         return size
+
+
+class LinedHeader(Header):
+    """The headings of a small table, with the lines of its grid."""
+
+    def padding(self):
+        """As much as the style leaves beside the text of a cell."""
+        return self.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.parent()) + 1
+
+    def line(self):
+        grid = self.style().styleHint(QStyle.SH_Table_GridLineColor, QStyleOptionViewItem(), self.parent())
+        return QColor.fromRgb(grid & 0xffffffff)
 
 
 def line_up(table, *right):
     """Headings of a small table that begin where the text of their cells does. Those of the columns
     right end there."""
-    before, header = table.horizontalHeader(), LinedHeader(Qt.Horizontal, table)
+    before, header = table.horizontalHeader(), LinedHeader(table)
     modes = [before.sectionResizeMode(column) for column in range(before.count())]
     table.setHorizontalHeader(header)
     header.setSectionsClickable(True)

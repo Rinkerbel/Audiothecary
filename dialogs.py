@@ -14,8 +14,10 @@ from PySide6.QtWidgets import (
 
 import engine
 import settings
+import suggestions
 from book_info import Value
 from chapter_editor import ChapterEditor
+from completer import Suggest
 from cover_options import CoverOptions
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
 from fields import (
@@ -280,10 +282,14 @@ class TagEditor(QDialog):
     fields_changed = Signal(object)
     saved = Signal(object)      # the books that were just changed
 
-    def __init__(self, books, parent=None, fields=None, lookup=None, start="", in_list=()):
+    def __init__(self, books, parent=None, fields=None, lookup=None, start="", in_list=(),
+                 tools=None, volumes=(), known=()):
         """start is the name of the field that has the cursor first. in_list has the books to go
-        through from a single one, in their order."""
+        through from a single one, in their order. tools is the ffmpeg to listen with.
+        volumes are the last ones of series that may not be in the list, see suggestions.Volumes.
+        known are the books whose values are suggested, usually those of in_list."""
         super().__init__(parent)
+        self.tools, self.volumes = tools, volumes
         self.lookup = lookup or Online()
         self.books = books      # those that are shown
         single = len(books) == 1
@@ -291,6 +297,7 @@ class TagEditor(QDialog):
         self.at = next((n for n, book in enumerate(self.in_list) if book is books[0]), 0)
         self.online = {}        # place in self.books: the Choice of what was found online
         self.shown = fields or default_fields()
+        self.known_books, self.suggested = list(known) or self.in_list, {}
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setMinimumHeight(120)
@@ -311,10 +318,16 @@ class TagEditor(QDialog):
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
         customize.clicked.connect(self.customize)
+        self.previous = QPushButton("From series")
+        self.previous.setAutoDefault(False)
+        self.previous.setToolTip(wrap("Fills the empty fields from another volume of the series"))
+        self.previous.setMenu(QMenu(self.previous))
+        self.previous.menu().aboutToShow.connect(self._list_volumes)
         box = OkCancel(self)
         self.cancel = box.cancel
         bottom = QHBoxLayout()
         bottom.addWidget(online)
+        bottom.addWidget(self.previous)
         bottom.addWidget(customize)
         self.heading = Value()
         self.back, self.next = QPushButton("Back"), QPushButton("Next")
@@ -339,6 +352,10 @@ class TagEditor(QDialog):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setSizes([520, 170])
         settings.keep_size(self, "tag_editor", dividers=self.splitter)
+        if start in ("chapters", "listen") and self.chapters:
+            self.tabs.setCurrentIndex(1)
+            if start == "listen":
+                QTimer.singleShot(0, self.chapters, self.chapters.find_by_listening)
         if start in self.fields:
             self.fields[start].setFocus()
             QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.fields[start]))
@@ -359,6 +376,8 @@ class TagEditor(QDialog):
                 shown = NumberBox(text or "")
                 edit = shown.lineEdit()
             self.fields[field.name], self.start[field.name] = edit, self._text(edit)
+            if field.name in suggestions.FIELDS and isinstance(edit, QLineEdit):
+                Suggest(edit, self._known(field.name), field.name == "GENRE")
             row = QHBoxLayout()
             row.addWidget(shown, 1)
             if isinstance(shown, NumberBox) and not is_number(text or ""):
@@ -429,6 +448,38 @@ class TagEditor(QDialog):
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
 
+    # ---- what other books have
+
+    def _known(self, name):
+        """The values to suggest. They are collected once, because Back and Next build the form again."""
+        if name not in self.suggested:
+            self.suggested[name] = suggestions.values(name, self.known_books)
+        return self.suggested[name]
+
+    def _list_volumes(self):
+        """Look when it is asked for, with what was typed until then."""
+        menu = self.previous.menu()
+        menu.clear()
+        found = suggestions.volumes(self._with_changes()[0], [
+            book for book in self.known_books if not any(book is ours for ours in self.books)], self.volumes)
+        for volume in found[:12]:
+            part = f" {volume['part']}" if volume["part"] else ""
+            text = f"{volume['series']}{part}: {volume['title']}".replace("&", "&&")
+            menu.addAction(text, lambda v=volume: self.continue_from(v))
+        if not found:
+            menu.addAction("No other volume is known").setEnabled(False)
+
+    def continue_from(self, volume):
+        present = {"title": self._with_changes()[0].title}
+        for name in [*suggestions.FROM_VOLUME, "part"]:
+            edit = self.fields.get(name)
+            different = edit is not None and edit.placeholderText() == DIFFERENT and not self._text(edit)
+            present[name] = DIFFERENT if different else self._with_changes()[0].get(name)
+        found = suggestions.continued(volume, present)
+        if len(self.books) > 1:
+            found.pop("part", None)
+        self._fill({**dict(self.changes()), **found})
+
     # ---- one book after the other
 
     def _show_place(self):
@@ -448,10 +499,11 @@ class TagEditor(QDialog):
         """The tab with the chapters, which only a single book has."""
         if self.chapters:
             self.tabs.removeTab(1)
+            self.chapters.stop()
             self.chapters.deleteLater()
             self.chapters = None
         if len(self.books) == 1:
-            self.chapters = ChapterEditor(self.books[0])
+            self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values())
             self.chapters.changed.connect(self._count_chapters)
             self.tabs.addTab(self.chapters, "")
             self._count_chapters()
@@ -557,13 +609,13 @@ class TagEditor(QDialog):
                 self._fill({**dict(self.changes()), **values})
                 values = {}
                 if choice.starts:
-                    self.chapters.show_chapters(list(zip(choice.starts, choice.chapters)))
+                    self.chapters.show_found(list(zip(choice.starts, choice.chapters)), choice.exact_starts)
                 elif choice.chapters:
                     self.chapters.set_names(choice.chapters)
             new = choice if choice.chapters else before
             self.online[number] = Choice(
                 values, before.cover if choice.cover is None else choice.cover,
-                new.chapters, new.starts)
+                new.chapters, new.starts, new.exact_starts)
         self._show_note()
 
     def customize(self):
@@ -630,6 +682,11 @@ class TagEditor(QDialog):
     def accept(self):
         if self._save():
             super().accept()
+
+    def done(self, result):
+        if self.chapters:
+            self.chapters.stop()
+        super().done(result)
 
 
 class ListDialog(QDialog):

@@ -37,6 +37,42 @@ The text under a version becomes the text of its release on GitHub.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
 - The lines between the headings of the list are exactly above those between its columns.
 
+**Chapters**
+
+- **You can listen to where a chapter starts,** move it by a second or a tenth, and snap it to a pause.
+- **Fit to recording** moves all chapters to the pauses of your recording, such as those from the online lookup with
+  estimated times. It notices if they are from another reading and changes nothing then.
+- **Change names…** numbers, finds and replaces, and changes upper and lower case for many chapters at once, with
+  a preview.
+- **Names from an e-book,** and chapters from cue sheets, CSV and JSON files.
+- **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
+  computer with a Whisper model that you choose and download first, also on an NVIDIA graphics card, or online with your own key at Groq, OpenAI, Google
+  Gemini, DeepSeek, OpenRouter or any address that works like OpenAI. The window says how long it takes, what it costs
+  and what leaves your computer before you start. It can also listen for your own words, and for the names in a list,
+  and it looks for the place where the last chapter ends and the credits begin.
+- **Find chapters by listening…** in the menu of the list does that for all selected books, one after another. You see
+  what was found for each book and choose what to keep.
+- Undo and Redo for every step.
+- **Look for the printed book…** gets chapter names from Open Library, for the few books where it has them.
+
+**Tags**
+
+- **Fill in from files…** in the menu of a book reads the tags from the names of its file and folders, and from
+  `metadata.json`, OPF files, `desc.txt`, `reader.txt` and a cover next to it. You see everything first.
+- **Check books…** lists what may need attention before you convert, such as an author and narrator that are swapped, a missing cover, a gap in a
+  series, two spellings of a name, or chapters that look wrong. Books with such a remark also have a small warning sign in the
+  list. Keep the mouse on it to read why.
+- **From series** in the tag editor fills the empty fields from another volume, with the next part.
+- The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
+
+**Online lookup**
+
+- New sites: **AudioSilo** (with chapters), **RanobeDB** for light novels, and **Hardcover**, which needs a free key of
+  your own. The window with the plugins has a button for the settings of such a site.
+- **Several sites** asks the sites that you choose at once, and makes one result of it. Click the site next to a value to take the one of
+  another site.
+- **All clear matches…** looks up all selected books, and fills only their empty fields.
+
 ## 1.6
 
 **If you come from 1.5**
