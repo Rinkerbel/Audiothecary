@@ -14,6 +14,7 @@ OPUS=1.6.1
 target=${1:-linux}
 here=$(cd "$(dirname "$0")" && pwd)
 work=${WORK:-$here/build}/$target
+export GIT_CEILING_DIRECTORIES=$work    # or ffmpeg takes the tag of this repository as its version
 mkdir -p "$work" "$here/../bin"
 cd "$work"
 
