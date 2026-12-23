@@ -20,6 +20,8 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import engine
+from languages import language_code
+from made import MadeStore
 from engine import (
     Book, OpusSettings, convert, find_books, plan_targets, read_book, update_tags,
 )
@@ -96,7 +98,7 @@ def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
                      TOOLS, progress=seen.append)
     result = read_book(target, TOOLS)
     check_voice_fields(result)
-    assert result.codec == "opus" and result.missing() == []
+    assert result.codec == "opus" and result.series and result.genre and result.has_cover
     assert result.tags["ASIN"] == ["B09SVNZDVX"]
     assert [round(start, 1) for start, _ in result.chapters] == [0, 20, 90.2]
     assert result.chapters[1][1] == "Chapter 2 – é狼"
@@ -472,3 +474,121 @@ def test_tags_from_quicktime_keys(tmp_path):
     result = read_book(convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS),
                        TOOLS)
     assert (result.title, result.author, result.narrator) == ("Book", "Writer", "Reader")
+
+
+@pytest.mark.parametrize("text,code", [
+    ("English", "eng"), ("en-US", "eng"), ("en", "eng"), ("Deutsch", "deu"), ("ger", "deu"),
+    ("Nederlands", "nld"), ("English (UK)", "eng"), ("日本語", "jpn"), ("jpn", "jpn"),
+    ("French, English", "fra"), ("Klingon", ""), ("", "")])
+def test_language_codes(text, code):
+    assert language_code(text) == code
+
+
+def test_language_of_the_audio(m4b, tmp_path):
+    logged = []
+
+    def made(name, language, **more):
+        book = read_book(m4b, TOOLS)
+        book.set("LANGUAGE", language)
+        return book, convert(book, tmp_path / name, OpusSettings(**more), TOOLS, log=logged.append)
+
+    book, target = made("a.m4b", "German")
+    assert read_book(target, TOOLS).track_language == "deu"
+    assert not engine.compare(book, target, TOOLS)
+    before = digest(target)
+    book.set("LANGUAGE", "Japanese")            # also when only the tags change
+    update_tags(book, target, TOOLS)
+    assert read_book(target, TOOLS).track_language == "jpn" and digest(target) != before
+    assert not any("is not known" in line for line in logged)
+    _, target = made("b.m4b", "Klingon")
+    result = read_book(target, TOOLS)
+    assert result.track_language == "" and result.get("LANGUAGE") == "Klingon"
+    assert any("'Klingon' is not known" in line for line in logged)
+    _, target = made("c.opus", "German", container="opus")
+    assert read_book(target, TOOLS).get("LANGUAGE") == "German"
+
+
+def test_language_of_the_original_track_stays(m4b, tmp_path):
+    source = tmp_path / "dutch.m4b"
+    ffmpeg("-i", m4b, "-map", "0:a", "-c", "copy", "-metadata:s:a:0", "language=nld", source)
+    book = read_book(source, TOOLS)
+    book.set("LANGUAGE", "")
+    assert book.track_language == "nld"
+    target = convert(book, tmp_path / "new.m4b", OpusSettings(), TOOLS)
+    assert read_book(target, TOOLS).track_language == "nld"
+
+
+def touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return path
+
+
+def test_where_books_go(tmp_path):
+    out, settings = tmp_path / "out", OpusSettings()
+    one, two = (Book(touch(tmp_path / f / "a.mp3"), Path(f)) for f in ("x", "y"))
+    opus = Book(touch(tmp_path / "x" / "b.opus"), codec="opus")
+
+    def names(books, **more):
+        return [p.relative_to(tmp_path).as_posix()
+                for p in plan_targets(books, out, settings, **more)]
+
+    assert names([one, two]) == ["out/a.m4b", "out/a (2).m4b"]
+    assert names([one, two], keep_folders=True) == ["out/x/a.m4b", "out/y/a.m4b"]
+    assert names([one, two], where=engine.NEXT_TO) == ["x/a (Opus).m4b", "y/a (Opus).m4b"]
+    assert names([one, opus], where=engine.REPLACE) == ["x/a.m4b", "x/b.opus"]
+    assert names([opus], where=engine.REPLACE, again=True) == ["x/b.m4b"]    # encoded once more
+    mka = Book(touch(tmp_path / "x" / "c.mka"), codec="opus")
+    assert names([mka], where=engine.REPLACE) == ["x/c.m4b"]
+    touch(tmp_path / "x" / "a.m4b")         # somebody else's file is never in danger
+    assert names([one], where=engine.REPLACE) == ["x/a (2).m4b"]
+
+
+def test_every_book_finds_its_own_file(tmp_path):
+    """Also when another list of books is open than when the files were made."""
+    out, settings, made = tmp_path / "out", OpusSettings(), MadeStore(tmp_path)
+    one, two = (Book(touch(tmp_path / f / "a.mp3")) for f in ("x", "y"))
+    for book, target in zip([one, two], plan_targets([one, two], out, settings, made=made)):
+        made.remember(book, touch(target))
+    made = MadeStore(tmp_path)
+    assert plan_targets([two], out, settings, made=made) == [out / "a (2).m4b"]
+    assert plan_targets([two, one], out, settings, made=made) == [out / "a (2).m4b", out / "a.m4b"]
+    three = Book(touch(tmp_path / "z" / "a.mp3"))
+    assert plan_targets([three, one], out, settings, made=made)[0] == out / "a (3).m4b"
+    one.path.rename(tmp_path / "a.mp3")     # a book that was moved is still the same one
+    assert plan_targets([Book(tmp_path / "a.mp3")], out, settings, made=made) == [out / "a.m4b"]
+
+
+def test_converted_books_next_to_originals_are_not_added(tmp_path):
+    for name in ("a.mp3", "a (Opus).m4b", "a (2) (Opus).m4b", "a (first 3 min) (Opus).m4b",
+                 "b (Opus).m4b", "c (converting).m4b"):
+        touch(tmp_path / name)
+    assert [p.name for p, _ in find_books([tmp_path])] == ["a.mp3", "b (Opus).m4b"]
+
+
+def test_replacing_an_original(tmp_path):
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+
+    def trash(path):
+        assert new.read_bytes() == b"new"       # the new file is complete before anything goes
+        path.rename(bin_folder / path.name)
+        return True
+
+    original, new = tmp_path / "a.mp3", tmp_path / "a (converting).m4b"
+    original.write_bytes(b"old")
+    new.write_bytes(b"new")
+    target = engine.replace_original(original, new, tmp_path / "a.m4b", trash)
+    assert target.read_bytes() == b"new" and not original.exists() and not new.exists()
+    assert (bin_folder / "a.mp3").read_bytes() == b"old"
+
+    original.write_bytes(b"old")
+    new.write_bytes(b"new")
+    with pytest.raises(engine.ConversionError, match="another file called a.m4b"):
+        engine.replace_original(original, new, tmp_path / "a.m4b", trash)
+    new.write_bytes(b"new")
+    with pytest.raises(engine.ConversionError, match="recycle bin"):
+        engine.replace_original(original, new, tmp_path / "b.m4b", lambda path: False)
+    assert original.read_bytes() == b"old"
+    assert (tmp_path / "a (Opus).m4b").read_bytes() == b"new"
+    assert (tmp_path / "b (Opus).m4b").read_bytes() == b"new"

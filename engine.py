@@ -26,10 +26,12 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 
+from languages import language_code
+
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.4"
+VERSION = "1.5"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
@@ -296,6 +298,7 @@ class Book:
     profile: str = ""               # of the codec, such as LC
     container: str = ""
     offset: float = 0               # when the audio starts, in seconds
+    track_language: str = ""        # the code that the audio itself has
     tags: dict = field(default_factory=dict)        # what the converted book gets
     file_tags: dict = field(default_factory=dict)   # exactly what is in the file
     added: dict = field(default_factory=dict)       # filled in from tags Voice does not read
@@ -354,13 +357,6 @@ class Book:
             if match:
                 return match[1].strip(), match[2]
         return "", ""
-
-    def missing(self):
-        """What Voice could show or search for, but this book does not have."""
-        fields = {"title": self.title, "author": self.author, "series": self.series,
-                  "part": self.part, "narrator": self.narrator, "genre": self.genre,
-                  "cover": self.has_cover, "chapters": self.chapters}
-        return [name for name, value in fields.items() if not value]
 
     # ---- editing. Nothing here touches the file: the changes go into the converted book.
 
@@ -522,6 +518,7 @@ def read_book(path, tools, subfolder=Path()):
         channel_layout=audio.get("channel_layout", ""),
         sample_rate=int(audio.get("sample_rate") or 0), profile=audio.get("profile", ""),
         container=info["format"].get("format_long_name", ""),
+        track_language=audio.get("tags", {}).get("language", "").removeprefix("und"),
         offset=max(0, float(audio.get("start_time") or start) - start),
         chapters=[(float(c["start_time"]), c.get("tags", {}).get("title", ""))
                   for c in info.get("chapters", [])],
@@ -594,24 +591,106 @@ def find_books(paths, output_dir=None):
                 and (Path(folder) / s).resolve() != output_dir)
             for name in sorted(names):
                 file = Path(folder) / name
-                if file.suffix.lower() in EXTENSIONS and not name.startswith("."):
+                if (file.suffix.lower() in EXTENSIONS and not name.startswith(".")
+                        and not _made_beside(file.stem, names)):
                     found.append((file, Path(folder).relative_to(path)))
     return found
 
 
+# What the name of a converted book ends with if it is next to its original, and while it is made.
+BESIDE, UNFINISHED = " (Opus)", " (converting)"
+
+
+def _made_beside(stem, names):
+    """Whether this is a converted book next to its original, or what a crash left of one."""
+    if stem.endswith(UNFINISHED):
+        return True
+    match = re.fullmatch(r"(.+?)(?: \(first \d+ min\))?(?: \(\d+\))?" + re.escape(BESIDE), stem)
+    return bool(match) and any(
+        Path(name).stem == match[1] and Path(name).suffix.lower() in EXTENSIONS for name in names)
+
+
 # ---------------------------------------------------------------- converting
 
-def plan_targets(books, output_dir, settings, clip_minutes=0):
-    """Give every book its own output path, also when two books have the same file name."""
-    taken, targets = set(), []
-    for book in books:
+FOLDER, NEXT_TO, REPLACE = "folder", "next to", "replace"      # where the converted books go
+
+
+def is_converted(book):
+    """Whether this file could have been made here, so that only its tags need a change."""
+    return book.codec == "opus" and _kind(book.path) != "other"
+
+
+def plan_targets(books, output_dir, settings, clip_minutes=0, where=FOLDER, keep_folders=False,
+                 made=None, again=False):
+    """Give every book its own output path, also when two books have the same file name.
+
+    made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
+    and never takes the file of another book for its own. again says that books that are Opus
+    already are encoded once more.
+    """
+    def key(path):
+        return os.path.normcase(path)
+
+    def candidates(book):
+        ending = "." + settings.container
+        if where == REPLACE and is_converted(book) and not again:
+            ending = book.path.suffix       # only its tags can change
         stem = book.path.stem + (f" (first {clip_minutes} min)" if clip_minutes else "")
-        folder, name, number = Path(output_dir) / book.subfolder, stem, 2
-        while str(folder / name).casefold() in taken:
-            name, number = f"{stem} ({number})", number + 1
-        taken.add(str(folder / name).casefold())
-        targets.append(folder / f"{name}.{settings.container}")
+        folder = book.path.parent
+        if where == FOLDER:
+            folder = Path(output_dir) / book.subfolder if keep_folders else Path(output_dir)
+        extra = BESIDE if where == NEXT_TO else ""
+        yield folder / f"{stem}{extra}{ending}"
+        for number in range(2, 100_000):
+            yield folder / f"{stem} ({number}){extra}{ending}"
+
+    targets = [None] * len(books)
+    # First those that have their file already, then the others around them.
+    for index, book in enumerate(books):
+        known = made and made.target(book)
+        if known and any(key(known) == key(path) for path, _ in zip(candidates(book), range(50))):
+            targets[index] = known
+    taken = {key(path) for path in targets if path}
+    for index, book in enumerate(books):
+        if targets[index] is None:
+            for path in candidates(book):
+                other = (path.exists() and key(path) != key(book.path) if where == REPLACE
+                         else made and made.belongs_to_another(path, book))
+                if key(path) not in taken and not other:
+                    break
+            taken.add(key(path))
+            targets[index] = path
     return targets
+
+
+def unfinished(target):
+    """Where the new file is made that will replace an original."""
+    return target.with_name(target.stem + UNFINISHED + target.suffix)
+
+
+def replace_original(original, new, target, trash):
+    """Put the finished file new in the place of the original, which goes to the recycle bin.
+
+    trash(path) says whether that worked. At every moment there is at least one complete file.
+    """
+    if target.exists() and not os.path.samefile(target, original):
+        _keep_both(new, target)
+        raise ConversionError(f"There is another file called {target.name}, so the original stays.")
+    if not trash(original) or original.exists():
+        kept = _keep_both(new, target)
+        raise ConversionError("The original could not be moved to the recycle bin, so it stays. "
+                              f"The converted book is next to it: {kept.name}")
+    os.replace(new, target)
+    return target
+
+
+def _keep_both(new, target):
+    number, kept = 2, target.with_name(target.stem + BESIDE + target.suffix)
+    while kept.exists():
+        kept = target.with_name(f"{target.stem} ({number}){BESIDE}{target.suffix}")
+        number += 1
+    os.replace(new, kept)
+    return kept
 
 
 def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None,
@@ -655,6 +734,8 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         else:
             _encode(job, part)
         log("Writing the tags and the cover")
+        if book.get("LANGUAGE") and not audio_language(book):
+            log(f"The language {book.get('LANGUAGE')!r} is not known, so only the tag has it")
         if settings.container == "m4b":
             _name_chapters(job, part, book.file_chapters, skip=1)   # the first group is done
         with job.step("Writing the tags"):
@@ -1059,6 +1140,51 @@ def _mp4_atoms(book, tools):
     return atoms
 
 
+def audio_language(book):
+    """The code of the language for the audio itself, or nothing if it is not known."""
+    return language_code(book.get("LANGUAGE")) or (
+        "" if book.get("LANGUAGE") else language_code(book.track_language))
+
+
+def _boxes(file, start, end):
+    """The boxes of an mp4 file between two places, as (name, start of the content, end)."""
+    while start + 8 <= end:
+        file.seek(start)
+        size, name, head = int.from_bytes(file.read(4), "big"), file.read(4), 8
+        if size == 1:
+            size, head = int.from_bytes(file.read(8), "big"), 16
+        size = size or end - start
+        if size < head:
+            return
+        yield name, start + head, min(start + size, end)
+        start += size
+
+
+def _set_language(path, code):
+    """Write the language of the audio track. It has a fixed place, so nothing else moves."""
+    with open(path, "r+b") as file:
+        def inside(start, end, wanted):
+            return [(a, b) for name, a, b in _boxes(file, start, end) if name == wanted]
+
+        for moov in inside(0, os.fstat(file.fileno()).st_size, b"moov"):
+            for track in inside(*moov, b"trak"):
+                for media in inside(*track, b"mdia"):
+                    handler, = inside(*media, b"hdlr")
+                    file.seek(handler[0] + 8)
+                    if file.read(4) != b"soun":
+                        continue
+                    header, = inside(*media, b"mdhd")
+                    file.seek(header[0])
+                    # The times before it take more room in the newer form.
+                    place = header[0] + (32 if file.read(1) == b"\x01" else 20)
+                    number = 0
+                    for letter in code or "und":
+                        number = number << 5 | ord(letter) - 0x60
+                    file.seek(place)
+                    file.write(number.to_bytes(2, "big"))
+                    return
+
+
 def _write_tags(book, part, tools, limit):
     if _kind(part) == "mp4":
         target = MP4(part)
@@ -1067,6 +1193,7 @@ def _write_tags(book, part, tools, limit):
         target.tags.clear()
         target.tags.update(_mp4_atoms(book, tools))
         target.save()
+        _set_language(part, audio_language(book))
         return
 
     target = OggOpus(part)
@@ -1106,6 +1233,8 @@ def compare(book, target, tools, limit=0):
         problems.append("tags differ (" + ", ".join(lost) + ")")
     elif _kind(target) == "mp4" and dict(MP4(target).tags or {}) != atoms:
         problems.append("tags differ")
+    if _kind(target) == "mp4" and result.track_language != audio_language(book):
+        problems.append("the language of the audio differs")
     if read_cover(book, tools) != read_cover(result, tools):
         problems.append("cover differs")
 

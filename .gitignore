@@ -19,6 +19,8 @@ __pycache__/
 /check-window/
 /edits.json
 /edits.tmp
+/converted.json
+/converted.tmp
 /cover-*
 /converter.log*
 
