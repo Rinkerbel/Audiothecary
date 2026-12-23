@@ -24,6 +24,10 @@ class Audnexus(Source):
                "au": "Audible Australia", "de": "Audible Germany", "fr": "Audible France",
                "es": "Audible Spain", "it": "Audible Italy", "in": "Audible India",
                "jp": "Audible Japan"}
+    # Where each of them has the pages of its books.
+    shops = {"us": "com", "uk": "co.uk", "ca": "ca", "au": "com.au", "de": "de", "fr": "fr",
+             "es": "es", "it": "it", "in": "in", "jp": "co.jp"}
+    pages = tuple(f"https://www.audible.{ending}" for ending in shops.values())
     pause = 0
     exact = ("asin", "isbn")
     has_chapters = True
@@ -31,12 +35,21 @@ class Audnexus(Source):
     def search(self, way, region, web):
         if way.exact != "asin":
             data = web.json(ADDRESS + "/books/search", q=way.text, region=region) or []
-            return [self._found(book, region) for book in data if isinstance(book, dict)]
+            books = [book for book in data if isinstance(book, dict)]
+            for book in books:
+                if book.get("asin"):        # it is the same record that /books/ gives
+                    web.know(book, f"{ADDRESS}/books/{book['asin']}", region=region)
+            return [self._found(book, region) for book in books]
         for place in dict.fromkeys([way.region, region, *self.regions]):
             if place in self.regions:
                 if book := web.json(f"{ADDRESS}/books/{way.text}", region=place):
                     return [self._found(book, place)]
         return []
+
+    def page_of(self, found):
+        if found.region in self.shops and re.fullmatch(r"\w{10}", found.key):
+            return f"https://www.audible.{self.shops[found.region]}/pd/{found.key}"
+        return ""
 
     def _found(self, book, region):
         series = book.get("seriesPrimary") or {}

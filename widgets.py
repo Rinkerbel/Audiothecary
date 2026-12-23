@@ -3,15 +3,17 @@
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QIcon, QImageReader, QPainter, QPalette, QPen, QPixmap, QTextCharFormat,
-    QValidator,
+    QBrush, QColor, QFont, QIcon, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+    QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QPlainTextEdit, QToolButton,
     QVBoxLayout, QWidget, QWidgetAction,
 )
+
+from sizes import size_text
 
 NUMBER = re.compile(r"\d*\.?\d*")
 
@@ -25,10 +27,6 @@ def save(name, value):
     pass
 
 
-def size_text(data):
-    return f"{len(data) / 1e6:.2f} MB" if len(data) >= 1e6 else f"{len(data) / 1e3:.0f} kB"
-
-
 def picture_info(data):
     """Such as "2400 × 2400, JPEG, 512 kB". Empty if this is no picture."""
     buffer = QBuffer()
@@ -37,7 +35,7 @@ def picture_info(data):
     size, kind = reader.size(), bytes(reader.format()).decode().upper()
     if not size.isValid():
         return ""
-    return f"{size.width()} × {size.height()}, {kind}, {size_text(data)}"
+    return f"{size.width()} × {size.height()}, {kind}, {size_text(len(data))}"
 
 
 def is_number(text):
@@ -48,12 +46,14 @@ def is_number(text):
 class Picture(QWidget):
     """Shows a cover as large as it fits, or the outline of a book if there is none."""
 
+    ROUND = 6       # the corners, only here and not in the picture itself
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.picture, self.text, self.scaled = QPixmap(), "", None
 
     def show_picture(self, data, text="No cover"):
-        """text is shown if data is no picture. Without a text there is no outline either."""
+        """text is shown below the outline of a book if data is no picture."""
         self.picture, self.text, self.scaled = QPixmap(), text, None
         if data:
             self.picture.loadFromData(data)
@@ -66,13 +66,20 @@ class Picture(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         if self.picture.isNull():
-            if self.text:
-                self._outline(painter)
+            self._outline(painter)
             return
         ratio = self.devicePixelRatioF()
         if self.scaled is None:
-            self.scaled = self.picture.scaled(self.size() * ratio, Qt.KeepAspectRatio,
-                                              Qt.SmoothTransformation)
+            small = self.picture.scaled(self.size() * ratio, Qt.KeepAspectRatio,
+                                        Qt.SmoothTransformation)
+            self.scaled = QPixmap(small.size())
+            self.scaled.fill(Qt.transparent)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(small.rect()), self.ROUND * ratio, self.ROUND * ratio)
+            rounded = QPainter(self.scaled)
+            rounded.setRenderHint(QPainter.Antialiasing)
+            rounded.fillPath(path, QBrush(small))
+            rounded.end()
             self.scaled.setDevicePixelRatio(ratio)
         size = self.scaled.deviceIndependentSize()
         painter.drawPixmap(QPointF((self.width() - size.width()) / 2,
@@ -84,10 +91,16 @@ class Picture(QWidget):
         painter.setPen(QPen(color, 1.5))
         side = min(self.width(), self.height()) - 3
         frame = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
-        painter.drawRoundedRect(frame, 6, 6)
+        painter.drawRoundedRect(frame, self.ROUND, self.ROUND)
         # A closed book, seen from the front.
         book = QRectF(0, 0, side * 0.26, side * 0.34)
-        book.moveCenter(QPointF(frame.center().x(), frame.top() + side * 0.36))
+        gap, below = side * 0.05, QRectF()
+        if self.text:
+            below = QRectF(painter.boundingRect(QRectF(0, 0, side - 12, side * 0.4),
+                                                Qt.AlignHCenter | Qt.TextWordWrap, self.text))
+        # The outline and its text are in the middle together.
+        height = book.height() + (gap + below.height() if self.text else 0)
+        book.moveTo(frame.center().x() - book.width() / 2, frame.center().y() - height / 2)
         painter.drawRoundedRect(book, 3, 3)
         spine = book.left() + book.width() * 0.18
         painter.drawLine(QPointF(spine, book.top()), QPointF(spine, book.bottom()))
@@ -95,8 +108,19 @@ class Picture(QWidget):
             y = book.top() + book.height() * line
             painter.drawLine(QPointF(spine + book.width() * 0.16, y),
                              QPointF(book.right() - book.width() * 0.16, y))
-        painter.drawText(QRectF(frame.left() + 4, frame.top() + side * 0.58, side - 8, side * 0.4),
-                         Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.text)
+        if self.text:
+            painter.drawText(QRectF(frame.left() + 6, book.bottom() + gap, side - 12,
+                                    below.height() + 4),
+                             Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.text)
+
+
+def text_height(name, metrics):
+    """How high the field for a long text is, which the user can change in the tag editor."""
+    return min(2000, max(40, load(_height_key(name), metrics.lineSpacing() * 4 + 16)))
+
+
+def _height_key(name):
+    return "Window/height_of_" + re.sub(r"\W+", "_", name.lower())
 
 
 class _Handle(QWidget):
@@ -137,11 +161,9 @@ class LongText(QWidget):
         super().__init__()
         self.edit, self.handle = QPlainTextEdit(text), _Handle()
         self.edit.setTabChangesFocus(True)
-        self.name = "Window/height_of_" + re.sub(r"\W+", "_", name.lower())
-        usual = self.edit.fontMetrics().lineSpacing() * 4 + 16
-        self.edit.setFixedHeight(min(2000, max(40, load(self.name, usual))))
+        self.edit.setFixedHeight(text_height(name, self.edit.fontMetrics()))
         self.handle.moved.connect(self._grow)
-        self.handle.released.connect(lambda: save(self.name, self.edit.height()))
+        self.handle.released.connect(lambda: save(_height_key(name), self.edit.height()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -150,53 +172,6 @@ class LongText(QWidget):
 
     def _grow(self, by):
         self.edit.setFixedHeight(min(2000, max(40, self.edit.height() + by)))
-
-
-class RowDragger(QObject):
-    """Lets the rows of a table be dragged higher at their lower border."""
-
-    released = Signal(int)
-
-    def __init__(self, table):
-        super().__init__(table)
-        self.table, self.row, self.start = table, None, 0
-        table.viewport().setMouseTracking(True)
-        table.viewport().installEventFilter(self)
-
-    def _border(self, y):
-        """The row whose lower border is here, or None."""
-        row = self.table.rowAt(y)
-        for number in (row, row - 1 if row >= 0 else self.table.rowCount() - 1):
-            if number >= 0:
-                bottom = self.table.rowViewportPosition(number) + self.table.rowHeight(number)
-                if abs(bottom - y) <= 4:
-                    return number
-        return None
-
-    def eventFilter(self, viewport, event):
-        kind = event.type()
-        if kind not in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
-                        QEvent.MouseButtonDblClick):
-            return False
-        y = round(event.position().y())
-        if kind == QEvent.MouseMove:
-            if self.row is not None:
-                self.table.setRowHeight(self.row, max(24, self.height + y - self.start))
-                return True
-            if self._border(y) is None:
-                viewport.unsetCursor()
-            else:
-                viewport.setCursor(Qt.SplitVCursor)
-            return False
-        if kind == QEvent.MouseButtonRelease:
-            row, self.row = self.row, None
-            if row is not None:
-                self.released.emit(row)
-            return row is not None
-        self.row = self._border(y) if event.button() == Qt.LeftButton else None
-        if self.row is not None:
-            self.start, self.height = y, self.table.rowHeight(self.row)
-        return self.row is not None
 
 
 class NumberBox(QAbstractSpinBox):

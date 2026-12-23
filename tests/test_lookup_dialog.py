@@ -414,3 +414,30 @@ def test_place_is_remembered(window, pictures, server, monkeypatch):  # noqa: F8
     dialog.region.activated.emit(dialog.region.currentIndex())
     assert window.lookup.region == "de"
     dialog.reject()
+
+
+def test_menu_of_a_result(server, pictures, monkeypatch):
+    server.answers = [(200, {}, [HOBBIT])]
+    dialog = open_dialog(make_book(title="The Hobbit"))
+    search(dialog)
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    browser, copy_link = dialog._result_menu(0).actions()
+    assert browser.text() == "Open in browser" and copy_link.text() == "Copy link"
+    browser.trigger()
+    page = f"https://www.audible.com/pd/{HOBBIT['asin']}"
+    assert opened == [page]
+    copy_link.trigger()
+    assert QApplication.clipboard().text() == page
+    dialog.results[0].key = "no page"
+    assert not dialog._result_menu(0).actions()[0].isEnabled()
+    dialog.reject()
+
+
+def test_editor_opens_at_the_description(pictures):
+    editor = TagEditor([make_book(title="X")], None, default_fields(), start="DESCRIPTION")
+    editor.show()
+    QApplication.processEvents()
+    assert editor.focusWidget() is editor.fields["DESCRIPTION"] or (
+        editor.fields["DESCRIPTION"].isAncestorOf(editor.focusWidget()))
+    editor.reject()

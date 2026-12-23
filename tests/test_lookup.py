@@ -522,3 +522,40 @@ def test_little_to_compare_is_not_certain():
     assert lookup.score(found, sure) == 1 and 0.8 < lookup.score(found, title_only) < 0.95
     text = lookup.explain_score(found, title_only)
     assert "Title: 100%" in text and "little to compare" in text and "author" in text
+
+
+def test_a_book_from_a_search_is_known_already(server):
+    """Another search or its ASIN gives the same book without asking for it again."""
+    server.answers = [(200, {}, [HOBBIT]), (200, {}, audnexus_chapters([0, 60], ["One", "Two"])),
+                      (200, {}, [SHORT, HOBBIT])]
+    book = with_chapters([0, 60], ["Chapter 1", "Chapter 2"])
+
+    def by(words, exact=""):
+        return lookup.search(AUDNEXUS, Search("x", words, exact), "us")
+
+    first = by("hobbit")[0]
+    lookup.chapters(AUDNEXUS, first, book)
+    asked = len(server.asked)
+    assert by(HOBBIT["asin"], "asin") == [first] and len(server.asked) == asked
+    again = next(r for r in by("tolkien") if r.key == first.key)
+    lookup.chapters(AUDNEXUS, again, book)
+    assert len(server.asked) == asked + 1       # only the new search
+
+
+def test_details_are_kept_by_address(server):
+    server.answers = [(200, {}, b'<div id="volume-meta"><p><b>Length:</b> 2 hrs</p></div>'
+                       b'<div id="single-book-retailers">')]
+    found = lookup.Found(key="x", address=server.address + "/books/x/", values={"title": "X"})
+    assert lookup.details(sevenseas.source, found).minutes == 120
+    assert lookup.details(sevenseas.source, found).minutes == 120 and len(server.asked) == 1
+
+
+def test_page_for_the_browser():
+    page = lookup.browser_address
+    assert page(AUDNEXUS, lookup.Found("B0099RKI5W", "uk")) == (
+        "https://www.audible.co.uk/pd/B0099RKI5W")
+    assert page(AUDNEXUS, lookup.Found("../x", "uk")) == ""
+    good = "https://yenpress.com/titles/1"
+    assert page(yenpress.source, lookup.Found(address=good)) == good
+    for bad in ("http://yenpress.com/x", "https://yenpress.com.evil.org/x", "file:///c:/x", ""):
+        assert page(yenpress.source, lookup.Found(address=bad)) == ""

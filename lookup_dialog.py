@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
     QHeaderView,     QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
@@ -21,9 +21,10 @@ import lookup
 import settings
 import widgets
 from cover_options import CoverOptions
+from sizes import size_text
 from fields import Field
 from sources import BUILT_IN
-from widgets import NumberBox, Picture, RowDragger, picture_info
+from widgets import NumberBox, Picture, picture_info
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, LARGE_THUMBNAIL = 56, 110
@@ -240,6 +241,8 @@ class LookupDialog(QDialog):
         self.found = _table(RESULT_COLUMNS)
         side = LARGE_THUMBNAIL if covers_only else THUMBNAIL
         self.found.setIconSize(QSize(side, side))
+        self.found.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.found.customContextMenuRequested.connect(self._show_result_menu)
         self.found.verticalHeader().setDefaultSectionSize(side + 4)
         for column, width in enumerate((270, 140, 140, 150, 110, 70)):
             self.found.setColumnWidth(column, width)
@@ -255,11 +258,8 @@ class LookupDialog(QDialog):
         self.values.setItemDelegateForColumn(TICK, _Ticks(self.values))
         self.all = _AllBox(self.values)
         self.all.clicked.connect(self._tick_all)
-        self.values.setToolTip("Double-click a found value to change it. Drag the lower border of "
-                               "a row to make it higher.")
+        self.values.setToolTip("Double-click a found value to change it")
         self.values.setWordWrap(True)
-        self.dragger = RowDragger(self.values)
-        self.dragger.released.connect(self._remember_height)
         self.values.horizontalHeader().setMinimumSectionSize(28)
         self.values.setColumnWidth(TICK, 28)
         self.values.setColumnWidth(NAME, 110)
@@ -544,7 +544,7 @@ class LookupDialog(QDialog):
         self.menu.clear()
         self.menu.addAction("Open a saved page…", self._choose_page).setEnabled(
             self.source.reads_saved)
-        self.menu.addAction(f"Clear lookup cache ({lookup.Kept.size() / 1e6:.1f} MB)",
+        self.menu.addAction(f"Clear lookup cache ({size_text(lookup.Kept.size())})",
                             self.clear_cache)
 
     def clear_cache(self):
@@ -639,6 +639,18 @@ class LookupDialog(QDialog):
             self.found.selectRow(row)
         else:
             self._compare()
+
+    def _show_result_menu(self, point):
+        row = self.found.rowAt(point.y())
+        if row >= 0:
+            self._result_menu(row).exec(self.found.viewport().mapToGlobal(point))
+
+    def _result_menu(self, row):
+        address, menu = lookup.browser_address(self.source, self.results[row]), QMenu(self)
+        menu.addAction("Open in browser", lambda: webbrowser.open(address)).setEnabled(bool(address))
+        menu.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(address)
+                       ).setEnabled(bool(address))
+        return menu
 
     def _show_result(self, row):
         result, best = self.results[row], self.clear and row == 0
@@ -761,10 +773,6 @@ class LookupDialog(QDialog):
     def _is_long(self, row, text=""):
         return self._field(row).kind == "long" or "\n" in text
 
-    def _remember_height(self, row):
-        if self._is_long(row):
-            widgets.save("Window/lookup_text_height", self.values.rowHeight(row))
-
     def _show_values(self, result):
         self.values.blockSignals(True)
         self.values.setRowCount(0)
@@ -783,7 +791,8 @@ class LookupDialog(QDialog):
             self._set_value(row, new, not old)
             if self._is_long(row, new + old):
                 self.values.item(row, OLD).setText(old)
-                self.values.setRowHeight(row, max(24, widgets.load("Window/lookup_text_height", 70)))
+                self.values.setRowHeight(row, widgets.text_height(self._field(row).tag,
+                                                                  self.values.fontMetrics()))
                 for column in (NAME, OLD, NEW):
                     self.values.item(row, column).setTextAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.values.blockSignals(False)

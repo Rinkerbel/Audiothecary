@@ -122,11 +122,16 @@ class Source:
     has_details = False         # whether details() adds something
     has_chapters = False        # whether there is chapters()
     reads_saved = False         # whether details() is enough for a page that the user saved
+    pages = ()                  # hosts of page_of(), if they are not in hosts
     secret = ""                 # what in an answer is not kept on disk, as a pattern
 
     def search(self, way, region, web):
         """A list of Found for a Search. The app sorts them and checks an ISBN."""
         raise NotImplementedError
+
+    def page_of(self, found):
+        """The address of the page about this book, for the browser of the user."""
+        return found.address
 
     def is_page(self, page):
         """Whether this HTML is a page of a book. Only asked for pages from a window that the user
@@ -289,6 +294,13 @@ class Web:
         """Send data as JSON and read the JSON that comes back."""
         return self._read_json(self.data(address, json.dumps(data).encode(),
                                          {"Content-Type": "application/json", **(headers or {})}))
+
+    def know(self, value, address, **query):
+        """Keep a whole record from a search, as if json() had asked for it at this address."""
+        key, answer = (self._with(address, query), None), json.dumps(value).encode()
+        if self.fresh or key not in _answers and not Kept.get(*key)[0]:
+            _answers[key] = answer
+            Kept.put(*key, answer)
 
     def page(self, address, keep=True, **query):
         """The HTML of a page. With keep=False it is not kept on disk."""
@@ -708,6 +720,15 @@ def details(source, found, stopped=None):
     if not source.has_details:
         return found
     return _checked(source, source.details(found, Web(source, stopped))) or found
+
+
+def browser_address(source, found):
+    """The page about this book, or nothing. Only a page of the site itself is ever opened."""
+    address = source.page_of(found)
+    if not isinstance(address, str) or not address.startswith("https://"):
+        return ""
+    places = {urllib.parse.urlsplit(host).netloc for host in (*source.hosts, *source.pages)}
+    return address if urllib.parse.urlsplit(address).netloc in places else ""
 
 
 def saved_page(source, data):
