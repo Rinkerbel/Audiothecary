@@ -4,7 +4,6 @@ The converting uses the app's own ffmpeg in bin. Making the books needs a full f
 """
 
 import hashlib
-import itertools
 import shutil
 import subprocess
 import sys
@@ -248,15 +247,19 @@ def test_many_chapters(tmp_path, container):
     assert len(read_book(target, TOOLS).chapters) == 300
 
 
-def test_every_option_is_accepted(m4b, tmp_path):
-    for mode, vbr in itertools.product(["auto", "voice", "music"], ["on", "constrained", "off"]):
-        settings = OpusSettings(mode=mode, bandwidth="superwideband", bitrate=48, vbr=vbr,
-                                complexity=5, frame_length=60, packet_loss=5, dtx=True,
-                                disable_phase_inversion=True)
-        convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", settings, TOOLS)
-    for bandwidth in [value for _, value in engine.BANDWIDTHS]:
-        convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", OpusSettings(bandwidth=bandwidth),
-                TOOLS, clip_minutes=1)
+@pytest.mark.parametrize("vbr", ["on", "constrained", "off"])
+@pytest.mark.parametrize("mode", ["auto", "voice", "music"])
+def test_every_option_is_accepted(m4b, tmp_path, mode, vbr):
+    settings = OpusSettings(mode=mode, bandwidth="superwideband", bitrate=48, vbr=vbr,
+                            complexity=5, frame_length=60, packet_loss=5, dtx=True,
+                            disable_phase_inversion=True)
+    convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", settings, TOOLS)
+
+
+@pytest.mark.parametrize("bandwidth", [value for _, value in engine.BANDWIDTHS])
+def test_every_bandwidth_is_accepted(m4b, tmp_path, bandwidth):
+    convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", OpusSettings(bandwidth=bandwidth),
+            TOOLS, clip_minutes=1)
 
 
 def test_arguments_for_the_modes():

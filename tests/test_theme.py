@@ -26,7 +26,8 @@ DARK.setColor(QPalette.Base, QColor("#2d2d2d"))
 @pytest.fixture
 def switch():
     qt = QApplication.instance() or QApplication([])
-    before = QPalette(qt.palette())
+    before, flash = QPalette(qt.palette()), qt.cursorFlashTime()
+    qt.setCursorFlashTime(0)        # a blinking cursor is only in some of the pictures
 
     def switch(palette):
         qt.setPalette(palette)
@@ -34,6 +35,7 @@ def switch():
             qt.processEvents()
     yield switch
     switch(before)
+    qt.setCursorFlashTime(flash)
 
 
 def same_after_a_switch(switch, make):
@@ -90,6 +92,8 @@ def test_lookup_window(switch, server, pictures):  # noqa: F811
         dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
         search(dialog)
         wait(dialog.use.isEnabled)
+        # The found cover comes later, and is then converted by another thread. Until then there are dots.
+        wait(lambda: dialog.icons and dialog.new_info.text() and dialog.options.after.text() not in ("", "…"))
         dialog.resize(1000, 700)        # not the size that another test left
         dialog._say("The search failed.", True)
         return dialog
