@@ -44,7 +44,7 @@ CERTIFICATES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bun
 # What a source can tell about a book. Anything else is left out.
 VALUES = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE",
           "ASIN", "ISBN", "DESCRIPTION", "SUBTITLE", "COPYRIGHT")
-MOST_RESULTS, LONGEST_TEXT, MOST_CHAPTERS = 50, 20_000, 5_000
+MOST_RESULTS, LONGEST_TEXT, MOST_CHAPTERS = 100, 20_000, 5_000
 
 
 class LookupFailed(Exception):
@@ -129,6 +129,7 @@ class Source:
     pause = 1.0                 # the seconds between two requests
     exact = ("isbn",)           # the numbers it can look for: "asin", "isbn"
     by_people = True            # whether an author or narrator in the search text helps
+    most = 0                    # the most results that one search gives, if the user should know
     has_details = False         # whether details() adds something
     has_chapters = False        # whether there is chapters()
     reads_saved = False         # whether details() is enough for a page that the user saved
@@ -590,9 +591,17 @@ def _simple(text):
     return re.sub(r"[\s_]+", " ", text).strip(" -.,")
 
 
+def _without_volume(title):
+    return _simple(VOLUME.sub(" ", title)) or title
+
+
 def _short(title):
     """The title without a subtitle and the number of the volume."""
     return _simple(VOLUME.sub(" ", title.split(":")[0])) or title
+
+
+def _subtitle(title):
+    return _simple(VOLUME.sub(" ", title.partition(":")[2]))
 
 
 def _title(book):
@@ -632,10 +641,12 @@ def searches(book, source):
         series = [t for t, there in ((book.series, book.series.casefold() in title.casefold()),
                                      (book.part, not book.series or book.part in words))
                   if t and not there]
-        short = _short(title)
+        short, bare = _short(title), _without_volume(title)
         for by, first, more in (
                 ("title and author", title, author), ("title and series", title, series),
                 ("title and narrator", title, narrator), ("title", title, [""]),
+                ("title without volume, and author", bare, author),
+                ("title without volume", bare, [""]),
                 ("shorter title and author", short, author), ("shorter title", short, [""])):
             if more:
                 ways.append(Search(by, " ".join([first, *more]).strip()))
@@ -677,8 +688,11 @@ def facts(found, book):
     value = {name: found.values.get(name, "") for name in ("title", "author", "narrator", "part")}
     title, parts = _title(book), []         # (points, weight)
     if title and value["title"]:
+        # Without the subtitles it is a little less certain, and more so if both have different ones.
+        ours, theirs = _subtitle(title), _subtitle(value["title"])
+        sure = 0.6 + 0.3 * (_alike(ours, theirs) if ours and theirs else 1)
         parts.append((max(_alike(title, value["title"]),
-                          0.9 * _alike(_short(title), _short(value["title"]))), 3, "title"))
+                          sure * _alike(_short(title), _short(value["title"]))), 3, "title"))
     # Some files have the author and the narrator the wrong way round.
     people = [[(_same_people(ours, value[name]), weight, name) for ours, name, weight in
                ((one, "author", 2), (other, "narrator", 1.5)) if ours and value[name]]
@@ -740,13 +754,15 @@ def search(source, way, region, book=None, stopped=None, fresh=False):
     results = source.search(replace(way, book=_wanted(book)) if book else way, region, web)
     if not isinstance(results, (list, tuple)):
         raise LookupFailed(f"{source.name} sent results that cannot be used.")
-    results = [r for r in (_checked(source, result) for result in results[:MOST_RESULTS]) if r]
+    results = [r for r in (_checked(source, result) for result in results[:1000]) if r]
     if way.exact == "isbn":
         results = [r for r in results if r.values.get("ISBN") == way.text]
     if not results:
         for asked in web.asked:
             Kept.forget_tomorrow(*asked)
-    return sorted(results, key=lambda r: score(r, book), reverse=True) if book else results
+    if book:
+        results.sort(key=lambda r: score(r, book), reverse=True)
+    return results[:MOST_RESULTS]
 
 
 def find(source, book, region, stopped=None, fresh=False):

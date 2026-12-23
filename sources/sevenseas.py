@@ -3,14 +3,14 @@
 import re
 from dataclasses import replace
 
-from lookup import Found, Source, between, filled, iso_date, one_line, plain, volume
+from lookup import VOLUME, Found, Source, between, filled, iso_date, one_line, plain, volume
 
 SITE = "https://sevenseasentertainment.com"
 
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 1
+    version = 2
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/sevenseas.py")
@@ -18,14 +18,26 @@ class SevenSeas(Source):
     hosts = (SITE,)
     exact = ()
     by_people = False
+    most = 100
     has_details = reads_saved = True
 
     def search(self, way, region, web):
-        # It looks for every word as it is written, so punctuation would get in the way.
-        words = " ".join(re.findall(r"[^\s,:;()\[\]]+", way.text))
-        books = web.json(SITE + "/wp-json/wp/v2/audio_books", search=words, per_page=10,
-                         _fields="link,title,content") or []
+        books = web.json(SITE + "/wp-json/wp/v2/audio_books", search=self._words(way),
+                         per_page=self.most, orderby="relevance", _fields="link,title,content") or []
         return [self._found(book) for book in books if isinstance(book, dict)]
+
+    @staticmethod
+    def _words(way):
+        """The site only finds books with every word exactly as it is written.
+
+        So there must be no punctuation, and no volume: "01" is not on a page that says "Vol. 1". The
+        app puts the right volume at the top.
+        """
+        words = re.findall(r"[^\s,:;()\[\]–—-]+", VOLUME.sub(" ", way.text))
+        part = way.book.part.lstrip("0") if way.book else ""
+        while len(words) > 1 and part and words[-1].lstrip("0") == part:
+            words.pop()
+        return " ".join(word for word in words if len(word) > 1) or way.text
 
     def _found(self, book):
         title = one_line((book.get("title") or {}).get("rendered"))

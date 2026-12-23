@@ -700,6 +700,8 @@ class LookupDialog(QDialog):
             self._say(f"Nothing was found on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
+        if self.source.most and len(results) >= self.source.most:
+            count += ", and there may be more,"
         self.summary = f"Found {count} by {way.by}: {way.text}"
         self._say(self.summary)
         self._show(results, lookup.is_clear(results, self.book))

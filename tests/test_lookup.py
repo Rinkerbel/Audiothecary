@@ -154,8 +154,10 @@ def test_ways_to_search():
 
 def test_shorter_title_comes_last():
     assert ways(title="Some Tale, Vol. 2: The Return", author="A B", series="Some Tale",
-                part="2")[-2:] == [("shorter title and author", "Some Tale A B"),
-                                   ("shorter title", "Some Tale")]
+                part="2")[-4:] == [
+        ("title without volume, and author", "Some Tale : The Return A B"),
+        ("title without volume", "Some Tale : The Return"),
+        ("shorter title and author", "Some Tale A B"), ("shorter title", "Some Tale")]
 
 
 def test_ways_without_tags():
@@ -378,13 +380,37 @@ def test_seven_seas(server):
         "link": server.address + "/audio_books/x/", "content": {"rendered": "<p>A &amp; B</p>"},
         "title": {"rendered": "Some Tale (Audiobook) Vol. 13"}}]), (200, {}, SEVEN_PAGE.encode())]
     [found] = lookup.search(source, Search("title", "Some Tale, Vol. 13"), "")
-    assert server.asked[0][1]["search"] == ["Some Tale Vol. 13"]
+    assert server.asked[0][1]["search"] == ["Some Tale"]
     found = lookup.details(source, found)
     assert (found.minutes, found.cover) == (244, "https://x.test/c.jpg")
     assert found.values == {
         "title": "Some Tale Vol. 13", "part": "13", "DESCRIPTION": "A & B", "author": "Hitoma I.",
         "narrator": "A. Reader", "series": "Some Tale", "DATE": "2026-12-03",
         "PUBLISHER": "Seven Seas Entertainment", "ASIN": "B0HMW1YZFJ"}
+
+
+def test_volume_among_many_at_seven_seas(server):
+    """The site looks for exact words and gives the newest first, and the right volume must be on top."""
+    names = [f"Some Tale: {kind} Return (Audiobook) Vol. {n}" for kind in ("Other", "Good")
+             for n in range(60, 0, -1)]
+    server.answers = [(200, {}, [{"link": f"{server.address}/{n}/", "content": {"rendered": ""},
+                                  "title": {"rendered": name}} for n, name in enumerate(names)])]
+    book = make_book(title="Some Tale: Good Return, Vol. 01", part="01", series="Some Tale")
+    way, results = lookup.find(sevenseas.source, book, "")
+    assert server.asked[0][1] == {"search": ["Some Tale Good Return"], "per_page": ["100"],
+                                  "orderby": ["relevance"], "_fields": ["link,title,content"]}
+    assert results[0].values["title"] == "Some Tale: Good Return Vol. 1" and len(results) == 100
+    words = lambda text, part="": sevenseas.source._words(
+        Search("", text, book=lookup._wanted(make_book(part=part))))
+    assert words("Catch-22, Vol. 3") == "Catch 22" and words("Catch 22", "3") == "Catch 22"
+    assert words("I, Robot 07", "7") == "Robot" and words("86") == "86"
+
+
+def test_a_different_subtitle_costs_more():
+    book = make_book(title="Some Tale: Jobless Return, Vol. 1", duration=0)
+    at = lambda title: lookup.score(result(title=title), book)
+    assert at("Some Tale: Jobless Return Vol. 1") > at("Some Tale, Vol. 1") > (
+        at("Some Tale: Redundant Return Vol. 1"))
 
 
 def test_ways_depend_on_the_source():
