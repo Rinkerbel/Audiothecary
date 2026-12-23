@@ -23,6 +23,10 @@ The text under a version becomes the text of its release on GitHub.
   shown instead of a title is in italics.
 - **Books that are split into several files become one book.** The app does it by itself where the tags are
   clear, and otherwise with Join into one book. The sound has no gaps, and every file can be a chapter.
+- **Long MP3 files are converted much faster.** The app jumps to the place it needs instead of reading each file
+  from its start again and again, and a single MP3 is also encoded in parts. Parts of a damaged MP3 in a book of
+  several files no longer repeat a tiny moment where they meet.
+- The status also says when the app is finding quiet moments.
 - Selecting a book, double-clicking it and resizing columns respond at once, also in a long list. The cover
   is read in the background.
 - The chapters of a book can be edited: their names, when they start, and how many there are. The online

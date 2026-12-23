@@ -782,9 +782,10 @@ def _keep_both(new, target):
 
 
 # What happens to a book besides the encoding.
-PREPARING, JOINING, WRITING = "Preparing", "Joining the parts", "Writing the tags"
+PREPARING, SEARCHING = "Preparing", "Finding quiet moments"
+JOINING, WRITING = "Joining the parts", "Writing the tags"
 CHECKING, REPLACING = "Checking", "Replacing the original"
-STAGES = PREPARING, JOINING, WRITING, CHECKING, REPLACING
+STAGES = PREPARING, SEARCHING, JOINING, WRITING, CHECKING, REPLACING
 
 
 def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None,
@@ -796,7 +797,7 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     is one, in that many parts at the same time. queued is called once all of it is waiting in the
     pool. log gets lines of text, and with debug also the commands and all that ffmpeg says. debug
     can be a function, which is asked every time, so that it can change while a book is converted.
-    stage is called with PREPARING, JOINING, WRITING and CHECKING. Encoding only calls progress.
+    stage is called with the names in STAGES. Encoding only calls progress.
     """
     _refuse_originals(book, target)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -814,21 +815,34 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         if len(book.files) > MOST_INPUTS and settings.dtx:
             raise ConversionError(f"More than {MOST_INPUTS} files cannot be joined with "
                                   "discontinuous transmission. Switch it off.")
+        split = parts > 1 and can_split(book, settings)
+        # What an MP3 file says about its length can be wrong, so it has to be read once before it is cut.
+        # That is not worth it for the first minutes.
+        mp3 = not book.files and _is_mp3(book.path)
+        split = split and not (mp3 and limit)
         if book.files:
             with job.step("Measuring the files"):
                 book = job.book = _measured(book, tools, pool, job.cancelled)
+        elif mp3 and split and pool:
+            with job.step("Measuring the file"):
+                job.book = _measured(replace(book, files=[replace(book)]), tools, pool, job.cancelled)
+            split = job.book.files[0].measured["places"] == EXACT
+            book = replace(book, duration=job.book.duration, chapters=job.book.chapters)
         what = f"{len(book.files)} files in {book.path.parent}" if book.files else book.path
         log(f"Input: {what}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
         log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
         if parts > 1 and settings.dtx:
             log("Encoding in one piece, because discontinuous transmission is on")
-        elif parts > 1 and not can_split(book, settings):
-            log(f"Encoding in one piece, because {book.path.suffix} files cannot be cut exactly")
+        elif parts > 1 and not split:
+            why = (f"{book.path.suffix} files cannot be cut exactly" if not mp3 else
+                   "an MP3 file has to be read as a whole before it is cut" if limit else
+                   "this MP3 file is damaged or was made of several, so it cannot be cut exactly")
+            log(f"Encoding in one piece, because {why}")
         if len(book.files) > MOST_INPUTS and not pool:
             with ThreadPoolExecutor(1) as pool:
                 _encode_in_parts(job, part, 1, pool, queued)
-        elif pool and can_split(book, settings) and (parts > 1 or len(book.files) > MOST_INPUTS):
+        elif pool and (split or len(book.files) > MOST_INPUTS):
             try:
                 _encode_in_parts(job, part, parts, pool, queued)
             except ConversionError as error:
@@ -1096,24 +1110,88 @@ def _filter(book, file):
     return MIXED.format(volume=louder, layout=layout)
 
 
-def _measure(file, filters, tools):
-    """The exact number of samples and their rate, by decoding all of it."""
+EXACT, COUNTED, TIMED = "exact", "counted", "timed"
+PIECE = 1800        # seconds of a long MP3 file that are measured by one process
+
+
+def _measure(file, filters, tools, cancelled=None):
+    """The exact number of samples, their rate and channels, by decoding all of it.
+
+    Also how to find a place in it again. It is EXACT if every packet became sound, because then the times
+    in the file are the same as the places in the sound, also after a jump. Damaged files, and those that
+    were made by putting several behind each other, have gaps in their times. So there the samples have to
+    be counted from the start: COUNTED. If also the rate changes in the middle, only the times are left.
+    """
     if filters not in file.measured:
-        result = subprocess.run(
-            [tools.ffmpeg, "-hide_banner", "-nostats", "-v", "verbose", "-threads", "1",
-             "-i", str(file.path), "-map", "0:a:0", *(["-af", filters] if filters else []),
-             "-c:a", "pcm_s16le", "-f", "null", "-"],
-            stdin=subprocess.DEVNULL, capture_output=True, **IN_BACKGROUND)
-        said = result.stderr.decode(errors="replace")
-        size = re.search(r"frames encoded \((\d+) samples\)", said)
-        kind = re.search(r"Audio: pcm_s16le.*?, (\d+) Hz, .*?, s16, (\d+) kb/s", said)
-        if result.returncode or not size or not kind or not int(size[1]):
-            raise ConversionError(f"{file.path.name} could not be read. "
-                                  + _last_lines(result.stderr, 2))
-        rate = int(kind[1])
-        channels = max(1, round(int(kind[2]) * 1000 / rate / 16))
-        file.measured[filters] = int(size[1]), rate, channels
+        samples, rate, channels, read, changes = _decode(
+            file, tools, cancelled, after=["-af", filters] if filters else [])
+        # A packet of which nothing is left, at the start or the end, does not count as a frame.
+        packets, frames, errors, sound = read
+        exact = not errors and packets - frames <= 4 and (filters or sound == samples)
+        file.measured[filters] = samples, rate, channels, (
+            TIMED if changes else EXACT if exact else COUNTED)
     return file.measured[filters]
+
+
+def _measure_in_pieces(files, tools, pool, cancelled):
+    """Measure long MP3 files in several processes at once, if that gives the same as in one go.
+
+    It does if every piece has no errors and exactly as many samples as it should. Then the file has no
+    gaps and is EXACT. The others are left to _measure.
+    """
+    jobs = [(file, start, start + PIECE if start + 2 * PIECE <= file.duration else None)
+            for file in files if _is_mp3(file.path) and "" not in file.measured
+            for start in range(0, max(1, int(file.duration) - PIECE + 1), PIECE)
+            if file.duration >= 2 * PIECE]
+
+    def piece(job):
+        file, start, end = job
+        try:
+            return _decode(file, tools, cancelled, ["-ss", str(start)] if start else [],
+                           ["-t", str(PIECE)] if end else [])
+        except ConversionError:         # nothing there, because the file is shorter than it says
+            return None
+
+    results = list(pool.map(piece, jobs))
+    for file in files:
+        mine = [(job, result) for job, result in zip(jobs, results) if job[0] is file]
+        if not mine or not all(result for _, result in mine):
+            continue
+        (_, start, _), (rest, rate, channels, (packets, frames, *_), _) = mine[-1]
+        if packets - frames <= 4 and all(
+                not changes and not read[2] and (r, c) == (rate, channels)
+                and (end is None or samples == PIECE * rate)
+                for (_, _, end), (samples, r, c, read, changes) in mine):
+            file.measured[""] = start * rate + rest, rate, channels, EXACT
+
+
+def _decode(file, tools, cancelled=None, before=(), after=()):
+    """What ffmpeg says about the sound: samples, rate, channels, (packets, frames, errors, samples
+    before the filters), and whether something changes in the middle."""
+    process = subprocess.Popen(
+        [tools.ffmpeg, "-hide_banner", "-nostats", "-v", "verbose", "-threads", "1", *before,
+         "-i", str(file.path), "-map", "0:a:0", *after, "-c:a", "pcm_s16le", "-f", "null", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **IN_BACKGROUND)
+    while True:
+        try:
+            output = process.communicate(timeout=0.3)[1]
+            break
+        except subprocess.TimeoutExpired:
+            if cancelled and cancelled.is_set():
+                process.kill()
+                process.communicate()
+                raise Cancelled() from None
+    said = output.decode(errors="replace")
+    size = re.search(r"frames encoded \((\d+) samples\)", said)
+    kind = re.search(r"Audio: pcm_s16le.*?, (\d+) Hz, .*?, s16, (\d+) kb/s", said)
+    read = re.search(r"(\d+) packets read .*?; (\d+) frames decoded; (\d+) decode errors "
+                     r"\((\d+) samples\)", said)
+    if process.returncode or not size or not kind or not read or not int(size[1]):
+        raise ConversionError(f"{file.path.name} could not be read. " + _last_lines(output, 2))
+    rate = int(kind[1])
+    channels = max(1, round(int(kind[2]) * 1000 / rate / 16))
+    return (int(size[1]), rate, channels, tuple(map(int, read.groups())),
+            "Reconfiguring filter" in said)
 
 
 def _measured(book, tools, pool=None, cancelled=None):
@@ -1127,10 +1205,11 @@ def _measured(book, tools, pool=None, cancelled=None):
     def measure(file):
         if cancelled and cancelled.is_set():
             raise Cancelled()
-        return _measure(file, _filter(found, file), tools)
+        return _measure(file, _filter(found, file), tools, cancelled)
 
     def all_files():
         if pool:
+            _measure_in_pieces([f for f in files if not _filter(found, f)], tools, pool, cancelled)
             return list(pool.map(measure, files))
         with ThreadPoolExecutor(processors()) as own:
             return list(own.map(measure, files))
@@ -1138,13 +1217,13 @@ def _measured(book, tools, pool=None, cancelled=None):
     # Files can also say the wrong thing about their rate. Then they are measured as they really are.
     lengths = all_files()
     if not _filter(found, files[0]):
-        for file, (_, rate, channels) in zip(files, lengths):
+        for file, (_, rate, channels, _) in zip(files, lengths):
             if (rate, channels) != (file.sample_rate, file.channels):
                 file.sample_rate, file.channels, file.channel_layout = rate, channels, ""
         lengths = all_files()
-    found.sample_rate, found.channels = lengths[0][1:]
+    found.sample_rate, found.channels = lengths[0][1:3]
     before, starts, chapters = [0], [0], []
-    for old, (samples, _, _) in zip(book.files, lengths):
+    for old, (samples, *_) in zip(book.files, lengths):
         before.append(before[-1] + old.duration)
         starts.append(starts[-1] + samples)
     rate = found.sample_rate
@@ -1153,8 +1232,8 @@ def _measured(book, tools, pool=None, cancelled=None):
         first, end = starts[index] / rate, starts[index + 1] / rate
         chapters.append((min(first + start - before[index], end - 0.001), name))
     found.chapters, found.duration = chapters, starts[-1] / rate
-    for file, start, end in zip(files, starts, starts[1:]):
-        file.measured = {"start": start, "end": end}
+    for file, start, end, length in zip(files, starts, starts[1:], lengths):
+        file.measured = {"start": start, "end": end, "places": length[3]}
     return found
 
 
@@ -1170,22 +1249,33 @@ def _sound(book, start=0, end=None):
     if end is not None:
         last = min(last, round(end * book.sample_rate))
     files = [f for f in book.files if f.measured["end"] > first and f.measured["start"] < last]
-    early, skip = (first - files[0].measured["start"]) / book.sample_rate, []
-    inputs, chain = [], ""
+    early, rate = first - files[0].measured["start"], book.sample_rate      # in samples
+    inputs, chain, names = [], "", ""
     for number, file in enumerate(files):
         filters = _filter(book, file)
         inputs += ["-threads", "1"]
         if number == 0 and early:
             if can_seek(file.path) and not filters:
-                inputs += ["-ss", f"{early + file.offset:.6f}"]
-            else:
-                skip = ["-ss", f"{early:.6f}"]
+                inputs += ["-ss", f"{early / rate + file.offset:.6f}"]
+                early = 0
+            elif file.measured["places"] == COUNTED:
+                inputs += ["-itsoffset", f"{-early / rate:.6f}"]
+                filters = f"{filters}{filters and ','}atrim=start_sample={early}"
+                early = 0
+            elif _is_mp3(file.path) and file.measured["places"] == EXACT and early >= 2 * rate:
+                # The first moment after a jump sounds different, because MP3 packets need the ones before
+                # them. So it goes to a whole second before the place, and the rest is left out exactly.
+                # Never with "-fflags +fastseek", which only estimates the place.
+                seconds = early // rate - 1
+                inputs += ["-ss", str(seconds)]
+                early -= seconds * rate
         inputs += ["-i", str(file.path)]
         if filters:
             chain += f"[{number}:a:0]{filters}[a{number}];"
+        names += f"[a{number}]" if filters else f"[{number}:a:0]"
+    skip = ["-ss", f"{early / rate:.6f}"] if early else []
     if len(files) == 1 and not chain:
         return inputs, ["-map", "0:a:0"], skip
-    names = "".join(f"[a{n}]" if chain else f"[{n}:a:0]" for n in range(len(files)))
     return (inputs, ["-filter_complex", f"{chain}{names}concat=n={len(files)}:v=0:a=1[sound]",
                      "-map", "[sound]"], skip)
 
@@ -1215,15 +1305,19 @@ RUN_UP = 1.2
 SHORTEST_PART = 120
 
 
+def _is_mp3(path):
+    return path.suffix.lower() == ".mp3"
+
+
 def can_seek(path):
-    """ffmpeg does not find the exact same moment again in MP3 and Ogg Vorbis files."""
+    """Whether one jump leads to the exact same moment. MP3 needs more care, see _sound, and Ogg Vorbis
+    is read from its start."""
     return path.suffix.lower() not in (".mp3", ".ogg", ".oga")
 
 
 def can_split(book, settings):
-    # Files that are joined are short, so they can be read from their start each time. And
-    # discontinuous transmission does not give a packet for every frame.
-    return (bool(book.files) or can_seek(book.path)) and not settings.dtx
+    # Discontinuous transmission does not give a packet for every frame.
+    return (bool(book.files) or can_seek(book.path) or _is_mp3(book.path)) and not settings.dtx
 
 
 def processors():
@@ -1261,7 +1355,8 @@ def _encode_in_parts(job, target, count, pool, queued):
     """
     frame = job.settings.frame_length / 1000
     grid = math.lcm(20, math.ceil(job.settings.frame_length)) / 1000 if frame >= 0.02 else 0.02
-    with job.step("Finding quiet moments"):
+    job.stage(SEARCHING)
+    with job.step(SEARCHING):
         # Less than half the way to the next cut, so that they always stay in order.
         reach = min(10, 0.45 * job.length / count)
         moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count, reach),

@@ -169,7 +169,7 @@ results, keeps answers for a week, and waits between requests.
 - A book counts as converted when there is a file with its name where it would go.
 - Sizes are in the units of your system: MiB on Windows, like in Explorer, and MB on Linux.
 - One book is encoded in several parts at once and joined at quiet moments. The log says
-  why if a book is done in one piece.
+  why if a book is done in one piece, such as a damaged MP3 or Ogg Vorbis.
 - Folders called `Converted` and converted files next to their originals are skipped when you drop a
   folder.
 - Books of more than 40 files cannot be joined with discontinuous transmission.
