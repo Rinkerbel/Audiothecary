@@ -166,31 +166,38 @@ class BookInfo(QGroupBox):
         groups.setSpacing(20)
         self.facts = QWidget()
         middle = QVBoxLayout(self.facts)
-        middle.setContentsMargins(6, 0, 6, 0)
+        middle.setContentsMargins(0, 0, 0, 0)
         middle.setSpacing(2)
-        for widget in (self.title, self.author, self.narrator):
-            middle.addWidget(widget)
-        middle.addSpacing(6)
         middle.addLayout(groups)
         below = self._grid(["File"])
         self.captions["Status"] = self._caption("Status")
         below.addWidget(self.captions["Status"], 1, 0, Qt.AlignTop)
         below.addWidget(self.status, 1, 1)
+        below.setRowStretch(1, 0)
         middle.addLayout(below)
         middle.addWidget(self.notes)
         self.extra = QHBoxLayout()      # for a button about this book
         middle.addLayout(self.extra)
-        middle.addStretch()
+        middle.addStretch(1)        # all the room that is left goes here
         self.splitter = QSplitter(Qt.Horizontal, childrenCollapsible=False)
+        self.splitter.setHandleWidth(25)    # room on both sides, which can be dragged as well
         self.splitter.addWidget(self.facts)
         self.splitter.addWidget(self.description)
         self.splitter.setSizes([640, 360])
         self.splitter.setStretchFactor(0, 2)
         self.splitter.setStretchFactor(1, 1)
         self.facts.setMinimumWidth(320)
+        # The title has the whole width, and the description starts next to the details.
+        right = QVBoxLayout()
+        right.setContentsMargins(6, 0, 0, 0)
+        right.setSpacing(2)
+        for widget in (self.title, self.author, self.narrator):
+            right.addWidget(widget)
+        right.addSpacing(6)
+        right.addWidget(self.splitter, 1)
         layout = QHBoxLayout(self)
         layout.addWidget(self.cover)
-        layout.addWidget(self.splitter, 1)
+        layout.addLayout(right, 1)
 
     @staticmethod
     def _caption(name):

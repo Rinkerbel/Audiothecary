@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QBuffer, QMimeData, QPointF, QRect, QSettings, Qt, QUrl
+from PySide6.QtCore import QBuffer, QMimeData, QPoint, QPointF, QRect, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
@@ -906,3 +906,24 @@ def test_covers_have_round_corners(window, cover):
     rows = [y for y in range(10, 190) if any(image.pixelColor(x, y) != back
                                              for x in range(60, 140, 3))]
     assert rows and abs((rows[0] + rows[-1]) / 2 - 99.5) <= 2
+
+
+def test_description_starts_next_to_the_details(window, m4b):
+    drop(window, m4b)
+    window.rows[0].book.set("DESCRIPTION", "What it is about. " * 30)
+    window._show_details()
+    QApplication.processEvents()
+    info = window.info
+
+    def top(widget):
+        return widget.mapTo(info, QPoint()).y()
+
+    assert top(info.description) == top(info.facts) > top(info.narrator)
+    assert abs(top(info.description) - top(info.values["Series"])) < 5
+    assert info.title.width() == info.splitter.width() > info.facts.width()
+
+    # In a high section, the details stay together.
+    info.setFixedHeight(700)
+    QApplication.processEvents()
+    assert top(info.values["File"]) - top(info.values["Cover"]) < 40
+    assert top(info.status) - top(info.values["File"]) < 40

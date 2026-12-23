@@ -2,6 +2,13 @@
 
 The text under a version becomes the text of its release on GitHub.
 
+## 1.6
+
+- The description of the selected book starts next to the other details, with more room around its divider.
+
+**Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu
+24.04. Make `voice-audiobook-converter` executable first.
+
 ## 1.5
 
 - Two progress bars: one for all books and one for the book that is being converted, with its parts. Every
