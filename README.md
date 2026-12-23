@@ -42,6 +42,8 @@ series.
   none. Afterwards **Edit tags…** changes them or looks them up.
 - **Order of the files…** opens that window again. **Separate again** makes single books of them. The app
   remembers both.
+- A joined book has a badge with the number of its files beside its title. Point at the title to see their
+  names. **Files** is also a column of its own, which you can show by right-clicking the headings.
 - The book gets the tags that its files have in common, and the first cover. If no file has one, it uses
   `cover.jpg` or `folder.jpg` in the folder.
 - The sound goes on from one file to the next without a gap, also if the files are of different kinds.

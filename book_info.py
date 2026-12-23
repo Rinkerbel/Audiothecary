@@ -8,9 +8,9 @@ from PySide6.QtWidgets import (
 )
 
 from sizes import size_text
-from table import RED, ROW_COLORS, clock
+from table import RED, ROW_COLORS, clock, joined_from
 from theme import follow
-from widgets import Picture, warning_icon, wrap
+from widgets import Picture, sheets_icon, warning_icon, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
           "alac": "ALAC", "eac3": "E-AC-3", "ac3": "AC-3"}
@@ -156,6 +156,8 @@ class BookInfo(QGroupBox):
         self.people.hide()
         self.problem = QLabel()     # then it is the only sign that something is wrong
         self.problem.hide()
+        self.joined = QLabel()      # and this the only one that it has several files
+        self.joined.hide()
         self.arrow = QToolButton(autoRaise=True)
         self.arrow.setArrowType(Qt.DownArrow)
         self._name_arrow("Collapse the book details")
@@ -209,6 +211,7 @@ class BookInfo(QGroupBox):
         right.setSpacing(2)
         top = QHBoxLayout()
         top.addWidget(self.title, 1)
+        top.addWidget(self.joined)
         top.addWidget(self.problem)
         top.addWidget(self.arrow, 0, Qt.AlignTop)
         right.addLayout(top)
@@ -220,6 +223,8 @@ class BookInfo(QGroupBox):
         layout.addWidget(self.cover)
         layout.addLayout(right, 1)
         follow(self.status, self._color_status)
+        follow(self.joined, lambda: self.joined.setPixmap(sheets_icon(
+            self.palette().color(QPalette.PlaceholderText)).pixmap(18, 18)))
 
     def collapse(self, on):
         """Only show a small cover, the title and one line with the author and narrator."""
@@ -232,6 +237,7 @@ class BookInfo(QGroupBox):
             widget.setVisible(not on)
         self.people.setVisible(on)
         self._show_problem()
+        self._show_joined()
         self.cover.least = 40 if on else Cover.least
         if on:
             self.cover.setFixedWidth(40)        # it grows with the height that the text needs
@@ -253,6 +259,11 @@ class BookInfo(QGroupBox):
             icon = warning_icon(QColor("#ff9e80" if dark else "#b3261e"))
             self.problem.setPixmap(icon.pixmap(18, 18) if text else QPixmap())
         self.problem.setVisible(self.is_collapsed and bool(self.problem.toolTip()))
+
+    def _show_joined(self, text=None):
+        if text is not None:
+            self.joined.setToolTip(wrap(text))
+        self.joined.setVisible(self.is_collapsed and bool(self.joined.toolTip()))
 
     @staticmethod
     def _caption(name):
@@ -305,6 +316,7 @@ class BookInfo(QGroupBox):
         self.people.show_text(", ".join(filter(None, both)))
         self.warnings = []
         self._show_problem("")
+        self._show_joined("")
         for name, field in self.values.items():
             field.show_text(values.get(name, ""), (tooltips or {}).get(name, ""))
             self.captions[name].setVisible(bool(values))
@@ -378,7 +390,7 @@ class BookInfo(QGroupBox):
         values["Size"] = f"{' and '.join(sorted(kinds))}, {values['Size']}"
         file = str(book.path)
         if book.files:
-            file = f"{len(book.files)} files in {book.path.parent}"
+            file = f"Joined from {len(book.files)} files in {book.path.parent}"
             tooltips = {**tooltips, "File": "\n".join(str(path) for path in book.originals)}
         self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
                    f"Read by {book.narrator or 'unknown narrator'}", description, notes + warnings, tooltips,
@@ -386,6 +398,7 @@ class BookInfo(QGroupBox):
                    Cover=(cover[1] or "none") if cover else "", File=file)
         self.cover.show_picture(*((cover[0],) if cover else (None, None)))
         self.warnings = warnings
+        self._show_joined(joined_from(book) if book.files else "")
         self.show_status(row)
         self.captions["Status"].show()
         self.status.show()

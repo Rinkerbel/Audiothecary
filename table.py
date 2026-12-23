@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from typing import Callable, NamedTuple
 
 from PySide6.QtCore import (
-    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex,
+    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPointF, QRectF,
     QSortFilterProxyModel, Qt, Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QMenu, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTableView,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 import engine
 from fields import INFO, STORED_AS, default_columns, info_column
 from sizes import size_text
-from widgets import NumberBox, wrap
+from widgets import NumberBox, paint_sheets, wrap
 
 
 def clock(seconds):
@@ -58,6 +58,13 @@ def status(row):
     return row.status + (files if row.status == "Ready" else "")
 
 
+def joined_from(book, most=10):
+    """The files of a joined book, for a tooltip."""
+    names = [file.path.name for file in book.files]
+    more = [f"and {len(names) - most} more"] if len(names) > most else []
+    return "\n".join([f"Joined from {len(names)} files:", *names[:most], *more])
+
+
 @dataclass
 class Column:
     label: str
@@ -79,6 +86,8 @@ FILE_COLUMNS = {
     "Cover": (50, lambda r: "Yes" if r.book.has_cover else "No"),
     "File name": (200, lambda r: f"{len(r.book.files)} files, {r.book.files[0].path.name} …"
                   if r.book.files else r.book.path.name),
+    "Files": (50, lambda r: str(len(r.book.files)) if r.book.files else "",
+              lambda r: len(r.book.files)),
     "Folder": (250, lambda r: str(r.book.path.parent)),
     "Container": (120, lambda r: r.book.container),
     "Codec": (60, lambda r: r.book.codec),
@@ -165,6 +174,7 @@ class BookModel(QAbstractTableModel):
         self.rows, self.locked = [], False
         self.columns = []
         self.cells = {}         # what the cells of a row show, see _cells
+        self.badge = 0          # the column that marks joined books, see BookTable._fill_view
         self.set_columns(default_columns())
 
     def set_columns(self, fields):
@@ -222,12 +232,10 @@ class BookModel(QAbstractTableModel):
             return self.cell(index).text
         row, column = self.rows[index.row()], self.columns[index.column()]
         if role == Qt.ToolTipRole:
-            if self.is_empty(index):
-                name = column.label if column.label[:2].isupper() else (
-                    column.label[:1].lower() + column.label[1:])
-                return ("No title. This is the file name, as Voice shows it."
-                        if column.key == "title" else f"No {name}")
-            return wrap(row.detail if column.key == "status" and row.detail else column.text(row))
+            text = self._tooltip(index, row, column)
+            if index.column() == self.badge and row.book.files:
+                return wrap(f"{text[:500]}\n\n{joined_from(row.book)}")
+            return text if self.is_empty(index) else wrap(text)
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.BackgroundRole and row.status in ROW_COLORS:
@@ -236,6 +244,16 @@ class BookModel(QAbstractTableModel):
             font = QFont()
             font.setBold(True)
             return font
+
+    def _tooltip(self, index, row, column):
+        if not self.is_empty(index):
+            return row.detail if column.key == "status" and row.detail else column.text(row)
+        if column.key == "title":
+            return "No title. This is the file name, as Voice shows it."
+        if column.key == "files":
+            return "A single file"
+        return "No " + (column.label if column.label[:2].isupper() else
+                        column.label[:1].lower() + column.label[1:])
 
     def is_empty(self, index):
         return self.cell(index).empty
@@ -312,7 +330,7 @@ class TintedDelegate(QStyledItemDelegate):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.dimmed = {}
+        self.dimmed, self.badges = {}, {}
 
     def createEditor(self, parent, option, index):
         if self.parent().books.columns[index.column()].number:
@@ -364,14 +382,96 @@ class TintedDelegate(QStyledItemDelegate):
             option.font, option.fontMetrics = font, QFontMetrics(font)
         if row.status in ROW_BRUSHES:
             option.backgroundBrush = ROW_BRUSHES[row.status]
+        if row.book.files and column == books.badge:
+            # The badge is only painted, so that searching, sorting and editing do not see it.
+            taken = self._badge(row, option.rect.width())[1]
+            if taken:
+                option.text = option.fontMetrics.elidedText(
+                    option.text, Qt.ElideRight, option.rect.width() - taken - 2 * self.GAP)
+
+    GAP = 4             # pixels beside the badge and in it
+
+    def _badge(self, row, width):
+        """The text of the badge of a joined book, how wide it is, and its font.
+
+        In a narrow column it is only the number, or nothing at all.
+        """
+        font, count = self.parent().font(), len(row.book.files)
+        key = font.key(), count
+        if key not in self.badges:
+            if len(self.badges) > 500:
+                self.badges.clear()
+            small = QFont(font)
+            small.setPointSizeF(font.pointSizeF() * 0.9)
+            metrics = QFontMetrics(small)
+            self.badges[key] = small, [(text, metrics.horizontalAdvance(text) + metrics.ascent()
+                                        + 4 * self.GAP) for text in (f"{count} files", str(count))]
+        font, (long, short) = self.badges[key]
+        text, taken = long if long[1] <= 0.4 * width else short if short[1] <= 0.6 * width else ("", 0)
+        return text, taken, font
+
+    def _paint_badge(self, painter, option, row, right):
+        text, taken, font = self._badge(row, option.rect.width())
+        if not text:
+            return
+        selected = option.state & QStyle.State_Selected
+        group = QPalette.Active if option.state & QStyle.State_Active else QPalette.Inactive
+        color = option.palette.color(group, QPalette.HighlightedText if selected else QPalette.Text)
+        sharp, height = painter.device().devicePixelRatioF(), option.rect.height()
+        key = font.key(), text, color.rgba(), sharp, height
+        if key not in self.badges:
+            self.badges[key] = self._draw_badge(font, text, color, sharp, taken - self.GAP, height)
+        # At the end of the cell, or at its start where the text is at the end.
+        x = option.rect.left() + self.GAP if right else option.rect.right() + 1 - taken
+        painter.drawPixmap(x, option.rect.top(), self.badges[key])
+
+    def _draw_badge(self, font, text, color, sharp, width, height):
+        """The badge as a picture as high as its row. It is drawn once for each colour and number."""
+        picture = QPixmap(round(width * sharp), round(height * sharp))
+        picture.setDevicePixelRatio(sharp)
+        picture.fill(Qt.transparent)
+        metrics = QFontMetrics(font)
+        box = QRectF(0, 0, width, min(height - 4, metrics.height() + 2))
+        box.moveCenter(QPointF(width / 2, height / 2))
+        painter = QPainter(picture)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        color.setAlphaF(0.12)
+        painter.setBrush(color)
+        painter.drawRoundedRect(box, 4, 4)
+        color.setAlphaF(0.8)
+        painter.setPen(color)
+        painter.setFont(font)
+        painter.drawText(box.adjusted(0, 0, -self.GAP, 0), Qt.AlignRight | Qt.AlignVCenter, text)
+        side = metrics.ascent()
+        painter.translate(box.left() + self.GAP, box.center().y() - side / 2)
+        painter.scale(side / 32, side / 32)
+        paint_sheets(painter, color)
+        painter.end()
+        return picture
+
+    def sizeHint(self, option, index):
+        """With room for the badge, for a double click on the border of the column."""
+        option = QStyleOptionViewItem(option)
+        option.rect = option.rect.adjusted(0, 0, -option.rect.width(), 0)      # for the whole text
+        size, books = super().sizeHint(option, index), self.parent().books
+        place = self.parent().sorter.mapToSource(index)
+        row = books.rows[place.row()]
+        if row.book.files and place.column() == books.badge:
+            taken = self._badge(row, 10000)[1]
+            size.setWidth(max(size.width() + taken + 2 * self.GAP, int(taken / 0.4) + 1))
+        return size
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
         table = self.parent()
-        row = table.books.rows[table.sorter.mapToSource(index).row()]
+        place = table.sorter.mapToSource(index)
+        row, column = table.books.rows[place.row()], place.column()
+        if row.book.files and column == table.books.badge:
+            self._paint_badge(painter, option, row, table.books.columns[column].right)
         if not row.running and row.status not in ROW_COLORS:
             return
-        if row.running and table.books.columns[index.column()].key == "status":
+        if row.running and table.books.columns[column].key == "status":
             bar = option.rect.adjusted(3, option.rect.height() - 5, -3, -2)
             painter.fillRect(bar, QColor(128, 128, 128, 90))
             bar.setWidth(round(bar.width() * min(1, row.share)))
@@ -426,6 +526,10 @@ class BookTable(QTableView):
         header, columns = self.horizontalHeader(), self.books.columns
         shown = [i for i in map(header.logicalIndex, range(header.count()))
                  if i < len(columns) and not self.isColumnHidden(i)]
+        badge = next((i for i in shown if columns[i].key == "title"), shown[0] if shown else 0)
+        if badge != self.books.badge:
+            self.books.badge = badge
+            self.viewport().update()
         left = self.viewport().width()
         for index in shown:
             width = self.widths.get(columns[index].key, columns[index].width)

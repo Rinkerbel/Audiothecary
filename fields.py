@@ -14,7 +14,7 @@ COLUMN_KINDS = [(label, kind) for label, kind in KINDS if kind != "long"]
 # Columns about the file instead of its tags are called INFO + one of these.
 INFO = "info:"
 INFO_KINDS = {
-    "Cover": "text", "File name": "text", "Folder": "text", "Container": "text", "Codec": "text",
+    "Cover": "text", "File name": "text", "Files": "number", "Folder": "text", "Container": "text", "Codec": "text",
     "Codec profile": "text", "Bitrate": "number", "Sample rate": "number", "Channels": "number",
     "Channel layout": "text", "Chapters": "number", "Length": "number", "Size": "number",
     "New size": "number", "Status": "text"}

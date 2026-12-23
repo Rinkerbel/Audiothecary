@@ -303,6 +303,18 @@ def warning_icon(color):
     return draw(color, paint)
 
 
+def paint_sheets(painter, color):
+    """Two sheets behind each other, on 32 x 32: a book of several files."""
+    painter.setPen(QPen(color, 2.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(QRectF(4, 10, 17, 19), 2, 2)
+    painter.drawPolyline([QPointF(11, 4), QPointF(27, 4), QPointF(27, 23)])
+
+
+def sheets_icon(color):
+    return draw(color, lambda painter: paint_sheets(painter, color))
+
+
 def _arrow_icon(color, left):
     def paint(painter):
         painter.setPen(QPen(color, 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))

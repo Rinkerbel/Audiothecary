@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
 
 import app
 import data_folder
@@ -115,6 +116,7 @@ def test_settings_of_the_first_versions(place, tmp_path):
 
 
 def test_everything_is_in_that_folder(place, tmp_path):
+    qt = QApplication.instance() or QApplication([])      # it may be the first test with a window
     old = QSettings(str(tmp_path / "user" / "VoiceConverter.ini"), QSettings.IniFormat)
     window = app.Window(app.open_store(place, old)[0])
     folder = place / data_folder.NAME
@@ -123,3 +125,4 @@ def test_everything_is_in_that_folder(place, tmp_path):
     assert (folder / "converter.log").exists() and [p.name for p in place.iterdir()] == [folder.name]
     window.log_file.close()
     window.deleteLater()
+    qt.processEvents()
