@@ -51,6 +51,18 @@ def to_encoder(book, start=0):
                                    "-f", "s16le", "-"]))
 
 
+def assert_same_place(heard, wanted):
+    """The same sound at the same place, for AAC after a jump.
+
+    Its decoder can fill in noise that depends on where it started, so single samples may differ.
+    """
+    near = sum(abs(a - b) <= 4 for a, b in zip(heard, wanted))
+    assert near >= 0.95 * len(wanted)
+    middle = range(20000, 24000)
+    off = {shift: sum(abs(heard[i + shift] - wanted[i]) for i in middle) for shift in range(-3, 4)}
+    assert min(off, key=off.get) == 0
+
+
 def decoded(book, start=0):
     """The left channel of them."""
     return to_encoder(book, start)[::2]
@@ -96,7 +108,10 @@ def test_a_tone_goes_on_over_the_borders(tmp_path, kind):
         # After a jump, a decoder needs a moment, also in a single file. The app leaves out much more.
         settling = 2048 if moment and kind != "flac" else 0
         assert settling < engine.RUN_UP * 44100 / 10
-        assert heard[settling:] == wanted[settling:]
+        if moment and kind == "m4a":
+            assert_same_place(heard[settling:], wanted[settling:])
+        else:
+            assert heard[settling:] == wanted[settling:]
     single = in_one_piece(tmp_path, files)
     for parts in (1, 3):
         for ending in ("opus", "m4b"):
