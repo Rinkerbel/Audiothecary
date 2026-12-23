@@ -65,10 +65,10 @@ class Picture(QWidget):
         super().__init__(parent)
         self.picture, self.text, self.scaled = QPixmap(), "", None
 
-    def show_picture(self, data, text="No cover"):
-        """data is a file or a QImage. text is shown below the outline of a book if it is neither.
+    def show_picture(self, data, text=""):
+        """data is a file or a QImage. If it is neither, the outline of a book is shown, with text below.
 
-        Without a text, the frame is empty, because the picture still has to be read.
+        With None as the text, the frame is empty, because the picture still has to be read.
         """
         self.picture, self.text, self.scaled = QPixmap(), text, None
         if isinstance(data, QImage):

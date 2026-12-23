@@ -1,6 +1,7 @@
 """Tests for the window of the online lookup, with made-up answers."""
 
 import copy
+import threading
 import time
 from pathlib import Path
 
@@ -357,6 +358,27 @@ def test_box_for_all_values(server, pictures):
     dialog.reject()
 
 
+def test_places_without_a_cover(server, pictures, monkeypatch):
+    """Only the drawn book, and below it that the picture is still on its way."""
+    ready = threading.Event()
+    monkeypatch.setattr(lookup, "download_cover", lambda *a, **k: ready.wait(20) and None)
+    bare = {key: value for key, value in SHORT.items() if key != "image"}
+    server.answers = [(200, {}, [HOBBIT, bare])]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    with_cover = next(i for i, r in enumerate(dialog.results) if r.cover)
+    dialog.found.selectRow(with_cover)
+    wait(lambda: dialog.new_info.text() == "Loading…")
+    assert dialog.new.picture.isNull() and dialog.new.text == ""
+    ready.set()             # and then it cannot be read
+    wait(lambda: dialog.new_info.text() == "")
+    assert dialog.new.text == ""
+    dialog.found.selectRow(1 - with_cover)
+    wait(lambda: not dialog.waiting)
+    assert dialog.new_info.text() == dialog.new.text == "" and not dialog.selected().cover
+    dialog.reject()
+
+
 def test_only_covers(server, pictures):
     server.answers = [(200, {}, [HOBBIT]), (404, {}, {})]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), covers_only=True)
@@ -364,7 +386,7 @@ def test_only_covers(server, pictures):
     wait(dialog.use.isEnabled)
     wait(lambda: dialog.options.original)
     assert not dialog.tabs.isVisible() and dialog.cover.isChecked()
-    assert dialog.now.text == "No cover"
+    assert dialog.now.picture.isNull() and dialog.now.text == dialog.now_info.text() == ""
     assert ", JPEG, " in dialog.new_info.text() + dialog.options.after.text()
     dialog.options.kind.setCurrentText("PNG")
     dialog.use.click()

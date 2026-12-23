@@ -34,7 +34,7 @@ from languages import language_code
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.6-rc3"
+VERSION = "1.6-rc4"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 

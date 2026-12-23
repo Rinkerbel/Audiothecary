@@ -668,7 +668,7 @@ class LookupDialog(QDialog):
         self.heading.setText(f"{place}{book.title or book.path.name}{length}")
         self.finish.setEnabled(bool(self.chosen))
         self.back.setEnabled(self.at > 0)
-        self._picture(self.now, self.now_info, None, "")
+        self._picture(self.now, self.now_info, None)
         self.current_cover = False      # whether it was read
         self._arrive()
 
@@ -810,9 +810,10 @@ class LookupDialog(QDialog):
             self.found.item(self.order.index(number), 0).setIcon(self.icons[number])
 
     @staticmethod
-    def _picture(picture, info, data, otherwise="No cover"):
-        picture.show_picture(data, otherwise)
-        info.setText(picture_info(data))
+    def _picture(picture, info, data, about=""):
+        """about is shown below the picture as long as there is none."""
+        picture.show_picture(data)
+        info.setText(picture_info(data) or about)
 
     def _read_current(self):
         def show(data, _):
@@ -847,7 +848,7 @@ class LookupDialog(QDialog):
         self._show_values(None)
         self.options.setEnabled(False)
         self.options.show_original(None)
-        self._picture(self.new, self.new_info, None, "")
+        self._picture(self.new, self.new_info, None)
         self.cover.setChecked(False)
         self.cover.setEnabled(False)
         self._show_names(lookup.Chapters())
@@ -892,7 +893,7 @@ class LookupDialog(QDialog):
         self.cover.setChecked(bool(result.cover) and (self.covers_only or bool(view and view.cover)))
         self.waiting = True
         self._ticks_changed()
-        self._picture(self.new, self.new_info, None, "Loading…" if result.cover else "No cover")
+        self._picture(self.new, self.new_info, None, "Loading…" if result.cover else "")
         # The whole picture, because its size and type are shown.
         self._start(lambda stopped: lookup.download_cover(source, result, stopped),
                     lambda data, _: result is self.selected() and self._show_found_cover(data))

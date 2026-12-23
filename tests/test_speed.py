@@ -193,4 +193,4 @@ def test_no_old_cover_beside_a_new_book(books, cover, monkeypatch):
     click(books, 1)         # known already
     assert not books.cover.picture.isNull()
     click(books, 4)
-    assert books.cover.picture.isNull() and books.cover.text == "No cover"
+    assert books.cover.picture.isNull() and books.cover.text == ""
