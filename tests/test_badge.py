@@ -37,7 +37,7 @@ def option(window, index, width=250):
 def painted(window, index, width=250, selected=False):
     """The cell as a picture."""
     picture = QImage(width, 30, QImage.Format_RGB32)
-    picture.fill(Qt.white)
+    picture.fill(Qt.gray)        # the text can be black or white
     painter = QPainter(picture)
     how = option(window, index, width)
     if selected:
@@ -60,8 +60,11 @@ def test_only_joined_books_have_a_badge(window, monkeypatch):
     window.show()
     window.table.grab()
     assert marked and set(marked) == {(joined, False)}
-    assert option(window, cell(window, "Title", 0), 400).text != joined.book.title
-    assert option(window, cell(window, "Title", 1), 4000).text == single.book.title
+    # Where the title and the badge do not both fit, only the joined book has a shorter title.
+    index = cell(window, "Title", 0)
+    narrow = delegate.sizeHint(option(window, index), index).width() - 30
+    assert option(window, index, narrow).text != joined.book.title
+    assert option(window, cell(window, "Title", 1), narrow).text == single.book.title
 
 
 def test_the_text_ends_before_the_badge(window):
