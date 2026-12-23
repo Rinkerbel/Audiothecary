@@ -1,0 +1,11 @@
+--- a/libavformat/movenc.c
++++ b/libavformat/movenc.c
+@@ -7429,7 +7429,7 @@
+     }
+ 
+     if (trk->entry >= trk->cluster_capacity) {
+-        unsigned new_capacity = trk->entry + MOV_INDEX_CLUSTER_SIZE;
++        unsigned new_capacity = trk->entry + trk->entry / 2 + MOV_INDEX_CLUSTER_SIZE;
+         void *cluster = av_realloc_array(trk->cluster, new_capacity, sizeof(*trk->cluster));
+         if (!cluster) {
+             ret = AVERROR(ENOMEM);

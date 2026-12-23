@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the small ffmpeg that comes with the app: only audiobook formats, plus libopus with the
-# signal and bandwidth options that a normal ffmpeg does not have (see the patch).
+# signal and bandwidth options that a normal ffmpeg does not have (see the patches). Another patch
+# makes writing long m4b files much faster on Windows, where a list was copied for every 1024 packets.
 #
 #   ./build.sh linux     makes ../bin/ffmpeg and ../bin/ffprobe
 #   ./build.sh windows   makes ../bin/ffmpeg.exe and ../bin/ffprobe.exe, also on Linux
@@ -26,7 +27,9 @@ cd "$work"
 [ -d ffmpeg ] || {
     mkdir ffmpeg
     curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$FFMPEG.tar.gz" | tar xz -C ffmpeg --strip-components=1
-    patch -d ffmpeg -p1 < "$here/libopus-options.patch"
+    for change in "$here"/*.patch; do
+        patch -d ffmpeg -p1 < "$change"
+    done
 }
 
 cross=() ext=
