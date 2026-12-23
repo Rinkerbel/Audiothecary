@@ -98,7 +98,4 @@ class ThemeButton(QToolButton):
 
     def _show(self):
         self.setIcon(_icon(self.name, self.palette().color(QPalette.PlaceholderText)))
-        after = self._following()
         self.setAccessibleName(f"Theme: {TEXTS[self.name]}")
-        self.setToolTip(f"Theme: {TEXTS[self.name]}. Click for "
-                        f"{f'one that {TEXTS[after]}' if after == 'auto' else after}.")

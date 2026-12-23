@@ -177,7 +177,7 @@ def test_a_hundred_short_files(tmp_path, parts):
                          TOOLS).duration - 121) < 0.1
 
 
-def test_names_with_strange_letters_and_a_short_test(tmp_path):
+def test_names_with_strange_letters(tmp_path):
     folder = tmp_path / "It's {a} [test]; é狼 = 100%"
     folder.mkdir()
     files = pieces(folder, [70, 70], "mp3", names="{:02} - it's, [x]; {{y}} é狼 #=%")
@@ -185,8 +185,6 @@ def test_names_with_strange_letters_and_a_short_test(tmp_path):
     assert (book.title, book.chapter_names) == (folder.name, ["it's, [x]; {y} é狼 #=%"] * 2)
     target = in_parts(book, tmp_path / "x.m4b", 2)
     assert abs(read_book(target, TOOLS).duration - 140) < 0.1
-    clip = in_parts(book, tmp_path / "clip.m4b", 2, clip_minutes=1.5)
-    assert abs(read_book(clip, TOOLS).duration - 90) < 0.1 and len(read_book(clip, TOOLS).chapters) == 2
     broken = folder / "03.mp3"
     broken.write_bytes(files[0].read_bytes()[:300])
     book.files.append(Book(broken, duration=5, sample_rate=44100, channels=1, channel_layout="mono"))

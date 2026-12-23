@@ -6,9 +6,9 @@ from dataclasses import replace
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-    QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
+    QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
     QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -24,7 +24,7 @@ from fields import (
 )
 from lookup_dialog import Choice, LookupDialog, Online, can_look_up
 from theme import follow
-from widgets import DateButton, LongText, NumberBox, Picture, WholeRows, is_number, line_up, wrap
+from widgets import DateButton, LongText, MessageBox, NumberBox, OkCancel, Picture, WholeRows, is_number, line_up, wrap
 
 
 # ---------------------------------------------------------------- Opus settings
@@ -68,8 +68,7 @@ class OpusDialog(QDialog):
 
         top = QGridLayout()
         top.setColumnStretch(1, 1)
-        self._row(top, 0, "Bitrate:", self.bitrate, self.bitrate_box,
-                  "Higher sounds better and makes larger files.")
+        self._row(top, 0, "Bitrate:", self.bitrate, self.bitrate_box)
         top.addLayout(quick, 1, 1, 1, 2)
         self._hint(top, 2, "Recommended for speech: 32 kbps.")
         self._row(top, 3, "Encoder mode:", self.mode, None,
@@ -77,13 +76,10 @@ class OpusDialog(QDialog):
                   "Voice: clearer speech at low bitrates.\n\n"
                   "Music: better for music, weaker for speech at low bitrates.")
         self._hint(top, 4, "Recommended: Voice, for clearer speech at low bitrates.")
-        self._row(top, 5, "File type:", self.container, None,
-                  "Both hold the same sound. They differ in how players read their tags.")
+        self._row(top, 5, "File type:", self.container, None)
         self._hint(top, 6, "Recommended: .m4b, for the widest tag support. Use .opus for players "
                            "that cannot play Opus in m4b.")
-        self._row(top, 7, "Size:", self.size_text, None,
-                  "An estimate from the average bitrate. Discontinuous transmission is not counted, and "
-                  "makes the file a bit smaller.")
+        self._row(top, 7, "Size:", self.size_text, None)
 
         self.vbr = QCheckBox("Variable bitrate")
         self.constrained = QCheckBox("Constrain the bitrate")
@@ -132,12 +128,8 @@ class OpusDialog(QDialog):
         line.addWidget(self.fold)
         line.addWidget(self.changes, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-                                   | QDialogButtonBox.RestoreDefaults)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.restore = buttons.button(QDialogButtonBox.RestoreDefaults)
-        self.restore.clicked.connect(lambda: self.show_settings(OpusSettings()))
+        buttons = OkCancel(self, lambda: self.show_settings(OpusSettings()))
+        self.restore = buttons.restore
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
@@ -209,9 +201,6 @@ class OpusDialog(QDialog):
         everything = self.differences({"bitrate": "bitrate", "mode": "encoder mode",
                                        "container": "file type", **self.NAMES})
         self.restore.setEnabled(bool(everything))
-        self.restore.setToolTip(wrap(
-            "Changes back to the defaults. Now different: " + ", ".join(everything) + "."
-            if everything else "Everything is as in the defaults."))
 
     @staticmethod
     def _hint(grid, row, text, column=1):
@@ -270,8 +259,6 @@ class OpusDialog(QDialog):
 # ---------------------------------------------------------------- tag editor
 
 DIFFERENT = "<different values>"
-SEVERAL = (f"Values separated by {engine.SEPARATOR} are stored as separate values of one tag. Some "
-           "players only show the first.")
 HINTS = {"GENRE": "Separate several genres with ;", "author": "Separate several names with a comma.",
          "narrator": "Separate several names with a comma."}
 
@@ -320,26 +307,21 @@ class TagEditor(QDialog):
         self._show_note()
         online = QPushButton("Look up online…")
         online.setAutoDefault(False)
-        online.setToolTip("Finds the tags, the cover and the chapter names of the book")
         online.clicked.connect(self.look_up)
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
-        customize.setToolTip("Choose which tags have their own field here")
         customize.clicked.connect(self.customize)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        self.cancel = box.button(QDialogButtonBox.Cancel)
+        box = OkCancel(self)
+        self.cancel = box.cancel
         bottom = QHBoxLayout()
         bottom.addWidget(online)
         bottom.addWidget(customize)
         self.heading = Value()
         self.back, self.next = QPushButton("Back"), QPushButton("Next")
-        for button, step, key, where in ((self.back, -1, "Alt+Left", "to the one before"),
-                                         (self.next, 1, "Alt+Right", "to the next one")):
+        for button, step, key in ((self.back, -1, "Alt+Left"), (self.next, 1, "Alt+Right")):
             button.setAutoDefault(False)
             button.setFocusPolicy(Qt.TabFocus)      # a click leaves the cursor in its field
-            button.setToolTip(f"Saves this book and goes {where} ({key})")
+            button.setToolTip(wrap(f"Saves this book ({key})"))
             bottom.addWidget(button)
             button.setVisible(single)
             if single:
@@ -387,15 +369,14 @@ class TagEditor(QDialog):
                 edit.setPlaceholderText(DIFFERENT)
                 clear = QPushButton("Clear")
                 clear.setAutoDefault(False)
-                clear.setToolTip("Removes this tag from all selected books")
+                clear.setToolTip(wrap("Removes this tag from all selected books"))
                 clear.clicked.connect(lambda _, e=edit: self._clear(e))
                 row.addWidget(clear)
             if field.name in typed:
                 self._type(edit, typed[field.name])
             caption = QLabel(field.label + ":")
-            tag = self.books[0].tag_of(field.name) if field.tag == field.name else field.tag
             for widget in (caption, edit):
-                widget.setToolTip(wrap(f"Stored as {tag}.\n\n{HINTS.get(field.name, SEVERAL)}"))
+                widget.setToolTip(wrap(HINTS.get(field.name, "")))
             form.addRow(caption, row)
 
         self.others = QTableWidget(0, 2)
@@ -407,7 +388,6 @@ class TagEditor(QDialog):
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.others.setItemDelegate(WholeRows(self.others))
         self.others.setMinimumHeight(70)
-        self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
         taken |= {book.tag_of(field.name) for book in self.books for field in self.shown}
@@ -461,8 +441,8 @@ class TagEditor(QDialog):
         self.heading.show_text(f"Book {self.at + 1} of {count}: {title}")
         self.back.setEnabled(self.at > 0)
         self.next.setEnabled(self.at + 1 < count)
-        self.cancel.setToolTip("Discards the changes to this book." + (
-            " The books before it are saved." if count > 1 else ""))
+        self.cancel.setToolTip(wrap("Discards the changes to this book. The books before it are saved."
+                                    if count > 1 else ""))
 
     def _show_chapters(self):
         """The tab with the chapters, which only a single book has."""
@@ -517,12 +497,12 @@ class TagEditor(QDialog):
         changes = self.changes()
         for name, _ in changes:
             if engine.is_reserved(name) or "=" in name:
-                QMessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
+                MessageBox.warning(self, "Tags", f"{name} cannot be used as a tag. "
                                                   "Choose another name.")
                 return False
         if self.chapters and (text := self.chapters.problem()):
             self.tabs.setCurrentIndex(1)
-            QMessageBox.warning(self, "Chapters", text)
+            MessageBox.warning(self, "Chapters", text)
             return False
         if self._is_changed():
             self._apply(self.books, changes)
@@ -690,11 +670,7 @@ class ListDialog(QDialog):
         middle.addLayout(side)
         note = QLabel(self.note)
         note.setWordWrap(True)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-                               | QDialogButtonBox.RestoreDefaults)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        box.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self.restore)
+        box = OkCancel(self, self.restore)
         layout = QVBoxLayout(self)
         layout.addLayout(middle, 1)
         layout.addWidget(note)
@@ -768,7 +744,7 @@ class ListDialog(QDialog):
         self._read()
         text = problem(self.fields, self.fixed)
         if text:
-            QMessageBox.warning(self, self.title, text)
+            MessageBox.warning(self, self.title, text)
             return
         super().accept()
 
@@ -817,9 +793,7 @@ class CoverDialog(QDialog):
         self.options = CoverOptions()
         self.options.changed.connect(lambda: self.preview.show_picture(self.options.data))
         self.options.show_original(original)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
+        box = OkCancel(self)
         layout = QVBoxLayout(self)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.options)

@@ -17,12 +17,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QShortcut,
+    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPalette, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter,
-    QToolButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QMenu, QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
 import book_list
@@ -50,7 +50,8 @@ from progress import ProgressBar
 from sizes import size_text
 from table import MISSING, BookModel, BookTable, Row, clock
 from taskbar import RunProgress
-from widgets import Splitter
+from book_info import Value
+from widgets import MessageBox, Splitter
 
 NAME = "Voice Audiobook Converter"
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
@@ -108,6 +109,13 @@ class Signals(QObject):
     sources_checked = Signal(int, object)
     list_loaded = Signal(object, int)
     files_checked = Signal(object)
+
+
+class _NoWheel(QComboBox):
+    """So that scrolling by accident never chooses to replace the originals."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 class Window(QMainWindow):
@@ -221,16 +229,16 @@ class Window(QMainWindow):
         self.table.doubleClicked.connect(lambda _: self.edit_tags())
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(
-            lambda point: self._book_menu().exec(self.table.viewport().mapToGlobal(point)))
+            lambda point: widgets.open_menu(self._book_menu(), self.table.viewport().mapToGlobal(point)))
         QShortcut(QKeySequence.Delete, self.table, self._remove_selected,
                   context=Qt.WidgetShortcut)
 
         self.info = BookInfo()
         self.cover = self.info.cover
-        self.cover.clicked.connect(self.choose_cover)
+        self.cover_menu_closed = 0
         self.cover.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.cover.customContextMenuRequested.connect(
-            lambda point: self._cover_menu().exec(self.cover.mapToGlobal(point)))
+        for asked in (self.cover.clicked, self.cover.customContextMenuRequested):
+            asked.connect(self._open_cover_menu)
         self.swap = QPushButton("Swap author and narrator")
         self.swap.clicked.connect(self.swap_author_and_narrator)
         self.info.description.edit.connect(lambda: self.edit_tags("DESCRIPTION"))
@@ -250,38 +258,35 @@ class Window(QMainWindow):
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
         self.browse.clicked.connect(self._choose_output)
         self.open_output.clicked.connect(self._open_output)
+        self.place = _NoWheel()
+        for text, where in (("Output folder", engine.FOLDER), ("Next to the originals", engine.NEXT_TO),
+                            ("Replace the originals", engine.REPLACE)):
+            self.place.addItem(text, where)
+        self.place.setAccessibleName("Save to")
+        if self.store.value("Conversion/next_to_originals", False, bool):
+            self.save_to(engine.NEXT_TO)
+        self.place.currentIndexChanged.connect(self._place_changed)
+        self.about_place = QLabel()     # instead of the folder, for the other two
+        self.about_place.setForegroundRole(QPalette.PlaceholderText)
+        saving = QHBoxLayout()
+        saving.addWidget(self.place)
+        saving.addWidget(self.output, 1)
+        saving.addWidget(self.browse)
+        saving.addWidget(self.open_output)
+        saving.addWidget(self.about_place, 1)
         self.keep_folders = QCheckBox("Keep folder structure")
-        self.keep_folders.setToolTip("Makes the same folders in the output folder. Otherwise all "
-                                     "books go straight into it.")
-        self.beside = QCheckBox("Save next to the originals")
-        self.beside.setToolTip("Their names end with (Opus), so that they are easy to tell apart.")
-        self.in_place = QCheckBox("Replace the originals")
-        self.in_place.setToolTip(
-            "<p>Every original goes to the recycle bin, but only after its new file is complete and "
-            "was checked. This has to be ticked again after every start of the app.</p>")
-        for box, name in ((self.keep_folders, "keep_folders"), (self.beside, "next_to_originals")):
-            box.setChecked(self.store.value(f"Conversion/{name}", False, bool))
-            box.toggled.connect(lambda on, n=name: self.store.setValue(f"Conversion/{n}", on))
-        places = QHBoxLayout()
-        for box in (self.keep_folders, self.beside, self.in_place):
-            box.toggled.connect(self._refresh)
-            places.addWidget(box)
-            places.addSpacing(20)
-        places.addStretch()
-        self.summary = QLabel()
+        self.keep_folders.setChecked(self.store.value("Conversion/keep_folders", False, bool))
+        self.keep_folders.toggled.connect(
+            lambda on: self.store.setValue("Conversion/keep_folders", on))
+        self.keep_folders.toggled.connect(self._refresh)
+        self.summary = Value()
         self.opus_button = QPushButton("Opus settings…")
         self.opus_button.clicked.connect(self._edit_settings)
 
-        self.clip = QCheckBox("Only convert the first")
-        self.clip_minutes = QSpinBox(minimum=1, maximum=60, value=3)
-        self.clip.toggled.connect(self.clip_minutes.setEnabled)
-        self.clip.toggled.connect(self._refresh)
-        self.clip_minutes.valueChanged.connect(self._refresh)
-        self.clip_minutes.setEnabled(False)
-        self.replace = QCheckBox("Replace books that are already converted")
+        self.replace = QCheckBox("Allow overwriting")
         self.replace.toggled.connect(self._refresh)
-        self.replace.setToolTip("A book counts as converted when the output folder has a file with "
-                                "its name. Without this, such books are skipped.")
+        self.replace.setToolTip(widgets.wrap("Converts books again that are already converted. "
+                                             "Otherwise they are skipped."))
         cores = engine.processors()
         self.processes = QSpinBox(minimum=1, maximum=cores,
                                   value=self.store.value("Conversion/processes", cores, int))
@@ -291,31 +296,28 @@ class Window(QMainWindow):
         self.split.setChecked(self.store.value("Conversion/split_books", True, bool))
         self.split.toggled.connect(
             lambda on: self.store.setValue("Conversion/split_books", on))
-        self.split.setToolTip("<p>Encodes several parts of a book at the same time and joins them "
-                              "at quiet moments, so that one book can use all processes.</p>")
-        self.remove_done = QCheckBox("Remove books from the list when they are done")
+        self.split.setToolTip(widgets.wrap("Encodes several parts of a book at the same time, which "
+                                           "is faster."))
+        self.remove_done = QCheckBox("Remove finished books from the list")
         self.remove_done.setChecked(self.store.value("Conversion/remove_done", False, bool))
         self.remove_done.toggled.connect(
             lambda on: self.store.setValue("Conversion/remove_done", on))
-        self.remove_done.setToolTip("When everything is converted. Books that failed or were "
-                                    "stopped stay. No files are removed.")
         options = QHBoxLayout()
-        options.addWidget(self.clip)
-        options.addWidget(self.clip_minutes)
-        options.addWidget(QLabel("minutes"))
-        options.addSpacing(20)
-        options.addWidget(self.replace)
+        for box in (self.keep_folders, self.replace, self.remove_done):
+            options.addWidget(box)
+            options.addSpacing(20)
         options.addStretch()
-        options.addWidget(self.split)
-        options.addSpacing(20)
         self.processes_label = QLabel()
-        for widget in (self.processes_label, self.processes):
-            widget.setToolTip("How many parts, or whole books without Split books, are encoded at "
-                              f"the same time. Recommended for this computer: {cores}.")
         self.split.toggled.connect(self._name_processes)
         self._name_processes(self.split.isChecked())
-        options.addWidget(self.processes_label)
-        options.addWidget(self.processes)
+        encoder = QHBoxLayout()
+        encoder.addWidget(self.summary, 1)
+        encoder.addWidget(self.split)
+        encoder.addSpacing(20)
+        encoder.addWidget(self.processes_label)
+        encoder.addWidget(self.processes)
+        encoder.addSpacing(20)
+        encoder.addWidget(self.opus_button)
 
         # One for everything and one for the book that is being converted, with its parts.
         self.total, self.current = ProgressBar(), ProgressBar()
@@ -325,18 +327,21 @@ class Window(QMainWindow):
                              (self.current, self.current_percent)):
             percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             percent.setFixedWidth(percent.fontMetrics().horizontalAdvance("100%") + 4)
+            percent.hide()
             line = QHBoxLayout()
             line.addWidget(bar, 1)
             line.addWidget(percent)
             bars.append(line)
         self.left = QLabel()
         self.start_button = QPushButton("Convert all")
-        self.start_button.setDefault(True)
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
         self.selected_button.clicked.connect(self.convert_selected)
         self.update_button = QPushButton("Update tags")
         self.update_button.clicked.connect(lambda: self.update_tags())
+        self.puzzle = SourcesButton()
+        self.puzzle.clicked.connect(lambda: self.show_sources())
+        self.theme = ThemeButton(self.store)
 
         self.log_button = QToolButton(text="Log", checkable=True, autoRaise=True)
         self.log_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -347,8 +352,6 @@ class Window(QMainWindow):
         self.log.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.log.setMinimumHeight(60)
         self.debug, self.debugging = QCheckBox("Debug log"), threading.Event()
-        self.debug.setToolTip("Also logs the ffmpeg commands and output, for finding problems. It "
-                              "can be switched on while books are converted.")
         self.debug.toggled.connect(self._switch_debugging)
         self.debug.setChecked(self.store.value("Log/detailed", False, bool))
         self.log_open = QPushButton("Open log file")
@@ -364,33 +367,25 @@ class Window(QMainWindow):
         self.log_panel.hide()
 
         grid = QGridLayout()
-        grid.addWidget(QLabel("Output folder:"), 0, 0)
-        grid.addWidget(self.output, 0, 1)
-        grid.addWidget(self.browse, 0, 2)
-        grid.addWidget(self.open_output, 0, 3)
-        grid.addLayout(places, 1, 1, 1, 3)
-        grid.addWidget(QLabel("Encoder:"), 2, 0)
-        grid.addWidget(self.summary, 2, 1)
-        grid.addWidget(self.opus_button, 2, 2, 1, 2)
-        grid.addLayout(options, 3, 0, 1, 4)
-        grid.addWidget(self.remove_done, 4, 0, 1, 2)
-        grid.addWidget(self.update_button, 4, 2, 1, 2)
-        grid.addWidget(QLabel("All books:"), 5, 0)
-        grid.addLayout(bars[0], 5, 1)
-        grid.addWidget(self.start_button, 5, 2, 1, 2)
-        grid.addWidget(QLabel("This book:"), 6, 0)
-        grid.addLayout(bars[1], 6, 1)
-        grid.addWidget(self.selected_button, 6, 2, 1, 2)
-        grid.addWidget(self.left, 7, 0, 1, 4)
-        grid.addWidget(self.log_button, 8, 0)
-        self.puzzle = SourcesButton()
-        self.puzzle.clicked.connect(lambda: self.show_sources())
-        corner = QHBoxLayout()
-        corner.addStretch()
-        self.theme = ThemeButton(self.store)
-        corner.addWidget(self.theme)
-        corner.addWidget(self.puzzle)
-        grid.addLayout(corner, 8, 2, 1, 2)
+        grid.setColumnStretch(1, 1)
+        for row, (text, line) in enumerate((
+                ("Save to:", saving), ("", options), ("Encoder:", encoder), ("", None),
+                ("All books:", bars[0]), ("This book:", bars[1]))):
+            if line is None:
+                grid.setRowMinimumHeight(row, 6)
+                continue
+            grid.addWidget(QLabel(text), row, 0)
+            grid.addLayout(line, row, 1)
+        buttons = QHBoxLayout()
+        for widget in (self.log_button, self.theme, self.puzzle):
+            buttons.addWidget(widget)
+        buttons.addStretch()
+        # All of one size, and with room for the number of books, so that nothing moves.
+        widest = QPushButton("Convert selected (9999)").sizeHint().width()
+        for button in (self.update_button, self.selected_button, self.start_button):
+            button.setFixedWidth(widest)
+            buttons.addWidget(button)
+        self._show_place()
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -398,6 +393,8 @@ class Window(QMainWindow):
         layout.addLayout(top)
         layout.addWidget(self.books, 1)
         layout.addLayout(grid)
+        layout.addWidget(self.left)
+        layout.addLayout(buttons)
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.splitter.addWidget(body)
@@ -406,7 +403,7 @@ class Window(QMainWindow):
         self.setCentralWidget(self.splitter)
         self.start_maximized = settings.restore_place(self)
         self.info_height = self.store.value("Window/book_height", 250, int)
-        self.books.setSizes([max(200, self.height() - self.info_height - 230), self.info_height])
+        self.books.setSizes([max(200, self.height() - self.info_height - 200), self.info_height])
         self.info.splitter.setSizes(settings.numbers("book_dividers", 2) or [640, 360])
         self.info.collapsed.connect(self._collapsed)
         if self.store.value("Window/book_collapsed", False, bool):
@@ -537,7 +534,7 @@ class Window(QMainWindow):
             self.table.selectRow(0)
 
     def _read_failed(self, name, error):
-        QMessageBox.warning(self, NAME, f"{name} could not be read, so it was left out.\n\n{error}")
+        MessageBox.warning(self, NAME, f"{name} could not be read, so it was left out.\n\n{error}")
 
     # ---- the list of the last time, and files that are gone
 
@@ -873,7 +870,7 @@ class Window(QMainWindow):
         self._refuse_sources()
         self._check_sources_again()
         if failed:
-            QMessageBox.warning(self.sources_window, "Lookup sources", "These do not work, so nothing "
+            MessageBox.warning(self.sources_window, "Lookup sources", "These do not work, so nothing "
                                 "was changed for them:\n\n" + "\n".join(failed))
 
     def _remember_lookup(self):
@@ -937,7 +934,7 @@ class Window(QMainWindow):
 
     def _offer_cover(self, data):
         if QImage.fromData(data).isNull():
-            QMessageBox.warning(self, NAME, "This picture could not be read.")
+            MessageBox.warning(self, NAME, "This picture could not be read.")
             return
         dialog = CoverDialog(data, self)
         if dialog.exec():
@@ -958,6 +955,13 @@ class Window(QMainWindow):
             Path(path).write_bytes(data)
 
     # ---- menus
+
+    def _open_cover_menu(self, point):
+        # The second click of a double click only closes the menu.
+        soon = time.monotonic() - self.cover_menu_closed < QApplication.doubleClickInterval() / 1000
+        if self.table.selected_rows() and not soon:
+            widgets.open_menu(self._cover_menu(), self.cover.mapToGlobal(point))
+            self.cover_menu_closed = time.monotonic()
 
     def _cover_menu(self):
         rows, menu = self.table.selected_rows(), QMenu(self)
@@ -1017,16 +1021,12 @@ class Window(QMainWindow):
 
     # ---- showing things
 
-    def _limit(self):
-        return self.clip_minutes.value() if self.clip.isChecked() else 0
-
     def _work(self, row):
         """Seconds of audio to convert for this book."""
-        limit = self._limit() * 60
-        return min(row.book.duration, limit) if limit else row.book.duration
+        return row.book.duration
 
     def _refresh(self):
-        self.summary.setText(self.settings.summary())
+        self.summary.show_text(self.settings.summary())
         if not self.running:
             self._look_at_targets()
         size = new = 0
@@ -1043,16 +1043,10 @@ class Window(QMainWindow):
         for widget in (self.add_files, self.add_folder):
             widget.setEnabled(not self.running and self.tools is not None)
         self.clear.setEnabled(not self.running and bool(self.rows))
-        for widget in (self.opus_button, self.replace, self.split, self.processes):
+        for widget in (self.opus_button, self.replace, self.split, self.processes, self.place,
+                       self.output, self.browse):
             widget.setEnabled(not self.running)
-        for widget in (self.output, self.browse, self.keep_folders):
-            widget.setEnabled(not self.running and self._where() == engine.FOLDER)
-        self.open_output.setEnabled(self._where() == engine.FOLDER)
-        self.beside.setEnabled(not self.running and not self.in_place.isChecked())
-        # The first few minutes of a book must never take the place of the whole.
-        self.in_place.setEnabled(not self.running and not self.clip.isChecked())
-        self.clip.setEnabled(not self.running and not self.in_place.isChecked())
-        self.clip_minutes.setEnabled(not self.running and self.clip.isChecked())
+        self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
         self.start_button.setText("Stop" if self.running else "Convert all")
         self.start_button.setEnabled(self.running and not self.stop.is_set() or self._is_ready())
         self._count_selected()
@@ -1076,12 +1070,30 @@ class Window(QMainWindow):
 
     def _where(self):
         """Where the converted books go."""
-        if self.in_place.isChecked():
-            return engine.REPLACE
-        return engine.NEXT_TO if self.beside.isChecked() else engine.FOLDER
+        return self.place.currentData()
+
+    def save_to(self, where):
+        self.place.setCurrentIndex(self.place.findData(where))
+
+    def _place_changed(self):
+        # Replacing the originals has to be chosen again after every start.
+        if self._where() != engine.REPLACE:
+            self.store.setValue("Conversion/next_to_originals", self._where() == engine.NEXT_TO)
+        self._show_place()
+        self._refresh()
+
+    def _show_place(self):
+        """Only the output folder needs a path. For the others, a few words say what happens."""
+        in_folder = self._where() == engine.FOLDER
+        for widget in (self.output, self.browse, self.open_output):
+            widget.setVisible(in_folder)
+        self.about_place.setVisible(not in_folder)
+        self.about_place.setText("The new files get (Opus) in their names."
+                                 if self._where() == engine.NEXT_TO else
+                                 "The originals go to the recycle bin.")
 
     def _made_with(self, target):
-        return target, asdict(self.settings), self._limit()
+        return target, asdict(self.settings)
 
     def _look_at_targets(self):
         """Bring every row in line with the file that it would be converted to now."""
@@ -1099,7 +1111,6 @@ class Window(QMainWindow):
                     and (in_place or target.resolve() not in originals) else 0)
             row.there = bool(size) and not in_place
             if row.made and row.made[0] != target:
-                # For example after a test with only the first minutes.
                 row.made = row.saved = None
                 if row.status != MISSING:
                     row.status, row.detail = "Ready", ""
@@ -1123,10 +1134,9 @@ class Window(QMainWindow):
         why = self._why_no_update(rows or self.rows)
         self.update_button.setText(f"Update tags ({count})" if count else "Update tags")
         self.update_button.setEnabled(not why)
-        self.update_button.setToolTip(widgets.wrap(why or (
-            "Writes the tags into the converted book, or into the file itself if it was not converted. The "
-            "sound is not changed. It is for the selected books, or for all if none is selected. Ctrl+A "
-            "selects all.")))
+        self.update_button.setToolTip(widgets.wrap(
+            "" if not self._is_ready() else
+            why or "Writes the tags without converting the books again."))
 
     def _is_ready(self):
         return bool(not self.running and self.rows and self.tools and not self.reading)
@@ -1216,7 +1226,7 @@ class Window(QMainWindow):
         rows = [row for row in self.rows
                 if row.status != MISSING or self._where() == engine.FOLDER]
         return dict(zip(rows, engine.plan_targets(
-            [row.book for row in rows], output, self.settings, self._limit(), self._where(),
+            [row.book for row in rows], output, self.settings, self._where(),
             self.keep_folders.isChecked(), self.made, again)))
 
     def convert_selected(self):
@@ -1242,9 +1252,8 @@ class Window(QMainWindow):
         targets = self._targets(again=False if update else None)
         replacing = self._where() == engine.REPLACE and not update
         if not update and not targets and any(row.status != MISSING for row in rows):
-            QMessageBox.information(self, NAME, "Choose an output folder first.")
+            MessageBox.information(self, NAME, "Choose an output folder first.")
             return
-        minutes = self._limit()
         originals = self._originals()
         self.job, self.left_out, self.updating = [], 0, update
         self.not_converted = self.no_edits = 0
@@ -1310,7 +1319,7 @@ class Window(QMainWindow):
         self.left.setText("Starting…")
         self._refresh()
         threading.Thread(target=self._convert_all, daemon=True,
-                         args=(list(self.job), self.settings, minutes, self.tools,
+                         args=(list(self.job), self.settings, self.tools,
                                self.processes.value(), self.split.isChecked(),
                                replacing, update)).start()
 
@@ -1325,11 +1334,11 @@ class Window(QMainWindow):
         if files > len(self.job):
             count = (f"the {files} files of " + ("1 book" if len(self.job) == 1
                                                  else f"{len(self.job)} books"))
-        answer = QMessageBox.question(
-            self, NAME, f"Replace {count} with the converted files?\n\nEach original goes to the "
-                        "recycle bin once its new file is complete and was checked.",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        return answer == QMessageBox.Yes
+        answer = MessageBox.question(
+            self, NAME, f"Replace {count} with the converted files? "
+                        f"The {'original goes' if files == 1 else 'originals go'} to the recycle bin.",
+            MessageBox.Yes | MessageBox.No, MessageBox.No)
+        return answer == MessageBox.Yes
 
     @staticmethod
     def _trash(path):
@@ -1356,7 +1365,7 @@ class Window(QMainWindow):
             text = "Stopped. " + text + books(left, "was not looked at.", "were not looked at.")
         return text + self._say_left_out()
 
-    def _convert_all(self, job, settings, minutes, tools, processes, split, replacing, update=False):
+    def _convert_all(self, job, settings, tools, processes, split, replacing, update=False):
         def work(number, row, target, only_tags):
             name = row.book.title or row.book.path.stem
 
@@ -1390,7 +1399,7 @@ class Window(QMainWindow):
                 if update:
                     stage(engine.CHECKING)
                     try:
-                        needed = engine.needs_update(row.book, target, can_stop, minutes)
+                        needed = engine.needs_update(row.book, target, can_stop)
                     except engine.OtherLength as error:
                         log(f"The tags were not updated, because the {error}")
                         self.outcome[row] = OTHER
@@ -1401,7 +1410,7 @@ class Window(QMainWindow):
                     if not needed:
                         self.outcome[row] = SAME
                         row.new_size = target.stat().st_size
-                        row.made = row.made if same_file else (target, None, minutes)
+                        row.made = row.made if same_file else (target, None)
                         self.signals.finished.emit(row, "Done", "The tags were already up to date.")
                         return
                 if only_tags:
@@ -1410,14 +1419,14 @@ class Window(QMainWindow):
                     try:
                         if replacing:
                             engine.copy_file(row.book.path, place, can_stop)
-                        engine.update_tags(row.book, place, can_stop, minutes)
+                        engine.update_tags(row.book, place, can_stop)
                     except BaseException:
                         if replacing:
                             place.unlink(missing_ok=True)       # the original is still there
                         raise
                 else:
-                    length = min(row.book.duration, minutes * 60 or row.book.duration)
-                    engine.convert(row.book, place, settings, tools, minutes,
+                    length = row.book.duration
+                    engine.convert(row.book, place, settings, tools,
                                    lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
                                    parts_pool, log, turns[number + 1].set,
@@ -1433,7 +1442,7 @@ class Window(QMainWindow):
                         row, engine.read_book(target, tools, row.book.subfolder))
                 row.new_size = target.stat().st_size
                 if not (only_tags and same_file):
-                    row.made = target, None if only_tags else asdict(settings), minutes
+                    row.made = target, None if only_tags else asdict(settings)
                 took, facts = max(time.monotonic() - began, 0.1), size_text(row.new_size)
                 if not only_tags:
                     rate = (row.new_size - cover_size) / 125 / max(length, 1)
@@ -1500,6 +1509,7 @@ class Window(QMainWindow):
         self.current.setToolTip(widgets.wrap(row.detail if row else ""))
         for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
             label.setText(f"{bar.share():.0%}" if bar.parts else "")
+            label.setVisible(bool(bar.parts) or self.running)
         self._show_outside()
 
     def _show_stage(self, row, stage):
@@ -1555,7 +1565,7 @@ class Window(QMainWindow):
         if status == "Done":
             row.saved = row.edits()
             target = next(target for r, target, _ in self.job if r is row)
-            if target and target != row.book.path and not self._limit():
+            if target and target != row.book.path:
                 self._remember_made(row, target)
         self.model.refresh(row)
         if row in self.table.selected_rows():
@@ -1618,9 +1628,9 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if self.running and not self.closing.is_set():
-            answer = QMessageBox.question(self, NAME, "Books are still being converted. Stop and "
+            answer = MessageBox.question(self, NAME, "Books are still being converted. Stop and "
                                                       "close? Finished books are kept.")
-            if answer != QMessageBox.Yes:
+            if answer != MessageBox.Yes:
                 event.ignore()
                 return
         self._save_list()

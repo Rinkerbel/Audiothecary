@@ -10,8 +10,9 @@ from PySide6.QtGui import (
     QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QHeaderView,
-    QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionHeader, QStyleOptionHeaderV2,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QHeaderView, QMenu,
+    QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
+    QStyleOptionViewItem, QStylePainter,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -152,7 +153,7 @@ class _Handle(QWidget):
     released = Signal()
 
     def __init__(self):
-        super().__init__(toolTip="Drag to change the height")
+        super().__init__()
         self.setFixedHeight(8)
         self.setCursor(Qt.SizeVerCursor)
         self.start = 0
@@ -334,6 +335,97 @@ def line_color(palette):
     return color
 
 
+class _Quiet(QObject):
+    """Draws a button like every other one, also while Enter would press it."""
+
+    def eventFilter(self, button, event):
+        if event.type() != QEvent.Paint or not button.isDefault():
+            return False
+        option = QStyleOptionButton()
+        button.initStyleOption(option)
+        option.features &= ~QStyleOptionButton.DefaultButton
+        QStylePainter(button).drawControl(QStyle.CE_PushButton, option)
+        return True
+
+
+def quiet(place):
+    """No button in place is highlighted only because Enter presses it. The keyboard focus still shows."""
+    for button in place.findChildren(QPushButton):
+        button.installEventFilter(_Quiet(button))
+
+
+class OkCancel(QDialogButtonBox):
+    """The buttons at the end of a window. restore is what a third one does, for the defaults."""
+
+    def __init__(self, dialog, restore=None):
+        kinds = QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        super().__init__(kinds | QDialogButtonBox.RestoreDefaults if restore else kinds)
+        self.cancel = self.button(QDialogButtonBox.Cancel)
+        self.accepted.connect(dialog.accept)
+        self.rejected.connect(dialog.reject)
+        if restore:
+            self.restore = self.button(QDialogButtonBox.RestoreDefaults)
+            self.restore.clicked.connect(lambda: restore())
+        quiet(self)
+
+
+class MessageBox(QMessageBox):
+    """The messages of Qt with quiet buttons."""
+
+    def showEvent(self, event):
+        quiet(self)
+        super().showEvent(event)
+
+    @classmethod
+    def _show(cls, icon, parent, title, text, buttons, default=QMessageBox.NoButton):
+        box = cls(icon, title, text, buttons, parent)
+        box.setDefaultButton(default)
+        return QMessageBox.StandardButton(box.exec())
+
+    @staticmethod
+    def question(parent, title, text, buttons, default):
+        return MessageBox._show(QMessageBox.Question, parent, title, text, buttons, default)
+
+    @staticmethod
+    def warning(parent, title, text):
+        return MessageBox._show(QMessageBox.Warning, parent, title, text, QMessageBox.Ok)
+
+    @staticmethod
+    def information(parent, title, text):
+        return MessageBox._show(QMessageBox.Information, parent, title, text, QMessageBox.Ok)
+
+
+def open_menu(menu, point):
+    """All menus open here, because tests cannot replace QMenu.exec."""
+    menu.exec(point)
+
+
+def column_line(painter, rect, color):
+    """The line at the end of a column. Headings and cells both draw it here, so it is the same."""
+    painter.fillRect(rect.adjusted(rect.width() - 1, 0, 0, 0), color)
+
+
+def heading(painter, rect, color, draw_it):
+    """A heading with column_line instead of the line of the style, which is one pixel beside it.
+
+    draw_it(rect) draws the heading so much wider that the line of the style is cut off.
+    """
+    painter.save()
+    painter.setClipRect(rect)
+    draw_it(rect.adjusted(0, 0, 2, 0))
+    painter.restore()
+    column_line(painter, rect, color)
+
+
+class LinedHeader(QHeaderView):
+    """The headings of a small table, with the lines of its grid."""
+
+    def paintSection(self, painter, rect, index):
+        grid = self.style().styleHint(QStyle.SH_Table_GridLineColor, QStyleOptionViewItem(), self.parent())
+        heading(painter, rect, QColor.fromRgb(grid & 0xffffffff),
+                lambda wider: super(LinedHeader, self).paintSection(painter, wider, index))
+
+
 class Header(QHeaderView):
     """Headings that begin or end where the text of their cells does.
 
@@ -362,7 +454,11 @@ class Header(QHeaderView):
         option.rect, option.text = rect, ""
         option.sortIndicator = QStyleOptionHeader.SortIndicator.None_
         painter.save()
-        self.style().drawControl(QStyle.CE_Header, option, painter, self)
+
+        def draw_it(wider):
+            option.rect = wider
+            self.style().drawControl(QStyle.CE_Header, option, painter, self)
+        heading(painter, rect, line_color(self.palette()), draw_it)
         right, inside = self._is_right(index), rect.adjusted(PADDING, 0, -PADDING, 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
@@ -388,7 +484,14 @@ class Header(QHeaderView):
 def line_up(table, *right):
     """Headings of a small table that begin where the text of their cells does. Those of the columns
     right end there."""
-    table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    before, header = table.horizontalHeader(), LinedHeader(Qt.Horizontal, table)
+    modes = [before.sectionResizeMode(column) for column in range(before.count())]
+    table.setHorizontalHeader(header)
+    header.setSectionsClickable(True)
+    header.setHighlightSections(True)
+    for column, mode in enumerate(modes):
+        header.setSectionResizeMode(column, mode)
+    header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     for column in right:
         table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
@@ -452,7 +555,7 @@ class Calendar(QCalendarWidget):
         today = QTextCharFormat(plain)
         today.setFontWeight(QFont.Bold)
         today.setFontUnderline(True)
-        today.setToolTip("Today")
+        today.setToolTip(wrap("Today"))
         self.setDateTextFormat(QDate.currentDate(), today)
         self.findChild(object, "qt_calendar_navigationbar").setStyleSheet(
             f"#qt_calendar_navigationbar {{ background: {bar.name()}; }}"
@@ -466,7 +569,7 @@ class DateButton(QToolButton):
     """Opens a calendar for a text field. Any other text, such as only a year, stays possible."""
 
     def __init__(self, edit):
-        super().__init__(toolTip="Pick a date")
+        super().__init__(toolTip=wrap("Pick a date"))
         self.edit = edit
         follow(self, lambda: self.setIcon(
             _calendar_icon(self.palette().color(QPalette.ButtonText))))

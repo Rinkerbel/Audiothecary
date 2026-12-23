@@ -202,9 +202,9 @@ def test_a_replaced_original_is_not_missing(window, start, m4b, tmp_path, monkey
     [one] = files(tmp_path / "in", m4b, "a.m4b")
     drop(window, one)
     monkeypatch.setattr(app.Window, "_trash", staticmethod(lambda path: Path(path).unlink() or True))
-    monkeypatch.setattr(app.QMessageBox, "question", lambda *_: app.QMessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
     window.settings.container = "opus"
-    window.in_place.setChecked(True)
+    window.save_to(engine.REPLACE)
     window.start_button.click()
     assert finish(window) == ["Done"] and not one.exists()
     check(window)

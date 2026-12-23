@@ -1,5 +1,8 @@
 """Headings and cells of the list line up, with space and a line between the columns."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -84,6 +87,12 @@ def test_a_line_between_the_columns(full):
         y = table.rowViewportPosition(row) + 3
         assert body.pixel(edge, y) != body.pixel(edge - 1, y) == body.pixel(edge - 3, y)
         assert body.pixel(edge + 1, y) == body.pixel(edge - 1, y)       # the colour reaches the line
+    # The line between the headings is right above it, and there is no second one beside it.
+    head, y = table.horizontalHeader().viewport().grab().toImage(), 6
+    for column in range(3):
+        edge = table.columnViewportPosition(column) + table.columnWidth(column) - 1
+        assert head.pixel(edge, y) != head.pixel(edge - 1, y)
+        assert head.pixel(edge + 1, y) == head.pixel(edge - 1, y) == head.pixel(edge - 3, y)
 
 
 def test_the_editor_lies_over_the_text(full):
@@ -190,3 +199,66 @@ def test_hiding_a_column_leaves_no_hole(window):
     table._show_column(shown[1], False)
     table.reset_columns()
     check_no_hole(table)
+
+
+LINES = """
+import os, sys
+sys.path[:0] = [%r, %r]
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+import app, tempfile
+from pathlib import Path
+from engine import Book
+from table import Row
+from widgets import line_up
+q = QApplication([])
+app.use_style(q)
+window = app.Window(QSettings(tempfile.mkdtemp() + "/settings.ini", QSettings.IniFormat))
+window.model.add(Row(Book(Path("x.m4b"), duration=100, modified=0)))
+window.resize(900, 700)
+window.show()
+small = QTableWidget(1, 3)
+small.setHorizontalHeaderLabels("ABC")
+line_up(small)
+small.setRowCount(1)
+small.resize(400, 100)
+small.show()
+q.processEvents()
+
+def lines(table, view, y):
+    # Where something is drawn at the end of each column, in pixels of the screen, and in what way.
+    picture = view.viewport().grab().toImage()
+    scale, found = picture.devicePixelRatio(), []
+    header = table.horizontalHeader()
+    for column in range(header.count()):
+        edge = round((header.sectionViewportPosition(column) + header.sectionSize(column)) * scale)
+        if 9 < edge < picture.width() - 9:
+            row = [picture.pixel(x, round(y * scale)) for x in range(edge - 6, edge)]
+            found.append([edge - 6 + n for n, color in enumerate(row) if color != row[0]])
+    return found
+
+def same(table):
+    head, body = lines(table, table.horizontalHeader(), 5), lines(table, table, 4)
+    assert body and all(body) and head == body, (head, body)
+
+table = window.table
+same(table)
+table.horizontalScrollBar().setValue(77)
+q.processEvents()
+same(table)
+table.horizontalHeader().moveSection(1, 4)
+q.processEvents()
+same(table)
+same(small)
+print("fine", window.devicePixelRatioF(), flush=True)
+os._exit(0)
+"""
+
+
+@pytest.mark.parametrize("scale", ["1", "1.25", "1.5", "1.75"])
+def test_the_lines_meet_on_every_screen(scale):
+    here = Path(__file__).parent
+    done = subprocess.run([sys.executable, "-c", LINES % (str(here.parent), str(here))], timeout=60,
+                          capture_output=True, text=True,
+                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": scale})
+    assert done.stdout.strip() == f"fine {float(scale)}", done.stderr

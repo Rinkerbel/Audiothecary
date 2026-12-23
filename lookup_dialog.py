@@ -11,9 +11,8 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-    QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox,
-    QPlainTextEdit, QPushButton, QSplitter,
-    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
+    QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit,
+    QPushButton, QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -29,7 +28,7 @@ from source_dialog import open_sources
 from table import clock, natural
 from theme import follow
 from widgets import (
-    CutTips, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap,
+    CutTips, MessageBox, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap,
 )
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
@@ -73,11 +72,11 @@ def can_look_up(online, parent):
     """Whether there is a site to ask. Tells the user if not."""
     online.sources = online.sources or online.load()
     if not online.sources:
-        box = QMessageBox(QMessageBox.Information, "Online lookup",
-                          "There are no sites to look books up at yet.", QMessageBox.Close, parent)
+        box = MessageBox(MessageBox.Information, "Online lookup",
+                          "There are no sites to look books up at yet.", MessageBox.Close, parent)
         box.setInformativeText("Put the files of the lookup sources that you want in the folder "
                                "“sources”, and open the lookup again.")
-        opened = box.addButton("Open sources folder", QMessageBox.ActionRole)
+        opened = box.addButton("Open sources folder", MessageBox.ActionRole)
         opened.setEnabled(online.folder is not None)
         box.exec()
         if box.clickedButton() is opened:
@@ -161,7 +160,7 @@ class _AllBox(QCheckBox):
         self.setCheckState(Qt.Unchecked if not ticked else
                            Qt.Checked if ticked >= possible else Qt.PartiallyChecked)
         self.all_ticked = 0 < possible <= ticked
-        self.setToolTip("Deselect all" if self.all_ticked else "Select all")
+        self.setToolTip(wrap("Deselect all" if self.all_ticked else "Select all"))
         self.setAccessibleName(self.toolTip())
 
 
@@ -248,17 +247,15 @@ class LookupDialog(QDialog):
         self.warning, self.failed, self.summary = QLabel(), False, ""
         self.warning.setAccessibleName("Failed")
         self.text = QLineEdit()
-        self.text.setToolTip("Words, an ASIN or an ISBN")
+        self.text.setPlaceholderText("Words, an ASIN or an ISBN")
         self.text.returnPressed.connect(self.search)
         self.place, self.region = QComboBox(), QComboBox()
         self.sources = dict(self.online.sources)    # new ones are for the next window
         for name, source in self.sources.items():
             self.place.addItem(name)
-            self.place.setItemData(self.place.count() - 1, source.about, Qt.ToolTipRole)
+            self.place.setItemData(self.place.count() - 1, wrap(source.about), Qt.ToolTipRole)
         self.place.setCurrentIndex(max(0, self.place.findText(self.online.source)))
-        self.place.setToolTip("Where to search. Only this site is asked.")
         self.place.currentIndexChanged.connect(self._other_source)
-        self.region.setToolTip("The store to search. Each has its own editions and ASINs.")
         self.region.activated.connect(lambda _: self._other_region())
         self._list_regions()
         self.go = QPushButton("Search")
@@ -284,7 +281,7 @@ class LookupDialog(QDialog):
                 ("Open saved page…", "A page that you saved with your browser. You can also drop "
                  "it on this window.", self._choose_page),
                 ("Try again", "", lambda: self.again())):
-            button = QPushButton(text, toolTip=tip)
+            button = QPushButton(text, toolTip=wrap(tip))
             button.setAutoDefault(False)
             button.clicked.connect(lambda _, a=action: a())
             help_line.addWidget(button)
@@ -322,7 +319,7 @@ class LookupDialog(QDialog):
         self.values.setItemDelegateForColumn(TICK, Ticks(self.values))
         self.all = _AllBox(self.values)
         self.all.clicked.connect(self._tick_all)
-        self.values.setToolTip("Double-click a found value to change it")
+        self.values.horizontalHeaderItem(NEW).setToolTip(wrap("Double-click a value to change it"))
         self.values.setWordWrap(True)
         self.values.horizontalHeader().setMinimumSectionSize(28)
         self.values.setColumnWidth(TICK, 28)
@@ -334,7 +331,7 @@ class LookupDialog(QDialog):
         self.names_table.setSelectionMode(QAbstractItemView.NoSelection)
         self.names_table.setEditTriggers(self.values.editTriggers())
         self.names_table.setItemDelegateForColumn(2, _Editor(self.names_table, self._edit_name))
-        self.names_table.setToolTip("Double-click a found name to change it")
+        self.names_table.horizontalHeaderItem(2).setToolTip(wrap("Double-click a name to change it"))
         self.names_table.setColumnWidth(0, 80)
         for column in (1, 2):
             self.names_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
@@ -354,7 +351,6 @@ class LookupDialog(QDialog):
         self.options.touched.connect(lambda: self.cover.setChecked(True))
         self.options.changed.connect(lambda: self.new.show_picture(self.options.data))
         self.chapters = QCheckBox("Replace the chapter names")
-        self.chapters.setToolTip("The chapters keep their times")
         self.chapters.toggled.connect(self._ticks_changed)
         panel = QWidget()
         covers = QGridLayout(panel)
@@ -394,22 +390,19 @@ class LookupDialog(QDialog):
         self.use = QPushButton("Use and go to next" if several else
                                "Use this cover" if covers_only else "Use ticked values")
         self.back = QPushButton("Back")
-        self.back.setToolTip("To the book before. What you chose there is still there.")
         self.back.clicked.connect(lambda: self.go_to(self.at - 1))
         self.use.clicked.connect(self.take_over)
         self.skip, self.finish = QPushButton("Skip"), QPushButton("Finish")
         self.skip.clicked.connect(self.skip_book)
-        self.skip.setToolTip("Takes nothing over for this book")
         self.finish.clicked.connect(self.accept)
-        self.finish.setToolTip("Leaves out the other books" if covers_only else
-                               "Keeps what you took over so far and leaves out the other books")
+        self.finish.setToolTip(wrap("Leaves out the other books"))
         for button in (self.back, self.skip, self.finish):
             button.setVisible(several)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         if several:
-            cancel.setToolTip("Changes nothing for this book. The covers of the books before it are "
-                              "saved." if covers_only else "Leaves out all of these books")
+            cancel.setToolTip(wrap("Changes nothing for this book. The covers of the books before it "
+                                   "are saved." if covers_only else "Leaves out all of these books"))
         bottom = QHBoxLayout()
         bottom.addWidget(QLabel("Your files do not change until you save and convert."), 1)
         for button in (self.back, self.use, self.skip, self.finish, cancel):
@@ -507,13 +500,13 @@ class LookupDialog(QDialog):
         self.region.setVisible(bool(self.source.regions))
 
     def _other_region(self):
+        text = self._typed()
         self._leave()
         self.online.region = self.region.currentData()
-        self._arrive(self.text.text().strip())
+        self._arrive(text)
 
     def _other_source(self):
-        usual = not self.ways or self.text.text().strip() == self.ways[0].text
-        text = "" if usual else self.text.text().strip()
+        text = self._typed()
         self._leave()
         self._close_reader()
         self.online.source = self.source.name
@@ -694,26 +687,44 @@ class LookupDialog(QDialog):
         self._read_current()        # stopping the search before this one stopped that too
         self._set_searching(True)
         self._say(f"Searching {source.name}… {source.searching}".strip())
-        if self.ways and text == self.ways[0].text:
-            job = lambda stopped: lookup.find(source, book, region, stopped, fresh)
+        way = self._way()
+        if way is not None:
+            job = lambda stopped: lookup.find(source, book, region, stopped, fresh, way)
         else:
             way = lookup.typed(text, source)
             job = lambda stopped: (way, lookup.search(source, way, region, book, stopped, fresh))
         here = self.here
         self._start(job, lambda answer, problem: self._searched(answer, problem, here, text))
 
+    def _way(self):
+        """Which of the ways to look for this book the text is, or None if it is something else."""
+        text = self.text.text().strip()
+        return next((n for n, way in enumerate(self.ways) if way.text == text), None)
+
+    def _typed(self):
+        """What the user typed, or nothing if it is one of the ways of the app to look for the book."""
+        return "" if self._way() is not None else self.text.text().strip()
+
     def _searched(self, answer, problem, here, text):
         self._set_searching(False)
         if problem:
             self._report(problem, self._search, f"The search on {self.source.name} failed.")
             return
-        self.last = here, text
         way, results = answer
+        nothing = ""
+        if way and way.text != text:
+            # The first way found nothing and another one did, so now that is in the field.
+            first = next(w for w in self.ways if w.text == text)
+            nothing = f"Nothing for {first.by + ' ' if first.exact else ''}{text}. "
+            if self.text.text().strip() == text:
+                self.text.setText(way.text)
+            text = way.text
+        self.last = here, text
         if not results:
             self._say(f"Nothing was found on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
-        self.summary = f"Found {count} by {way.by}: {way.text}"
+        self.summary = f"{nothing}Found {count} by {way.by}: {way.text}"
         self._say(self.summary)
         self._show(results, lookup.is_clear(results, self.book))
 
@@ -776,7 +787,7 @@ class LookupDialog(QDialog):
     def _show_result_menu(self, point):
         row = self.found.rowAt(point.y())
         if row >= 0:
-            self._result_menu(self.order[row]).exec(self.found.viewport().mapToGlobal(point))
+            widgets.open_menu(self._result_menu(self.order[row]), self.found.viewport().mapToGlobal(point))
 
     def _result_menu(self, number):
         address, menu = lookup.browser_address(self.source, self.results[number]), QMenu(self)
@@ -800,8 +811,8 @@ class LookupDialog(QDialog):
         for column, text in enumerate(texts):
             item = self.found.item(row, column)
             item.setText(" ".join(text.split()))
-            item.setToolTip(lookup.explain_score(result, self.book)
-                            if column == len(texts) - 1 else wrap(text))
+            item.setToolTip(wrap(lookup.explain_score(result, self.book)
+                                 if column == len(texts) - 1 else text))
             font = item.font()
             font.setBold(best)
             item.setFont(font)
@@ -1025,7 +1036,6 @@ class LookupDialog(QDialog):
         self.chapters.setText("Add these chapters" if not self.book.chapters else
                               "Replace the chapters and their times" if names.starts
                               else "Replace the chapter names")
-        self.chapters.setToolTip("" if names.starts or not self.book.chapters else "The chapters keep their times")
         self.chapters.setEnabled(bool(names.names))
         self.chapters.setChecked(names.suggested if ticked is None else ticked)
         self._ticks_changed()

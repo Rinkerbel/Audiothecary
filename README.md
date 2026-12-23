@@ -18,8 +18,7 @@ of the Opus options.
    several files, see below.
 2. Check the output folder. It starts as `Converted` inside the folder you dropped. All books go straight
    into it, unless you tick **Keep folder structure**.
-3. Press **Convert all** or **Convert selected**. Tick **Only convert the first … minutes** to try
-   something out first. Converted books turn green in the list, failed ones red.
+3. Press **Convert all** or **Convert selected**. Converted books turn green in the list, failed ones red.
 
 The title of the window begins with the progress of all books, and on Windows its icon on the taskbar shows it
 too. That bar turns red if a book failed, and stays until you go to the window.
@@ -27,11 +26,11 @@ too. That bar turns red if a book failed, and stays until you go to the window.
 **Stop** keeps the books that are finished. **Convert all** then goes on with the others, and starts those
 from the beginning.
 
-**Save next to the originals** puts every book in the folder of its original, with ` (Opus)` in the name.
-**Replace the originals** moves each original to the recycle bin, but only after its new file is complete
-and was checked. The app asks before every run, and this option is off again after a restart.
+**Save to** also has two other places. **Next to the originals** puts every book in the folder of its original,
+with ` (Opus)` in the name. **Replace the originals** moves each original to the recycle bin, but only after its
+new file is finished. The app asks before every run, and this has to be chosen again after a restart.
 
-Without that option, converting only reads the originals and never changes them. Every finished book is compared with its original (tags,
+Otherwise, converting only reads the originals and never changes them. Every finished book is compared with its original (tags,
 cover, chapters and length), and one that does not match is reported as failed and not kept.
 
 ## Books in several files
@@ -52,7 +51,7 @@ series.
 - The book gets the tags that its files have in common, and the first cover. If no file has one, it uses
   `cover.jpg` or `folder.jpg` in the folder.
 - The sound goes on from one file to the next without a gap, also if the files are of different kinds.
-- With **Replace the originals**, all files of the book go to the recycle bin after the new one was checked.
+- With **Replace the originals**, all files of the book go to the recycle bin after the new one is finished.
 
 ## The list of books
 
@@ -72,8 +71,7 @@ the list, right-click it and choose **Remove missing books**.
   shown. Click a cell of a selected row, or press F2, to edit it in the list.
 - The arrow at the top right of the selected book collapses its details, so that a small screen has more
   room for the list. A warning sign there says if something is wrong with the book.
-- Click the cover to choose another one. Right-click it to look one up online, or to convert, shrink,
-  save or remove it.
+- Click the cover to choose another one, look one up online, or convert, shrink, save or remove it.
 - **Chapters** in the tag editor of one book changes their names and when they start. You can also add and
   remove chapters, number all, and paste a list of names.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,

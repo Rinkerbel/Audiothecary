@@ -8,6 +8,16 @@ The text under a version becomes the text of its release on GitHub.
   joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
   finished book in its place is not interrupted.
 - The log says when ffmpeg gets no further for 3 minutes, in which step and with which file.
+- **The settings below the book details are tidier.** One list says where the books go: the output folder, next to
+  the originals, or in their place. The buttons for converting are together at the bottom.
+- **Allow overwriting** is the new name of "Replace books that are already converted".
+- The option to only convert the first minutes is gone.
+- **A click on the cover opens its menu,** like a right click: another cover, look up, convert or shrink, save
+  and remove.
+- **The search field of the online lookup shows what was searched.** If an ISBN finds nothing and the title does,
+  the title is in the field, the text above the results says so, and **Search** looks for that again.
+- Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
+- The lines between the headings of the list are exactly above those between its columns.
 
 ## 1.6
 

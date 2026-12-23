@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 import engine
 from fields import INFO, STORED_AS, default_columns, info_column
 from sizes import size_text
-from widgets import PADDING, Header, NumberBox, line_color, paint_sheets, wrap
+import widgets
+from widgets import PADDING, Header, NumberBox, column_line, line_color, paint_sheets, wrap
 
 
 def clock(seconds):
@@ -518,8 +519,7 @@ class TintedDelegate(QStyledItemDelegate):
         elif row.status in ROW_BRUSHES:
             painter.fillRect(option.rect, ROW_BRUSHES[row.status])
         super().paint(painter, option, index)
-        line = option.rect.adjusted(option.rect.width() - 1, 0, 0, 0)
-        painter.fillRect(line, self._line(table.palette()))
+        column_line(painter, option.rect, self._line(table.palette()))
         if row.book.files and column == table.books.badge:
             self._paint_badge(painter, option, row, table.books.columns[column].right)
         if not row.running and row.status not in ROW_COLORS:
@@ -560,7 +560,7 @@ class BookTable(QTableView):
         header.setSortIndicatorClearable(True)
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(
-            lambda point: self.column_menu().exec(header.mapToGlobal(point)))
+            lambda point: widgets.open_menu(self.column_menu(), header.mapToGlobal(point)))
         self.widths, self.filling = {}, False      # as chosen, without what fills the view
         header.sectionResized.connect(self._resized)
         header.sectionMoved.connect(lambda *_: self._fill_view())

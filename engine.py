@@ -884,7 +884,7 @@ def is_converted(book):
     return book.codec == "opus" and _kind(book.path) != "other"
 
 
-def plan_targets(books, output_dir, settings, clip_minutes=0, where=FOLDER, keep_folders=False,
+def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
                  made=None, again=False):
     """Give every book its own output path, also when two books have the same file name.
 
@@ -899,7 +899,7 @@ def plan_targets(books, output_dir, settings, clip_minutes=0, where=FOLDER, keep
         ending = "." + settings.container
         if where == REPLACE and is_converted(book) and not again:
             ending = book.path.suffix       # only its tags can change
-        stem = book.path.stem + (f" (first {clip_minutes} min)" if clip_minutes else "")
+        stem = book.path.stem
         folder = book.path.parent
         if where == FOLDER:
             folder = Path(output_dir) / book.subfolder if keep_folders else Path(output_dir)
@@ -967,7 +967,7 @@ CHECKING, REPLACING = "Checking", "Replacing the original"
 STAGES = PREPARING, SEARCHING, JOINING, WRITING, CHECKING, REPLACING
 
 
-def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancelled=None,
+def convert(book, target, settings, tools, progress=None, cancelled=None,
             parts=1, pool=None, log=None, queued=None, debug=False, stage=None):
     """Convert one book and check the result. The original is only ever read.
 
@@ -985,17 +985,14 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     part = target.with_name(target.name + ".part")
     if part.exists() and any(os.path.samefile(part, path) for path in book.originals):
         raise ConversionError("The original has the name of a temporary file. Rename it first.")
-    limit = clip_minutes * 60 if clip_minutes else 0
     log, queued = log or (lambda text: None), queued or (lambda: None)
     stage = stage or (lambda name: None)
-    job = _Job(book, settings, tools, limit, progress, log, debug, stage)
+    job = _Job(book, settings, tools, progress, log, debug, stage)
     try:
         stage(PREPARING)
         split = parts > 1 and can_split(book)
         # What an MP3 file says about its length can be wrong, so it has to be read once before it is cut.
-        # That is not worth it for the first minutes.
         mp3 = not book.files and _is_mp3(book.path)
-        split = split and not (mp3 and limit)
         if book.files:
             with job.step("Measuring the files"):
                 book = job.book = _measured(book, tools, pool)
@@ -1007,10 +1004,9 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         what = f"{len(book.files)} files in {book.path.parent}" if book.files else book.path
         log(f"Input: {what}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
-        log("Output: " + settings.summary() + (f", first {clip_minutes} minutes" if limit else ""))
+        log("Output: " + settings.summary())
         if parts > 1 and not split:
             why = (f"{book.path.suffix} files cannot be cut exactly" if not mp3 else
-                   "an MP3 file has to be read as a whole before it is cut" if limit else
                    "this MP3 file is damaged or was made of several, so it cannot be cut exactly")
             log(f"Encoding in one piece, because {why}")
         if len(book.files) > MOST_INPUTS and not pool:
@@ -1035,10 +1031,10 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
         if book.get("LANGUAGE") and not audio_language(book):
             log(f"The language {book.get('LANGUAGE')!r} is not known, so only the tag has it")
         with job.step("Writing the tags"):
-            _write_tags(book, part, tools, limit)
+            _write_tags(book, part, tools)
         stage(CHECKING)
         with job.step("Checking"):
-            _check(book, part, tools, limit)
+            _check(book, part, tools)
         log("Checked: the tags, cover, chapters and length match the original")
         tools.go_on()       # from here on, the book is finished
         os.replace(part, target)
@@ -1051,45 +1047,43 @@ class OtherLength(ConversionError):
     """The converted file does not belong to the book as it is now."""
 
 
-def _like_converted(book, target, tools, limit):
+def _like_converted(book, target, tools):
     """The book with its exact length, as when it was converted, if it is needed."""
     result = read_book(target, tools)
     if result.codec != "opus":
         raise ConversionError("The file in the output folder was not made by this app.")
     if book.files:
         return _measured(book, tools)
-    if _is_mp3(book.path) and _other_length(book, result, limit):
+    if _is_mp3(book.path) and _other_length(book, result):
         # What an MP3 says about its length is often a guess.
         exact = _measured(replace(book, files=[replace(book)]), tools)
         return replace(book, duration=exact.duration, chapters=exact.chapters)
     return book
 
 
-def needs_update(book, target, tools, clip_minutes=0):
+def needs_update(book, target, tools):
     """Whether the tags, cover or chapters of a converted book are not those of the book any more."""
-    limit = clip_minutes * 60 if clip_minutes else 0
-    book = _like_converted(book, target, tools, limit)
-    if problem := _other_length(book, read_book(target, tools), limit):
+    book = _like_converted(book, target, tools)
+    if problem := _other_length(book, read_book(target, tools)):
         raise OtherLength(problem)
-    return bool(compare(book, target, tools, limit))
+    return bool(compare(book, target, tools))
 
 
-def update_tags(book, target, tools, clip_minutes=0):
+def update_tags(book, target, tools):
     """Bring the tags and cover of a book that is already converted up to date. Nothing is encoded.
 
     The new file only takes the place of the old one once it is complete and was checked.
     """
     _refuse_originals(book, target)
-    limit = clip_minutes * 60 if clip_minutes else 0
-    book = _like_converted(book, target, tools, limit)
+    book = _like_converted(book, target, tools)
     part = target.with_name(target.name + ".part")
     try:
         copy_file(target, part, tools)
         if _kind(target) == "mp4":
-            job = _Job(book, OpusSettings(), tools, limit, None, tools.log)
+            job = _Job(book, OpusSettings(), tools, None, tools.log)
             _update_chapters(job, part)
-        _write_tags(book, part, tools, limit)
-        _check(book, part, tools, limit)
+        _write_tags(book, part, tools)
+        _check(book, part, tools)
         tools.go_on()
         os.replace(part, target)
     finally:
@@ -1168,7 +1162,7 @@ def _save_with_chapters(book, atoms, language, tools):
            and not t.get("disposition", {}).get("attached_pic") for t in tracks) > 1:
         raise ConversionError("The chapters cannot be changed, because the file has more than one track.")
     part = book.path.with_name(book.path.name + ".part")
-    job = _Job(book, OpusSettings(), tools, 0, None, tools.log)
+    job = _Job(book, OpusSettings(), tools, None, tools.log)
     try:
         _copy_with_chapters(job, book.path, part)
         new = MP4(part)
@@ -1194,8 +1188,8 @@ def _refuse_originals(book, target):
         raise ConversionError("The output would replace the original. Choose another folder.")
 
 
-def _check(book, part, tools, limit):
-    problems = compare(book, part, tools, limit)
+def _check(book, part, tools):
+    problems = compare(book, part, tools)
     if problems:
         raise ConversionError("The result did not match the original: " + "; ".join(problems))
 
@@ -1205,7 +1199,6 @@ class _Job:
     book: Book
     settings: OpusSettings
     tools: Tools
-    limit: float
     on_progress: object
     log: object
     debug: object = False
@@ -1224,7 +1217,7 @@ class _Job:
 
     @property
     def length(self):
-        return min(self.book.duration, self.limit) if self.limit else self.book.duration
+        return self.book.duration
 
     def progress(self, parts):
         if self.on_progress:
@@ -1257,9 +1250,8 @@ def _chapter_args(job, target, inputs=1):
         yield ["-map_chapters", "-1", "-map_metadata", "-1"]
         return
     path = target.with_name(target.name + ".chapters")
-    chapters = [c for c in job.book.chapters if not job.limit or c[0] < job.limit]
     try:
-        path.write_bytes(chapter_file(chapters, job.length))
+        path.write_bytes(chapter_file(job.book.chapters, job.length))
         # A plain "-map_metadata -1" would also remove the names of the chapters.
         yield ["-f", "matroska", "-i", str(path), "-map_chapters", str(inputs),
                "-map_metadata:g", "-1"]
@@ -1271,8 +1263,6 @@ def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
     """Put finished audio into an m4b file with the chapters of the book."""
     with _chapter_args(job, target) as chapters:
         command = ["-i", str(source), *chapters, "-map", "0:a:0", "-c", "copy"]
-        if job.limit:
-            command += ["-t", str(job.limit)]
         # "error" hides a harmless warning about the frame size.
         _ffmpeg(job, command + _container_args(job, target), "", level="error", priority=priority)
     if job.settings.container == "m4b":
@@ -1283,7 +1273,7 @@ def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
 
 def _update_chapters(job, path):
     """Give a finished m4b file the chapters of the book, if it has others."""
-    want = [c for c in job.book.chapters if not job.limit or c[0] < job.limit]
+    want = job.book.chapters
     there = read_book(path, job.tools).chapters
     if len(want) == len(there) and all(abs(a[0] - b[0]) < 0.002 and a[1] == b[1]
                                        for a, b in zip(want, there)):
@@ -1302,8 +1292,6 @@ def _encode(job, part):
     sound, wanted, _ = _sound(job.book)
     with _chapter_args(job, part, sound.count("-i")) as chapters:
         command = [*sound, *chapters, *wanted, *_encoder_args(job)]
-        if job.limit:
-            command += ["-t", str(job.limit)]
         _ffmpeg(job, command + _container_args(job, part), "",
                 lambda seconds: job.progress([(min(seconds, job.length), job.length)]))
     job.log(f"Encoded {_clock(job.length)} in {time.monotonic() - started:.1f} s")
@@ -1650,8 +1638,6 @@ def _encode_in_parts(job, target, count, pool, queued):
                     *_encoder_args(job)]
             if not last:
                 args += ["-t", f"{length + early + 0.5:.6f}"]
-            elif job.limit:
-                args += ["-t", f"{length + early:.6f}"]
             path = Path(folder) / f"{index}.opus"
 
             def progress(seconds):
@@ -1930,7 +1916,7 @@ def _whole_last_packet(path):
         file.write(length.to_bytes(size, "big"))
 
 
-def _write_tags(book, part, tools, limit):
+def _write_tags(book, part, tools):
     if _kind(part) == "mp4":
         target = MP4(part)
         if target.tags is None:
@@ -1944,7 +1930,7 @@ def _write_tags(book, part, tools, limit):
     target = OggOpus(part)
     target.delete()
     target = OggOpus(part)
-    _put_chapters(target, [c for c in book.chapters if not limit or c[0] < limit])
+    _put_chapters(target, book.chapters)
     for name, values in {**_for_players(book.tags), "ENCODER": [MAKER]}.items():
         target[_vorbis_key(name)] = values
     cover = read_cover(book, tools)
@@ -1953,8 +1939,8 @@ def _write_tags(book, part, tools, limit):
     target.save()
 
 
-def _other_length(book, result, limit=0):
-    duration = min(book.duration, limit) if limit else book.duration
+def _other_length(book, result):
+    duration = book.duration
     # The length of an MP3 is often only an estimate, so allow more room there.
     margin = max(2, duration * 0.01) if _kind(book.path) == "other" and not book.files else 2
     if abs(duration - result.duration) > margin:
@@ -1962,7 +1948,7 @@ def _other_length(book, result, limit=0):
     return ""
 
 
-def compare(book, target, tools, limit=0):
+def compare(book, target, tools):
     """What is wrong with target compared to its original. An empty list means it is complete."""
     result, problems = read_book(target, tools), []
 
@@ -1983,13 +1969,13 @@ def compare(book, target, tools, limit=0):
     if read_cover(book, tools) != read_cover(result, tools):
         problems.append("cover differs")
 
-    chapters = [c for c in book.chapters if not limit or c[0] < limit]
+    chapters = book.chapters
     # Some files start with a fraction of a second of padding, which shifts the chapters slightly.
     same = len(chapters) == len(result.chapters) and all(
         abs(a[0] - b[0]) < 0.25 and a[1] == b[1] for a, b in zip(chapters, result.chapters))
     if not same:
         problems.append(f"chapters differ ({len(chapters)} expected, {len(result.chapters)} found)")
 
-    if problem := _other_length(book, result, limit):
+    if problem := _other_length(book, result):
         problems.append(problem)
     return problems

@@ -139,10 +139,7 @@ def test_a_single_file_in_parts(tmp_path):
 
 def test_single_files_that_stay_in_one_piece(tmp_path):
     path, log = mp3(tmp_path / "a.mp3", "-ar", 44100, "-ac", 1), []
-    in_parts(read_book(path, TOOLS), tmp_path / "x.opus", log=log, clip_minutes=0.2)
-    assert any("one piece, because an MP3 file has to be read" in line for line in log)
     path.write_bytes(path.read_bytes() * 2)
-    log.clear()
     target = in_parts(read_book(path, TOOLS), tmp_path / "y.opus", log=log)
     assert any("one piece, because this MP3 file is damaged" in line for line in log)
     assert abs(read_book(target, TOOLS).duration - 40) < 0.2

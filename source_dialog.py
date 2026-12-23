@@ -3,13 +3,14 @@
 from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
+    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
 )
 
 import sites
 from theme import follow
-from widgets import Ticks, puzzle_icon, wrap
+import widgets
+from widgets import MessageBox, Ticks, puzzle_icon, wrap
 
 COLUMNS = ["", "Source", "Version", "File", "Updates from", "Status"]
 STATUS = len(COLUMNS) - 1
@@ -25,7 +26,7 @@ def open_sources(folder, parent):
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
     except OSError as error:
-        QMessageBox.warning(parent, "Lookup sources", f"The folder cannot be made: {error}")
+        MessageBox.warning(parent, "Lookup sources", f"The folder cannot be made: {error}")
 
 
 class SourcesButton(QToolButton):
@@ -34,7 +35,8 @@ class SourcesButton(QToolButton):
     def __init__(self):
         super().__init__(autoRaise=True)
         self.setIconSize(QSize(20, 20))
-        self.setAccessibleName("Lookup sources")
+        self.setToolTip(wrap("Plugins"))
+        self.setAccessibleName("Plugins")
         self.color = ""
         follow(self, self._paint)
         self.show_states([])
@@ -42,13 +44,12 @@ class SourcesButton(QToolButton):
     def show_states(self, states):
         new, broken = len(news(states)), sum(state.broken for state in states)
         self.color = "#d64545" if broken else "#d9822b" if new else ""
-        lines = ["Lookup sources"]
+        lines = []
         if new:
             lines.append(f"{new} update{'s' if new > 1 else ''}")
         if broken:
             lines.append(f"{broken} cannot be loaded")
-        self.setToolTip("\n".join(lines))
-        self.setAccessibleDescription(", ".join(lines[1:]))
+        self.setAccessibleDescription(", ".join(lines))
         self._paint()
 
     def _paint(self):
@@ -92,7 +93,6 @@ class SourcesDialog(QDialog):
         self.open_folder = QPushButton("Open sources folder")
         close = QPushButton("Not now" if asking else "Close")
         close.clicked.connect(self.reject)
-        self.again.setToolTip("Also finds files that you put in the folder")
         buttons = QHBoxLayout()
         buttons.addWidget(self.again)
         buttons.addWidget(self.open_folder)
@@ -113,7 +113,7 @@ class SourcesDialog(QDialog):
     def _open_menu(self, point):
         row = self.table.rowAt(point.y())
         if row >= 0 and (menu := self.address_menu(self.states[row].address)):
-            menu.exec(self.table.viewport().mapToGlobal(point))
+            widgets.open_menu(menu, self.table.viewport().mapToGlobal(point))
 
     def address_menu(self, address):
         """What can be done with an address, or None without one."""

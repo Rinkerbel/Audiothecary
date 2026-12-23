@@ -179,6 +179,56 @@ def test_problem_and_own_words(server, pictures, monkeypatch):
     dialog.reject()
 
 
+def test_the_field_shows_what_was_searched(server, pictures):
+    """The ISBN finds nothing, so it goes on with the title and the author."""
+    server.answers = [(200, {}, []), (200, {}, [HOBBIT]), (200, {}, [HOBBIT])]
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    assert dialog.text.text() == "9780000000019"
+    search(dialog)
+    assert dialog.text.text() == "The Hobbit Tolkien"
+    assert dialog.status.text() == (
+        "Nothing for ISBN 9780000000019. Found 1 book by title and author: The Hobbit Tolkien")
+    asked = len(server.asked)
+    dialog.go.click()           # asks for the same again, and not for the ISBN first
+    wait(lambda: not dialog.searching)
+    assert len(server.asked) == asked + 1 and server.asked[-1] == server.asked[-2]
+    assert dialog.text.text() == "The Hobbit Tolkien" and "by title and author" in dialog.status.text()
+    dialog.reject()
+
+
+def test_the_field_stays_when_nothing_was_found(server, pictures):
+    server.answers = [(200, {}, [])] * 9
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    assert "Nothing was found" in dialog.status.text() and dialog.text.text() == "9780000000019"
+    dialog.reject()
+
+
+def test_another_region_starts_with_the_best_way(server, pictures):
+    server.answers = [(200, {}, []), (200, {}, [HOBBIT]), (200, {}, [HOBBIT])] + [(200, {}, [])] * 20
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    assert dialog.text.text() == "The Hobbit Tolkien"
+    dialog.region.setCurrentIndex((dialog.region.currentIndex() + 1) % dialog.region.count())
+    dialog._other_region()
+    assert dialog.text.text() == "9780000000019"
+    wait(lambda: not dialog.searching)
+    dialog.text.setText("my own words")
+    dialog.region.setCurrentIndex((dialog.region.currentIndex() + 1) % dialog.region.count())
+    dialog._other_region()
+    assert dialog.text.text() == "my own words"
+    dialog.reject()
+
+
+def test_what_somebody_types_during_a_search_stays(server, pictures):
+    server.answers = [(200, {}, []), (200, {}, [HOBBIT])]
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    dialog.text.setText("something else")
+    wait(lambda: not dialog.searching)
+    assert dialog.text.text() == "something else"
+    dialog.reject()
+
+
 def test_stop(server, pictures, monkeypatch):
     server.answers = [(429, {"Retry-After": "20"}, {})]
     dialog = open_dialog(make_book(title="The Hobbit"))
@@ -342,11 +392,11 @@ def test_box_for_all_values(server, pictures):
     search(dialog)
     wait(dialog.use.isEnabled)
     box, order = dialog.all, rows(dialog.values)
-    assert box.checkState() == Qt.PartiallyChecked and box.toolTip() == "Select all"
+    assert box.checkState() == Qt.PartiallyChecked and box.toolTip() == wrap("Select all")
     dialog._edit_value(row_of(dialog, "Genre"), "")     # removes the tag
     dialog._set_value(row_of(dialog, "Genre"), "", False)
     QTest.mouseClick(box, Qt.LeftButton)
-    assert box.checkState() == Qt.Checked and box.toolTip() == "Deselect all"
+    assert box.checkState() == Qt.Checked and box.toolTip() == wrap("Deselect all")
     ticked = dialog.ticked()
     assert "author" in ticked
     assert "GENRE" not in ticked and "title" not in ticked      # the title is the same
@@ -443,8 +493,8 @@ def test_sort_the_results(server, pictures, monkeypatch):
     assert dialog.selected() is found[2] and dialog.chosen_result() == 2
     place = dialog.found.visualItemRect(dialog.found.item(1, 0)).center()
     asked = []
-    monkeypatch.setattr(dialog, "_result_menu", lambda number: asked.append(number) or type(
-        "Menu", (), {"exec": lambda *_: None})())
+    monkeypatch.setattr(dialog, "_result_menu", asked.append)
+    monkeypatch.setattr("widgets.open_menu", lambda menu, point: None)
     dialog._show_result_menu(place)
     assert asked == [2]
     # Another book and back: the order stays, and so does what was selected.

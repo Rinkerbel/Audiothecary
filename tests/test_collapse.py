@@ -11,6 +11,7 @@ import app
 from engine import Book
 from table import Row
 from test_app import wait, window     # noqa: F401  (a fixture)
+from widgets import wrap
 
 
 def add(window, title="A title", author="An Author", narrator="A Reader", status="Ready", detail=""):
@@ -33,14 +34,14 @@ def test_collapse_and_expand(window):
     window.resize(1100, 800)
     add(window)
     info = window.info
-    assert not info.is_collapsed and info.arrow.toolTip() == "Collapse the book details"
+    assert not info.is_collapsed and info.arrow.toolTip() == wrap("Collapse the book details")
     window.books.setSizes([200, 300])
     QApplication.processEvents()
     before, least = window.books.sizes(), window.minimumSizeHint().height()
     dividers = info.splitter.sizes()
     QTest.mouseClick(info.arrow, Qt.LeftButton)
     QApplication.processEvents()
-    assert info.is_collapsed and info.arrow.toolTip() == "Show the book details"
+    assert info.is_collapsed and info.arrow.toolTip() == wrap("Show the book details")
     assert info.arrow.arrowType() == Qt.RightArrow == window.log_button.arrowType()
     assert info.title.isVisible() and info.people.text() == "by An Author, read by A Reader"
     assert not info.author.isVisible() and not info.splitter.isVisible()

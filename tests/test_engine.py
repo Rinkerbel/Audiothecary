@@ -171,9 +171,6 @@ def test_new_chapter_names(tmp_path, container, parts):
     target = convert(book, tmp_path / f"x.{container}", settings, TOOLS, parts=parts,
                      pool=ThreadPoolExecutor(2))
     assert read_book(target, TOOLS).chapter_names == names
-    # A short test only has the chapters that start in it.
-    clip = convert(book, tmp_path / f"clip.{container}", settings, TOOLS, clip_minutes=0.25)
-    assert read_book(clip, TOOLS).chapter_names == names[:2]
     # Books that are converted already only need the names, and the audio stays the same.
     heard = sound(plain)
     update_tags(book, plain, TOOLS)
@@ -259,7 +256,7 @@ def test_every_option_is_accepted(m4b, tmp_path, mode, vbr):
 @pytest.mark.parametrize("bandwidth", [value for _, value in engine.BANDWIDTHS])
 def test_every_bandwidth_is_accepted(m4b, tmp_path, bandwidth):
     convert(read_book(m4b, TOOLS), tmp_path / "o.m4b", OpusSettings(bandwidth=bandwidth),
-            TOOLS, clip_minutes=1)
+            TOOLS)
 
 
 def test_arguments_for_the_modes():
@@ -287,14 +284,6 @@ def test_defaults():
 ])
 def test_saved_settings(saved, expected):
     assert OpusSettings.from_saved(saved) == expected
-
-
-def test_clip(m4b, tmp_path):
-    book = read_book(m4b, TOOLS)
-    target, = plan_targets([book], tmp_path / "out", OpusSettings(), clip_minutes=1)
-    assert target.name == "Vol 1 [Yen] é (first 1 min).m4b"
-    result = read_book(convert(book, target, OpusSettings(), TOOLS, clip_minutes=1), TOOLS)
-    assert abs(result.duration - 60) < 1 and len(result.chapters) == 2
 
 
 def test_original_is_never_replaced(m4b):
@@ -426,7 +415,7 @@ def test_debug_log_in_the_middle(tmp_path):
             engine.log_running()
             engine.log_running()
 
-    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, 0, progress,
+    convert(read_book(source, TOOLS), tmp_path / "x.m4b", OpusSettings(), TOOLS, progress,
             log=log.append, debug=on.is_set)
     assert len([line for line in log if line.startswith("running: ") and "libopus" in line]) == 1
     assert any("took" in line for line in log) and not engine._running

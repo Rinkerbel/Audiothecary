@@ -104,7 +104,7 @@ def test_the_button(window, monkeypatch):  # noqa: F811
     used = []
     monkeypatch.setattr(theme, "use", used.append)
     button = window.theme
-    assert button.name == "auto" and "follows" in button.toolTip() and "for light" in button.toolTip()
+    assert button.name == "auto" and "follows" in button.accessibleName() and not button.toolTip()
     icons = []
     for name in ("light", "dark", "auto"):
         icons.append(button.icon().pixmap(20, 20).toImage())

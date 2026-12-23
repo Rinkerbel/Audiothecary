@@ -2,14 +2,14 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 import joining
 import settings
 from table import clock
-from widgets import WholeRows, line_up
+from widgets import OkCancel, WholeRows, line_up, wrap
 
 
 class JoinDialog(QDialog):
@@ -32,8 +32,6 @@ class JoinDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
         self.by_track, self.by_name = QPushButton("Order by track"), QPushButton("Order by name")
-        self.by_track.setToolTip("By disc and track number")
-        self.by_name.setToolTip("By file name, with 2 before 10")
         self.up.clicked.connect(lambda: self.move(-1))
         self.down.clicked.connect(lambda: self.move(1))
         self.by_track.clicked.connect(lambda: self.order("track"))
@@ -58,7 +56,7 @@ class JoinDialog(QDialog):
             about = "These files have no chapters of their own, so there are none to merge."
             merge = self.chapters.findData("files")
             self.chapters.model().item(merge).setEnabled(False)
-            self.chapters.setItemData(merge, about, Qt.ToolTipRole)
+            self.chapters.setItemData(merge, wrap(about), Qt.ToolTipRole)
         elif inside < len(files):
             about = (f"{inside} of the {len(files)} files {'has' if inside == 1 else 'have'} chapters of "
                      f"{'its' if inside == 1 else 'their'} own. When they are merged, each of the "
@@ -75,9 +73,7 @@ class JoinDialog(QDialog):
         self.note = QLabel("The files stay as they are. The names and times of the chapters can be "
                            "changed afterwards with Edit tags, or looked up there.")
         self.note.setWordWrap(True)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
+        box = OkCancel(self)
         self.total = QLabel()
         layout = QVBoxLayout(self)
         layout.addLayout(middle, 1)
@@ -102,7 +98,7 @@ class JoinDialog(QDialog):
             for column, text in enumerate((name, f"{disc}{place[1]}" if place else "",
                                            book.tag("TITLE"), clock(book.duration))):
                 item = QTableWidgetItem(text)
-                item.setToolTip(str(book.path) if column == 0 else "")
+                item.setToolTip(wrap(str(book.path)) if column == 0 else "")
                 if column == 3:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(row, column, item)

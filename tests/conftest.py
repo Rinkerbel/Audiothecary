@@ -4,11 +4,12 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import source_files
+import widgets
 
 
 @pytest.fixture
@@ -42,12 +43,15 @@ def no_waiting_windows(monkeypatch):
         return opens
 
     for kind, name, answer in (
-            (QDialog, "exec", 0), (QMessageBox, "exec", 0), (QMenu, "exec", None),
+            (QDialog, "exec", 0), (QMessageBox, "exec", 0), (widgets, "open_menu", None),
             (QMessageBox, "question", QMessageBox.No), (QMessageBox, "warning", QMessageBox.Ok),
             (QMessageBox, "information", QMessageBox.Ok), (QMessageBox, "critical", QMessageBox.Ok),
             (QFileDialog, "getOpenFileName", ("", "")), (QFileDialog, "getOpenFileNames", ([], "")),
             (QFileDialog, "getSaveFileName", ("", "")), (QFileDialog, "getExistingDirectory", "")):
         monkeypatch.setattr(kind, name, instead_of(f"{kind.__name__}.{name}", answer))
+    for name in "question", "warning", "information":
+        usual = QMessageBox.No if name == "question" else QMessageBox.Ok
+        monkeypatch.setattr(widgets.MessageBox, name, instead_of(name, usual))
     yield
     if opened:
         pytest.fail("A window waited for an answer:\n" + "\n".join(opened))

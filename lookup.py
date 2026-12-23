@@ -789,9 +789,12 @@ def search(source, way, region, book=None, stopped=None, fresh=False):
     return results[:MOST_RESULTS]
 
 
-def find(source, book, region, stopped=None, fresh=False):
-    """Try every way until one finds something. Returns it with the results."""
-    for way in searches(book, source):
+def find(source, book, region, stopped=None, fresh=False, start=0):
+    """Try every way from the one with the number start until one finds something.
+
+    Returns it with the results.
+    """
+    for way in searches(book, source)[start:]:
         if results := search(source, way, region, book, stopped, fresh):
             return way, results
     return None, []

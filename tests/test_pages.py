@@ -5,8 +5,9 @@ import shutil
 import pytest
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
+import widgets
 import app
 import dialogs
 import engine
@@ -113,7 +114,7 @@ def test_next_saves_and_cancel_keeps_that(editor):
 
 def test_what_cannot_be_saved_keeps_the_page(editor, monkeypatch):
     said = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: said.append(args[2]))
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *args: said.append(args[2]))
     editor._add_row("a=b", "x")
     editor.next.click()
     assert editor.at == 0 and "A=B" in said[0] and not editor.news

@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QBuffer, QMimeData, QPoint, QPointF, QRect, QSettings, Qt, QUrl
-from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette
+from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOptionViewItem
 
@@ -136,7 +136,6 @@ def test_opus_window(window, m4b):
     dialog.complexity.setValue(5)
     dialog.constrained.setChecked(True)
     assert dialog.changes.text() == "changed: variable bitrate constrained, complexity 5"
-    assert "bitrate 48 kbps" in dialog.restore.toolTip()
     texts = [label.text() for label in dialog.advanced.findChildren(QLabel)]
     assert not any("ecommended" in text for text in texts)
     dialog.restore.click()
@@ -186,17 +185,9 @@ def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
     assert not entry("Show in").isEnabled()
 
 
-def test_size_after_a_short_test(window, m4b):
-    """The size of a short test must not stay behind as the size of the whole book."""
+def test_the_new_size(window, m4b):
     drop(window, m4b)
     row = window.rows[0]
-    window.clip.setChecked(True)
-    window.clip_minutes.setValue(1)
-    window.start_button.click()
-    assert finish(window) == ["Done"]
-    clip = m4b.parent / "Converted" / "Vol 1 [Yen] é (first 1 min).m4b"
-    assert row.new_size == clip.stat().st_size and cell(window, "Status").data(Qt.BackgroundRole)
-    window.clip.setChecked(False)
     assert row.new_size == 0 and row.status == "Ready"
     assert cell(window, "New size").data().startswith("~")
 
@@ -780,18 +771,17 @@ def test_where_the_books_go(window, m4b, tmp_path):
     assert targets() == [out / "Book.m4b", out / "Book (2).m4b"]
     window.keep_folders.setChecked(True)
     assert targets() == [out / "One" / "Book.m4b", out / "Two" / "Book.m4b"]
-    window.beside.setChecked(True)
+    assert window.output.isVisible() and not window.about_place.isVisible()
+    window.save_to(engine.NEXT_TO)
     assert targets() == [p.with_name("Book (Opus).m4b") for p in (first, second)]
-    assert not window.output.isEnabled() and not window.keep_folders.isEnabled()
-    window.clip.setChecked(True)
-    assert not window.in_place.isEnabled()      # some minutes never replace a book
-    window.clip.setChecked(False)
-    window.in_place.setChecked(True)
+    assert not window.output.isVisible() and not window.keep_folders.isEnabled()
+    assert "(Opus)" in window.about_place.text()
+    window.save_to(engine.REPLACE)
     assert targets() == [first, second]
-    assert not window.clip.isEnabled() and not window.beside.isEnabled()
+    assert "recycle bin" in window.about_place.text()
     again = app.Window(window.store)
-    assert again.keep_folders.isChecked() and again.beside.isChecked()
-    assert not again.in_place.isChecked()       # this one has to be chosen again
+    # Replacing has to be chosen again, so it is what was chosen before that.
+    assert again.keep_folders.isChecked() and again.place.currentData() == engine.NEXT_TO
     again.deleteLater()
 
 
@@ -799,8 +789,8 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     first, second = two_books(m4b, tmp_path / "in")
     old, asked, gone = digest(first), [], tmp_path / "bin"
     gone.mkdir()
-    answers = [app.QMessageBox.No, app.QMessageBox.Yes, app.QMessageBox.Yes]
-    monkeypatch.setattr(app.QMessageBox, "question",
+    answers = [app.MessageBox.No, app.MessageBox.Yes, app.MessageBox.Yes]
+    monkeypatch.setattr(app.MessageBox, "question",
                         lambda *a, **k: asked.append(a[2]) or answers.pop(0))
     monkeypatch.setattr(window, "_trash", lambda path: "Two" not in str(path) and bool(
         shutil.move(path, gone / f"{len(list(gone.iterdir()))}.m4b")))
@@ -808,7 +798,7 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     row, other = window.rows
     row.book.set("title", "A new title")
     window._edited([row])
-    window.in_place.setChecked(True)
+    window.save_to(engine.REPLACE)
     window.start_button.click()
     assert "2 originals" in asked[0] and not window.running and digest(first) == old
     assert row.status == "Ready"
@@ -1037,7 +1027,7 @@ def state_of(version, data=None, file="x.py", old=1, **more):
 
 def test_newer_sources_are_only_used_after_a_yes(window, update):
     fine = source_files.State("x.py", "X", 1, "", "Up to date")
-    assert not update(fine) and window.puzzle.toolTip() == "Lookup sources"
+    assert not update(fine) and window.puzzle.toolTip() == wrap("Plugins")
     quiet = window.puzzle.color
     question = update(state_of(2))
     assert question.isVisible() and question.update_button.isEnabled()
@@ -1046,11 +1036,11 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     question.reject()
     file = window.sources / "x.py"
     assert file.read_bytes() == made(1, "X") and window.sources_window is None
-    assert "1 update" in window.puzzle.toolTip() and window.puzzle.color != quiet
+    assert "1 update" in window.puzzle.accessibleDescription() and window.puzzle.color != quiet
     assert not update(state_of(2))                          # it was refused before
-    assert not update(state_of(3, deleted=True)) and "update" not in window.puzzle.toolTip()
+    assert not update(state_of(3, deleted=True)) and "update" not in window.puzzle.accessibleDescription()
     window.running = True
-    assert not update(state_of(3)) and "1 update" in window.puzzle.toolTip()
+    assert not update(state_of(3)) and "1 update" in window.puzzle.accessibleDescription()
     window.running = False
     question = update(state_of(3))
     assert update(fine, action=question.update_button.click) is question
@@ -1063,9 +1053,9 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
 
 def test_window_with_the_sources(window, update, monkeypatch):
     said = []
-    monkeypatch.setattr(app.QMessageBox, "warning", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(app.MessageBox, "warning", lambda *a: said.append(a[2]))
     broken = source_files.State("b.py", "", 1, "", "Cannot be loaded: x", broken=True)
-    assert not update(broken) and "1 cannot be loaded" in window.puzzle.toolTip()
+    assert not update(broken) and "1 cannot be loaded" in window.puzzle.accessibleDescription()
     states = [state_of(2, changed=True), state_of(5, file="y.py", old=None),
               state_of(5, b"1 / 0", "z.py", None), state_of(1, file="d.py", old=None, deleted=True)]
     question = update(*states)
@@ -1090,7 +1080,7 @@ def test_no_sites_to_ask(window, tmp_path, monkeypatch):
         said.append(box.text())
         next(b for b in box.buttons() if b.text() == "Open sources folder").click()
 
-    monkeypatch.setattr("lookup_dialog.QMessageBox.exec", answer)
+    monkeypatch.setattr("lookup_dialog.MessageBox.exec", answer)
     monkeypatch.setattr("source_dialog.QDesktopServices.openUrl", opened.append)
     window.lookup.sources, window.lookup.load = {}, dict
     window.lookup.folder = tmp_path / "sources"
@@ -1139,3 +1129,61 @@ def test_empty_cells(window):
     assert not option(0, title).font.italic()
     assert "file name" in table.sorter.index(2, title).data(Qt.ToolTipRole)
     assert option(0, length).text == "–"
+
+
+def test_both_buttons_open_the_menu_of_the_cover(window, m4b, monkeypatch):
+    shown = []
+    monkeypatch.setattr(app.widgets, "open_menu",
+                        lambda menu, _: shown.append([a.text() for a in menu.actions()]))
+    QTest.mouseClick(window.cover, Qt.LeftButton)
+    assert not shown            # there is no book
+    drop(window, m4b)
+    window.table.selectRow(0)
+    QTest.mouseClick(window.cover, Qt.LeftButton)
+    QTest.mouseClick(window.cover, Qt.LeftButton)       # the second one of a double click
+    assert len(shown) == 1
+    window.cover_menu_closed = 0
+    window.cover.customContextMenuRequested.emit(window.cover.rect().center())
+    assert len(shown) == 2 and shown[0] == shown[1] and "Convert or shrink this cover…" in shown[0]
+
+
+def test_stop_does_not_move_the_buttons(window, m4b):
+    drop(window, m4b)
+    window.show()
+    QApplication.processEvents()
+    before = window.selected_button.geometry()
+    window.running = True
+    window._refresh()
+    QApplication.processEvents()
+    assert window.start_button.text() == "Stop" and window.selected_button.geometry() == before
+    window.running = False
+
+
+def test_the_wheel_does_not_choose_a_place(window):
+    window.show()
+    window.place.setFocus()
+    middle = QPointF(window.place.rect().center())
+    QApplication.sendEvent(window.place, QWheelEvent(
+        middle, middle, QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    assert window.place.currentData() == engine.FOLDER
+
+
+def test_messages(window, monkeypatch):
+    """They answer like those of Qt. The one that is patched is the last step."""
+    monkeypatch.undo()
+    seen = []
+
+    def answer(box):
+        box.show()
+        QApplication.processEvents()
+        button = box.defaultButton()
+        shown = button.grab().toImage()
+        button.setDefault(False)
+        seen.append((box.text(), button.text(), shown == button.grab().toImage()))
+        box.close()
+        return int(app.MessageBox.Yes.value)
+    monkeypatch.setattr(app.MessageBox, "exec", answer)
+    assert app.MessageBox.question(window, "T", "Sure?", app.MessageBox.Yes | app.MessageBox.No,
+                                   app.MessageBox.No) == app.MessageBox.Yes
+    [(text, button, same)] = seen
+    assert text == "Sure?" and "No" in button and same

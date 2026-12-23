@@ -97,13 +97,13 @@ def test_convert_a_joined_book(window, tmp_path):
 def test_replace_a_joined_book(window, tmp_path, monkeypatch):
     files, asked, gone = split_book(tmp_path / "in"), [], tmp_path / "bin"
     gone.mkdir()
-    monkeypatch.setattr(app.QMessageBox, "question",
-                        lambda *a, **k: asked.append(a[2]) or app.QMessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "question",
+                        lambda *a, **k: asked.append(a[2]) or app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: bool(shutil.move(path, gone)))
     drop(window, tmp_path / "in")
     [row] = window.rows
     window.joins.join(row.book)
-    window.in_place.setChecked(True)
+    window.save_to(engine.REPLACE)
     window.start_button.click()
     assert finish(window) == ["Done"] and "the 3 files of 1 book" in asked[0]
     assert [path.name for path in (tmp_path / "in").iterdir()] == ["Some Tale.m4b"]

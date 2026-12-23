@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QComboBox, QGridLayout, QLabel, QSlider, QSpinBox, QWidget
 
 import settings
-from widgets import picture_info
+from widgets import picture_info, wrap
 
 ORIGINAL, JPEG, PNG = "Original", "JPEG", "PNG"
 SIZES = [0, 2000, 1500, 1000, 600]      # pixels on the longest side, 0 for no limit
@@ -67,7 +67,6 @@ class CoverOptions(QWidget):
         self.longest = QComboBox()
         for size in SIZES:
             self.longest.addItem(f"{size} pixels" if size else ORIGINAL, size)
-        self.longest.setToolTip("The longest side. Smaller pictures stay as they are.")
         self.before, self.after = QLabel(), QLabel()
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -124,7 +123,7 @@ class CoverOptions(QWidget):
         first = self.kind.model().item(0)
         usable = not data or can_stay(data)
         first.setEnabled(usable)
-        first.setToolTip("" if usable else "Audiobook files cannot hold this type.")
+        first.setToolTip(wrap("" if usable else "Audiobook files cannot hold this type."))
         if not usable and self.kind.currentText() == ORIGINAL:
             self.kind.setCurrentText(JPEG)
         self._quality_matters()

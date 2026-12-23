@@ -3,8 +3,8 @@
 import copy
 
 import pytest
-from PySide6.QtWidgets import QMessageBox
 
+import widgets
 from test_app import window  # noqa: F401
 from test_lookup import AUDNEXUS, audnexus_chapters, make_book, result, server  # noqa: F401
 import lookup
@@ -120,7 +120,7 @@ def test_saved_and_undone(window, tmp_path, monkeypatch):  # noqa: F811
     editor.accept()
     assert strange.chapter_names == ["x", "b", "c"]
     said = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: said.append(args[2]))
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *args: said.append(args[2]))
     editor = TagEditor([strange], window)
     editor.chapters.table.selectRow(2)
     editor.chapters.remove()

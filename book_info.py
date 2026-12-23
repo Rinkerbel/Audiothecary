@@ -1,12 +1,13 @@
 """The part of the main window about the selected book."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
     QSplitter, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
+import widgets
 from sizes import size_text
 from table import RED, ROW_COLORS, clock, joined_from
 from theme import follow
@@ -18,7 +19,7 @@ DIFFERENT = "different values"
 
 
 class Cover(Picture):
-    clicked = Signal()
+    clicked = Signal(QPoint)
     least = 120         # pixels
 
     def resizeEvent(self, event):
@@ -30,7 +31,7 @@ class Cover(Picture):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.clicked.emit()
+            self.clicked.emit(event.position().toPoint())
 
 
 class Value(QLineEdit):
@@ -84,7 +85,7 @@ class Description(QTextBrowser):
         super().__init__(openLinks=False)
         self.setFrameShape(QFrame.NoFrame)
         self.setMinimumWidth(140)
-        self.setToolTip("Double-click to edit")
+        self.setToolTip(wrap("Double-click to edit"))
         self.viewport().setAutoFillBackground(False)
         self.viewport().setCursor(Qt.ArrowCursor)
         palette = QPalette()
@@ -96,7 +97,7 @@ class Description(QTextBrowser):
         self.edit.emit()
 
     def contextMenuEvent(self, event):
-        self.menu().exec(event.globalPos())
+        widgets.open_menu(self.menu(), event.globalPos())
 
     def menu(self):
         menu = QMenu(self)
@@ -154,7 +155,6 @@ class BookInfo(QGroupBox):
         self.tint, self.is_collapsed = None, False
         self.cover = Cover()
         self.cover.setCursor(Qt.PointingHandCursor)
-        self.cover.setToolTip("Click to choose another cover. Right-click for more.")
         self.title, self.author, self.narrator = Value(), Value(), Value()
         self.people = Value()       # both of them on one line, when the details are collapsed
         self.people.hide()
@@ -253,7 +253,7 @@ class BookInfo(QGroupBox):
         self.collapsed.emit(on)
 
     def _name_arrow(self, text):
-        self.arrow.setToolTip(text)
+        self.arrow.setToolTip(wrap(text))
         self.arrow.setAccessibleName(text)      # for screen readers
 
     def _show_problem(self, text=None):

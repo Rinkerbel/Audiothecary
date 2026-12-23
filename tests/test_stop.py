@@ -88,7 +88,7 @@ def test_every_step_of_a_conversion(step, still, cover, tmp_path):  # noqa: F811
 
 @pytest.mark.parametrize("step", ["encoding", "checking"])
 def test_closing_the_window(step, still, window, m4b, tmp_path, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.QMessageBox, "question", lambda *_: app.QMessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
     before = digest(m4b)
     drop(window, m4b)
     still.words = STEPS[step]
@@ -102,11 +102,11 @@ def test_closing_the_window(step, still, window, m4b, tmp_path, monkeypatch):  #
 
 
 def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.QMessageBox, "question", lambda *_: app.QMessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or True)
     before = digest(m4b)
     drop(window, m4b)
-    window.in_place.setChecked(True)
+    window.save_to(engine.REPLACE)
     still.words = STEPS["checking"]
     window.start_button.click()
     wait(still.there.is_set)
@@ -120,10 +120,10 @@ def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monke
 
 def test_a_stop_after_the_original_was_replaced(window, m4b, monkeypatch):  # noqa: F811
     """Then the book is done, and the list knows its new file."""
-    monkeypatch.setattr(app.QMessageBox, "question", lambda *_: app.QMessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or window.stop.set() or True)
     drop(window, m4b)
-    window.in_place.setChecked(True)
+    window.save_to(engine.REPLACE)
     window.start_button.click()
     assert finish(window) == ["Done"] and window.rows[0].book.codec == "opus"
 

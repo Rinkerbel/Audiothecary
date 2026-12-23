@@ -1,12 +1,23 @@
 """Tooltips say something that cannot be read anyway."""
 
-from PySide6.QtCore import QEvent, QPoint
+from dataclasses import replace
+
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QTableWidget, QTableWidgetItem, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QAbstractButton, QApplication, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QWidget,
+)
 
 from book_info import Value
-from dialogs import OpusDialog
-from engine import OpusSettings
+from dialogs import OpusDialog, TagEditor
+import engine
+from engine import Book, OpusSettings
+from fields import default_fields
+from join_dialog import JoinDialog
+from lookup_dialog import LookupDialog, Online
+from source_dialog import SourcesDialog
+import test_lookup
 from test_app import window  # noqa: F401  (a fixture)
 from widgets import CutTips, wrap
 
@@ -56,3 +67,49 @@ def test_cells_only_show_one_when_they_are_cut(window):  # noqa: F811
         place = table.visualItemRect(table.item(0, column)).center()
         return tips.eventFilter(table.viewport(), QHelpEvent(QEvent.ToolTip, place, QPoint()))
     assert [is_hidden(column) for column in range(3)] == [True, False, False]
+
+
+def test_every_tooltip_can_wrap(window, tmp_path):  # noqa: F811
+    """Only formatted ones wrap by themselves."""
+    book = Book(tmp_path / "x.m4b", duration=100, chapters=[(0, "One")])
+    dialogs = [OpusDialog(OpusSettings()), TagEditor([book]), TagEditor([book, replace(book)]),
+               LookupDialog([book, replace(book)], default_fields(), Online(sources={
+                   s.name: s for s in test_lookup.DEFAULTS})), JoinDialog([book, replace(book)]), SourcesDialog()]
+    for place in (window, *dialogs):
+        for widget in (place, *place.findChildren(QWidget)):
+            tip = widget.toolTip()
+            assert not tip or tip.startswith("<p>"), tip
+    for dialog in dialogs:
+        dialog.reject()
+
+
+def test_no_hint_about_the_separator(window, tmp_path):  # noqa: F811
+    editor = TagEditor([Book(tmp_path / "x.m4b", duration=100)])
+    assert not [w.toolTip() for w in editor.findChildren(QWidget) if engine.SEPARATOR in w.toolTip()]
+    assert "comma" in editor.fields["author"].toolTip() and not editor.fields["title"].toolTip()
+    editor.reject()
+
+
+def is_highlighted(button):
+    """Whether being the default can be seen."""
+    was, now = button.isDefault(), button.grab().toImage()
+    button.setDefault(False)
+    plain = button.grab().toImage()
+    button.setDefault(was)
+    return now != plain
+
+
+def test_no_button_is_highlighted(window, tmp_path):  # noqa: F811
+    book = Book(tmp_path / "x.m4b", duration=100)
+    window.show()
+    for place in (window, OpusDialog(OpusSettings()), TagEditor([book]), JoinDialog([book, replace(book)])):
+        place.show()
+        QApplication.processEvents()
+        buttons = place.findChildren(QPushButton)
+        assert buttons and not any(map(is_highlighted, buttons))
+        if place is not window:
+            assert any(button.isDefault() for button in buttons)
+            done = []
+            place.accepted.connect(lambda: done.append(1))
+            QTest.keyClick(place, Qt.Key_Return)
+            assert done         # Enter is still OK

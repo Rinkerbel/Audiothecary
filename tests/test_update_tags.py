@@ -73,7 +73,7 @@ def test_all_converted_books(window, books, no_encoding):  # noqa: F811
 
 
 def test_nothing_to_update(window, books):  # noqa: F811
-    assert not window.update_button.isEnabled() and "no books" in window.update_button.toolTip()
+    assert not window.update_button.isEnabled() and not window.update_button.toolTip()
     drop(window, books / "c.flac")
     window.output.setText(str(books / "Converted"))
     window._refresh()
@@ -134,7 +134,7 @@ def test_it_fits_on_a_small_screen(window, books):  # noqa: F811
     QApplication.processEvents()
     assert window.minimumSizeHint().height() <= before.height() + 6
     assert window.minimumSizeHint().width() == before.width()
-    assert window.update_button.geometry().bottom() < window.start_button.geometry().top()
+    assert window.update_button.geometry().right() < window.start_button.geometry().left()
 
 
 # ---------------------------------------------------------------- into the file itself

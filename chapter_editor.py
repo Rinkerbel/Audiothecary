@@ -4,13 +4,13 @@ import re
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
+    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from engine import chapter_problem
 from table import clock
-from widgets import WholeRows, line_up
+from widgets import OkCancel, WholeRows, line_up, wrap
 
 START, LENGTH, NAME = range(3)
 SHORTEST = 0.001
@@ -41,9 +41,7 @@ class NamesDialog(QDialog):
         self.edit.selectAll()       # so that pasting replaces everything
         self.edit.textChanged.connect(self._show_count)
         self.note = QLabel(wordWrap=True)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
+        box = OkCancel(self)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("One name on every line, in the order of the chapters:"))
         layout.addWidget(self.edit, 1)
@@ -86,16 +84,15 @@ class ChapterEditor(QWidget):
         self.table.itemChanged.connect(self._edited)
         self.table.itemSelectionChanged.connect(self._refresh)
         self.add_button = self._button(
-            "Add", "Adds a chapter in the middle of the selected one", self.add)
+            "Add", self.add)
         self.remove_button = self._button(
-            "Remove", "The selected chapters become a part of the one before", self.remove)
+            "Remove", self.remove, "The selected chapters become a part of the one before.")
         self.number_button = self._button(
-            "Number all", "Names them Chapter 1, Chapter 2 and so on", self.number)
+            "Number all", self.number)
         self.names_button = self._button(
-            "Paste names…", "Shows all names as one text, where you can paste a list",
-            self.ask_names)
+            "Paste names…", self.ask_names)
         self.undo_button = self._button(
-            "Undo changes", "Brings back the chapters that are in the file", self.undo)
+            "Undo changes", self.undo)
         side = QVBoxLayout()
         for button in (self.add_button, self.remove_button, self.number_button, self.names_button,
                        self.undo_button):
@@ -111,10 +108,10 @@ class ChapterEditor(QWidget):
         self.show_chapters(self.chapters)
 
     @staticmethod
-    def _button(text, tip, action):
+    def _button(text, action, tip=""):
         button = QPushButton(text)
         button.setAutoDefault(False)
-        button.setToolTip(tip)
+        button.setToolTip(wrap(tip))
         button.clicked.connect(lambda: action())
         return button
 
@@ -136,8 +133,8 @@ class ChapterEditor(QWidget):
                     self.table.setItem(row, column, item)
                 item.setText(text)
                 item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
-                item.setToolTip("The first chapter always starts with the book"
-                                if column == START and row == 0 else "")
+                item.setToolTip(wrap("The first chapter always starts with the book"
+                                     if column == START and row == 0 else ""))
                 if column == LENGTH or column == START and row == 0:
                     item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 if column != NAME:
