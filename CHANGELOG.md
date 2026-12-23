@@ -61,6 +61,8 @@ The text under a version becomes the text of its release on GitHub.
   list. Alt+Left and Alt+Right do the same, and the cursor stays in its field. Cancel only discards the changes
   to the book that is shown.
 - Chosen covers are kept in the folder `covers` of the app's data, no longer loose beside the settings.
+- Chapters that were all removed stay removed after a restart, and chapters that were added or removed in single
+  files are still so when the files are joined.
 - Looking up the covers of several books saves each one when you choose it, so Cancel keeps the ones before.
 - There is no frame around a single cell any more in the other tables where whole rows are selected.
 - The window for joining always shows all choices for the chapters and says how many come out. Merging puts a

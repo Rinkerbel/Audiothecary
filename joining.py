@@ -364,8 +364,8 @@ def join(books, source="", picture=()):
     if any(book.is_edited() for book in books):
         edited = _make([copy.copy(book) for book in books], joined.chapters_from, picture)
         joined.tags = edited.tags
-        if len(edited.chapters) == len(joined.chapters):
-            joined.chapters = edited.chapters
+        # If the files have none left, it would name one for each file instead.
+        joined.chapters = edited.chapters if edited.chapters_from == joined.chapters_from else []
         cover = next((book.new_cover for book in books if book.new_cover is not None), None)
         if cover is not None:
             joined.set_cover(cover)

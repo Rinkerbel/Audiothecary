@@ -63,7 +63,8 @@ class EditStore:
         book.tags.update({name: list(values) for name, values in edit["set"].items()})
         for name in edit["removed"]:
             book.tags.pop(name, None)
-        if times := edit.get("new_chapters"):
+        # An empty list says that all were removed.
+        if (times := edit.get("new_chapters")) is not None:
             try:
                 book.set_chapters([tuple(chapter) for chapter in times])
             except ValueError:
