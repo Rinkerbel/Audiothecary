@@ -129,7 +129,7 @@ class Source:
     pause = 1.0                 # the seconds between two requests
     exact = ("isbn",)           # the numbers it can look for: "asin", "isbn"
     by_people = True            # whether an author or narrator in the search text helps
-    most = 0                    # the most results that one search gives, if the user should know
+    searching = ""              # what else to say during a search, for example why it takes long
     has_details = False         # whether details() adds something
     has_chapters = False        # whether there is chapters()
     reads_saved = False         # whether details() is enough for a page that the user saved
@@ -788,8 +788,25 @@ def browser_address(source, found):
     return address if urllib.parse.urlsplit(address).netloc in places else ""
 
 
-def saved_page(source, data):
-    """The book on a page that the user saved with a browser."""
+PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+
+def _saved_cover(path, name):
+    """The picture that a browser saved next to a page, or None. Nothing outside its folder is read."""
+    try:
+        folder = path.parent.resolve()
+        file = (folder / urllib.parse.unquote(name)).resolve()
+        inside = file.relative_to(folder)
+        if (len(inside.parts) < 2 or file.suffix.lower() not in PICTURES or not file.is_file()
+                or file.stat().st_size > 20_000_000):
+            return None
+        return file.read_bytes()
+    except (OSError, ValueError):
+        return None
+
+
+def saved_page(source, data, path=None):
+    """The book on a page that the user saved with a browser, with the picture that is next to it."""
     page = data.decode("utf-8", errors="replace")
     if not source.reads_saved:
         raise LookupFailed(f"{source.name} cannot read saved pages.")
@@ -806,6 +823,12 @@ def saved_page(source, data):
     found = details(source, Found(address, address=address))
     if not found.values.get("title"):
         raise LookupFailed("There is no book on this page.")
+    if found.cover and not re.match(r"https?:", found.cover):
+        picture = _saved_cover(Path(path), found.cover) if path else None
+        cover = urllib.parse.urljoin(address, found.cover)
+        if picture:
+            _answers[cover, None] = picture
+        found = replace(found, cover=cover if picture else "", thumbnail="")
     return found
 
 

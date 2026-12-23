@@ -67,12 +67,14 @@ series.
   PNG and made smaller.
 - With several books, **Back** goes to the book before, with what you chose there. Another site or store
   is searched at once, and what was found before is still there when you return to it.
-- The **match** says how well a result fits your book. Point at it to see what was compared.
+- The **match** says how well a result fits your book. Point at it to see what was compared. A click on a
+  column sorts the results, and the third click brings the best match back to the top.
 - Answers are kept for a week. Press **Search** again with the same words to
   ask the site anew. **More** can clear what is kept.
 - A site may want to see that you are a person. **Open the page here…** then shows it in a small window.
   Pass the check there, and the app reads the page as soon as it appears. Or save the page with your
-  browser and drop the file on the lookup window, which works for Seven Seas. On Windows, the small window
+  browser and drop the file on the lookup window, which works for Seven Seas. For the cover, save the
+  complete page and keep its folder next to it. On Windows, the small window
   uses the web view of Windows. On Linux, it uses an installed Chrome, Chromium, Edge, Brave or Vivaldi,
   and `browser` under `[Lookup]` in `settings.ini` chooses another one.
 - Right-click a result to open its page in your browser or copy the link. For Audnexus, that is the data

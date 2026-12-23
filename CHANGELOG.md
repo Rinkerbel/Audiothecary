@@ -31,8 +31,9 @@ The text under a version becomes the text of its release on GitHub.
 - Enter takes over a number that was typed in the list of books. Before, only Tab did.
 - The window with the sources shows readable addresses, such as GitHub: user/project, file.
 - The log always opens at its end.
-- Seven Seas finds books with a volume in the title, looks through up to 100 results instead of the newest
-  10, and a different subtitle counts more in the match.
+- Seven Seas looks in the list of all its audiobooks, so spelling and "Vol. 01" do not matter any more. The
+  description, narrator, ASIN and ISBN are also found on its newer pages, and the cover of a saved page.
+- A click on a column sorts the results of the lookup.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 
 **Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu

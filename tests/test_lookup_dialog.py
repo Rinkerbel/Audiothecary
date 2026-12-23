@@ -371,6 +371,71 @@ def test_only_covers(server, pictures):
     assert dialog.chosen[0].cover.startswith(b"\x89PNG") and not dialog.chosen[0].values
 
 
+def click_header(dialog, column):
+    header = dialog.found.horizontalHeader()
+    place = QPoint(header.sectionViewportPosition(column) + 20, header.height() // 2)
+    QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=place)
+
+
+def test_sort_the_results(server, pictures, monkeypatch):
+    names = [("Tale Vol. 2", "B", "2", 300), ("Tale Vol. 10", "A", "10", 0), ("Tale Vol. 1", "", "1", 90)]
+    found = [lookup.Found(title, address="https://api.audnex.us/" + part, minutes=minutes, values={
+        "title": title, "author": author, "series": "Tale", "part": part})
+        for title, author, part, minutes in names]
+    monkeypatch.setattr(lookup, "find", lambda source, book, *a: (lookup.searches(book, source)[0], found))
+    monkeypatch.setattr(lookup, "details", lambda source, result, stopped=None: result)
+    dialog = open_dialog(make_book(title="Tale Vol. 2", author="B", part="2"),
+                         make_book(title="Tale Vol. 2", author="B"))
+    search(dialog)
+    dialog.clear = True
+    dialog._sort(-1, Qt.AscendingOrder)
+    wait(lambda: len(dialog.icons) == 3)
+    shown = lambda column=0: [row[column] for row in rows(dialog.found)]
+    best = shown()
+    assert best == [name[0] for name in names] and dialog.selected() is found[0]
+    count = len(pictures)
+    click_header(dialog, 0)
+    assert shown() == ["Tale Vol. 1", "Tale Vol. 2", "Tale Vol. 10"]
+    # The same one is selected, and it is still the best match.
+    assert dialog.selected() is found[0] and dialog.found.item(1, 6).text() == "Best match"
+    assert dialog.found.item(1, 0).font().bold() and not dialog.found.item(0, 0).font().bold()
+    click_header(dialog, 0)
+    assert shown() == ["Tale Vol. 10", "Tale Vol. 2", "Tale Vol. 1"]
+    click_header(dialog, 0)
+    assert shown() == best
+    # Series with part, and what is empty is last in both directions.
+    click_header(dialog, 3)
+    assert shown(3) == ["Tale 1", "Tale 2", "Tale 10"]
+    click_header(dialog, 1)
+    assert shown(1) == ["A", "B", ""]
+    click_header(dialog, 1)
+    assert shown(1) == ["B", "A", ""]
+    click_header(dialog, 4)
+    assert shown() == ["Tale Vol. 1", "Tale Vol. 2", "Tale Vol. 10"]
+    click_header(dialog, 4)
+    assert shown() == ["Tale Vol. 2", "Tale Vol. 1", "Tale Vol. 10"] and len(pictures) == count
+    assert all(not dialog.found.item(row, 0).icon().isNull() for row in range(3))
+
+    # Rows and results fit together everywhere.
+    dialog.found.selectRow(1)
+    assert dialog.selected() is found[2] and dialog.chosen_result() == 2
+    place = dialog.found.visualItemRect(dialog.found.item(1, 0)).center()
+    asked = []
+    monkeypatch.setattr(dialog, "_result_menu", lambda number: asked.append(number) or type(
+        "Menu", (), {"exec": lambda *_: None})())
+    dialog._show_result_menu(place)
+    assert asked == [2]
+    # Another book and back: the order stays, and so does what was selected.
+    wait(lambda: not dialog.waiting)
+    dialog.go_to(1)
+    wait(lambda: not dialog.searching)
+    assert shown() == ["Tale Vol. 2", "Tale Vol. 1", "Tale Vol. 10"]
+    assert dialog.chosen_result() == 0          # the best match, in whatever row it is
+    dialog.go_to(0)
+    assert dialog.chosen_result() == 2
+    dialog.reject()
+
+
 def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     server.answers = [(202, {}, b"captcha")]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), source="Seven Seas")

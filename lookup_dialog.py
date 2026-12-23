@@ -25,7 +25,7 @@ from cover_options import CoverOptions
 from sizes import size_text
 from fields import Field
 from source_dialog import open_sources
-from table import clock
+from table import clock, natural
 from theme import follow
 from widgets import NumberBox, Picture, Ticks, picture_info, warning_icon, wrap
 
@@ -89,7 +89,7 @@ class View:
     status: str
     results: list
     clear: bool
-    row: int
+    row: int                        # in results
     failed: bool
     values: dict                    # tag or field: (text, whether it is ticked)
     cover: bool
@@ -232,7 +232,10 @@ class LookupDialog(QDialog):
         names = {f.name for f in fields}
         self.fields = [*fields, *(f for f in MORE_FIELDS if f.name not in names)]
         self.books, self.names, self.ways = books, lookup.Chapters(), []
-        self.at, self.chosen, self.results, self.searching = -1, {}, [], False
+        self.at, self.chosen, self.searching = -1, {}, False
+        # The results are always in the order of their match. order says which one is in each row.
+        self.results, self.order, self.icons = [], [], {}
+        self.sorting = -1, Qt.AscendingOrder        # the column, and which way
         self.jobs, self.number = {}, 0      # number: (what to do with the answer, its Event)
         self.waiting, self.covers_only = False, covers_only
         self.views, self.here, self.restoring, self.last = {}, None, None, None
@@ -301,7 +304,14 @@ class LookupDialog(QDialog):
         self.found.verticalHeader().setDefaultSectionSize(side + 4)
         for column, width in enumerate((270, 140, 140, 150, 110, 70)):
             self.found.setColumnWidth(column, width)
-        self.found.horizontalHeader().setStretchLastSection(True)
+        header = self.found.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setSectionsClickable(True)
+        header.setHighlightSections(False)
+        header.setSortIndicatorClearable(True)      # the third click goes back to the best match first
+        header.setSortIndicator(-1, Qt.AscendingOrder)
+        header.setSortIndicatorShown(True)
+        header.sortIndicatorChanged.connect(self._sort)
         self.found.itemSelectionChanged.connect(self._compare)
 
         self.values = _table(["", "Field", "Current", "Found"])
@@ -512,13 +522,12 @@ class LookupDialog(QDialog):
     def _leave(self):
         """Remember what is shown for this book and place."""
         if self.here and self.results and not self.searching:
-            rows = self.found.selectionModel().selectedRows()
             values = {self._field(row).name: (self.values.item(row, NEW).data(Qt.UserRole),
                                               self.values.item(row, TICK).checkState() == Qt.Checked)
                       for row in range(self.values.rowCount())}
             self.views[self.here] = View(
                 self.text.text(), self.status.text(), self.results, self.clear,
-                rows[0].row() if rows else 0, self.failed, values, self.cover.isChecked(),
+                max(0, self.chosen_result()), self.failed, values, self.cover.isChecked(),
                 None if self.waiting else self.names, self.chapters.isChecked())
         self._stop()
 
@@ -598,13 +607,14 @@ class LookupDialog(QDialog):
 
     def open_page(self, path):
         try:
-            found = lookup.saved_page(self.source, Path(path).read_bytes())
+            found = lookup.saved_page(self.source, Path(path).read_bytes(), path)
         except (lookup.LookupFailed, OSError) as error:
             self._say(f"The saved page could not be read. {error}", True)
             return
         self._stop()
         self.person.hide()
-        self._say(f"Read from the saved page {Path(path).name}")
+        self._say(f"Read from the saved page {Path(path).name}"
+                  + ("" if found.cover else ". The cover is not in the saved page."))
         self._show([found], lookup.is_clear([found], self.book))
 
     @staticmethod
@@ -680,7 +690,7 @@ class LookupDialog(QDialog):
         self._show([])
         self._read_current()        # stopping the search before this one stopped that too
         self._set_searching(True)
-        self._say(f"Searching {source.name}…")
+        self._say(f"Searching {source.name}… {source.searching}".strip())
         if self.ways and text == self.ways[0].text:
             job = lambda stopped: lookup.find(source, book, region, stopped, fresh)
         else:
@@ -700,43 +710,81 @@ class LookupDialog(QDialog):
             self._say(f"Nothing was found on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
-        if self.source.most and len(results) >= self.source.most:
-            count += ", and there may be more,"
         self.summary = f"Found {count} by {way.by}: {way.text}"
         self._say(self.summary)
         self._show(results, lookup.is_clear(results, self.book))
 
+    def _in_order(self):
+        """Which result comes in which row. What has nothing in that column is always last."""
+        column, way = self.sorting
+        everything = range(len(self.results))
+        if column < 0:
+            return list(everything)
+        value = lambda name: lambda result: result.values.get(name, "")
+        text = [value("title"), value("author"), value("narrator"),
+                lambda r: " ".join(filter(None, [r.values.get("series"), r.values.get("part")])),
+                None, value("LANGUAGE"), None][column]
+        if text:
+            keys = {i: natural(text(self.results[i])) for i in everything if text(self.results[i])}
+        elif column == 4:
+            keys = {i: self.results[i].minutes for i in everything if self.results[i].minutes}
+        else:
+            keys = {i: lookup.score(self.results[i], self.book) for i in everything}
+        return (sorted(keys, key=keys.get, reverse=way == Qt.DescendingOrder)
+                + [i for i in everything if i not in keys])
+
+    def _sort(self, column, way):
+        """After a click on a header. Nothing is asked from the site again."""
+        self.sorting, chosen = (column, way), self.chosen_result()
+        self.order = self._in_order()
+        self.found.blockSignals(True)
+        for number in range(len(self.results)):
+            self._show_result(number)
+            self.found.item(self.order.index(number), 0).setIcon(self.icons.get(number, QIcon()))
+        if chosen >= 0:
+            self._select(chosen)
+        self.found.blockSignals(False)
+
+    def _select(self, number):
+        row = self.order.index(number)
+        self.found.selectRow(row)
+        self.found.scrollToItem(self.found.item(row, 0))
+
     def _show(self, results, clear=False, row=0):
+        """row is the number of the result to select."""
         self.results, self.clear, source = results, clear, self.source
+        self.order, self.icons = self._in_order(), {}
         self.found.blockSignals(True)
         self.found.clearSelection()
         self.found.setRowCount(len(results))
         self.found.blockSignals(False)
-        for number, result in enumerate(results):
+        for number in range(len(results)):
             for column in range(len(RESULT_COLUMNS)):
                 self.found.setItem(number, column, QTableWidgetItem())
+        for number, result in enumerate(results):
             self._show_result(number)
             self._start(lambda stopped, r=result: lookup.download_cover(source, r, stopped, True),
                         lambda data, _, r=number: self._thumbnail(r, data))
         if results:
-            self.found.selectRow(row)
+            self._select(row)
         else:
             self._compare()
 
     def _show_result_menu(self, point):
         row = self.found.rowAt(point.y())
         if row >= 0:
-            self._result_menu(row).exec(self.found.viewport().mapToGlobal(point))
+            self._result_menu(self.order[row]).exec(self.found.viewport().mapToGlobal(point))
 
-    def _result_menu(self, row):
-        address, menu = lookup.browser_address(self.source, self.results[row]), QMenu(self)
+    def _result_menu(self, number):
+        address, menu = lookup.browser_address(self.source, self.results[number]), QMenu(self)
         menu.addAction("Open in browser", lambda: webbrowser.open(address)).setEnabled(bool(address))
         menu.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(address)
                        ).setEnabled(bool(address))
         return menu
 
-    def _show_result(self, row):
-        result, best = self.results[row], self.clear and row == 0
+    def _show_result(self, number):
+        result, best = self.results[number], self.clear and number == 0
+        row = self.order.index(number)
         value = lambda name: result.values.get(name, "")
         length = _hours(result.minutes) if result.minutes else ""
         if length and self.book.duration:
@@ -755,10 +803,11 @@ class LookupDialog(QDialog):
             font.setBold(best)
             item.setFont(font)
 
-    def _thumbnail(self, row, data):
+    def _thumbnail(self, number, data):
         picture = QPixmap()
         if data and picture.loadFromData(data):
-            self.found.item(row, 0).setIcon(QIcon(picture))
+            self.icons[number] = QIcon(picture)
+            self.found.item(self.order.index(number), 0).setIcon(self.icons[number])
 
     @staticmethod
     def _picture(picture, info, data, otherwise="No cover"):
@@ -782,14 +831,18 @@ class LookupDialog(QDialog):
 
     # ---- comparing
 
-    def selected(self):
+    def chosen_result(self):
+        """The number of the result that is selected, or -1."""
         rows = self.found.selectionModel().selectedRows()
-        return self.results[rows[0].row()] if rows and self.results else None
+        return self.order[rows[0].row()] if rows and self.results else -1
+
+    def selected(self):
+        number = self.chosen_result()
+        return self.results[number] if number >= 0 else None
 
     def _compare(self):
         result, source = self.selected(), self.source
-        rows = self.found.selectionModel().selectedRows()
-        if self.restoring and rows and rows[0].row() != self.restoring.row:
+        if self.restoring and result and self.chosen_result() != self.restoring.row:
             self.restoring = None
         self._show_values(None)
         self.options.setEnabled(False)
@@ -810,7 +863,7 @@ class LookupDialog(QDialog):
         def details(detailed, problem):
             if result is not self.selected():
                 return
-            row = self.results.index(result)
+            number = self.chosen_result()
             if problem:
                 self._report(problem, self._compare,
                              f"The details from {source.name} could not be read.")
@@ -818,9 +871,9 @@ class LookupDialog(QDialog):
                 if self.failed:         # with the result that was selected before
                     self.person.hide()
                     self._say(self.summary)
-                self.results[row] = detailed
-                self._show_result(row)
-            self._show_details(self.results[row])
+                self.results[number] = detailed
+                self._show_result(number)
+            self._show_details(self.results[number])
 
         self._start(lambda stopped: lookup.details(source, result, stopped), details)
 
