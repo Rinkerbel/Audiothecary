@@ -44,11 +44,16 @@ def samples(path):
         capture_output=True, check=True).stdout)[4800:-4800]
 
 
-def decoded(book, start=0):
-    """One channel of what goes to the encoder."""
+def to_encoder(book, start=0):
+    """All samples that go to the encoder."""
     inputs, wanted, skip = engine._sound(book, start)
     return array("h", engine._run([TOOLS.ffmpeg, "-v", "error", *inputs, *wanted, *skip,
-                                   "-f", "s16le", "-"]))[::2]
+                                   "-f", "s16le", "-"]))
+
+
+def decoded(book, start=0):
+    """The left channel of them."""
+    return to_encoder(book, start)[::2]
 
 
 def in_one_piece(folder, files):
@@ -82,14 +87,25 @@ def test_a_tone_goes_on_over_the_borders(tmp_path, kind):
     files = pieces(tmp_path, [13.337, 9.123, 11.54], kind)
     before = [digest(path) for path in files]
     book = join(read(files), "each")
+    # Exactly the files behind each other, from the start and from any other moment.
+    exact, glued = engine._measured(book, TOOLS), array("h", b"".join(map(sound, files)))
+    assert (exact.sample_rate, exact.channels) == (44100, 1)
+    for moment in (0, 5, 13.34, 14, 23):
+        heard, wanted = to_encoder(exact, moment), glued[round(moment * 44100):]
+        assert len(heard) == len(wanted)
+        # After a jump, a decoder needs a moment, also in a single file. The app leaves out much more.
+        settling = 2048 if moment and kind != "flac" else 0
+        assert settling < engine.RUN_UP * 44100 / 10
+        assert heard[settling:] == wanted[settling:]
     single = in_one_piece(tmp_path, files)
     for parts in (1, 3):
         for ending in ("opus", "m4b"):
             target = in_parts(book, tmp_path / f"x{parts}.{ending}", parts)
             heard = samples(target)
             assert abs(len(heard) - len(single)) < 1000
+            # The others change the first and last moments of a file, and each version in its own way.
             # A click is in the thousands, and the encoder alone gives up to about 130.
-            assert roughness(heard) < 1.2 * roughness(single) + 100
+            assert kind != "flac" or roughness(heard) < 1.2 * roughness(single) + 100
             if parts == 1 and kind == "flac":
                 assert max(abs(a - b) for a, b in zip(heard, single)) < 30
             found = read_book(target, TOOLS)
