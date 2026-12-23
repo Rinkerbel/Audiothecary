@@ -64,7 +64,7 @@ def test_settings_of_an_older_version(tmp_path):
     assert not store.childKeys() and settings.update(store) == ""
     ini = (tmp_path / "settings.ini").read_text(encoding="utf-8")
     assert "[Opus]" in ini and "bitrate=48" in ini and "{" not in ini and "@" not in ini
-    assert "02=Title, title, text, 230, shown" in ini
+    assert "02=Title, title, text, 262, shown" in ini
 
 
 def test_damaged_settings(tmp_path):
@@ -172,3 +172,19 @@ def test_finished_books_leave_the_list(window, m4b, tmp_path, remove):  # noqa: 
     assert ("Removed from the list" in window.left.text()) == remove
     assert m4b.exists()
     assert app.Window(window.store).remove_done.isChecked() == remove
+
+
+def test_the_window_stays_where_it_was(window):  # noqa: F811
+    """The place is that of the inside, so a window with a title bar must not be moved there with its frame."""
+    window.show()
+    window.setGeometry(60, 80, 900, 640)
+    for _ in range(2):
+        QApplication.processEvents()
+        place = window.geometry()
+        window.close()
+        window = app.Window(window.store)
+        window.show()
+        QApplication.processEvents()
+        assert window.geometry() == place
+    window.close()
+    window.deleteLater()

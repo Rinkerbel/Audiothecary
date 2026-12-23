@@ -56,7 +56,8 @@ def same_after_a_switch(switch, make):
             pytest.fail(f"{len(wrong)} pixels differ, from {min(wrong)} to {max(wrong)}")
 
 
-def test_main_window(switch, tmp_path):
+@pytest.mark.parametrize("view", ["table", "series"])
+def test_main_window(switch, tmp_path, view):
     count = []
 
     def make():
@@ -65,6 +66,7 @@ def test_main_window(switch, tmp_path):
         for status, tags in (("Done", {"title": "A"}), ("Failed", {}), ("Ready", {"title": "C"})):
             made.model.add(Row(make_book(**tags), status=status))
         made.table.selectRow(1)
+        made.as_series.setChecked(view == "series")
         made.puzzle.show_states([State("x.py", "X", 1, broken=len(count) > 100)])
         return made
     same_after_a_switch(switch, make)

@@ -28,6 +28,18 @@ OLD_NAMES = {
     "lookup_source": "Lookup/source", "lookup_region": "Lookup/store"}
 
 
+def load_series_view(store):
+    """The order, the details and the collapsed series of the second view."""
+    try:
+        return json.loads(store.value("Window/series_view", "", str) or "{}")
+    except ValueError:
+        return {}
+
+
+def save_series_view(store, state):
+    store.setValue("Window/series_view", json.dumps(state, ensure_ascii=False))
+
+
 def update(store):
     """Bring the settings of an older version into sections. Returns a line for the log."""
     old = {name: store.value(name) for name in store.childKeys()}
@@ -212,10 +224,10 @@ def restore_place(window):
     if size:
         window.resize(max(size[0], 400), max(size[1], 300))
     if size and place:
-        title = QRect(place[0], place[1], size[0], 30)
+        title = QRect(place[0], place[1] - 30, size[0], 30)     # above the place, which is that of the inside
         seen = [s.availableGeometry().intersected(title) for s in QGuiApplication.screens()]
         if any(part.width() >= 100 and part.height() >= 20 for part in seen):
-            window.move(*place)
+            window.setGeometry(QRect(*place, window.width(), window.height()))      # move() is about the frame
     if not size:
         window.resize(min(1280, screen.width() * 9 // 10), min(900, screen.height() * 9 // 10))
     return store.value("Window/main_maximized", False, bool)

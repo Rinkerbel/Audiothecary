@@ -538,6 +538,11 @@ class Book:
     def genre(self):
         return self.tag("GENRE")
 
+    @property
+    def genres(self):
+        """Every genre by itself, because a book can have several."""
+        return _split_genres(self.tags.get("GENRE", []))
+
     def _series_and_part(self):
         for series_tag, part_tag in SERIES_TAGS:
             series = self.tag(series_tag)

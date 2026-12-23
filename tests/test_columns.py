@@ -69,7 +69,7 @@ def test_amounts_and_their_headings_end_together(full):
     sides = {column.label: model.headerData(n, Qt.Horizontal, Qt.TextAlignmentRole) & int(Qt.AlignRight) != 0
              for n, column in enumerate(model.columns)}
     assert {name for name, right in sides.items() if right} == {
-        "Length", "Size", "New size", "Bitrate", "Sample rate"} & set(sides)
+        "Length", "New size", "Bitrate", "Sample rate"} & set(sides)
     assert not make_column(Field("Mine", name="MINE", kind="number")).right
     heading, text, width = places(full, "Length")
     assert abs(heading[1] - text[1]) <= 2 and text[1] + 2 <= width - PADDING + 1

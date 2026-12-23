@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 import engine
+import look
 from fields import INFO, STORED_AS, default_columns, info_column
 from sizes import size_text
 import widgets
@@ -68,9 +69,11 @@ def joined_from(book, most=10):
 
 
 WIDER = 12          # than the numbers below, because cells got more padding later
-LAYOUT = 2          # goes up when the usual widths change
+LAYOUT = 3          # goes up when the usual widths change
 # What was usual before, without WIDER, for columns that are narrower now.
-OLDER_WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "status": 165}
+OLDER_WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "status": 165,
+                "size": 70}
+WIDTHS_IN_2 = {"title": 218, "size": 70}        # the same for layout 2
 
 
 @dataclass
@@ -90,6 +93,12 @@ class Column:
         self.width += WIDER
 
 
+def sizes(row):
+    """The size of the file, and of the new one."""
+    new = size_text(row.new_size) if row.new_size else "~" + size_text(row.estimate) if row.estimate else ""
+    return size_text(row.book.size) + (f" → {new}" if new else "")
+
+
 # For the columns about the file: width, text, and what to sort by if that is not the text.
 FILE_COLUMNS = {
     "Cover": (50, lambda r: "Yes" if r.book.has_cover else "No"),
@@ -107,20 +116,20 @@ FILE_COLUMNS = {
                     lambda r: r.book.sample_rate),
     "Channels": (65, lambda r: str(r.book.channels or ""), lambda r: r.book.channels),
     "Channel layout": (100, lambda r: r.book.channel_layout),
-    "Chapters": (65, lambda r: str(len(r.book.chapters)), lambda r: len(r.book.chapters)),
+    "Chapters": (65, lambda r: str(len(r.book.chapters) or "None"), lambda r: len(r.book.chapters)),
     "Length": (70, lambda r: clock(r.book.duration) if r.book.duration else "",
                lambda r: r.book.duration),
-    "Size": (70, lambda r: size_text(r.book.size), lambda r: r.book.size),
+    "Size": (140, sizes, lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
     "Status": (143, lambda r: status(r)),
 }
 # Amounts end on one line, so that they can be compared. Other numbers are more like a name.
-AMOUNTS = {"length", "size", "new size", "bitrate", "sample rate"}
+AMOUNTS = {"length", "new size", "bitrate", "sample rate"}
 INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
-WIDTHS = {"title": 218, "author": 113, "narrator": 113, "series": 118, "part": 38, "LANGUAGE": 70}
+WIDTHS = {"title": 250, "author": 113, "narrator": 113, "series": 118, "part": 38, "LANGUAGE": 70}
 SHOWN = {"title", "author", "narrator", "series", "part",
-         *(INFO + name for name in ("chapters", "length", "size", "new size", "status"))}
+         *(INFO + name for name in ("chapters", "length", "size", "status"))}
 DEFAULT_NAMES = [column.name for column in default_columns()]
 
 
@@ -161,12 +170,13 @@ def by_date(text):
             natural(text))
 
 
-# See-through, so that they fit on the rows of a light and of a dark theme.
-GREEN, RED = QColor(40, 180, 90, 70), QColor(230, 60, 50, 75)
+# See-through, so that they fit on the rows of a light and of a dark theme. Only red ones are painted, because
+# a book that is fine needs no attention.
+GREEN, RED = QColor(40, 180, 90, 28), QColor(230, 60, 50, 28)
 MISSING = "File not found"
 ROW_COLORS = {"Done": GREEN, "Tags updated": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
               MISSING: RED}
-ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items()}
+ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items() if color == RED}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled
 CAN_EDIT = CAN_SELECT | Qt.ItemIsEditable
 NUMBERS, WORDS = Qt.AlignRight | Qt.AlignVCenter, Qt.AlignLeft | Qt.AlignVCenter
@@ -256,7 +266,7 @@ class BookModel(QAbstractTableModel):
             return text if self.is_empty(index) else wrap(text)
         if role == Qt.TextAlignmentRole and column.right:
             return int(Qt.AlignRight | Qt.AlignVCenter)
-        if role == Qt.BackgroundRole and row.status in ROW_COLORS:
+        if role == Qt.BackgroundRole and row.status in ROW_BRUSHES:
             return ROW_BRUSHES[row.status]
         if role == Qt.FontRole and self.cell(index).changed:
             font = QFont()
@@ -343,14 +353,14 @@ class Sorter(QSortFilterProxyModel):
 
 
 class TintedDelegate(QStyledItemDelegate):
-    """Keeps the colour of a finished or failed book visible while its row is selected.
+    """Paints covers, sizes and the status, and keeps a failed book visible while its row is selected.
 
     Columns for numbers get a field for numbers.
     """
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.dimmed, self.badges, self.lines = {}, {}, {}
+        self.dimmed, self.badges, self.lines, self.fonts = {}, {}, {}, {}
         # The style leaves this much beside a text, and the rest of the padding is added here.
         self.inset = PADDING - 1 - parent.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, parent)
 
@@ -361,7 +371,8 @@ class TintedDelegate(QStyledItemDelegate):
 
     def updateEditorGeometry(self, editor, option, index):
         """Over the whole cell, with its text where the text of the cell is."""
-        editor.setGeometry(option.rect.adjusted(0, 0, -1, 0))
+        side = self._cover_room(index.column())
+        editor.setGeometry(option.rect.adjusted(side, 0, -1, 0))
         if isinstance(editor, NumberBox):
             line = editor.lineEdit()
             line.setTextMargins(max(0, PADDING - line.geometry().left() - 2), 0, 0, 0)
@@ -406,6 +417,8 @@ class TintedDelegate(QStyledItemDelegate):
         option.text = cell.shown or "–"     # only here, so that searching and sorting do not see it
         if cell.empty:
             option.palette = self._dim(option.palette, 0.75 if cell.shown else 0.6)
+        elif books.columns[column].key == "narrator":       # the title and author come first
+            option.palette = self._dim(option.palette, 0.75)
         if cell.changed or cell.empty and cell.shown:       # the name of the file instead of a title
             font = QFont(option.font)
             font.setBold(cell.changed)
@@ -413,14 +426,21 @@ class TintedDelegate(QStyledItemDelegate):
             option.font, option.fontMetrics = font, QFontMetrics(font)
         width = option.rect.width()
         if width:       # not when the size for the whole text is asked for
-            option.rect = option.rect.adjusted(self.inset, 0, -self.inset, 0)
+            option.rect = option.rect.adjusted(
+                self.inset + self._cover_room(index.column()), 0, -self.inset, 0)
         if row.book.files and column == books.badge:
             # The badge is only painted, so that searching, sorting and editing do not see it.
             taken = self._badge(row, width)[1]
             if taken:
                 option.text = option.fontMetrics.elidedText(
-                    option.text, Qt.ElideRight, width - taken - 2 * PADDING)
+                    option.text, Qt.ElideRight, width - self._cover_room(index.column()) - taken - 2 * PADDING)
 
+    def _cover_room(self, column):
+        """What the cover needs in front of the text, in the column that has it."""
+        table = self.parent()
+        return table.cover_side() + self.COVER_GAP if column == table.books.badge else 0
+
+    COVER_GAP = 6       # besides the padding of the text
     GAP = 4             # pixels beside the badge and in it
 
     def _badge(self, row, width):
@@ -442,6 +462,7 @@ class TintedDelegate(QStyledItemDelegate):
             self.badges[key] = small, QFontMetrics(bold).horizontalAdvance("Some…"), [(text, metrics.horizontalAdvance(text) + metrics.ascent()
                                         + 4 * self.GAP) for text in (f"{count} files", str(count))]
         font, least, (long, short) = self.badges[key]
+        width -= self._cover_room(self.parent().books.badge)
         room = width - 2 * PADDING - least
         text, taken = (long if long[1] <= min(0.4 * width, room) else
                        short if short[1] <= min(0.6 * width, room) else ("", 0))
@@ -495,10 +516,11 @@ class TintedDelegate(QStyledItemDelegate):
         size, books = super().sizeHint(option, index), self.parent().books
         place = self.parent().sorter.mapToSource(index)
         row = books.rows[place.row()]
-        size.setWidth(size.width() + 2 * self.inset)
+        cover = self._cover_room(place.column())
+        size.setWidth(size.width() + 2 * self.inset + cover)
         if row.book.files and place.column() == books.badge:
             taken = self._badge(row, 10000)[1]
-            size.setWidth(max(size.width() + taken, int(taken / 0.4) + 1))
+            size.setWidth(max(size.width() + taken, int(taken / 0.4) + 1 + cover))
         return size
 
     def _line(self, palette):
@@ -518,28 +540,77 @@ class TintedDelegate(QStyledItemDelegate):
             painter.fillRect(option.rect, option.palette.brush(group, QPalette.Highlight))
         elif row.status in ROW_BRUSHES:
             painter.fillRect(option.rect, ROW_BRUSHES[row.status])
-        super().paint(painter, option, index)
-        column_line(painter, option.rect, self._line(table.palette()))
+        paint = {"status": self._paint_status, "size": self._paint_size}.get(table.books.columns[column].key)
+        if paint:
+            paint(painter, option, row)
+        else:
+            super().paint(painter, self._odd(option, row, column), index)
+        line = self._line(table.palette())
+        column_line(painter, option.rect, line)
+        painter.fillRect(option.rect.adjusted(0, option.rect.height() - 1, 0, 0), line)
+        if column == table.books.badge:
+            self._paint_cover(painter, option, row)
+        if option.state & QStyle.State_Selected and column == table.first_column():
+            painter.fillRect(option.rect.adjusted(0, 0, 3 - option.rect.width(), 0), look.accent())
         if row.book.files and column == table.books.badge:
             self._paint_badge(painter, option, row, table.books.columns[column].right)
-        if not row.running and row.status not in ROW_COLORS:
-            return
-        if row.running and table.books.columns[column].key == "status":
-            bar = option.rect.adjusted(PADDING, option.rect.height() - 5, -PADDING, -2)
-            painter.fillRect(bar, QColor(128, 128, 128, 90))
-            bar.setWidth(round(bar.width() * min(1, row.share)))
-            painter.fillRect(bar, option.palette.color(QPalette.Active, QPalette.Highlight))
         tint = ROW_BRUSHES.get(row.status)
         if tint and option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, tint)
+
+    def _odd(self, option, row, column):
+        """A book without chapters stands out, because it is often a mistake."""
+        if self.parent().books.columns[column].key != "chapters" or row.book.chapters:
+            return option
+        option = QStyleOptionViewItem(option)
+        option.palette = QPalette(option.palette)
+        for role in (QPalette.Text, QPalette.HighlightedText):
+            option.palette.setColor(role, look.tone(option.palette, "odd"))
+        return option
+
+    def _small(self, font):
+        if font.key() not in self.fonts:
+            small = QFont(font)
+            small.setPointSizeF(font.pointSizeF() * 0.9)
+            self.fonts[font.key()] = small
+        return self.fonts[font.key()]
+
+    def _paint_status(self, painter, option, row):
+        painter.save()
+        painter.setFont(option.font)
+        look.paint_status(painter, option.rect.adjusted(PADDING, 0, -PADDING, 0), row, option.palette,
+                          option.font, self._small(option.font))
+        painter.restore()
+
+    def _paint_size(self, painter, option, row):
+        painter.save()
+        painter.setFont(option.font)
+        look.paint_size(painter, option.rect.adjusted(PADDING, 0, -PADDING, 0), sizes(row), row,
+                        option.palette, option.font, self._small(option.font))
+        painter.restore()
+
+    def _paint_cover(self, painter, option, row):
+        side = self.parent().cover_side()
+        self.parent().thumbs.paint(painter, QRectF(
+            option.rect.left() + PADDING, option.rect.top() + (option.rect.height() - 1 - side) / 2, side, side),
+            row.book, option.palette)
+
+
+EMPTY = ("Drop audiobooks or folders here\n\n"
+         "m4b, m4a, mp3, opus, ogg, flac and mka. The parts of a split book become one.")
 
 
 class BookTable(QTableView):
     customize = Signal()
 
+    def cover_side(self):
+        return self.verticalHeader().defaultSectionSize() - 11
+
     def __init__(self, model):
         super().__init__()
         self.books = model
+        self.thumbs = look.Thumbs(lambda book: None, self)      # see show_covers
+        self.first = 0
         self.sorter = Sorter()
         self.sorter.setSourceModel(model)
         self.setModel(self.sorter)
@@ -547,8 +618,8 @@ class BookTable(QTableView):
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         # One click on a selected row edits the cell, a double click is for the tag editor.
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed)
-        self.setAlternatingRowColors(True)
-        self._soften_rows()
+        look.soften_selection(self)
+        self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.verticalHeader().hide()
@@ -583,6 +654,7 @@ class BookTable(QTableView):
         if badge != self.books.badge:
             self.books.badge = badge
             self.viewport().update()
+        self.first = shown[0] if shown else 0
         left = self.viewport().width()
         for index in shown:
             width = self.widths.get(columns[index].key, columns[index].width)
@@ -597,22 +669,17 @@ class BookTable(QTableView):
         super().resizeEvent(event)
         self._fill_view()
 
-    def _soften_rows(self):
-        """Every other row gets a hint of the text colour. Fusion's own colour can be bright blue."""
-        palette = self.palette()
-        base, text = palette.color(QPalette.Base), palette.color(QPalette.Text)
-        mix = QColor(*(round(0.96 * b + 0.04 * t)
-                       for b, t in zip(base.getRgb()[:3], text.getRgb()[:3])))
-        # Setting it causes another palette change, which then ends here.
-        if palette.color(QPalette.AlternateBase) != mix:
-            changed = QPalette()
-            changed.setColor(QPalette.AlternateBase, mix)
-            self.setPalette(changed)
-
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.PaletteChange:
-            self._soften_rows()
+            look.soften_selection(self)
+
+    def show_covers(self, thumbs):
+        self.thumbs = thumbs
+        thumbs.ready.connect(self.viewport().update)
+
+    def first_column(self):
+        return self.first
 
     def set_columns(self, fields):
         """Change what columns there are, in this order. Those that stay keep their width."""
@@ -690,9 +757,13 @@ class BookTable(QTableView):
             index = keys.index(key)
             header.moveSection(header.visualIndex(index), position)
             usual = self.books.columns[index].width
-            older = OLDER_WIDTHS.get(key, usual - WIDER)
-            if state.get("layout", 0) < LAYOUT and int(width) in (older, older + WIDER):
+            layout = state.get("layout", 0)
+            older = [OLDER_WIDTHS.get(key, usual - WIDER)] if layout < 2 else []
+            older += [WIDTHS_IN_2[key]] if key in WIDTHS_IN_2 else []
+            if layout < LAYOUT and int(width) in [w + more for w in older for more in (0, WIDER)]:
                 width = usual       # nobody chose it
+            if layout < LAYOUT and key == "new size":
+                shown = False       # it is in the column of the size now
             self.widths[key] = max(20, int(width))
             self.setColumnWidth(index, self.widths[key])
             self._hide_column(index, not shown)
@@ -733,6 +804,4 @@ class BookTable(QTableView):
         if not self.books.rows:
             painter = QPainter(self.viewport())
             painter.setPen(self.palette().placeholderText().color())
-            painter.drawText(self.viewport().rect(), Qt.AlignCenter,
-                             "Drop audiobooks or folders here\n\n"
-                             "m4b, m4a, mp3, opus, ogg, flac and mka. The parts of a split book become one.")
+            painter.drawText(self.viewport().rect(), Qt.AlignCenter, EMPTY)

@@ -4,6 +4,20 @@ The text under a version becomes the text of its release on GitHub.
 
 ## 1.7
 
+- **The list of books is easier to read.** Every book has its cover, its status is an icon with a word, and one that
+  failed says why. Finished books are no longer green all over, only those that need attention have a colour.
+- **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is
+  still there, but hidden until you choose it.
+- **A second view shows the books in groups,** by series, author, narrator or genre, with the details beside them. The two buttons at the top right switch
+  between the views. A group can be collapsed, and the button next to them has the kind of groups,
+  the order of the groups and of the books in them, and more details to show.
+- **The chapters of the selected book are shown as a strip,** each as wide as it is long. If there are too many, or if one
+  would only be a sliver, they share a block. Hover over a block to see what is in it.
+- The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
+  the books in the list.
+- The window no longer opens a little lower after every start.
+- There is one bar for the progress of everything, only while there is work. Each book has its own in the list, with
+  its parts.
 - **Stop works at once in every step,** also while the app reads or measures a file, looks for quiet moments,
   joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
   finished book in its place is not interrupted.

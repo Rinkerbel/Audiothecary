@@ -8,11 +8,24 @@ GAP = 2
 NARROWEST = 5       # sections thinner than this lose their gaps
 
 
+def sections(parts, width):
+    """Where every part goes, as (left, width, share that is done)."""
+    if not parts:
+        return [(0, width, 0)]
+    gap = GAP if width / len(parts) >= NARROWEST + GAP else 0
+    scale = (width - gap * (len(parts) - 1)) / sum(length for _, length in parts)
+    left, found = 0, []
+    for done, length in parts:
+        found.append((left, length * scale, min(1, max(0, done / length))))
+        left += length * scale + gap
+    return found
+
+
 class ProgressBar(QWidget):
-    def __init__(self):
+    def __init__(self, height=22):
         super().__init__()
         self.setMinimumWidth(80)
-        self.setFixedHeight(22)
+        self.setFixedHeight(height)
         self.show_parts([])
 
     def show_parts(self, parts, text=""):
@@ -25,16 +38,7 @@ class ProgressBar(QWidget):
         return sum(min(part) for part in self.parts) / total if total else 0
 
     def sections(self, width):
-        """Where every section goes, as (left, width, share that is done)."""
-        if not self.parts:
-            return [(0, width, 0)]
-        gap = GAP if width / len(self.parts) >= NARROWEST + GAP else 0
-        scale = (width - gap * (len(self.parts) - 1)) / sum(length for _, length in self.parts)
-        left, found = 0, []
-        for done, length in self.parts:
-            found.append((left, length * scale, min(1, max(0, done / length))))
-            left += length * scale + gap
-        return found
+        return sections(self.parts, width)
 
     def paintEvent(self, event):
         painter, colors = QPainter(self), self.palette()

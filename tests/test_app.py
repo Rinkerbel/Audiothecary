@@ -26,7 +26,8 @@ from test_source_files import made
 from settings import load_columns, load_fields, save_columns, save_fields
 from progress import ProgressBar
 from sizes import size_text
-from table import ROW_COLORS, Row, by_date, by_number
+from look import status_icon
+from table import Row, by_date, by_number
 from widgets import DateButton, NumberBox, Picture, wrap
 from book_info import chapters_text
 
@@ -211,7 +212,7 @@ def test_a_book_from_an_earlier_time_shows_as_converted(window, m4b):
     drop(window, m4b)
     row = window.rows[0]
     assert (row.status, row.new_size) == ("Already converted", size)
-    assert cell(window, "Status").data(Qt.BackgroundRole).color() == ROW_COLORS["Done"]
+    assert cell(window, "Status").data(Qt.BackgroundRole) is None and status_icon(row) == "good"
     window.output.setText(str(m4b.parent))      # there, the file is the original itself
     assert (row.status, row.new_size) == ("Ready", 0)
 
@@ -258,9 +259,9 @@ def test_live_line_in_the_log(window, m4b, tmp_path):
     window._progress(row, [(40, 40), (20, 80.18)])
     assert row.status == "Converting, 50%, 6x"
     assert row.detail == "0:01:00 of 0:02:00, 1 of 2 parts finished, 0:00:10 left"
-    assert len(window.total.parts) == 1 and len(window.current.parts) == 2
-    assert window.total_percent.text() == window.current_percent.text() == "50%"
-    assert window.current.text and window.log.toPlainText() == before
+    assert len(window.total.parts) == 1 and len(row.parts) == 2
+    assert window.total_percent.text() == "50%" and window.total.isVisible()
+    assert window.log.toPlainText() == before
     assert not window.table.grab().isNull()     # with the bar in the column
     window._finished(row, "Stopped", "")
     window.running = False
@@ -334,7 +335,7 @@ def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_pat
     assert not window.warning_bar.isHidden() and not window.add_files.isEnabled()
 
 
-def test_rows_alternate_softly_in_any_theme(window):
+def test_the_selection_is_soft_in_any_theme(window):
     qt = QApplication.instance()
     usual = qt.palette()
     try:
@@ -342,11 +343,15 @@ def test_rows_alternate_softly_in_any_theme(window):
             palette = QPalette(usual)
             palette.setColor(QPalette.Base, QColor(base))
             palette.setColor(QPalette.Text, QColor(text))
-            palette.setColor(QPalette.AlternateBase, QColor("#0000ff"))
+            palette.setColor(QPalette.Highlight, QColor("#0000ff"))
             qt.setPalette(palette)
             qt.processEvents()
-            mix = window.table.palette().color(QPalette.AlternateBase)
-            assert mix.name() == {"#ffffff": "#f5f5f5", "#1e1e1e": "#272727"}[base]
+            for view in (window.table, window.series):
+                colors = view.palette()
+                assert colors.color(QPalette.HighlightedText).name() == text
+                chosen = colors.color(QPalette.Active, QPalette.Highlight)
+                assert chosen.name() not in (base, "#0000ff")
+                assert abs(chosen.green() - QColor(base).green()) < 50
     finally:
         qt.setPalette(usual)
 
@@ -838,7 +843,7 @@ def test_after_a_stop(window, m4b, tmp_path):
     window.start_button.click()
     assert finish(window) == ["Done", "Stopped"]
     window.signals.log.disconnect(stopping)
-    assert not window.total.parts and not window.current.parts
+    assert not window.total.parts and not window.total.isVisible()
     assert not window.total_percent.text()
     assert "1 of 2 books are finished and 1 not" in window.left.text()
     first = window._targets()[window.rows[0]]
@@ -896,7 +901,7 @@ def test_selected_book_is_only_shown(window, m4b):
     row.status, row.detail = "Failed", "The reason"
     window._show_details()
     assert info.status.text() == "Failed – The reason"
-    color = info.status.palette().color(QPalette.WindowText)
+    color = info.status.palette().color(QPalette.Text)
     assert color.red() > color.green()
     path = info.values["File"]
     path.resize(90, path.height())
@@ -972,7 +977,6 @@ def test_stages_in_the_status(window, m4b, monkeypatch):
     row.status, row.parts = "Waiting", [(60, 60)]
     window._show_stage(row, engine.JOINING)
     assert row.running and window.info.status.text() == "Joining the parts"
-    assert window.current.text.endswith("– Joining the parts")
     window._finished(row, "Stopped", "")
     window._show_stage(row, engine.WRITING)
     assert row.status == "Stopped"

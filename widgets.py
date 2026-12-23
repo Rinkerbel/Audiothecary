@@ -4,13 +4,13 @@ import html
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen,
     QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QHeaderView, QMenu,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QHeaderView, QLabel, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
@@ -600,6 +600,19 @@ class DateButton(QToolButton):
     def pick(self, date):
         self.edit.setText(date.toString(Qt.ISODate))
         self.popup.hide()
+
+
+class ShortLabel(QLabel):
+    """Shortens its text in a narrow window, instead of keeping the window wide."""
+
+    def minimumSizeHint(self):
+        return QSize(40, super().minimumSizeHint().height())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width())
+        self.style().drawItemText(painter, self.rect(), int(Qt.AlignVCenter | Qt.AlignRight), self.palette(),
+                                  self.isEnabled(), text, self.foregroundRole())
 
 
 class CutTips(QObject):

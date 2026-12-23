@@ -21,8 +21,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
-    QWidget,
+    QButtonGroup, QMainWindow, QMenu, QPushButton, QSpinBox, QSplitter, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 import book_list
@@ -43,10 +43,12 @@ from join_dialog import JoinDialog
 from joining import JoinStore
 from made import MadeStore
 import widgets
+from look import Thumbs, change_icon, give_icon
 from lookup_dialog import LookupDialog, Online, can_look_up
 from theme import ThemeButton, follow
 from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
+from series_view import SeriesView
 from sizes import size_text
 from table import MISSING, BookModel, BookTable, Row, clock
 from taskbar import RunProgress
@@ -134,6 +136,7 @@ class Window(QMainWindow):
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         self.edits, self.made = EditStore(folder), MadeStore(folder)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
+        self.changing_view = False
         self.restoring, self.checking, self.checked = False, False, time.monotonic()
         self.unchecked, self.output_away, self.left_out = False, False, 0
         self.check_wanted = False
@@ -214,24 +217,59 @@ class Window(QMainWindow):
         self.add_files.clicked.connect(self._choose_files)
         self.add_folder.clicked.connect(self._choose_folder)
         self.clear.clicked.connect(self._clear)
-        self.count = QLabel()
+        for button, name in ((self.add_files, "add file"), (self.add_folder, "add folder"), (self.clear, "clear")):
+            give_icon(button, name)
+        self.count = widgets.ShortLabel()
+        self.as_table, self.as_series = QToolButton(), QToolButton()
+        self.views = QButtonGroup(self)
+        for button, name, about in ((self.as_table, "table", "Table"), (self.as_series, "series", "In groups")):
+            button.setCheckable(True)
+            button.setAutoRaise(True)
+            button.setToolTip(widgets.wrap(about))
+            button.setAccessibleName(about)
+            give_icon(button, name)
+            self.views.addButton(button)
+        self.as_table.setChecked(True)
+        self.series_options = QToolButton()
+        self.series_options.setAutoRaise(True)
+        self.series_options.setToolTip(widgets.wrap("Groups, order and details"))
+        self.series_options.setAccessibleName("Groups, order and details")
+        give_icon(self.series_options, "settings")
+        self.series_options.hide()
         top = QHBoxLayout()
         for button in (self.add_files, self.add_folder, self.clear):
             top.addWidget(button)
         top.addStretch()
         top.addWidget(self.count)
+        top.addSpacing(10)
+        top.addWidget(self.series_options)
+        top.addWidget(self.as_table)
+        top.addWidget(self.as_series)
 
         self.table = BookTable(self.model)
         if layout := settings.load_layout(self.store):
             self.table.restore_layout(layout)
         self.table.customize.connect(self.customize_columns)
+        self.thumbs = Thumbs(lambda book: engine.read_cover(book, self.tools), self,
+                             Path(self.store.fileName()).parent / "small-covers")
+        self.table.show_covers(self.thumbs)
+        self.series = SeriesView(self.table)
+        self.thumbs.ready.connect(self.series.viewport().update)
+        self.series.opened.connect(self.edit_tags)
+        self.series.restore(settings.load_series_view(self.store))
+        self.series.changed.connect(lambda: settings.save_series_view(self.store, self.series.state()))
+        self.series_options.clicked.connect(lambda: widgets.open_menu(
+            self.series.menu(), self.series_options.mapToGlobal(self.series_options.rect().bottomLeft())))
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(lambda _: self.edit_tags())
-        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.table.customContextMenuRequested.connect(
-            lambda point: widgets.open_menu(self._book_menu(), self.table.viewport().mapToGlobal(point)))
-        QShortcut(QKeySequence.Delete, self.table, self._remove_selected,
-                  context=Qt.WidgetShortcut)
+        for view in (self.table, self.series):
+            view.setContextMenuPolicy(Qt.CustomContextMenu)
+            view.customContextMenuRequested.connect(
+                lambda point, view=view: widgets.open_menu(self._book_menu(), view.viewport().mapToGlobal(point)))
+            QShortcut(QKeySequence.Delete, view, self._remove_selected, context=Qt.WidgetShortcut)
+        self.lists = QStackedWidget()
+        self.lists.addWidget(self.table)
+        self.lists.addWidget(self.series)
 
         self.info = BookInfo()
         self.cover = self.info.cover
@@ -244,10 +282,10 @@ class Window(QMainWindow):
         self.info.description.edit.connect(lambda: self.edit_tags("DESCRIPTION"))
         self.info.extra.addWidget(self.swap, 0, Qt.AlignLeft)
         self.books = Splitter(Qt.Vertical, childrenCollapsible=False)
-        self.books.addWidget(self.table)
+        self.books.addWidget(self.lists)
         self.books.addWidget(self.info)
         self.books.setStretchFactor(0, 1)
-        self.table.setMinimumHeight(110)
+        self.lists.setMinimumSize(300, 110)
 
         self.output = QLineEdit()
         self.output.setPlaceholderText("Choose where the converted books go")
@@ -258,6 +296,7 @@ class Window(QMainWindow):
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
         self.browse.clicked.connect(self._choose_output)
         self.open_output.clicked.connect(self._open_output)
+        give_icon(self.open_output, "folder")
         self.place = _NoWheel()
         for text, where in (("Output folder", engine.FOLDER), ("Next to the originals", engine.NEXT_TO),
                             ("Replace the originals", engine.REPLACE)):
@@ -282,6 +321,7 @@ class Window(QMainWindow):
         self.summary = Value()
         self.opus_button = QPushButton("Opus settings…")
         self.opus_button.clicked.connect(self._edit_settings)
+        give_icon(self.opus_button, "settings")
 
         self.replace = QCheckBox("Allow overwriting")
         self.replace.toggled.connect(self._refresh)
@@ -319,26 +359,25 @@ class Window(QMainWindow):
         encoder.addSpacing(20)
         encoder.addWidget(self.opus_button)
 
-        # One for everything and one for the book that is being converted, with its parts.
-        self.total, self.current = ProgressBar(), ProgressBar()
-        self.total_percent, self.current_percent = QLabel(), QLabel()
-        bars = []
-        for bar, percent in ((self.total, self.total_percent),
-                             (self.current, self.current_percent)):
-            percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            percent.setFixedWidth(percent.fontMetrics().horizontalAdvance("100%") + 4)
-            percent.hide()
-            line = QHBoxLayout()
-            line.addWidget(bar, 1)
-            line.addWidget(percent)
-            bars.append(line)
-        self.left = QLabel()
+        # For everything together. Each book has its own bar in the list. Without work, there is none.
+        self.total, self.total_percent, self.left = ProgressBar(12), QLabel(), QLabel()
+        font = self.total_percent.font()
+        font.setBold(True)
+        self.total_percent.setFont(font)
+        self.total_percent.setFixedWidth(self.total_percent.fontMetrics().horizontalAdvance("100%") + 8)
+        self._show_total([])
+        said = QHBoxLayout()
+        said.addWidget(self.total_percent)
+        said.addWidget(self.left, 1)
         self.start_button = QPushButton("Convert all")
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
         self.selected_button.clicked.connect(self.convert_selected)
         self.update_button = QPushButton("Update tags")
         self.update_button.clicked.connect(lambda: self.update_tags())
+        for button, name in ((self.start_button, "start"), (self.selected_button, "start"),
+                             (self.update_button, "tag")):
+            give_icon(button, name)
         self.puzzle = SourcesButton()
         self.puzzle.clicked.connect(lambda: self.show_sources())
         self.theme = ThemeButton(self.store)
@@ -369,11 +408,7 @@ class Window(QMainWindow):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         for row, (text, line) in enumerate((
-                ("Save to:", saving), ("", options), ("Encoder:", encoder), ("", None),
-                ("All books:", bars[0]), ("This book:", bars[1]))):
-            if line is None:
-                grid.setRowMinimumHeight(row, 6)
-                continue
+                ("Save to:", saving), ("", options), ("Encoder:", encoder))):
             grid.addWidget(QLabel(text), row, 0)
             grid.addLayout(line, row, 1)
         buttons = QHBoxLayout()
@@ -381,7 +416,7 @@ class Window(QMainWindow):
             buttons.addWidget(widget)
         buttons.addStretch()
         # All of one size, and with room for the number of books, so that nothing moves.
-        widest = QPushButton("Convert selected (9999)").sizeHint().width()
+        widest = QPushButton("Convert selected (999)").sizeHint().width() + 14
         for button in (self.update_button, self.selected_button, self.start_button):
             button.setFixedWidth(widest)
             buttons.addWidget(button)
@@ -393,7 +428,8 @@ class Window(QMainWindow):
         layout.addLayout(top)
         layout.addWidget(self.books, 1)
         layout.addLayout(grid)
-        layout.addWidget(self.left)
+        layout.addLayout(said)
+        layout.addWidget(self.total)
         layout.addLayout(buttons)
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
@@ -408,10 +444,62 @@ class Window(QMainWindow):
         self.info.collapsed.connect(self._collapsed)
         if self.store.value("Window/book_collapsed", False, bool):
             self.info.collapse(True)
+        self.info_width = self.store.value("Window/book_width", 320, int)
+        self.views.buttonToggled.connect(lambda button, on: on and self.show_series(button is self.as_series))
+        if self.store.value("Window/view", "table", str) == "series":
+            self.as_series.setChecked(True)
         self.log_height = max(100, self.store.value("Window/log_height", 220, int))
+
+    def show_series(self, on):
+        """Show the books in groups by series, with the details beside them, or as the table."""
+        if on == (self.lists.currentWidget() is self.series):
+            return
+        self.store.setValue("Window/view", "series" if on else "table")
+        if on:
+            self.info_height = self.info.open_height if self.info.is_collapsed else self.info.height()
+            self.info_dividers, self.info_closed = self.info.splitter.sizes(), self.info.is_collapsed
+            if self.info_closed:
+                self.changing_view = True       # it is only open while this view is shown
+                self.info.collapse(False)
+                self.changing_view = False
+        else:
+            self.info_width = self.info.width()
+        focused = self.lists.currentWidget().hasFocus()
+        self.lists.setCurrentIndex(int(on))
+        self.series_options.setVisible(on)
+        self.info.stand(on)
+        self.books.setOrientation(Qt.Horizontal if on else Qt.Vertical)
+        QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+        # sizes() still has those of the other direction here.
+        whole = (self.books.width() if on else self.books.height()) - self.books.handleWidth()
+        info = self.info_width if on else self.info_height
+        self.books.setSizes([max(1, whole - info), info])
+        if on:
+            self.info.splitter.setSizes([700, 300])
+        else:
+            self.info.splitter.setSizes(self.info_dividers)
+            if self.info_closed:
+                self.info.collapse(True)
+        if focused:
+            self.lists.currentWidget().setFocus()
+        rows = self.table.selected_rows()
+        if rows and not (on and self.series.is_folded(rows[0])):
+            self.show_row(rows[0])
+
+    def show_row(self, row):
+        """Select a book and scroll to it, in the view that is shown."""
+        self.table.show_row(row)
+        if self.lists.currentWidget() is self.series:
+            self.series.show_row(row)
+
+    def ordered_rows(self):
+        """All books in the order of the view that is shown."""
+        return (self.series if self.as_series.isChecked() else self.table).ordered_rows()
 
     def _collapsed(self, on):
         """The list gets the height of the details, and gives it back when they are shown again."""
+        if self.changing_view:
+            return
         whole = sum(self.books.sizes())
         if on:
             if self.isVisible():
@@ -575,6 +663,7 @@ class Window(QMainWindow):
             self.check_files(True)
         else:
             self.unchecked = False
+            self.thumbs.tidy([])
 
     def _save_list(self):
         self.saving.stop()
@@ -638,10 +727,13 @@ class Window(QMainWindow):
                 self.saving.start()
             different |= self._mark(row, gone)
         if different:
+            self.thumbs.forget()
             self.covers.forget()        # one that could not be read is there again
         if different or first:
             self._refresh()
             self._show_details()
+        if first:
+            self.thumbs.tidy(row.book for row in self.rows)
         if self.check_wanted:
             self.check_files()
 
@@ -773,7 +865,7 @@ class Window(QMainWindow):
         rows = self._editable_rows()
         if rows:
             # In the order that the list has now. Saving a book may give it another place.
-            order = [row for row in self.table.ordered_rows() if row.status != MISSING]
+            order = [row for row in self.ordered_rows() if row.status != MISSING]
             by_book = {id(row.book): row for row in order}
             editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup,
                                start, [row.book for row in order])
@@ -781,7 +873,7 @@ class Window(QMainWindow):
             editor.saved.connect(lambda books: self._edited([by_book[id(b)] for b in books]))
             editor.exec()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
-                self.table.show_row(last)
+                self.show_row(last)
             self._remember_lookup()
 
     # ---- newer files of the lookup sources
@@ -1048,6 +1140,8 @@ class Window(QMainWindow):
             widget.setEnabled(not self.running)
         self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
         self.start_button.setText("Stop" if self.running else "Convert all")
+        change_icon(self.start_button, "stop" if self.running else "start")
+        self.thumbs.pause(self.running and self._where() == engine.REPLACE)
         self.start_button.setEnabled(self.running and not self.stop.is_set() or self._is_ready())
         self._count_selected()
         self.model.lock(self.running)
@@ -1235,7 +1329,7 @@ class Window(QMainWindow):
 
     def update_tags(self):
         """Write the tags of the selected books, or of all, without encoding anything."""
-        rows = self.table.selected_rows() or self.table.ordered_rows()
+        rows = self.table.selected_rows() or self.ordered_rows()
         if not self._why_no_update(rows):
             self._start(rows, update=True)
 
@@ -1245,7 +1339,7 @@ class Window(QMainWindow):
             self.left.setText("Stopping…")
             self._refresh()
             return
-        self._start(self.table.ordered_rows())
+        self._start(self.ordered_rows())
 
     def _start(self, rows, chosen=False, update=False):
         """chosen says that the user selected just these books. With update, only tags are written."""
@@ -1485,31 +1579,23 @@ class Window(QMainWindow):
         if self.running and not (self.updating and time.monotonic() - self.started < 1):
             self.outside.show(self.total.share(), any(row.status == "Failed" for row, _, _ in self.job))
 
+    def _show_total(self, parts):
+        self.total.show_parts(parts)
+        self.total_percent.setText(f"{self.total.share():.0%}" if self.total.parts else "")
+        for widget in (self.total, self.total_percent):
+            widget.setVisible(bool(self.total.parts))
+
     def _show_progress(self):
         if self.updating:
             done = sum(row.status not in ("Waiting", *engine.STAGES) for row, _, _ in self.job)
-            self.total.show_parts([(done, len(self.job))])
-            self.current.show_parts([])
-            self.total_percent.setText(f"{self.total.share():.0%}")
-            self.current_percent.clear()
+            self._show_total([(done, len(self.job))])
             if done:
                 self.left.setText(f"{done} of {len(self.job)} books looked at.")
             self._show_outside()
             return
         work = [(row, self._work(row)) for row, _, only_tags in self.job if not only_tags]
         everything = sum(seconds for _, seconds in work)
-        self.total.show_parts([(sum(row.seconds for row, _ in work), everything)])
-        # The first one that is being encoded, or else one that is about to be ready.
-        running = [row for row, _ in work if row.running]
-        row = next((r for r in running if r.status not in engine.STAGES), (running or [None])[0])
-        name = row.book.title or row.book.path.stem if row else ""
-        if row and row.status in engine.STAGES:
-            name += f" – {row.status}"
-        self.current.show_parts(row.parts or [(0, 1)] if row else [], name)
-        self.current.setToolTip(widgets.wrap(row.detail if row else ""))
-        for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
-            label.setText(f"{bar.share():.0%}" if bar.parts else "")
-            label.setVisible(bool(bar.parts) or self.running)
+        self._show_total([(sum(row.seconds for row, _ in work), everything)])
         self._show_outside()
 
     def _show_stage(self, row, stage):
@@ -1591,9 +1677,7 @@ class Window(QMainWindow):
         self.left_out += gone
         if self.updating:
             self.left.setText(self._say_updated())
-            for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
-                bar.show_parts([])
-                label.clear()
+            self._show_total([])
             self._refresh()
             return
         text = f"{good} of {len(self.job)} books converted and checked."
@@ -1610,10 +1694,7 @@ class Window(QMainWindow):
                     + (f", {bad} failed" if bad else "")
                     + (f" and {left} not. Convert all starts those from the beginning."
                        if left else "."))
-            for bar, label in ((self.total, self.total_percent),
-                               (self.current, self.current_percent)):
-                bar.show_parts([])
-                label.clear()
+            self._show_total([])
         text += self._say_left_out()
         done = [row for row, _, _ in self.job if row.status == "Done"]
         if self.remove_done.isChecked() and done:
@@ -1637,10 +1718,13 @@ class Window(QMainWindow):
         self.closing.set()
         self._save_columns()
         settings.save_place(self)
-        self.store.setValue("Window/book_height", self.info_height if self.info.is_collapsed
+        standing = self.info.standing
+        self.store.setValue("Window/book_height", self.info_height if self.info.is_collapsed or standing
                             else self.info.height())
+        self.store.setValue("Window/book_width", self.info.width() if standing else self.info_width)
         if not self.info.is_collapsed:
-            self.store.setValue("Window/book_dividers", self.info.splitter.sizes())
+            self.store.setValue("Window/book_dividers", self.info_dividers if standing
+                                else self.info.splitter.sizes())
         self.store.setValue("Window/log_height", self.log_panel.height()
                             if self.log_button.isChecked() else self.log_height)
         if self.running:

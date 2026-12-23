@@ -1,13 +1,16 @@
 """The part of the main window about the selected book."""
 
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QPalette, QPixmap
+import math
+
+from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QPalette, QPixmap, QTextOption
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
-    QSplitter, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
+    QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 import widgets
+from look import ChapterStrip, icon_label
 from sizes import size_text
 from table import RED, ROW_COLORS, clock, joined_from
 from theme import follow
@@ -21,12 +24,24 @@ DIFFERENT = "different values"
 class Cover(Picture):
     clicked = Signal(QPoint)
     least = 120         # pixels
+    lowest = 60         # above the details, so that a low window has room for those
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
 
+    def stand(self, on):
+        """Above the details, the cover has their width, and not beside them their height."""
+        self.standing = on
+        self.setMinimumSize(0, self.lowest if on else 0)
+        self.setMaximumSize(16777215, 240 if on else 16777215)
+        self.fit()
+
+    standing = False
+
     def fit(self):
+        if self.standing:
+            return
         self.setFixedWidth(max(self.least, min(self.height(), 360)))
 
     def mouseReleaseEvent(self, event):
@@ -108,6 +123,55 @@ class Description(QTextBrowser):
         return menu
 
 
+class Lines(QTextEdit):
+    """Text that can be selected, as high as it needs to be. Unlike in a QLabel, a long path is broken off."""
+
+    MOST = 5        # lines, more are scrolled to
+
+    def __init__(self):
+        super().__init__(readOnly=True, acceptRichText=False)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMinimumWidth(40)
+        self.viewport().setAutoFillBackground(False)
+        self.document().setDocumentMargin(0)
+        self.setPalette(self.clear_palette())
+        self.setText("")
+
+    @staticmethod
+    def clear_palette():
+        palette = QPalette()
+        palette.setColor(QPalette.Base, Qt.transparent)
+        return palette
+
+    def text(self):
+        return self.toPlainText()
+
+    def setText(self, text):
+        if text != self.text():         # a selection stays while nothing changes
+            self.setPlainText(text)
+        self._fit()
+
+    def _fit(self):
+        line = self.fontMetrics().lineSpacing()
+        needed = math.ceil(self.document().size().height())
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarAsNeeded if needed > self.MOST * line else Qt.ScrollBarAlwaysOff)
+        self.setFixedHeight(max(line, min(needed, self.MOST * line)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange:
+            self._fit()
+
+
 def audio_facts(book):
     """The codec with its profile and bitrate, and the sound that comes out."""
     codec = CODECS.get(book.codec, book.codec)
@@ -152,7 +216,7 @@ class BookInfo(QGroupBox):
 
     def __init__(self):
         super().__init__("Selected book")
-        self.tint, self.is_collapsed = None, False
+        self.tint, self.is_collapsed, self.has_values = None, False, False
         self.cover = Cover()
         self.cover.setCursor(Qt.PointingHandCursor)
         self.title, self.author, self.narrator = Value(), Value(), Value()
@@ -176,13 +240,12 @@ class BookInfo(QGroupBox):
         self.values = {name: Value() for name in [*self.TAGS, *self.FILE]}
         self.values["File"] = Value(Qt.ElideMiddle)
         self.captions = {}
-        self.notes = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.status = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.notes, self.status = Lines(), Lines()
         self.description = Description()
+        self.strip, self.standing = ChapterStrip(), False
+        self.strip.hide()
 
-        groups = QHBoxLayout()
+        self.groups = groups = QHBoxLayout()
         for names, stretch in ((self.TAGS, 1), (self.FILE, 1)):
             groups.addLayout(self._grid(names), stretch)
         groups.setSpacing(20)
@@ -200,6 +263,7 @@ class BookInfo(QGroupBox):
         middle.addWidget(self.notes)
         self.extra = QHBoxLayout()      # for a button about this book
         middle.addLayout(self.extra)
+        self.middle = middle
         middle.addStretch(1)        # all the room that is left goes here
         self.splitter = QSplitter(Qt.Horizontal, childrenCollapsible=False)
         self.splitter.setHandleWidth(25)    # room on both sides, which can be dragged as well
@@ -210,7 +274,7 @@ class BookInfo(QGroupBox):
         self.splitter.setStretchFactor(1, 1)
         self.facts.setMinimumWidth(320)
         # The title has the whole width, and the description starts next to the details.
-        right = QVBoxLayout()
+        self.right = right = QVBoxLayout()
         right.setContentsMargins(6, 0, 0, 0)
         right.setSpacing(2)
         top = QHBoxLayout()
@@ -219,16 +283,58 @@ class BookInfo(QGroupBox):
         top.addWidget(self.problem)
         top.addWidget(self.arrow, 0, Qt.AlignTop)
         right.addLayout(top)
-        for widget in (self.people, self.author, self.narrator):
-            right.addWidget(widget)
+        right.addWidget(self.people)
+        self.names, self.name_icons = QVBoxLayout(), []
+        self.names.setSpacing(2)
+        for value, name in ((self.author, "author"), (self.narrator, "narrator")):
+            sign, line = icon_label(name, name.capitalize()), QHBoxLayout()
+            line.setSpacing(6)
+            line.addWidget(sign)
+            line.addWidget(value, 1)
+            self.names.addLayout(line)
+            self.name_icons.append(sign)
+        right.addLayout(self.names)
         self.splitter.setContentsMargins(0, 6, 0, 0)
         right.addWidget(self.splitter, 1)
-        layout = QHBoxLayout(self)
+        right.addWidget(self.strip)
+        self.across = layout = QHBoxLayout(self)
         layout.addWidget(self.cover)
         layout.addLayout(right, 1)
         follow(self.status, self._color_status)
         follow(self.joined, lambda: self.joined.setPixmap(sheets_icon(
             self.palette().color(QPalette.PlaceholderText)).pixmap(18, 18)))
+
+    NOT_STANDING = ("Sound", "Cover", "File")       # there is less room, and these are looked at least
+
+    def stand(self, on):
+        """Beside the list instead of below it, with everything in one column."""
+        self.standing = on
+        down = QBoxLayout.TopToBottom if on else QBoxLayout.LeftToRight
+        for layout in (self.across, self.groups):
+            layout.setDirection(down)
+        self.groups.setSpacing(1 if on else 20)
+        self.across.setStretch(0, 1 if on else 0)
+        self.across.setStretch(1, 2 if on else 1)
+        self.splitter.setOrientation(Qt.Vertical if on else Qt.Horizontal)
+        self.splitter.setHandleWidth(9 if on else 25)
+        self.facts.setMinimumWidth(0 if on else 320)
+        self.description.setMinimumHeight(42 if on else 0)      # two lines
+        # Right below the details, or as wide as those and the description together.
+        (self.right if on else self.middle).removeWidget(self.strip)
+        if on:
+            self.middle.insertWidget(self.middle.count() - 1, self.strip)
+        else:
+            self.right.addWidget(self.strip)
+        self.cover.stand(on)
+        self.arrow.setVisible(not on)
+        self._show_names()
+
+    def _show_names(self):
+        """The captions and values that there is room for."""
+        for name, field in self.values.items():
+            shown = not (self.standing and name in self.NOT_STANDING)
+            field.setVisible(shown)
+            self.captions[name].setVisible(shown and self.has_values)
 
     def collapse(self, on):
         """Only show a small cover, the title and one line with the author and narrator."""
@@ -239,6 +345,9 @@ class BookInfo(QGroupBox):
         self._name_arrow("Show the book details" if on else "Collapse the book details")
         for widget in (self.author, self.narrator, self.splitter):
             widget.setVisible(not on)
+        for sign, value in zip(self.name_icons, (self.author, self.narrator)):
+            sign.setVisible(bool(value.full) and not on)
+        self._show_strip()
         self.people.setVisible(on)
         self._show_problem()
         self._show_joined()
@@ -251,6 +360,12 @@ class BookInfo(QGroupBox):
             self.setMaximumHeight(self.minimumSizeHint().height())
         self.cover.fit()
         self.collapsed.emit(on)
+
+    def _show_strip(self, chapters=None):
+        """chapters are their lengths and names."""
+        if chapters is not None:
+            self.strip.show_chapters(*chapters)
+        self.strip.setVisible(bool(self.strip.lengths) and not self.is_collapsed)
 
     def _name_arrow(self, text):
         self.arrow.setToolTip(wrap(text))
@@ -286,11 +401,11 @@ class BookInfo(QGroupBox):
         self._show_problem("\n\n".join(failed + self.warnings))
 
     def _color_status(self):
-        palette, dark = QPalette(), QApplication.palette().color(QPalette.Window).lightness() < 128
+        palette, dark = self.status.clear_palette(), QApplication.palette().color(QPalette.Window).lightness() < 128
         tint = self.tint
         if tint:
             color = QColor.fromHsv(tint.hue(), 130 if dark else 220, 225 if dark else 130)
-            palette.setColor(QPalette.WindowText, color)
+            palette.setColor(QPalette.Text, color)
         self.status.setPalette(palette)
 
     def _grid(self, names):
@@ -314,16 +429,20 @@ class BookInfo(QGroupBox):
     def _show(self, title, author="", narrator="", description="", notes=(), tooltips=None,
               **values):
         self.title.show_text(title)
-        self.author.show_text(author)
-        self.narrator.show_text(narrator)
-        both = [author, narrator[:1].lower() + narrator[1:] if author else narrator]
+        both = [author and "by " + author, narrator and "read by " + narrator]
+        self.author.show_text(both[0])
+        self.narrator.show_text(both[1])
         self.people.show_text(", ".join(filter(None, both)))
+        for sign, text in zip(self.name_icons, (author, narrator)):
+            sign.setVisible(bool(text) and not self.is_collapsed)
+        self._show_strip(([], []))
+        self.has_values = bool(values)
         self.warnings = []
         self._show_problem("")
         self._show_joined("")
         for name, field in self.values.items():
             field.show_text(values.get(name, ""), (tooltips or {}).get(name, ""))
-            self.captions[name].setVisible(bool(values))
+        self._show_names()
         self.captions["Status"].hide()
         self.status.hide()
         self.notes.setText("\n".join(notes))
@@ -371,8 +490,8 @@ class BookInfo(QGroupBox):
             covers = sum(b.has_cover for b in books)
             author, narrator = tag("author"), tag("narrator")
             self._show(f"{len(rows)} books selected",
-                       "by " + ("different authors" if author == DIFFERENT else author),
-                       "Read by " + ("different people" if narrator == DIFFERENT else narrator),
+                       "different authors" if author == DIFFERENT else author,
+                       "different people" if narrator == DIFFERENT else narrator,
                        "" if description == DIFFERENT else description,
                        ["Right-click them to edit all their tags at once."],
                        tooltips, **values, Cover=f"{covers} of {len(books)} books have one",
@@ -396,12 +515,13 @@ class BookInfo(QGroupBox):
         if book.files:
             file = f"Joined from {len(book.files)} files in {book.path.parent}"
             tooltips = {**tooltips, "File": "\n".join(str(path) for path in book.originals)}
-        self._show(book.title or book.path.stem, f"by {book.author or 'unknown author'}",
-                   f"Read by {book.narrator or 'unknown narrator'}", description, notes + warnings, tooltips,
+        self._show(book.title or book.path.stem, book.author or "unknown author",
+                   book.narrator or "unknown narrator", description, notes + warnings, tooltips,
                    **values,
                    Cover=(cover[1] or "none") if cover else "", File=file)
         self.cover.show_picture(*((cover[0],) if cover else (None, None)))
         self.warnings = warnings
+        self._show_strip((lengths(book), [name for _, name in book.chapters]))
         self._show_joined(joined_from(book) if book.files else "")
         self.show_status(row)
         self.captions["Status"].show()

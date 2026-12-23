@@ -18,7 +18,8 @@ of the Opus options.
    several files, see below.
 2. Check the output folder. It starts as `Converted` inside the folder you dropped. All books go straight
    into it, unless you tick **Keep folder structure**.
-3. Press **Convert all** or **Convert selected**. Converted books turn green in the list, failed ones red.
+3. Press **Convert all** or **Convert selected**. Converted books get a green sign in the list, and failed ones are
+   red and say why.
 
 The title of the window begins with the progress of all books, and on Windows its icon on the taskbar shows it
 too. That bar turns red if a book failed, and stays until you go to the window.
@@ -54,6 +55,21 @@ series.
 - With **Replace the originals**, all files of the book go to the recycle bin after the new one is finished.
 
 ## The list of books
+
+The two buttons at the top right choose how it looks. The table has a column for everything, which you can sort, move,
+hide and edit in. The other view has larger rows in groups, by series at first, with the details of the selected book
+beside them. A click on the name of a group selects all of its books, and the arrow in front of it or a double click
+collapses it. Collapsed books are still converted by **Convert all**. The button with the sliders, next to those two,
+has the rest: groups by series, author, narrator, genre or none, the order of the groups, the order of the books in
+each group, more details to show for each book, and collapsing or expanding everything. A book with several
+genres is in the group of each of them, and is still converted once.
+
+Both show the same books, and **Convert all** takes them in the order that you see. Small copies of the covers are kept
+in the data folder, in `small-covers`, so that the list shows them at once. You can delete that folder at any time.
+
+Below the details, a strip shows the chapters, each as wide as it is long. If a book has more chapters than fit, several
+of them share a block, and a line says how many. A very short one, such as an introduction, joins the next one. Hover
+over a block to see which chapters are in it.
 
 The app remembers the list, so the books are there again at the next start. It is in `book-list.json`, in the
 data folder. **Clear list** empties it, and never touches the books themselves.
