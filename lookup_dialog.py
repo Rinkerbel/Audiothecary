@@ -2,29 +2,36 @@
 
 import sys
 import threading
+import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyledItemDelegate, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
+    QHeaderView,     QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
+import check_window
 import lookup
+import settings
+import widgets
+from cover_options import CoverOptions
 from fields import Field
 from sources import BUILT_IN
-from widgets import NumberBox, picture_info
+from widgets import NumberBox, Picture, RowDragger, picture_info
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
-THUMBNAIL, PREVIEW = 56, 190
+THUMBNAIL, LARGE_THUMBNAIL = 56, 110
 PATIENCE = 90       # seconds, then a source has no answer
 TICK, NAME, OLD, NEW = range(4)     # columns of the comparison
 REMOVES = "(removes this tag)"
 # Offered as well, if the tag editor has no field for them.
-MORE_FIELDS = [Field("Subtitle", "SUBTITLE"), Field("ISBN", "ISBN"),
+MORE_FIELDS = [Field("Subtitle", "SUBTITLE"), Field("ASIN", "ASIN"), Field("ISBN", "ISBN"),
                Field("Copyright", "COPYRIGHT")]
 
 
@@ -43,6 +50,21 @@ class Online:
     source: str = BUILT_IN[0].name
     region: str = "us"
     read_cover: Callable = lambda book: None        # gives the picture of a book
+    browser: str = ""       # for the window for checks on Linux, a name or a path
+
+
+@dataclass
+class View:
+    """What was found and chosen for a book in one place, for when the user comes back to it."""
+    text: str
+    status: str
+    results: list
+    clear: bool
+    row: int
+    values: dict                    # tag or field: (text, whether it is ticked)
+    cover: bool
+    names: lookup.Chapters | None   # with what the user typed
+    chapters: bool
 
 
 class _Answers(QObject):
@@ -81,6 +103,41 @@ class _Ticks(QStyledItemDelegate):
             option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
 
 
+class _AllBox(QCheckBox):
+    """The checkbox in the header of the first column. It lies on the header, so it never sorts."""
+
+    def __init__(self, table):
+        super().__init__(table.horizontalHeader())
+        self.header = table.horizontalHeader()
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.header.sectionResized.connect(lambda *_: self.place())
+        self.header.geometriesChanged.connect(self.place)
+        palette = self.palette()
+        text, back = palette.color(QPalette.Text), palette.color(QPalette.Base)
+        if text.lightness() > back.lightness():         # as in _Ticks
+            palette.setColor(QPalette.Base, back.lighter(170))
+            palette.setColor(QPalette.Window, QColor("#c0c0c0"))
+            self.setPalette(palette)
+        self.show_state(0, 0)
+
+    def place(self):
+        size = self.sizeHint()
+        self.move(self.header.sectionViewportPosition(TICK)
+                  + (self.header.sectionSize(TICK) - size.width()) // 2,
+                  (self.header.height() - size.height()) // 2)
+        self.resize(size)
+
+    def show_state(self, ticked, possible):
+        """How many rows are ticked, and how many can be."""
+        self.setEnabled(possible > 0)
+        self.setTristate(0 < ticked < possible)
+        self.setCheckState(Qt.Unchecked if not ticked else
+                           Qt.Checked if ticked >= possible else Qt.PartiallyChecked)
+        self.all_ticked = 0 < possible <= ticked
+        self.setToolTip("Deselect all" if self.all_ticked else "Select all")
+        self.setAccessibleName(self.toolTip())
+
+
 class _Editor(QStyledItemDelegate):
     """Edits a whole text, of which the cell only shows one line. It calls edited(row, text)."""
 
@@ -98,7 +155,7 @@ class _Editor(QStyledItemDelegate):
         place = option.rect
         if isinstance(editor, QPlainTextEdit):
             inside = editor.parent().rect()
-            place.setHeight(min(150, inside.height()))
+            place.setHeight(min(max(150, place.height()), inside.height()))
             place.moveBottom(min(place.bottom(), inside.bottom()))
         editor.setGeometry(place)
 
@@ -115,10 +172,11 @@ class _Editor(QStyledItemDelegate):
 class LookupDialog(QDialog):
     """Goes through the books one by one. The result is in self.chosen, and nothing else changes.
 
-    chosen has a Choice for the number of every book for which something was taken over.
+    chosen has a Choice for the number of every book for which something was taken over. With
+    covers_only, there is nothing else to choose.
     """
 
-    def __init__(self, books, fields, online=None, parent=None):
+    def __init__(self, books, fields, online=None, parent=None, covers_only=False):
         super().__init__(parent)
         self.online = online or Online()
         names = {f.name for f in fields}
@@ -126,7 +184,9 @@ class LookupDialog(QDialog):
         self.books, self.names, self.ways = books, lookup.Chapters(), []
         self.at, self.chosen, self.results, self.searching = -1, {}, [], False
         self.jobs, self.number = {}, 0      # number: (what to do with the answer, its Event)
-        self.waiting = False
+        self.waiting, self.covers_only = False, covers_only
+        self.views, self.here, self.restoring, self.last = {}, None, None, None
+        self.reader, self.again, self.clear, self.way = None, None, False, None
         self.answers = _Answers()
         self.answers.ready.connect(self._answered)
 
@@ -144,7 +204,7 @@ class LookupDialog(QDialog):
         self.place.setToolTip("Where to search. Only this site is asked.")
         self.place.currentIndexChanged.connect(self._other_source)
         self.region.setToolTip("The store to search. Each has its own editions and ASINs.")
-        self.region.activated.connect(self._other_region)
+        self.region.activated.connect(lambda _: self._other_region())
         self._list_regions()
         self.go = QPushButton("Search")
         self.go.clicked.connect(self.search)
@@ -153,10 +213,34 @@ class LookupDialog(QDialog):
         line.addWidget(self.place)
         line.addWidget(self.region)
         line.addWidget(self.go)
+        self.more = QToolButton(text="More", popupMode=QToolButton.InstantPopup)
+        self.menu = QMenu(self)
+        self.menu.aboutToShow.connect(self._fill_menu)
+        self.more.setMenu(self.menu)
+        line.addWidget(self.more)
+        self.person = QWidget()         # only shown if a site wants to see a person
+        help_line = QHBoxLayout(self.person)
+        help_line.setContentsMargins(0, 0, 0, 0)
+        for text, tip, action in (
+                ("Open the page here…", "Pass the check in a small window. The app then reads the "
+                 "page from it.", self._open_check),
+                ("Open in browser", "To save the page there and open it here",
+                 lambda: webbrowser.open(self.person_address)),
+                ("Open saved page…", "A page that you saved with your browser. You can also drop "
+                 "it on this window.", self._choose_page),
+                ("Try again", "", lambda: self.again())):
+            button = QPushButton(text, toolTip=tip)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda _, a=action: a())
+            help_line.addWidget(button)
+        help_line.addStretch()
+        self.person.hide()
+        self.setAcceptDrops(True)
 
         self.found = _table(RESULT_COLUMNS)
-        self.found.setIconSize(QSize(THUMBNAIL, THUMBNAIL))
-        self.found.verticalHeader().setDefaultSectionSize(THUMBNAIL + 4)
+        side = LARGE_THUMBNAIL if covers_only else THUMBNAIL
+        self.found.setIconSize(QSize(side, side))
+        self.found.verticalHeader().setDefaultSectionSize(side + 4)
         for column, width in enumerate((270, 140, 140, 150, 110, 70)):
             self.found.setColumnWidth(column, width)
         self.found.horizontalHeader().setStretchLastSection(True)
@@ -169,7 +253,13 @@ class LookupDialog(QDialog):
         self.values.setItemDelegateForColumn(
             NEW, _Editor(self.values, self._edit_value, self._kind))
         self.values.setItemDelegateForColumn(TICK, _Ticks(self.values))
-        self.values.setToolTip("Double-click a found value to change it")
+        self.all = _AllBox(self.values)
+        self.all.clicked.connect(self._tick_all)
+        self.values.setToolTip("Double-click a found value to change it. Drag the lower border of "
+                               "a row to make it higher.")
+        self.values.setWordWrap(True)
+        self.dragger = RowDragger(self.values)
+        self.dragger.released.connect(self._remember_height)
         self.values.horizontalHeader().setMinimumSectionSize(28)
         self.values.setColumnWidth(TICK, 28)
         self.values.setColumnWidth(NAME, 110)
@@ -193,55 +283,82 @@ class LookupDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.values, "Tags")
         self.tabs.addTab(page, "Chapter names")
-        self.now, self.new = QLabel(alignment=Qt.AlignCenter), QLabel(alignment=Qt.AlignCenter)
+        self.now, self.new = Picture(), Picture()
         self.cover = QCheckBox("Replace the cover")
         self.cover.toggled.connect(self._ticks_changed)
+        self.options = CoverOptions(show_before=False)
+        self.options.touched.connect(lambda: self.cover.setChecked(True))
+        self.options.changed.connect(lambda: self.new.show_picture(self.options.data))
         self.chapters = QCheckBox("Replace the chapter names")
         self.chapters.setToolTip("The chapters keep their times")
         self.chapters.toggled.connect(self._ticks_changed)
-        covers = QGridLayout()
+        panel = QWidget()
+        covers = QGridLayout(panel)
+        covers.setContentsMargins(4, 0, 0, 0)
         self.now_info, self.new_info = QLabel(), QLabel()
-        for column, info in enumerate((self.now_info, self.new_info)):
+        for column, (caption, picture, info) in enumerate((
+                ("Current", self.now, self.now_info), ("Found", self.new, self.new_info))):
+            picture.setMinimumSize(130, 110)
             info.setAlignment(Qt.AlignCenter)
-            covers.addWidget(info, 2, column)
-        for column, (caption, label) in enumerate((("Current", self.now), ("Found", self.new))):
-            label.setFixedSize(PREVIEW, PREVIEW)
             covers.addWidget(QLabel(caption, alignment=Qt.AlignCenter), 0, column)
-            covers.addWidget(label, 1, column)
+            covers.addWidget(picture, 1, column)
+            covers.addWidget(info, 2, column)
+            covers.setColumnStretch(column, 1)
+        covers.setRowStretch(1, 1)
         covers.addWidget(self.cover, 3, 0, 1, 2)
-        covers.addWidget(self.chapters, 4, 0, 1, 2)
-        covers.setRowStretch(5, 1)
-        lower = QHBoxLayout()
-        lower.addWidget(self.tabs, 1)
-        lower.addLayout(covers)
+        covers.addWidget(self.options, 4, 0, 1, 2)
+        covers.addWidget(self.chapters, 5, 0, 1, 2)
+        self.sides = QSplitter(Qt.Horizontal, childrenCollapsible=False)
+        self.sides.addWidget(self.tabs)
+        self.sides.addWidget(panel)
+        self.sides.setStretchFactor(0, 1)
+        self.sides.setSizes([660, 400])
+        self.dividers = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.dividers.addWidget(self.found)
+        self.dividers.addWidget(self.sides)
+        self.dividers.setStretchFactor(0, 1)
+        self.dividers.setStretchFactor(1, 1)
+        self.dividers.setSizes([330, 400])
+        self.found.setMinimumHeight(90)
+        self.tabs.setMinimumSize(300, 110)
+        if covers_only:
+            for widget in (self.tabs, self.chapters, self.cover):
+                widget.hide()
 
         several = len(books) > 1
-        self.use = QPushButton("Use and go to next" if several else "Use ticked values")
+        self.use = QPushButton("Use and go to next" if several else
+                               "Use this cover" if covers_only else "Use ticked values")
+        self.back = QPushButton("Back")
+        self.back.setToolTip("To the book before. What you chose there is still there.")
+        self.back.clicked.connect(lambda: self.go_to(self.at - 1))
         self.use.clicked.connect(self.take_over)
         self.skip, self.finish = QPushButton("Skip"), QPushButton("Finish")
-        self.skip.clicked.connect(self.next_book)
+        self.skip.clicked.connect(self.skip_book)
+        self.skip.setToolTip("Takes nothing over for this book")
         self.finish.clicked.connect(self.accept)
         self.finish.setToolTip("Keeps what you took over so far and leaves out the other books")
-        for button in (self.skip, self.finish):
+        for button in (self.back, self.skip, self.finish):
             button.setVisible(several)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         bottom = QHBoxLayout()
         bottom.addWidget(QLabel("Your files do not change until you save and convert."), 1)
-        for button in (self.use, self.skip, self.finish, cancel):
+        for button in (self.back, self.use, self.skip, self.finish, cancel):
             bottom.addWidget(button)
-        for button in (self.go, self.use, self.skip, self.finish, cancel):
+        for button in (self.go, self.back, self.use, self.skip, self.finish, cancel):
             button.setAutoDefault(False)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.heading)
         layout.addLayout(line)
         layout.addWidget(self.status)
-        layout.addWidget(self.found, 3)
-        layout.addLayout(lower, 2)
+        layout.addWidget(self.person)
+        layout.addWidget(self.dividers, 1)
         layout.addLayout(bottom)
-        self.setWindowTitle("Look up online")
-        self.resize(1020, 760)
+        self.setWindowTitle("Look up covers online" if covers_only else "Look up online")
+        self.resize(1100, 860)
+        settings.keep_size(self, "cover_lookup" if covers_only else "lookup",
+                           dividers=self.dividers, sides=self.sides)
         self.next_book()
 
     # ---- work that waits for the internet
@@ -265,7 +382,9 @@ class LookupDialog(QDialog):
                     pass        # the window is gone
 
         threading.Thread(target=work, daemon=True).start()
-        QTimer.singleShot(int(PATIENCE * 1000), self, lambda: self._give_up(number))
+        # With a window for a check, a person has to do something first.
+        patience = 600 if self.source.name in lookup.readers else PATIENCE
+        QTimer.singleShot(int(patience * 1000), self, lambda: self._give_up(number))
 
     def _answered(self, number, result, problem):
         if number in self.jobs:
@@ -290,6 +409,7 @@ class LookupDialog(QDialog):
 
     def done(self, result):
         self._stop()
+        self._close_reader()
         super().done(result)
 
     def _explain(self, problem):
@@ -314,18 +434,122 @@ class LookupDialog(QDialog):
         self.region.setVisible(bool(self.source.regions))
 
     def _other_region(self):
+        self._leave()
         self.online.region = self.region.currentData()
+        self._arrive(self.text.text().strip())
 
     def _other_source(self):
-        self.online.source = self.source.name
         usual = not self.ways or self.text.text().strip() == self.ways[0].text
-        self._stop()
-        self._show([])      # another source knows nothing about these
+        text = "" if usual else self.text.text().strip()
+        self._leave()
+        self._close_reader()
+        self.online.source = self.source.name
         self._list_regions()
+        self._arrive(text)
+
+    # ---- coming back to what was shown before
+
+    def _leave(self):
+        """Remember what is shown for this book and place."""
+        if self.here and self.results and not self.searching:
+            rows = self.found.selectionModel().selectedRows()
+            values = {self._field(row).name: (self.values.item(row, NEW).data(Qt.UserRole),
+                                              self.values.item(row, TICK).checkState() == Qt.Checked)
+                      for row in range(self.values.rowCount())}
+            self.views[self.here] = View(
+                self.text.text(), self.status.text(), self.results, self.clear,
+                rows[0].row() if rows else 0, values, self.cover.isChecked(),
+                None if self.waiting else self.names, self.chapters.isChecked())
+        self._stop()
+
+    def _arrive(self, text=""):
+        """Show this book in this place, as it was left or with a new search."""
+        self.here = (self.at, self.source.name, self.region.currentData() or "")
         self.ways = lookup.searches(self.book, self.source)
-        if usual:
-            self.text.setText(self.ways[0].text if self.ways else "")
-        self.status.setText(f"Press Search to ask {self.source.name}.")
+        self.person.hide()
+        if view := self.views.get(self.here):
+            self.text.setText(view.text)
+            self.status.setText(view.status)
+            self.last = self.here, view.text.strip()
+            self.restoring = view
+            self._show(view.results, view.clear, view.row)
+            return
+        self.text.setText(text or (self.ways[0].text if self.ways else ""))
+        self._show([])
+        if self.text.text():
+            self._search()
+        else:
+            self.status.setText("This book has no tags to search with. Type a title.")
+
+    # ---- a site that wants to see a person
+
+    def _report(self, problem, again, before=""):
+        self.status.setText(before + self._explain(problem))
+        if isinstance(problem, lookup.NeedsPerson):
+            self.again, self.person_address = again, problem.address
+            self._close_reader()        # it only opens after a click
+            self.person.show()
+
+    def _open_check(self):
+        self._close_reader()
+        self.reader = check_window.make_reader(self, self.online.browser, lookup.log)
+        if self.reader is None:
+            self.status.setText("There is no window for this on this computer. Open the page in "
+                                "your browser, save it, and open the saved page here.")
+            return
+        lookup.readers[self.source.name] = self.reader.read
+        self.reader_of = self.source.name
+        self.person.hide()
+        self.again()
+
+    def _close_reader(self):
+        if self.reader:
+            lookup.readers.pop(self.reader_of, None)
+            self.reader.close()
+            self.reader = None
+
+    def _choose_page(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open a saved page", "",
+                                              "Web pages (*.html *.htm)")
+        if path:
+            self.open_page(path)
+
+    def open_page(self, path):
+        try:
+            found = lookup.saved_page(self.source, Path(path).read_bytes())
+        except (lookup.LookupFailed, OSError) as error:
+            self.status.setText(str(error))
+            return
+        self._stop()
+        self.person.hide()
+        self.status.setText(f"Read from the saved page {Path(path).name}")
+        self._show([found], lookup.is_clear([found], self.book))
+
+    @staticmethod
+    def _page_in(event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        return paths[0] if paths and paths[0].lower().endswith((".html", ".htm")) else ""
+
+    def dragEnterEvent(self, event):
+        if self._page_in(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        event.acceptProposedAction()
+        self.open_page(self._page_in(event))
+
+    def _fill_menu(self):
+        self.menu.clear()
+        self.menu.addAction("Open a saved page…", self._choose_page).setEnabled(
+            self.source.reads_saved)
+        self.menu.addAction(f"Clear lookup cache ({lookup.Kept.size() / 1e6:.1f} MB)",
+                            self.clear_cache)
+
+    def clear_cache(self):
+        """Also signs out of the window for checks."""
+        self._close_reader()
+        lookup.Kept.clear()
+        check_window.clear()
 
     # ---- one book after the other
 
@@ -336,69 +560,81 @@ class LookupDialog(QDialog):
     def next_book(self):
         if self.at + 1 == len(self.books):
             self.accept()
-            return
-        self._stop()
-        self.at += 1
+        else:
+            self.go_to(self.at + 1)
+
+    def skip_book(self):
+        self.chosen.pop(self.at, None)
+        self.next_book()
+
+    def go_to(self, number):
+        self._leave()
+        self.at = number
         book = self.book
         place = f"Book {self.at + 1} of {len(self.books)}: " if len(self.books) > 1 else ""
         length = f", {_hours(round(book.duration / 60))}" if book.duration else ""
         self.heading.setText(f"{place}{book.title or book.path.name}{length}")
-        self.ways = lookup.searches(book, self.source)
-        self.text.setText(self.ways[0].text if self.ways else "")
         self.finish.setEnabled(bool(self.chosen))
-        self._show([])
-        self.status.setText("This book has no tags to search with. Type a title.")
+        self.back.setEnabled(self.at > 0)
         self._picture(self.now, self.now_info, None, "")
         self._start(lambda stopped: self.online.read_cover(book),
                     lambda data, _: self._picture(self.now, self.now_info, data))
-        self.search()
+        self._arrive()
 
     def search(self):
+        """The button. The same words once more ask the site again instead of the cache."""
         if self.searching:
             self._stop()
             self.status.setText("Stopped.")
-            return
+        elif self.text.text().strip():
+            self.here = (self.at, self.source.name, self.region.currentData() or "")
+            self._search(self.last == (self.here, self.text.text().strip()))
+
+    def _search(self, fresh=False):
+        self._stop()
         text, region, book = self.text.text().strip(), self.region.currentData() or "", self.book
-        source = self.source
-        if not text:
-            return
+        source, self.restoring = self.source, None
+        self.views.pop(self.here, None)
+        self.person.hide()
         self._show([])
         self._set_searching(True)
         self.status.setText(f"Searching {source.name}…")
         if self.ways and text == self.ways[0].text:
-            self._start(lambda stopped: lookup.find(source, book, region, stopped), self._searched)
+            job = lambda stopped: lookup.find(source, book, region, stopped, fresh)
         else:
             way = lookup.typed(text, source)
-            self._start(
-                lambda stopped: (way, lookup.search(source, way, region, book, stopped)),
-                self._searched)
+            job = lambda stopped: (way, lookup.search(source, way, region, book, stopped, fresh))
+        here = self.here
+        self._start(job, lambda answer, problem: self._searched(answer, problem, here, text))
 
-    def _searched(self, answer, problem):
+    def _searched(self, answer, problem, here, text):
         self._set_searching(False)
         if problem:
-            self.status.setText(self._explain(problem))
+            self._report(problem, self._search)
             return
+        self.last = here, text
         way, results = answer
         if not results:
             self.status.setText("Nothing was found. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
         self.status.setText(f"Found {count} by {way.by}: {way.text}")
-        self._show(results)
+        self._show(results, lookup.is_clear(results, self.book))
 
-    def _show(self, results):
-        self.results, source = results, self.source
+    def _show(self, results, clear=False, row=0):
+        self.results, self.clear, source = results, clear, self.source
+        self.found.blockSignals(True)
         self.found.clearSelection()
         self.found.setRowCount(len(results))
-        self.clear = lookup.is_clear(results, self.book)
-        for row, result in enumerate(results):
+        self.found.blockSignals(False)
+        for number, result in enumerate(results):
             for column in range(len(RESULT_COLUMNS)):
-                self.found.setItem(row, column, QTableWidgetItem())
-            self._show_result(row)
+                self.found.setItem(number, column, QTableWidgetItem())
+            self._show_result(number)
             self._start(lambda stopped, r=result: lookup.download_cover(source, r, stopped, True),
-                        lambda data, _, r=row: self._thumbnail(r, data))
+                        lambda data, _, r=number: self._thumbnail(r, data))
         if results:
-            self.found.selectRow(0)
+            self.found.selectRow(row)
         else:
             self._compare()
 
@@ -416,7 +652,8 @@ class LookupDialog(QDialog):
         for column, text in enumerate(texts):
             item = self.found.item(row, column)
             item.setText(" ".join(text.split()))
-            item.setToolTip(text)
+            item.setToolTip(lookup.explain_score(result, self.book)
+                            if column == len(texts) - 1 else text)
             font = item.font()
             font.setBold(best)
             item.setFont(font)
@@ -427,16 +664,15 @@ class LookupDialog(QDialog):
             self.found.item(row, 0).setIcon(QIcon(picture))
 
     @staticmethod
-    def _picture(label, info, data, otherwise="No cover"):
-        picture = QPixmap()
-        if data and picture.loadFromData(data):
-            label.setPixmap(picture.scaled(label.size(), Qt.KeepAspectRatio,
-                                           Qt.SmoothTransformation))
-            info.setText(picture_info(data))
-        else:
-            label.setPixmap(QPixmap())
-            label.setText(otherwise)
-            info.setText("")
+    def _picture(picture, info, data, otherwise="No cover"):
+        picture.show_picture(data, otherwise)
+        info.setText(picture_info(data))
+
+    def _show_found_cover(self, data):
+        self._picture(self.new, self.new_info, data)
+        if data and not self.new.picture.isNull():
+            self.options.show_original(data)
+            self.options.setEnabled(True)
 
     # ---- comparing
 
@@ -446,7 +682,12 @@ class LookupDialog(QDialog):
 
     def _compare(self):
         result, source = self.selected(), self.source
+        rows = self.found.selectionModel().selectedRows()
+        if self.restoring and rows and rows[0].row() != self.restoring.row:
+            self.restoring = None
         self._show_values(None)
+        self.options.setEnabled(False)
+        self.options.show_original(None)
         self._picture(self.new, self.new_info, None, "")
         self.cover.setChecked(False)
         self.cover.setEnabled(False)
@@ -465,7 +706,7 @@ class LookupDialog(QDialog):
                 return
             row = self.results.index(result)
             if problem:
-                self.status.setText("Not all details could be read. " + self._explain(problem))
+                self._report(problem, self._compare, "Not all details could be read. ")
             else:
                 self.results[row] = detailed
                 self._show_result(row)
@@ -476,18 +717,42 @@ class LookupDialog(QDialog):
     def _show_details(self, result):
         source, book = self.source, self.book
         self._show_values(result)
+        view = self.restoring
+        if view:
+            self.values.blockSignals(True)
+            for row in range(self.values.rowCount()):
+                if self._field(row).name in view.values:
+                    self._set_value(row, *view.values[self._field(row).name])
+            self.values.blockSignals(False)
         self._show_names(lookup.Chapters(note="Looking for the names of the chapters…"))
         self.cover.setEnabled(bool(result.cover))
+        self.cover.setChecked(bool(result.cover) and (self.covers_only or bool(view and view.cover)))
         self.waiting = True
         self._ticks_changed()
         self._picture(self.new, self.new_info, None, "Loading…" if result.cover else "No cover")
         # The whole picture, because its size and type are shown.
         self._start(lambda stopped: lookup.download_cover(source, result, stopped),
-                    lambda data, _: result is self.selected()
-                    and self._picture(self.new, self.new_info, data))
+                    lambda data, _: result is self.selected() and self._show_found_cover(data))
+        if self.covers_only:
+            self._show_names(lookup.Chapters())
+            return
+        if view and view.names:
+            self._show_names(view.names, view.chapters)
+            self.restoring = None
+            return
         self._start(lambda stopped: lookup.chapters(source, result, book, stopped),
                     lambda names, problem: result is self.selected() and self._show_names(
                         names or lookup.Chapters(note=self._explain(problem))))
+
+    def _field(self, row):
+        return self.values.item(row, NAME).data(Qt.UserRole)
+
+    def _is_long(self, row, text=""):
+        return self._field(row).kind == "long" or "\n" in text
+
+    def _remember_height(self, row):
+        if self._is_long(row):
+            widgets.save("Window/lookup_text_height", self.values.rowHeight(row))
 
     def _show_values(self, result):
         self.values.blockSignals(True)
@@ -505,14 +770,20 @@ class LookupDialog(QDialog):
             self.values.item(row, NAME).setData(Qt.UserRole, shown)
             self.values.item(row, NEW).setFlags(Qt.ItemIsEnabled | Qt.ItemIsEditable)
             self._set_value(row, new, not old)
+            if self._is_long(row, new + old):
+                self.values.item(row, OLD).setText(old)
+                self.values.setRowHeight(row, max(24, widgets.load("Window/lookup_text_height", 70)))
+                for column in (NAME, OLD, NEW):
+                    self.values.item(row, column).setTextAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.values.blockSignals(False)
 
     def _set_value(self, row, text, ticked):
         """Show a found value. It can only be ticked if it would change something."""
-        old = self.book.get(self.values.item(row, NAME).data(Qt.UserRole).name)
+        old = self.book.get(self._field(row).name)
         tick, new = self.values.item(row, TICK), self.values.item(row, NEW)
         new.setData(Qt.UserRole, text)
-        new.setText(" ".join(text.split()) or (REMOVES if old else ""))
+        shown = text if self._is_long(row, text) else " ".join(text.split())
+        new.setText(shown or (REMOVES if old else ""))
         new.setToolTip(text or new.text())
         font = new.font()
         font.setItalic(not text)
@@ -526,7 +797,7 @@ class LookupDialog(QDialog):
             self.values.item(row, column).setForeground(color)
 
     def _kind(self, row):
-        return self.values.item(row, NAME).data(Qt.UserRole).kind
+        return self._field(row).kind
 
     def _edit_value(self, row, text):
         self.values.blockSignals(True)
@@ -546,7 +817,7 @@ class LookupDialog(QDialog):
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsEditable)
         self.names_table.setItem(row, 2, item)
 
-    def _show_names(self, names):
+    def _show_names(self, names, ticked=None):
         self.names, self.waiting = names, False
         self.names_note.setText(names.note)
         self.names_note.setVisible(bool(names.note))
@@ -562,16 +833,38 @@ class LookupDialog(QDialog):
                 self.names_table.setItem(row, column, item)
             self._set_name(row, new)
         self.chapters.setEnabled(bool(names.names))
-        self.chapters.setChecked(names.suggested)
+        self.chapters.setChecked(names.suggested if ticked is None else ticked)
+        self._ticks_changed()
+
+    def _tickable(self):
+        """The rows that the box in the header is about. An emptied value removes something, so that
+        is only ever ticked on its own."""
+        return [row for row in range(self.values.rowCount())
+                if self.values.item(row, TICK).flags() & Qt.ItemIsUserCheckable
+                and self.values.item(row, NEW).data(Qt.UserRole)]
+
+    def _tick_all(self):
+        on = not self.all.all_ticked
+        rows = self._tickable() if on else range(self.values.rowCount())
+        self.values.blockSignals(True)
+        for row in rows:
+            self.values.item(row, TICK).setCheckState(Qt.Checked if on else Qt.Unchecked)
+        self.values.blockSignals(False)
+        self.values.viewport().update()
         self._ticks_changed()
 
     def ticked(self):
-        return {self.values.item(row, NAME).data(Qt.UserRole).name:
+        if self.covers_only:
+            return {}
+        return {self._field(row).name:
                 self.values.item(row, NEW).data(Qt.UserRole)
                 for row in range(self.values.rowCount())
                 if self.values.item(row, TICK).checkState() == Qt.Checked}
 
     def _ticks_changed(self):
+        rows = self._tickable()
+        self.all.show_state(sum(self.values.item(row, TICK).checkState() == Qt.Checked
+                                for row in rows), len(rows))
         self.use.setEnabled(bool(self.selected() and not self.waiting and (
             self.ticked() or self.cover.isChecked() or self.chapters.isChecked())))
 
@@ -580,16 +873,21 @@ class LookupDialog(QDialog):
         choice, result, source = Choice(self.ticked()), self.selected(), self.source
         if self.chapters.isChecked():
             choice.chapters = self.names.names
-        if not self.cover.isChecked():
+
+        def finish():
+            if self.cover.isChecked():
+                choice.cover = self.options.result()
             self.chosen[self.at] = choice
             self.next_book()
+
+        if not self.cover.isChecked() or self.options.original:
+            finish()
             return
 
         def with_cover(data, problem):
-            if data and not QImage.fromData(data).isNull():
-                choice.cover = data
-                self.chosen[self.at] = choice
-                self.next_book()
+            if picture_info(data):
+                self.options.show_original(data)
+                finish()
             else:
                 self.status.setText(self._explain(problem) if problem else
                                     "The cover could not be downloaded.")

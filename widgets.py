@@ -3,16 +3,26 @@
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt
+from PySide6.QtCore import QBuffer, QDate, QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor, QFont, QIcon, QImageReader, QPainter, QPalette, QPen, QPixmap, QTextCharFormat,
     QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QToolButton, QWidget, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QCalendarWidget, QMenu, QPlainTextEdit, QToolButton,
+    QVBoxLayout, QWidget, QWidgetAction,
 )
 
 NUMBER = re.compile(r"\d*\.?\d*")
+
+
+# The app connects these to its settings.
+def load(name, usual):
+    return usual
+
+
+def save(name, value):
+    pass
 
 
 def size_text(data):
@@ -87,6 +97,106 @@ class Picture(QWidget):
                              QPointF(book.right() - book.width() * 0.16, y))
         painter.drawText(QRectF(frame.left() + 4, frame.top() + side * 0.58, side - 8, side * 0.4),
                          Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.text)
+
+
+class _Handle(QWidget):
+    """The line under something that can be dragged to make it higher."""
+
+    moved = Signal(int)
+    released = Signal()
+
+    def __init__(self):
+        super().__init__(toolTip="Drag to change the height")
+        self.setFixedHeight(8)
+        self.setCursor(Qt.SizeVerCursor)
+        self.start = 0
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(QPen(self.palette().color(QPalette.PlaceholderText), 1.5))
+        middle = self.width() / 2
+        for y in (3, 6):
+            painter.drawLine(QPointF(middle - 12, y), QPointF(middle + 12, y))
+
+    def mousePressEvent(self, event):
+        self.start = event.globalPosition().y()
+
+    def mouseMoveEvent(self, event):
+        now = event.globalPosition().y()
+        self.moved.emit(round(now - self.start))
+        self.start = now
+
+    def mouseReleaseEvent(self, event):
+        self.released.emit()
+
+
+class LongText(QWidget):
+    """A field for long text, which can be dragged higher. The height is remembered by name."""
+
+    def __init__(self, text, name):
+        super().__init__()
+        self.edit, self.handle = QPlainTextEdit(text), _Handle()
+        self.edit.setTabChangesFocus(True)
+        self.name = "Window/height_of_" + re.sub(r"\W+", "_", name.lower())
+        usual = self.edit.fontMetrics().lineSpacing() * 4 + 16
+        self.edit.setFixedHeight(min(2000, max(40, load(self.name, usual))))
+        self.handle.moved.connect(self._grow)
+        self.handle.released.connect(lambda: save(self.name, self.edit.height()))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.edit)
+        layout.addWidget(self.handle)
+
+    def _grow(self, by):
+        self.edit.setFixedHeight(min(2000, max(40, self.edit.height() + by)))
+
+
+class RowDragger(QObject):
+    """Lets the rows of a table be dragged higher at their lower border."""
+
+    released = Signal(int)
+
+    def __init__(self, table):
+        super().__init__(table)
+        self.table, self.row, self.start = table, None, 0
+        table.viewport().setMouseTracking(True)
+        table.viewport().installEventFilter(self)
+
+    def _border(self, y):
+        """The row whose lower border is here, or None."""
+        row = self.table.rowAt(y)
+        for number in (row, row - 1 if row >= 0 else self.table.rowCount() - 1):
+            if number >= 0:
+                bottom = self.table.rowViewportPosition(number) + self.table.rowHeight(number)
+                if abs(bottom - y) <= 4:
+                    return number
+        return None
+
+    def eventFilter(self, viewport, event):
+        kind = event.type()
+        if kind not in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
+                        QEvent.MouseButtonDblClick):
+            return False
+        y = round(event.position().y())
+        if kind == QEvent.MouseMove:
+            if self.row is not None:
+                self.table.setRowHeight(self.row, max(24, self.height + y - self.start))
+                return True
+            if self._border(y) is None:
+                viewport.unsetCursor()
+            else:
+                viewport.setCursor(Qt.SplitVCursor)
+            return False
+        if kind == QEvent.MouseButtonRelease:
+            row, self.row = self.row, None
+            if row is not None:
+                self.released.emit(row)
+            return row is not None
+        self.row = self._border(y) if event.button() == Qt.LeftButton else None
+        if self.row is not None:
+            self.start, self.height = y, self.table.rowHeight(self.row)
+        return self.row is not None
 
 
 class NumberBox(QAbstractSpinBox):

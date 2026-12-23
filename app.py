@@ -25,13 +25,15 @@ from PySide6.QtWidgets import (
 )
 
 import engine
+import check_window
 import lookup
 import settings
 import sources
 from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
-from lookup_dialog import Online
+import widgets
+from lookup_dialog import LookupDialog, Online
 from progress import SegmentedBar
 from table import BookModel, BookTable, Row, clock, megabytes
 
@@ -92,6 +94,10 @@ class Window(QMainWindow):
         self.setAcceptDrops(True)
         self.store = settings.store = store
         note = settings.update(store)
+        widgets.load = lambda name, usual: store.value(name, usual, int)
+        widgets.save = store.setValue
+        folder = Path(store.fileName()).parent
+        lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         self.edits = EditStore(Path(self.store.fileName()).parent)
         self.log_file = open_log(Path(self.store.fileName()).parent)
         self.fields = settings.load_fields(self.store)
@@ -120,7 +126,8 @@ class Window(QMainWindow):
         places = sources.load(engine.APP_DIR / "sources", self._log)
         self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places)), str),
                              self.store.value("Lookup/store", "us", str),
-                             lambda book: engine.read_cover(book, self.tools))
+                             lambda book: engine.read_cover(book, self.tools),
+                             self.store.value("Lookup/browser", "", str))
         self._find_ffmpeg()
         self._show_details()
         self._refresh()
@@ -438,8 +445,21 @@ class Window(QMainWindow):
             editor.fields_changed.connect(self.set_fields)
             if editor.exec():
                 self._edited(rows)
-            self.store.setValue("Lookup/source", self.lookup.source)
-            self.store.setValue("Lookup/store", self.lookup.region)
+            self._remember_lookup()
+
+    def _remember_lookup(self):
+        self.store.setValue("Lookup/source", self.lookup.source)
+        self.store.setValue("Lookup/store", self.lookup.region)
+
+    def look_up_cover(self):
+        rows = self._editable_rows()
+        if rows:
+            dialog = LookupDialog([row.book for row in rows], self.fields, self.lookup, self, True)
+            if dialog.exec():
+                for number, choice in dialog.chosen.items():
+                    rows[number].book.set_cover(choice.cover)
+                self._edited(rows)
+            self._remember_lookup()
 
     def set_fields(self, fields):
         self.fields = fields
@@ -488,12 +508,8 @@ class Window(QMainWindow):
         if QImage.fromData(data).isNull():
             QMessageBox.warning(self, NAME, "This picture could not be read.")
             return
-        dialog = CoverDialog(data, self.store.value("Cover/compress", True, bool),
-                             self.store.value("Cover/quality", 90, int), self)
+        dialog = CoverDialog(data, self)
         if dialog.exec():
-            if dialog.usable:
-                self.store.setValue("Cover/compress", dialog.compress.isChecked())
-            self.store.setValue("Cover/quality", dialog.quality.value())
             self.set_cover(dialog.data)
 
     def set_cover(self, data):
@@ -517,7 +533,9 @@ class Window(QMainWindow):
         free = bool(rows) and not self.running
         one = len(rows) == 1 and rows[0].book.has_cover
         menu.addAction("Choose another cover…", self.choose_cover).setEnabled(free)
-        menu.addAction("Compress this cover…", self.compress_cover).setEnabled(free and one)
+        menu.addAction("Look up cover online…", self.look_up_cover).setEnabled(free)
+        menu.addAction("Convert or shrink this cover…", self.compress_cover).setEnabled(
+            free and one)
         menu.addAction("Save this cover as…", self.save_cover).setEnabled(one)
         menu.addAction("Remove cover", lambda: self.set_cover(b"")).setEnabled(
             free and any(row.book.has_cover for row in rows))

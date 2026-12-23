@@ -59,6 +59,7 @@ def test_settings_of_an_older_version(tmp_path):
     assert store.value("Conversion/split_books", True, bool) is False
     assert store.value("Log/detailed", False, bool) is True
     assert store.value("Cover/quality", 0, int) == 55
+    assert store.value("Cover/format") == "Original"
     assert store.value("Lookup/source") == "Yen Press" and store.value("Lookup/store") == "de"
     assert not store.childKeys() and settings.update(store) == ""
     ini = (tmp_path / "settings.ini").read_text(encoding="utf-8")

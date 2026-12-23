@@ -17,10 +17,11 @@ class YenPress(Source):
     hosts = (SITE, SEARCH, PICTURES)
     by_people = False
     has_details = True
+    secret = r"search-[a-z0-9]{20,}"        # every page has the key of the search in it
 
     def search(self, way, region, web):
         # The site gives every visitor this key for its search.
-        key = re.search(r"search-[a-z0-9]{20,}", web.page(SITE + "/search") or "")
+        key = re.search(r"search-[a-z0-9]{20,}", web.page(SITE + "/search", keep=False) or "")
         if not key:
             raise LookupFailed("The search of Yen Press has changed, so it cannot be used.")
         answer = web.post(

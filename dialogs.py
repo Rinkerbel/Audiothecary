@@ -4,23 +4,24 @@ import copy
 import html
 from dataclasses import replace
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget,
+    QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import engine
+import settings
+from cover_options import CoverOptions
 from engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
 from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
 from lookup_dialog import Choice, LookupDialog, Online
-from widgets import DateButton, NumberBox, is_number, size_text
+from widgets import DateButton, LongText, NumberBox, Picture, is_number
 
 
 def wrap(text):
@@ -189,6 +190,9 @@ class TagEditor(QDialog):
                             else f"Edit tags: {books[0].title or books[0].path.name}")
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setMinimumHeight(120)
+        self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.splitter.addWidget(self.scroll)
         self._fill({})
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -209,10 +213,13 @@ class TagEditor(QDialog):
         bottom.addWidget(customize)
         bottom.addWidget(box)
         outer = QVBoxLayout(self)
-        outer.addWidget(self.scroll, 1)
+        outer.addWidget(self.splitter, 1)
         outer.addWidget(self.note)
         outer.addLayout(bottom)
-        self.resize(720, 720)
+        self.resize(720, 760)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setSizes([520, 170])
+        settings.keep_size(self, "tag_editor", dividers=self.splitter)
 
     def _fill(self, typed):
         """Build the form. typed holds what was changed already, as tag or field: text."""
@@ -222,12 +229,10 @@ class TagEditor(QDialog):
             values = {book.get(field.name) for book in self.books}
             text = values.pop() if len(values) == 1 else None
             if field.kind == "long" or "\n" in (text or ""):
-                edit = QPlainTextEdit(text or "")
-                edit.setTabChangesFocus(True)
-                edit.setFixedHeight(edit.fontMetrics().lineSpacing() * 4 + 16)
+                shown = LongText(text or "", field.tag)
+                edit = shown.edit
             else:
-                edit = QLineEdit(text or "")
-            shown = edit
+                shown = edit = QLineEdit(text or "")
             if field.kind == "number" and isinstance(edit, QLineEdit):
                 shown = NumberBox(text or "")
                 edit = shown.lineEdit()
@@ -259,7 +264,7 @@ class TagEditor(QDialog):
         self.others.setColumnWidth(0, 200)
         self.others.verticalHeader().hide()
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.others.setMinimumHeight(170)
+        self.others.setMinimumHeight(70)
         self.others.setToolTip(wrap(SEVERAL))
         self.removed, self.before = set(), {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
@@ -285,12 +290,22 @@ class TagEditor(QDialog):
         buttons.addWidget(add)
         buttons.addWidget(remove)
 
-        inside = QWidget()
+        inside, lower = QWidget(), QWidget()
         layout = QVBoxLayout(inside)
         layout.addLayout(form)
+        layout.addStretch()
+        self.scroll.setWidget(inside)
+        layout = QVBoxLayout(lower)
+        layout.setContentsMargins(9, 0, 9, 0)
         layout.addLayout(buttons)
         layout.addWidget(self.others, 1)
-        self.scroll.setWidget(inside)
+        sizes = self.splitter.sizes()
+        if self.splitter.count() > 1:
+            old = self.splitter.widget(1)
+            old.setParent(None)
+            old.deleteLater()
+        self.splitter.addWidget(lower)
+        self.splitter.setSizes(sizes)
 
     def _show_note(self):
         text = "The converted book gets these tags. The original file is not changed."
@@ -563,73 +578,28 @@ class ColumnsDialog(ListDialog):
 
 # ---------------------------------------------------------------- cover
 
-def to_jpeg(image, quality):
-    flat = QImage(image.size(), QImage.Format_RGB32)
-    flat.fill(QColor("white"))      # JPEG has no transparency
-    painter = QPainter(flat)
-    painter.drawImage(0, 0, image)
-    painter.end()
-    data = QByteArray()
-    buffer = QBuffer(data)
-    buffer.open(QIODevice.WriteOnly)
-    flat.save(buffer, "JPEG", quality)
-    return data.data()
-
-
 class CoverDialog(QDialog):
-    """Shows a new cover and offers to compress it. The result is in self.data."""
+    """Shows a new cover and offers to convert it. The result is in self.data."""
 
-    def __init__(self, original, compress=True, quality=90, parent=None):
+    def __init__(self, original, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Cover")
-        self.original, self.data = original, original
-        self.image = QImage.fromData(original)
-        # Audiobook files only hold these two kinds.
-        self.usable = original.startswith((b"\x89PNG", b"\xff\xd8"))
-        self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setFixedSize(320, 320)
-        self.compress = QCheckBox("Compress as JPEG")
-        self.compress.setChecked(compress or not self.usable)
-        self.compress.setEnabled(self.usable)
-        self.slider, self.quality = QSlider(Qt.Horizontal), QSpinBox(suffix="%")
-        for control in (self.slider, self.quality):
-            control.setRange(10, 100)
-            control.setValue(quality)
-        self.slider.valueChanged.connect(self.quality.setValue)
-        self.quality.valueChanged.connect(self.slider.setValue)
-        # Compressing takes a moment, so wait until the slider rests.
-        self.pause = QTimer(self, singleShot=True, interval=250)
-        self.pause.timeout.connect(self.update_result)
-        self.quality.valueChanged.connect(lambda: self.pause.start())
-        self.compress.toggled.connect(self.update_result)
-        self.result = QLabel()
-        grid = QGridLayout()
-        grid.addWidget(self.compress, 0, 0, 1, 3)
-        grid.addWidget(QLabel("Quality:"), 1, 0)
-        grid.addWidget(self.slider, 1, 1)
-        grid.addWidget(self.quality, 1, 2)
-        grid.addWidget(self.result, 2, 0, 1, 3)
+        self.data = original
+        self.preview = Picture()
+        self.preview.setMinimumSize(280, 280)
+        self.options = CoverOptions()
+        self.options.changed.connect(lambda: self.preview.show_picture(self.options.data))
+        self.options.show_original(original)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.preview, 0, Qt.AlignCenter)
-        layout.addLayout(grid)
+        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.options)
         layout.addWidget(box)
-        self.update_result()
+        self.resize(420, 520)
+        settings.keep_size(self, "cover")
 
     def accept(self):
-        if self.pause.isActive():
-            self.update_result()
+        self.data = self.options.result()
         super().accept()
-
-    def update_result(self):
-        self.pause.stop()
-        on = self.compress.isChecked()
-        self.slider.setEnabled(on)
-        self.quality.setEnabled(on)
-        self.data = to_jpeg(self.image, self.quality.value()) if on else self.original
-        self.result.setText(f"{self.image.width()} × {self.image.height()} pixels. "
-                            f"Before: {size_text(self.original)}. Now: {size_text(self.data)}.")
-        self.preview.setPixmap(QPixmap.fromImage(QImage.fromData(self.data)).scaled(
-            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))

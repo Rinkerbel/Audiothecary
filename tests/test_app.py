@@ -18,6 +18,7 @@ import engine
 from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from engine import OpusSettings
 import settings
+from cover_options import convert
 from fields import Field, default_columns, default_fields, info_column, problem
 from settings import load_columns, load_fields, save_columns, save_fields
 from progress import SegmentedBar
@@ -620,18 +621,44 @@ def test_cover_dialog(window, cover):
     image.fill(0)
     buffer.open(QBuffer.WriteOnly)
     image.save(buffer, "BMP")
-    dialog = CoverDialog(bytes(buffer.data()), compress=False)
-    assert dialog.compress.isChecked() and dialog.data.startswith(b"\xff\xd8")
-    assert CoverDialog(cover, compress=False).data == cover
-    small, big = CoverDialog(cover, quality=50), CoverDialog(cover, quality=95)
-    assert len(small.data) < len(big.data)
-    before = big.data
-    big.slider.setValue(50)
-    assert big.data == before       # it waits until the slider rests
-    wait(lambda: big.data == small.data, 5)
-    big.slider.setValue(95)
-    big.accept()                    # OK does not have to wait
-    assert big.data == before
+    window.store.setValue("Cover/format", "Original")
+    dialog = CoverDialog(bytes(buffer.data()), window)
+    assert dialog.options.kind.currentText() == "JPEG"      # a BMP cannot stay as it is
+    dialog.accept()
+    assert dialog.data.startswith(b"\xff\xd8")
+    dialog = CoverDialog(cover, window)
+    dialog.accept()
+    assert dialog.data == cover
+    dialog = CoverDialog(cover, window)
+    options = dialog.options
+    options.kind.setCurrentText("PNG")
+    options.kind.activated.emit(2)
+    assert options.data == cover        # it waits a moment
+    wait(lambda: options.data.startswith(b"\x89PNG"), 5)
+    assert ", PNG, " in options.after.text() and not options.slider.isEnabled()
+    options.kind.setCurrentText("JPEG")
+    options.kind.activated.emit(1)
+    options.slider.setValue(20)
+    dialog.accept()                     # OK does not have to wait
+    assert dialog.data.startswith(b"\xff\xd8") and len(dialog.data) < len(cover)
+    assert window.store.value("Cover/quality", 0, int) == 20
+
+
+def test_converting_a_cover(window, cover):
+    image, buffer = QImage(300, 200, QImage.Format_ARGB32), QBuffer()
+    image.fill(0)
+    buffer.open(QBuffer.WriteOnly)
+    image.save(buffer, "PNG")
+    png = bytes(buffer.data())
+    assert convert(png) == png and convert(cover, "Original", 10, 5000) == cover
+    white = QImage.fromData(convert(png, "JPEG"))
+    assert white.pixelColor(5, 5).lightness() > 250     # instead of black
+    small = convert(png, "Original", 90, 150)
+    assert small.startswith(b"\x89PNG") and QImage.fromData(small).width() == 150
+    assert QImage.fromData(small).height() == 100
+    assert QImage.fromData(convert(png, "PNG", 90, 1000)).width() == 300    # never larger
+    assert convert(cover, "JPEG", 100) == cover     # nothing to gain
+    assert convert(b"no picture", "JPEG") == b"no picture"
 
 
 def test_clicks_and_keys_in_the_list(window, m4b, monkeypatch):

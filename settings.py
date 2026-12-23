@@ -24,7 +24,7 @@ store = None        # of the running app, for the windows that remember their si
 OLD_NAMES = {
     "output": "Conversion/output_folder", "processes": "Conversion/processes",
     "split": "Conversion/split_books", "detailed_log": "Log/detailed",
-    "cover_compress": "Cover/compress", "cover_quality": "Cover/quality",
+    "cover_quality": "Cover/quality",
     "lookup_source": "Lookup/source", "lookup_region": "Lookup/store"}
 
 
@@ -41,6 +41,10 @@ def update(store):
     for name, new in OLD_NAMES.items():
         if name in old:
             store.setValue(new, old[name])
+
+    if "cover_compress" in old:
+        store.setValue("Cover/format", "JPEG" if old["cover_compress"] in (True, "true")
+                       else "Original")
 
     def read(name):
         try:

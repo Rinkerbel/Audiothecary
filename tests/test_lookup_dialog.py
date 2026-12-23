@@ -35,8 +35,8 @@ def pictures(monkeypatch, cover):  # noqa: F811
     return asked
 
 
-def open_dialog(*books, **options):
-    dialog = LookupDialog(list(books), default_fields(), Online(**options))
+def open_dialog(*books, covers_only=False, **options):
+    dialog = LookupDialog(list(books), default_fields(), Online(**options), None, covers_only)
     dialog.show()
     return dialog
 
@@ -236,7 +236,7 @@ def test_found_values_can_be_edited(server, pictures):
     edit(table, row_of(dialog, "Part"), NEW, NumberBox, "x2")
     edit(table, row_of(dialog, "Genre"), NEW, QLineEdit, "")
     assert table.item(row_of(dialog, "Genre"), NEW).text() == REMOVES
-    assert table.item(row_of(dialog, "Description"), NEW).text() == "One & two Three four"
+    assert table.item(row_of(dialog, "Description"), NEW).text() == "One & two\nThree\nfour"
     edit(table, row_of(dialog, "Description"), NEW, QPlainTextEdit, "Mine")
     assert dialog.ticked() == {**values, "author": "J. R. R. Tolkien", "part": "2", "GENRE": "",
                                "LANGUAGE": "British English", "DESCRIPTION": "Mine"}
@@ -274,11 +274,110 @@ def test_another_source(server, pictures):
     dialog.place.setCurrentText("Seven Seas")
     assert dialog.online.source == "Seven Seas" and not dialog.region.isVisible()
     assert dialog.text.text() == "The Hobbit" and not dialog.found.rowCount()
-    assert "Press Search" in dialog.status.text() and len(server.asked) == 1
-    search(dialog)
+    search(dialog)                                  # it searches by itself
     wait(dialog.use.isEnabled)
     assert rows(dialog.found)[0][4] == "11:00 (-4 min)"
     assert dialog.ticked()["PUBLISHER"] == "Seven Seas Entertainment"
+    dialog._set_value(row_of(dialog, "Publisher"), "Mine", True)
+    asked = len(server.asked)
+    dialog.place.setCurrentText("Audnexus")
+    wait(dialog.use.isEnabled)
+    assert rows(dialog.found)[0][4] != "11:00 (-4 min)"
+    dialog.place.setCurrentText("Seven Seas")       # as it was left, without asking anything
+    wait(dialog.use.isEnabled)
+    assert dialog.ticked()["PUBLISHER"] == "Mine" and not dialog.searching
+    assert len(server.asked) == asked
+    server.answers = [(200, {}, [])] * 3
+    dialog.go.click()                               # the same words again: ask the site
+    wait(lambda: not dialog.searching)
+    assert len(server.asked) > asked and not dialog.found.rowCount()
+    dialog.reject()
+
+
+def test_back(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]), (404, {}, {}), (200, {}, [HOBBIT]), (404, {}, {})]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"),
+                         make_book(title="Hobbit", author="Tolkien"))
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    assert not dialog.back.isEnabled()
+    dialog._set_value(row_of(dialog, "Author"), "First", True)
+    dialog.cover.setChecked(True)
+    dialog.use.click()
+    wait(lambda: not dialog.searching)
+    wait(dialog.use.isEnabled)
+    dialog._set_value(row_of(dialog, "Author"), "Second", True)
+    asked = len(server.asked)
+    dialog.back.click()
+    assert "Book 1 of 2" in dialog.heading.text()
+    wait(dialog.use.isEnabled)
+    assert dialog.ticked()["author"] == "First" and dialog.cover.isChecked()
+    dialog._set_value(row_of(dialog, "Author"), "Changed", True)
+    wait(lambda: dialog.options.original)
+    dialog.use.click()
+    wait(dialog.use.isEnabled)
+    assert dialog.ticked()["author"] == "Second" and len(server.asked) == asked
+    dialog.back.click()
+    dialog.skip.click()             # nothing after all for the first book
+    wait(dialog.use.isEnabled)
+    dialog.use.click()
+    assert list(dialog.chosen) == [1] and dialog.chosen[1].values["author"] == "Second"
+
+
+def test_box_for_all_values(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]), (404, {}, {})]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien", GENRE="Audiobook"))
+    assert not dialog.all.isEnabled()
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    box, order = dialog.all, rows(dialog.values)
+    assert box.checkState() == Qt.PartiallyChecked and box.toolTip() == "Select all"
+    dialog._edit_value(row_of(dialog, "Genre"), "")     # removes the tag
+    dialog._set_value(row_of(dialog, "Genre"), "", False)
+    QTest.mouseClick(box, Qt.LeftButton)
+    assert box.checkState() == Qt.Checked and box.toolTip() == "Deselect all"
+    ticked = dialog.ticked()
+    assert "author" in ticked
+    assert "GENRE" not in ticked and "title" not in ticked      # the title is the same
+    QTest.keyClick(box, Qt.Key_Space)
+    assert box.checkState() == Qt.Unchecked and not dialog.ticked()
+    assert [r[1:3] for r in rows(dialog.values)] == [r[1:3] for r in order]
+    dialog.values.item(row_of(dialog, "Author"), TICK).setCheckState(Qt.Checked)
+    assert box.checkState() == Qt.PartiallyChecked
+    dialog.reject()
+
+
+def test_only_covers(server, pictures):
+    server.answers = [(200, {}, [HOBBIT]), (404, {}, {})]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), covers_only=True)
+    search(dialog)
+    wait(dialog.use.isEnabled)
+    wait(lambda: dialog.options.original)
+    assert not dialog.tabs.isVisible() and dialog.cover.isChecked()
+    assert ", JPEG, " in dialog.new_info.text() + dialog.options.after.text()
+    dialog.options.kind.setCurrentText("PNG")
+    dialog.use.click()
+    assert dialog.chosen[0].cover.startswith(b"\x89PNG") and not dialog.chosen[0].values
+
+
+def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
+    server.answers = [(202, {}, b"captcha")]
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), source="Seven Seas")
+    search(dialog)
+    assert "you are a person" in dialog.status.text() and dialog.person.isVisible()
+    monkeypatch.setattr("check_window.make_reader", lambda *_: None)
+    dialog._open_check()
+    assert "save it" in dialog.status.text()
+    page = tmp_path / "book.html"
+    page.write_text(f'<!-- saved from url=(0030){server.address}/books/x/ -->'
+                    '<h2 class="topper">The Hobbit (Audiobook)</h2><div id="volume-meta">'
+                    '<p><b>Length:</b> 11 hrs</p><div id="single-book-retailers">')
+    dialog.open_page(page)
+    wait(dialog.use.isEnabled)
+    assert rows(dialog.found)[0][4] == "11:00 (-4 min)" and not dialog.person.isVisible()
+    page.write_text("something else")
+    dialog.open_page(page)
+    assert "cannot be read" in dialog.status.text() or "not a page" in dialog.status.text()
     dialog.reject()
 
 

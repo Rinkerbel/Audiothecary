@@ -4,6 +4,7 @@ This file has what they share: the requests with their limits, the ways to look 
 which result fits best. Source describes what the file of a site must have.
 """
 
+import hashlib
 import html
 import json
 import os
@@ -18,6 +19,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from math import isfinite
+from pathlib import Path
 from statistics import median
 
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
@@ -42,6 +44,14 @@ MOST_RESULTS, LONGEST_TEXT, MOST_CHAPTERS = 50, 20_000, 5_000
 
 class LookupFailed(Exception):
     """The message can be shown to the user."""
+
+
+class NeedsPerson(LookupFailed):
+    """The site wants to see that a person is there, at this address."""
+
+    def __init__(self, message, address):
+        super().__init__(message)
+        self.address = address
 
 
 class Stopped(Exception):
@@ -111,10 +121,17 @@ class Source:
     by_people = True            # whether an author or narrator in the search text helps
     has_details = False         # whether details() adds something
     has_chapters = False        # whether there is chapters()
+    reads_saved = False         # whether details() is enough for a page that the user saved
+    secret = ""                 # what in an answer is not kept on disk, as a pattern
 
     def search(self, way, region, web):
         """A list of Found for a Search. The app sorts them and checks an ISBN."""
         raise NotImplementedError
+
+    def is_page(self, page):
+        """Whether this HTML is a page of a book. Only asked for pages from a window that the user
+        opened to pass a check, to know when the page is there."""
+        return True
 
     def details(self, found, web):
         """The same book with all that is known. Only asked for the book that is looked at."""
@@ -156,7 +173,89 @@ class _Pace:
 
 _paces = {}                             # name of a source: its _Pace
 _answers = {}                           # what came back, until the app is closed
+# name of a source: a function that reads a page in a window where the user passed a check. It gets
+# the address and an Event that says when to stop.
+readers = {}
 _pictures = threading.Semaphore(4)      # that many at the same time
+
+
+class Kept:
+    """Answers on disk, so that they are there after the next start too."""
+
+    folder = None                       # nothing is kept without one
+    DAYS, DAYS_FOR_NOTHING, MOST = 7, 1, 100_000_000
+    lock = threading.Lock()
+
+    @classmethod
+    def _file(cls, address, body, ending=".answer"):
+        return cls.folder / (hashlib.sha256(address.encode() + b"\0" + (body or b"")).hexdigest()
+                             + ending)
+
+    @classmethod
+    def files(cls):
+        try:
+            return [p for p in cls.folder.iterdir() if p.suffix in (".answer", ".nothing")]
+        except (AttributeError, OSError):
+            return []
+
+    @classmethod
+    def get(cls, address, body):
+        """(whether it is there, the answer)"""
+        if cls.folder:
+            for ending, days in ((".answer", cls.DAYS), (".nothing", cls.DAYS_FOR_NOTHING)):
+                file = cls._file(address, body, ending)
+                try:
+                    if 0 <= time.time() - file.stat().st_mtime < days * 86400:
+                        return True, file.read_bytes() if ending == ".answer" else None
+                except OSError:
+                    pass
+        return False, None
+
+    @classmethod
+    def put(cls, address, body, answer):
+        if not cls.folder:
+            return
+        file = cls._file(address, body, ".nothing" if answer is None else ".answer")
+        try:
+            with cls.lock:
+                cls.folder.mkdir(parents=True, exist_ok=True)
+                temporary = file.with_suffix(f".{threading.get_ident()}.tmp")
+                temporary.write_bytes(answer or b"")
+                os.replace(temporary, file)
+                other = cls._file(address, body, ".answer" if answer is None else ".nothing")
+                other.unlink(missing_ok=True)
+                cls._make_room()
+        except OSError:
+            pass    # it is only asked for again
+
+    @classmethod
+    def _make_room(cls):
+        files = sorted(((p.stat(), p) for p in cls.files()), key=lambda f: -f[0].st_mtime)
+        total = 0
+        for facts, path in files:
+            total += facts.st_size
+            if total > cls.MOST or time.time() - facts.st_mtime > cls.DAYS * 86400:
+                path.unlink(missing_ok=True)
+
+    @classmethod
+    def forget_tomorrow(cls, address, body):
+        """For a search that found nothing."""
+        if cls.folder:
+            when = time.time() - (cls.DAYS - cls.DAYS_FOR_NOTHING) * 86400
+            try:
+                os.utime(cls._file(address, body), (when, when))
+            except OSError:
+                pass
+
+    @classmethod
+    def size(cls):
+        return sum(p.stat().st_size for p in cls.files())
+
+    @classmethod
+    def clear(cls):
+        _answers.clear()
+        for path in cls.files():
+            path.unlink(missing_ok=True)
 
 
 class _OnlyThere(urllib.request.HTTPRedirectHandler):
@@ -173,8 +272,10 @@ class _OnlyThere(urllib.request.HTTPRedirectHandler):
 class Web:
     """What a source uses to ask its site."""
 
-    def __init__(self, source, stopped=None):
-        self.source, self.stopped = source, stopped or threading.Event()
+    def __init__(self, source, stopped=None, fresh=False):
+        """fresh asks the site again, also for what is still known."""
+        self.source, self.stopped, self.fresh = source, stopped or threading.Event(), fresh
+        self.asked = []         # address and body
 
     def check(self, address):
         parts = urllib.parse.urlsplit(address)
@@ -189,8 +290,9 @@ class Web:
         return self._read_json(self.data(address, json.dumps(data).encode(),
                                          {"Content-Type": "application/json", **(headers or {})}))
 
-    def page(self, address, **query):
-        data = self.data(self._with(address, query))
+    def page(self, address, keep=True, **query):
+        """The HTML of a page. With keep=False it is not kept on disk."""
+        data = self.data(self._with(address, query), keep=keep)
         return None if data is None else data.decode("utf-8", errors="replace")
 
     @staticmethod
@@ -203,10 +305,15 @@ class Web:
         except ValueError:
             raise LookupFailed(f"{self.source.name} sent an answer that cannot be read.") from None
 
-    def data(self, address, body=None, headers=None, picture=False):
+    def data(self, address, body=None, headers=None, picture=False, keep=True):
         """What is at this address, or None if there is nothing."""
         self.check(address)
-        if (address, body) not in _answers:
+        self.asked.append((address, body))
+        if not self.fresh and (address, body) not in _answers:
+            there, answer = Kept.get(address, body)
+            if there:
+                _answers[address, body] = answer
+        if self.fresh or (address, body) not in _answers:
             if picture:
                 with _pictures:
                     answer = self._ask(address, body, headers or {}, None, 20_000_000)
@@ -215,11 +322,19 @@ class Web:
                     self.source.name, _Pace(self.source.per_minute, self.source.pause))
                 answer = self._ask(address, body, headers or {}, pace, 5_000_000)
             _answers[address, body] = answer
+            if self.source.secret and answer and not picture:
+                answer = re.sub(self.source.secret.encode(), b"", answer)
+            if keep:
+                Kept.put(address, body, answer)
         return _answers[address, body]
 
     def _ask(self, address, body, headers, pace, limit):
         name, opener = self.source.name, urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=_security()), _OnlyThere(self))
+        reader = readers.get(name) if pace and not body else None
+        if reader:
+            pace.wait(self.stopped)
+            return reader(address, self.stopped, self.source.is_page)
         for attempt in range(1, TRIES + 1):
             if pace:
                 pace.wait(self.stopped)
@@ -231,7 +346,7 @@ class Web:
                     address, body, {"User-Agent": "Mozilla/5.0", **headers})
                 with opener.open(request, timeout=TIMEOUT) as answer:
                     if answer.status == 202:        # a page that wants to see a person
-                        raise LookupFailed(f"{name} does not let apps read this at the moment.")
+                        raise NeedsPerson(f"{name} wants to see that you are a person.", address)
                     data = answer.read(limit + 1)
                 if len(data) > limit:
                     raise LookupFailed("The answer was too large.")
@@ -247,8 +362,8 @@ class Web:
                     if wait > LONGEST_WAIT:
                         raise LookupFailed(problem) from None
                 elif error.code == 403 or error.headers.get("cf-mitigated"):
-                    raise LookupFailed(f"{name} does not let apps read this at the moment "
-                                       f"(error {error.code}).") from None
+                    raise NeedsPerson(f"{name} does not let the app read this at the moment "
+                                      f"(error {error.code}).", address) from None
                 elif error.code >= 500:
                     problem = f"{name} has a problem at the moment (error {error.code})."
                 else:
@@ -504,30 +619,52 @@ def length_difference(found, book):
     return None
 
 
-def score(found, book):
-    """How well a result fits, from 0 to 1. Only what both sides know counts."""
+def facts(found, book):
+    """What both sides know, as (name, how well it fits from 0 to 1, weight)."""
     value = {name: found.values.get(name, "") for name in ("title", "author", "narrator", "part")}
     title, parts = _title(book), []         # (points, weight)
     if title and value["title"]:
         parts.append((max(_alike(title, value["title"]),
-                          0.9 * _alike(_short(title), _short(value["title"]))), 3))
+                          0.9 * _alike(_short(title), _short(value["title"]))), 3, "title"))
     # Some files have the author and the narrator the wrong way round.
-    people = [[(_same_people(ours, value[name]), weight) for ours, name, weight in
+    people = [[(_same_people(ours, value[name]), weight, name) for ours, name, weight in
                ((one, "author", 2), (other, "narrator", 1.5)) if ours and value[name]]
               for one, other in ((book.author, book.narrator), (book.narrator, book.author))]
     if people[0]:
-        parts += max(people, key=lambda pairs: sum(p * w for p, w in pairs))
+        parts += max(people, key=lambda pairs: sum(p * w for p, w, _ in pairs))
     difference = length_difference(found, book)
     if difference is not None:
-        parts.append((min(1, max(0, (0.2 - abs(difference)) / 0.15)), 2))
+        parts.append((min(1, max(0, (0.2 - abs(difference)) / 0.15)), 2, "length"))
     ours, theirs = book.part or volume(title), value["part"] or volume(value["title"])
-    other_volume = False
     if ours and theirs:
-        other_volume = ours.lstrip("0") != theirs.lstrip("0")
-        parts.append((not other_volume, 1.5))
-    weight = sum(weight for _, weight in parts)
-    total = sum(points * weight for points, weight in parts) / weight if weight else 0
-    return total * (0.6 if other_volume else 1)
+        parts.append((float(ours.lstrip("0") == theirs.lstrip("0")), 1.5, "volume"))
+    return [(name, points, weight) for points, weight, name in parts]
+
+
+def score(found, book):
+    """How well a result fits, from 0 to 1. With little to compare it cannot be sure."""
+    known = facts(found, book)
+    weight = sum(weight for _, _, weight in known)
+    if not weight:
+        return 0
+    total = sum(points * weight for _, points, weight in known) / weight
+    if any(name == "volume" and not points for name, points, _ in known):
+        total *= 0.6
+    return total * (0.7 + 0.3 * min(1, weight / 5))
+
+
+def explain_score(found, book):
+    known = facts(found, book)
+    lines = [f"{name.capitalize()}: {points:.0%}" for name, points, _ in known]
+    unknown = [name for name in ("title", "author", "narrator", "length", "volume")
+               if name not in {name for name, _, _ in known}]
+    if unknown:
+        lines.append("Not compared, because one side does not know it: " + ", ".join(unknown))
+    if any(name == "volume" and not points for name, points, _ in known):
+        lines.append("Another volume counts against the result.")
+    if sum(weight for _, _, weight in known) < 5:
+        lines.append("There is little to compare, so this is less certain.")
+    return "\n".join(lines)
 
 
 def is_clear(results, book):
@@ -544,22 +681,25 @@ def _wanted(book):
                   book.tag("ASIN").strip(), isbn, round(book.duration / 60))
 
 
-def search(source, way, region, book=None, stopped=None):
+def search(source, way, region, book=None, stopped=None, fresh=False):
     """The books that one search finds, the best one first."""
-    results = source.search(replace(way, book=_wanted(book)) if book else way, region,
-                            Web(source, stopped))
+    web = Web(source, stopped, fresh)
+    results = source.search(replace(way, book=_wanted(book)) if book else way, region, web)
     if not isinstance(results, (list, tuple)):
         raise LookupFailed(f"{source.name} sent results that cannot be used.")
     results = [r for r in (_checked(source, result) for result in results[:MOST_RESULTS]) if r]
     if way.exact == "isbn":
         results = [r for r in results if r.values.get("ISBN") == way.text]
+    if not results:
+        for asked in web.asked:
+            Kept.forget_tomorrow(*asked)
     return sorted(results, key=lambda r: score(r, book), reverse=True) if book else results
 
 
-def find(source, book, region, stopped=None):
+def find(source, book, region, stopped=None, fresh=False):
     """Try every way until one finds something. Returns it with the results."""
     for way in searches(book, source):
-        if results := search(source, way, region, book, stopped):
+        if results := search(source, way, region, book, stopped, fresh):
             return way, results
     return None, []
 
@@ -568,6 +708,21 @@ def details(source, found, stopped=None):
     if not source.has_details:
         return found
     return _checked(source, source.details(found, Web(source, stopped))) or found
+
+
+def saved_page(source, data):
+    """The book on a page that the user saved with a browser."""
+    page = data.decode("utf-8", errors="replace")
+    address = re.search(r"saved from url=\(\d+\)(\S+)", page) or re.search(
+        r'<link[^>]*rel="canonical"[^>]*href="([^"]+)"', page)
+    if not source.reads_saved or not address:
+        raise LookupFailed(f"This is not a page that can be read for {source.name}.")
+    Web(source).check(address[1])
+    _answers[address[1], None] = data
+    found = details(source, Found(address[1], address=address[1]))
+    if not found.values.get("title"):
+        raise LookupFailed("There is no book on this page.")
+    return found
 
 
 def typed(text, source):
