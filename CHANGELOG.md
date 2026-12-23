@@ -2,6 +2,25 @@
 
 The text under a version becomes the text of its release on GitHub.
 
+## 1.5
+
+- Two progress bars: one for all books and one for the book that is being converted, with its parts. Every
+  running book also has a bar in the Status column.
+- After Stop the bars are empty again, and Convert all goes on with the books that are not finished.
+- Books go straight into the output folder now. New options keep the folder structure, save next to the
+  originals, or replace them. A replaced original goes to the recycle bin after its new file was checked.
+- The language of a book is also set on the audio track.
+- Closing the log gives its space back to the list.
+- The selected book is easier to read: a description without a frame, a shortened file path, the usual
+  chapter length without very short ones, and covers with round corners.
+- Right-click a lookup result to open its page or copy the link.
+- File sizes use the units of the system, so they match Explorer on Windows.
+
+If you converted books into subfolders before, tick Keep folder structure so that they are found again.
+
+**Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu
+24.04. Make `voice-audiobook-converter` executable first.
+
 ## 1.4
 
 - The list fills the window, and the app remembers its size, columns and dividers.

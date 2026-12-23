@@ -15,11 +15,19 @@ of the Opus options.
 ## Use it
 
 1. Drop files or folders on the window. Every file becomes one book.
-2. Check the output folder. It starts as `Converted` inside the folder you dropped.
+2. Check the output folder. It starts as `Converted` inside the folder you dropped. All books go straight
+   into it, unless you tick **Keep folder structure**.
 3. Press **Convert all** or **Convert selected**. Tick **Only convert the first … minutes** to try
    something out first. Converted books turn green in the list, failed ones red.
 
-The originals are only read, never changed. Every finished book is compared with its original (tags,
+**Stop** keeps the books that are finished. **Convert all** then goes on with the others, and starts those
+from the beginning.
+
+**Save next to the originals** puts every book in the folder of its original, with ` (Opus)` in the name.
+**Replace the originals** moves each original to the recycle bin, but only after its new file is complete
+and was checked. The app asks before every run, and this option is off again after a restart.
+
+Without that option, the originals are only read, never changed. Every finished book is compared with its original (tags,
 cover, chapters and length), and one that does not match is reported as failed and not kept.
 
 ## Edit tags
@@ -47,6 +55,9 @@ cover, chapters and length), and one that does not match is reported as failed a
   browser and drop the file on the lookup window, which works for Seven Seas. On Windows, the small window
   uses the web view of Windows. On Linux, it uses an installed Chrome, Chromium, Edge, Brave or Vivaldi,
   and `browser` under `[Lookup]` in `settings.ini` chooses another one.
+- Right-click a result to open its page in your browser or copy the link.
+- The language becomes the language of the audio track too, which players can show. It can be a name such
+  as `German` or `Deutsch`, or a code. An `.opus` file only has the tag.
 - **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
   field are under **Other tags** and are kept.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
@@ -85,17 +96,19 @@ results, keeps answers for a week, and waits between requests.
 
 ## Good to know
 
-- The lines between the parts of a window can be dragged, and so can the lower edge of long texts. The
-  app remembers them, the columns and the size of its windows.
+- The lines between the parts of a window can be dragged, and so can the lower edge of long texts in
+  the tag editor. The app remembers them, the columns and the size of its windows.
 - Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
   columns…** in that menu adds columns for other tags or properties of the file.
-- A book counts as converted when the output folder has a file with its name.
+- A book counts as converted when there is a file with its name where it would go.
+- Sizes are in the units of your system: MiB on Windows, like in Explorer, and MB on Linux.
 - One book is encoded in several parts at once and joined at quiet moments. The log says
   why if a book is done in one piece.
-- Folders called `Converted` are skipped when you drop a folder.
+- Folders called `Converted` and converted files next to their originals are skipped when you drop a
+  folder.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
-- Settings and edits are saved next to the app: `settings.ini`, `edits.json` and `cover-` files. Move
-  them along with it. The log is there too, as `converter.log`. It says where the parts of a book were
+- Settings and edits are saved next to the app: `settings.ini`, `edits.json`, `converted.json` and
+  `cover-` files. Move them along with it. The log is there too, as `converter.log`. It says where the parts of a book were
   joined. **Detailed log** also adds the ffmpeg commands and their output, for finding problems. Where the
   app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on
   Linux, and says so in the log.
