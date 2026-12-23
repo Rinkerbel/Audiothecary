@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from engine import JOINED, real
+
 
 class EditStore:
     def __init__(self, folder):
@@ -17,7 +19,10 @@ class EditStore:
 
     @staticmethod
     def _key(book):
-        return os.path.normcase(Path(book.key).resolve())
+        if book.files:
+            first = min(book.originals, key=str)
+            return os.path.normcase(real(first)) + os.path.normcase(JOINED)
+        return os.path.normcase(real(book.path))
 
     def apply(self, book):
         """Bring back the edits of a book that was just read."""

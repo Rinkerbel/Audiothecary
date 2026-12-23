@@ -163,7 +163,8 @@ def test_finished_books_leave_the_list(window, m4b, tmp_path, remove):  # noqa: 
     broken = tmp_path / "broken.m4b"
     broken.write_bytes(m4b.read_bytes())
     drop(window, m4b, broken)
-    window.rows[1].book.path = tmp_path / "gone.m4b"
+    window.rows[1].book.path = tmp_path / "text.m4b"
+    (tmp_path / "text.m4b").write_text("This is not a book.")
     window.remove_done.setChecked(remove)
     window.start_button.click()
     wait(lambda: not window.running)

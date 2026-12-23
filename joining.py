@@ -10,7 +10,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from engine import Book, _fill_in
+from engine import Book, _fill_in, real
 
 # Where the chapters of the book come from.
 CHAPTERS = {"files": "Merge the chapters of the files", "each": "One chapter for each file",
@@ -99,7 +99,7 @@ class JoinStore:
 
     @staticmethod
     def _keys(paths):
-        return {os.path.normcase(Path(path).resolve()) for path in paths}
+        return {os.path.normcase(real(path)) for path in paths}
 
     def _forget(self, paths):
         keys = self._keys(paths)
@@ -112,13 +112,13 @@ class JoinStore:
 
     def join(self, book):
         self._forget(book.originals)
-        self.joined.append({"files": [str(path.resolve()) for path in book.originals],
+        self.joined.append({"files": [str(real(path)) for path in book.originals],
                             "chapters": book.chapters_from})
         self._save()
 
     def separate(self, book):
         self._forget(book.originals)
-        self.apart.append([str(path.resolve()) for path in book.originals])
+        self.apart.append([str(real(path)) for path in book.originals])
         self._save()
 
     def _save(self):
@@ -130,14 +130,14 @@ class JoinStore:
 
     def waits(self, book):
         """Whether the other files of the folder have to be known before this one is shown."""
-        key = os.path.normcase(book.path.resolve())
+        key = os.path.normcase(real(book.path))
         return may_belong(book) or any(key in self._keys(entry["files"]) for entry in self.joined)
 
     def arrange(self, books):
         """The books in the files of a folder: as the user chose, or else as it is clear."""
-        by_key, found = {os.path.normcase(b.path.resolve()): b for b in books}, []
+        by_key, found = {os.path.normcase(real(b.path)): b for b in books}, []
         for entry in self.joined:
-            keys = [os.path.normcase(Path(path).resolve()) for path in entry["files"]]
+            keys = [os.path.normcase(real(path)) for path in entry["files"]]
             if all(key in by_key for key in keys):
                 found.append(join([by_key.pop(key) for key in keys], entry.get("chapters", "")))
         apart = set().union(*map(self._keys, self.apart))
@@ -301,7 +301,8 @@ def _picture_beside(folder):
                  if name + ending in files and files[name + ending].stat().st_size), None)
 
 
-def _make(files, source):
+def _make(files, source, picture=()):
+    """picture is the one beside the files and its size, if that is known."""
     tags = _common_tags(files)
     title, names = _title(files, tags), []
     tags["ALBUM"] = [title]
@@ -312,7 +313,10 @@ def _make(files, source):
     if source == "files" and not with_chapters(files):
         source = "each"
     size, seconds = sum(f.size for f in files), sum(f.duration for f in files)
-    beside = None if any(f.has_cover for f in files) else _picture_beside(files[0].path.parent)
+    if not picture:
+        beside = None if any(f.has_cover for f in files) else _picture_beside(files[0].path.parent)
+        picture = beside, beside.stat().st_size if beside else 0
+    beside, beside_size = picture
     covers = next((f.file_cover_size for f in files if f.has_cover), 0)
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title)
     name = " ".join(name.split()).rstrip(". ")[:150] or files[0].path.stem
@@ -328,7 +332,7 @@ def _make(files, source):
         tags={name: list(values) for name, values in tags.items()}, file_tags=tags,
         chapters=_chapters(files, names, source, title)[0], has_cover=bool(covers or beside or any(
             f.has_cover for f in files)),
-        file_cover_size=beside.stat().st_size if beside else covers,
+        file_cover_size=beside_size if beside else covers,
         files=files, cover_file=beside, chapters_from=source)
     book.file_has_cover = book.has_cover
     _fill_in(book)
@@ -346,7 +350,7 @@ def change(book, files, source):
     return new
 
 
-def join(books, source=""):
+def join(books, source="", picture=()):
     """One Book of these, in this order. source is a key of CHAPTERS, or empty for the usual one.
 
     What was edited in the single files is an edit of the book too.
@@ -356,9 +360,9 @@ def join(books, source=""):
         original = replace(book, chapters=list(book.file_chapters), measured=book.measured)
         original.undo_edits()
         originals.append(original)
-    joined = _make(originals, source)
+    joined = _make(originals, source, picture)
     if any(book.is_edited() for book in books):
-        edited = _make([copy.copy(book) for book in books], joined.chapters_from)
+        edited = _make([copy.copy(book) for book in books], joined.chapters_from, picture)
         joined.tags = edited.tags
         if len(edited.chapters) == len(joined.chapters):
             joined.chapters = edited.chapters

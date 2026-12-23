@@ -151,7 +151,9 @@ def by_date(text):
 
 # See-through, so that they fit on the rows of a light and of a dark theme.
 GREEN, RED = QColor(40, 180, 90, 70), QColor(230, 60, 50, 75)
-ROW_COLORS = {"Done": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED}
+MISSING = "File not found"
+ROW_COLORS = {"Done": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
+              MISSING: RED}
 ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items()}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled
 CAN_EDIT = CAN_SELECT | Qt.ItemIsEditable
@@ -233,6 +235,8 @@ class BookModel(QAbstractTableModel):
         row, column = self.rows[index.row()], self.columns[index.column()]
         if role == Qt.ToolTipRole:
             text = self._tooltip(index, row, column)
+            if row.status == MISSING:
+                return wrap(row.detail)
             if index.column() == self.badge and row.book.files:
                 return wrap(f"{text[:500]}\n\n{joined_from(row.book)}")
             return text if self.is_empty(index) else wrap(text)
@@ -259,7 +263,8 @@ class BookModel(QAbstractTableModel):
         return self.cell(index).empty
 
     def flags(self, index):
-        if index.isValid() and not self.locked and self.cell(index).editable:
+        if index.isValid() and not self.locked and self.cell(index).editable and (
+                self.rows[index.row()].status != MISSING):
             return CAN_EDIT
         return CAN_SELECT
 
@@ -276,10 +281,11 @@ class BookModel(QAbstractTableModel):
             self.edited.emit(row)
         return True
 
-    def add(self, row):
-        self.beginInsertRows(QModelIndex(), len(self.rows), len(self.rows))
-        self.rows.append(row)
-        self.endInsertRows()
+    def add(self, *rows):
+        if rows:
+            self.beginInsertRows(QModelIndex(), len(self.rows), len(self.rows) + len(rows) - 1)
+            self.rows.extend(rows)
+            self.endInsertRows()
 
     def remove(self, rows):
         self.beginResetModel()

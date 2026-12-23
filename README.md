@@ -51,6 +51,16 @@ series.
 - The sound goes on from one file to the next without a gap, also if the files are of different kinds.
 - With **Replace the originals**, all files of the book go to the recycle bin after the new one was checked.
 
+## The list of books
+
+The app remembers the list, so the books are there again at the next start. It is in `book-list.json`, in the
+data folder. **Clear list** empties it, and never touches the books themselves.
+
+If a file is not where it was, its book is red and says **File not found**. It is left out when you convert,
+and your edits are kept. Once the file is back, for example because its drive is connected again, the book
+is normal again. The app looks when it starts and when you return to its window. To take these books out of
+the list, right-click it and choose **Remove missing books**.
+
 ## Edit tags
 
 - Double-click a book, or right-click it, for the tag editor. With several books selected, it edits

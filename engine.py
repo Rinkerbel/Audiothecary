@@ -297,6 +297,7 @@ class Book:
     path: Path
     subfolder: Path = Path()        # where it sat inside the folder that was dropped
     size: int = 0
+    modified: int = 0               # when the file was changed last, in nanoseconds
     duration: float = 0
     codec: str = ""
     bitrate: int = 0
@@ -548,6 +549,38 @@ def _fill_in(book):
             add("SERIES-PART", part)
 
 
+_real = {}          # paths that were looked up before
+
+
+def real(path):
+    """The path without links. It is looked up only once, because a network drive can be slow."""
+    path = str(path)
+    if path not in _real:
+        _real[path] = Path(path).resolve()
+    return _real[path]
+
+
+def is_known_as(path, place):
+    """Use what real() said at an earlier start."""
+    _real.setdefault(str(path), Path(place))
+
+
+_real = {}          # paths that were looked up before
+
+
+def real(path):
+    """The path without links. It is looked up only once, because a network drive can be slow."""
+    path = str(path)
+    if path not in _real:
+        _real[path] = Path(path).resolve()
+    return _real[path]
+
+
+def is_known_as(path, place):
+    """Use what real() said at an earlier start."""
+    _real.setdefault(str(path), Path(place))
+
+
 def read_book(path, tools, subfolder=Path()):
     path = Path(path)
     info = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_format",
@@ -557,8 +590,9 @@ def read_book(path, tools, subfolder=Path()):
     if audio is None:
         raise ConversionError("There is no audio in this file.")
     start = float(info["format"].get("start_time") or 0)
+    facts = path.stat()
     book = Book(
-        path=path, subfolder=subfolder, size=path.stat().st_size,
+        path=path, subfolder=subfolder, size=facts.st_size, modified=facts.st_mtime_ns,
         duration=float(info["format"].get("duration") or audio.get("duration") or 0),
         codec=audio.get("codec_name", "?"),
         bitrate=int(audio.get("bit_rate") or info["format"].get("bit_rate") or 0),

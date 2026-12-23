@@ -181,6 +181,8 @@ def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
     window.table.selectRow(0)
     assert entry("Show in").isEnabled()
     window.table.selected_rows()[0].book.path.unlink()
+    window.check_files()
+    wait(lambda: not window.checking)
     assert not entry("Show in").isEnabled()
 
 

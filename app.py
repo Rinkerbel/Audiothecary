@@ -14,7 +14,7 @@ from dataclasses import asdict
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QObject, QSettings, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QFile, QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QShortcut,
 )
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget,
 )
 
+import book_list
 import engine
 import check_window
 import data_folder
@@ -33,6 +34,7 @@ import settings
 import source_files
 import theme
 from book_info import BookInfo
+from book_list import ListStore
 from covers import Covers
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
@@ -45,7 +47,7 @@ from theme import ThemeButton, follow
 from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from sizes import size_text
-from table import BookModel, BookTable, Row, clock
+from table import MISSING, BookModel, BookTable, Row, clock
 from widgets import Splitter
 
 NAME = "Voice Audiobook Converter"
@@ -96,6 +98,8 @@ class Signals(QObject):
     all_done = Signal()
     log = Signal(str)
     sources_checked = Signal(int, object)
+    list_loaded = Signal(object, int)
+    files_checked = Signal(object)
 
 
 class Window(QMainWindow):
@@ -111,12 +115,19 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         self.edits, self.made = EditStore(folder), MadeStore(folder)
-        self.joins = JoinStore(folder)
+        self.joins, self.list = JoinStore(folder), ListStore(folder)
+        self.restoring, self.checking, self.checked = False, False, time.monotonic()
+        self.unchecked, self.output_away, self.left_out = False, False, 0
+        self.check_wanted = False
+        self.saving = QTimer(self, singleShot=True, interval=1000)
+        self.saving.timeout.connect(self._save_list)
         self.log_file = open_log(folder)
         self.fields = settings.load_fields(self.store)
         self.model = BookModel()
         self.model.set_columns(settings.load_columns(self.store))
         self.model.edited.connect(lambda row: self._edited([row]))
+        for changed in (self.model.rowsInserted, self.model.modelReset):
+            changed.connect(lambda *_: self.saving.start())
         self.job, self.tools = [], None
         self.was_stopped, self.grown = False, 0
         self.reading, self.running = 0, False
@@ -134,6 +145,8 @@ class Window(QMainWindow):
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
         self.signals.sources_checked.connect(self._sources_checked)
+        self.signals.list_loaded.connect(self._list_loaded)
+        self.signals.files_checked.connect(self._files_checked)
 
         self.covers = Covers(lambda book: engine.read_cover(book, self.tools), self)
         self.covers.ready.connect(lambda _, image, about: self.info.show_cover(image, about))
@@ -463,7 +476,7 @@ class Window(QMainWindow):
                          args=(paths, self.output.text().strip(), known, self.tools)).start()
 
     def _originals(self):
-        return {path.resolve() for row in self.rows for path in row.book.originals}
+        return {engine.real(path) for row in self.rows for path in row.book.originals}
 
     def _read(self, paths, output, known, tools):
         found, folder, waiting = 0, None, []
@@ -480,9 +493,9 @@ class Window(QMainWindow):
             if self.closing.is_set():
                 return
             found += 1
-            if path.resolve() in known:
+            if engine.real(path) in known:
                 continue
-            known.add(path.resolve())
+            known.add(engine.real(path))
             try:
                 book = engine.read_book(path, tools, subfolder)
             except Exception as error:
@@ -497,7 +510,7 @@ class Window(QMainWindow):
 
     def _book_read(self, book):
         # Two quick drops of the same folder are read at the same time.
-        if self._originals() & {path.resolve() for path in book.originals}:
+        if self._originals() & {engine.real(path) for path in book.originals}:
             return
         self.edits.apply(book)
         self.model.add(Row(book))
@@ -508,9 +521,151 @@ class Window(QMainWindow):
     def _read_failed(self, name, error):
         QMessageBox.warning(self, NAME, f"{name} could not be read, so it was left out.\n\n{error}")
 
+    # ---- the list of the last time, and files that are gone
+
+    def restore_list(self):
+        """Show the books of the last time at once, and then look whether their files are there."""
+        self.restoring = self.unchecked = True
+        self.reading += 1
+        self._refresh()
+
+        def work():
+            books, bad = self.list.load()
+            if not self.closing.is_set():
+                self.signals.list_loaded.emit(books, bad)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _list_loaded(self, books, bad):
+        known = self._originals()
+        rows = [Row(book) for book in books
+                if not known & {engine.real(path) for path in book.originals}]
+        for row in rows:
+            self.edits.apply(row.book)
+        self.restoring = False
+        self.model.add(*rows)
+        self.saving.start()
+        self.reading -= 1
+        if rows and not self.output.text().strip():
+            # As when the first book was added.
+            book = rows[0].book
+            folder = book.path.parents[min(len(book.subfolder.parts), len(book.path.parents) - 1)]
+            self.output.setText(str(folder / engine.OUTPUT_FOLDER))
+        if bad:
+            self._log("A part of the last list of books could not be read." if books
+                      else "The last list of books could not be read.")
+        self._refresh()
+        if rows and not self.table.selected_rows():
+            self.table.selectRow(0)
+        if self.rows:
+            self.check_files(True)
+        else:
+            self.unchecked = False
+
+    def _save_list(self):
+        self.saving.stop()
+        if self.restoring:
+            return              # the list is not there yet
+        try:
+            self.list.save([row.book for row in self.rows])
+        except OSError as error:
+            self._log(f"books.json could not be written: {error}")
+
+    def check_files(self, first=False):
+        """Look in the background which books are gone or back again.
+
+        The first time, books whose files have changed since the last start are also read again.
+        """
+        self.check_wanted = self.checking       # it may have passed the file that is gone now
+        if self.checking or self.restoring or self.running or not self.rows:
+            return
+        rows, tools = [(row, row.book, row.status) for row in self.rows], self.tools
+        self.checking = True
+        output = self.output.text().strip()
+        if first:
+            self.reading += 1
+            self._refresh()
+
+        def work():
+            found, drives = [], {}
+            for row, book, status in rows:
+                if self.closing.is_set():
+                    return
+                gone, changed = book_list.look(book, drives)
+                new = None
+                if changed and not gone and tools and (first or status == MISSING):
+                    try:
+                        new = book_list.read_again(book, tools)
+                    except Exception as error:
+                        self.signals.log.emit(f"{book.path.name} could not be read again: {error}")
+                found.append((row, book, gone, new))
+            away = bool(output) and not book_list.is_connected(Path(output), drives)
+            if not self.closing.is_set():
+                self.signals.files_checked.emit((first, found, away))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _files_checked(self, result):
+        if QApplication.activeModalWidget():
+            # It may be about one of these books.
+            QTimer.singleShot(300, self, lambda: self._files_checked(result))
+            return
+        first, found, away = result
+        self.checking, self.checked = False, time.monotonic()
+        self.reading -= first
+        rows, different = set(self.rows), away != self.output_away
+        self.output_away = away
+        self.unchecked = self.unchecked and not first
+        for row, book, gone, new in found:
+            if row not in rows or row.book is not book or self.running:
+                continue        # it was removed, or is something else now
+            if new:
+                self.edits.apply(new)
+                row.book, different = new, True
+                self.saving.start()
+            different |= self._mark(row, gone)
+        if different:
+            self.covers.forget()        # one that could not be read is there again
+        if different or first:
+            self._refresh()
+            self._show_details()
+        if self.check_wanted:
+            self.check_files()
+
+    @staticmethod
+    def _about_missing(book, gone):
+        """What to say about a book whose files are gone."""
+        files, names = book.originals, "\n".join(map(str, gone[:10]))
+        if len(files) == 1:
+            return f"This file is not there any more:\n{names}"
+        more = f"\nand {len(gone) - 10} more" if len(gone) > 10 else ""
+        return f"{len(gone)} of the {len(files)} files are not there any more:\n{names}{more}"
+
+    def _mark(self, row, gone):
+        """Show whether files of a book are gone. Says whether that is news."""
+        before = row.status, row.detail
+        if gone:
+            row.status, row.detail = MISSING, self._about_missing(row.book, gone)
+        elif row.status == MISSING:
+            row.status, row.detail = "Ready", ""
+            if row.saved:
+                row.status = "Tags changed" if row.has_unsaved_edits() else "Done"
+        return before != (row.status, row.detail)
+
+    def event(self, event):
+        # Another program had the focus, and may have moved files. Or a drive is connected again.
+        if event.type() == QEvent.WindowActivate and time.monotonic() - self.checked > 3:
+            self.check_files()
+        return super().event(event)
+
+    def _remove_missing(self):
+        if not self.running:
+            self.model.remove([row for row in self.rows if row.status == MISSING])
+            self._selection_changed()
+            self._refresh()
+
     def _reading_done(self, found):
         self.reading -= 1
         self._refresh()
+        self.check_files()      # one that was missing may be among them
         if not found:
             self.left.setText("There were no audiobooks in what you added. Folders named Converted "
                               "are left out.")
@@ -589,9 +744,11 @@ class Window(QMainWindow):
         self.table.select_rows(new)
         self._edited(new)
         self._refresh()
+        self.check_files()
 
     def _editable_rows(self):
-        return [] if self.running else self.table.selected_rows()
+        return [] if self.running else [
+            row for row in self.table.selected_rows() if row.status != MISSING]
 
     def edit_tags(self, start=""):
         rows = self._editable_rows()
@@ -775,8 +932,9 @@ class Window(QMainWindow):
 
     def _cover_menu(self):
         rows, menu = self.table.selected_rows(), QMenu(self)
-        free = bool(rows) and not self.running
-        one = len(rows) == 1 and rows[0].book.has_cover
+        free = bool(self._editable_rows())
+        one = len(rows) == 1 and rows[0].book.has_cover and (
+            rows[0].status != MISSING or bool(rows[0].book.new_cover))
         menu.addAction("Choose another cover…", self.choose_cover).setEnabled(free)
         menu.addAction("Look up cover online…", self.look_up_cover).setEnabled(free)
         menu.addAction("Convert or shrink this cover…", self.compress_cover).setEnabled(
@@ -788,7 +946,7 @@ class Window(QMainWindow):
 
     def _book_menu(self):
         rows, menu = self.table.selected_rows(), QMenu(self)
-        free = bool(rows) and not self.running
+        free, here = bool(self._editable_rows()), all(row.status != MISSING for row in rows)
         one = len(rows) == 1
         menu.addAction("Edit tags…", lambda: self.edit_tags()).setEnabled(free)
         menu.addAction("Swap author and narrator", self.swap_author_and_narrator).setEnabled(
@@ -797,7 +955,7 @@ class Window(QMainWindow):
         menu.addAction("Undo all edits", self.undo_edits).setEnabled(
             free and any(row.book.is_edited() for row in rows))
         if len(rows) > 1:
-            menu.addAction("Join into one book…", self.join_books).setEnabled(free)
+            menu.addAction("Join into one book…", self.join_books).setEnabled(free and here)
         elif one and rows[0].book.files:
             menu.addAction("Order of the files…", self.join_books).setEnabled(free)
         if any(row.book.files for row in rows):
@@ -808,12 +966,15 @@ class Window(QMainWindow):
         menu.addSeparator()
         menu.addAction("Show in Explorer" if sys.platform == "win32" else "Show in folder",
                        lambda: self._reveal(rows[0].book.originals[0])).setEnabled(
-            one and rows[0].book.originals[0].exists())
-        target = self._targets().get(rows[0]) if one else None
+            one and here)
+        target = self._targets().get(rows[0]) if one and not self.output_away else None
         menu.addAction("Show converted file", lambda: self._reveal(target)).setEnabled(
             bool(target and target.exists()))
         menu.addSeparator()
-        menu.addAction("Remove from list\tDel", self._remove_selected).setEnabled(free)
+        menu.addAction("Remove from list\tDel", self._remove_selected).setEnabled(
+            bool(rows) and not self.running)
+        menu.addAction("Remove missing books", self._remove_missing).setEnabled(
+            not self.running and any(row.status == MISSING for row in self.rows))
         return menu
 
     @staticmethod
@@ -877,17 +1038,22 @@ class Window(QMainWindow):
 
     def _look_at_targets(self):
         """Bring every row in line with the file that it would be converted to now."""
+        if self.unchecked or self.output_away:
+            return              # looking could take long, for example on a network drive
         targets = self._targets()
         originals = self._originals()
         for row in self.rows:
             target = targets.get(row)
+            if row.status == MISSING and target is None:
+                continue
             in_place = self._where() == engine.REPLACE and engine.is_converted(row.book)
             size = (target.stat().st_size if target and target.is_file()
                     and (in_place or target.resolve() not in originals) else 0)
             if row.made and row.made[0] != target:
                 # For example after a test with only the first minutes.
                 row.made = row.saved = None
-                row.status, row.detail = "Ready", ""
+                if row.status != MISSING:
+                    row.status, row.detail = "Ready", ""
             if row.status in ("Ready", "Already converted"):
                 row.status = "Already converted" if size else "Ready"
                 row.detail = ("" if not size else "This file is Opus already." if in_place
@@ -985,8 +1151,11 @@ class Window(QMainWindow):
         output = Path(self.output.text().strip()).expanduser()
         if self._where() == engine.FOLDER and not output.is_absolute():
             return {}
-        return dict(zip(self.rows, engine.plan_targets(
-            [row.book for row in self.rows], output, self.settings, self._limit(), self._where(),
+        # Next to a file that is gone, there is nothing to find.
+        rows = [row for row in self.rows
+                if row.status != MISSING or self._where() == engine.FOLDER]
+        return dict(zip(rows, engine.plan_targets(
+            [row.book for row in rows], output, self.settings, self._limit(), self._where(),
             self.keep_folders.isChecked(), self.made, self.replace.isChecked())))
 
     def convert_selected(self):
@@ -1004,18 +1173,21 @@ class Window(QMainWindow):
     def _start(self, rows, chosen=False):
         """chosen says that the user selected just these books."""
         targets, replacing = self._targets(), self._where() == engine.REPLACE
-        if not targets:
+        if not targets and any(row.status != MISSING for row in rows):
             QMessageBox.information(self, NAME, "Choose an output folder first.")
             return
         minutes = self._limit()
         originals = self._originals()
-        self.job = []
+        self.job, self.left_out = [], 0
         for row in rows:
-            target = targets[row]
+            target = targets.get(row)
             finished = (row.status == "Done" and row.made == self._made_with(target)
                         and not row.has_unsaved_edits() and target.exists())
             if finished and (replacing or self.was_stopped and not chosen):
                 continue        # nothing would change, so go on with the others
+            if row.status == MISSING:
+                self.left_out += 1
+                continue
             row.seconds, row.started, row.detail, row.parts, row.share = 0, 0, "", None, 0
             if not replacing and target.resolve() in originals:
                 row.status = "Not converted"
@@ -1032,7 +1204,8 @@ class Window(QMainWindow):
         self.model.refresh()
         self._show_details()
         if not self.job:
-            self.left.setText("Nothing to do. These books are already converted.")
+            self.left.setText("Nothing to do." + self._say_left_out() if self.left_out else
+                              "Nothing to do. These books are already converted.")
             return
         if replacing and not self._may_replace():
             for row, _, _ in self.job:
@@ -1050,6 +1223,11 @@ class Window(QMainWindow):
                          args=(list(self.job), self.settings, minutes, self.tools,
                                self.processes.value(), self.split.isChecked(),
                                replacing)).start()
+
+    def _say_left_out(self):
+        return "" if not self.left_out else (
+            f" {self.left_out} book{' was' if self.left_out == 1 else 's were'} left out, because "
+            f"{'its' if self.left_out == 1 else 'their'} files were not found.")
 
     def _may_replace(self):
         files = sum(len(row.book.originals) for row, _, _ in self.job)
@@ -1081,6 +1259,11 @@ class Window(QMainWindow):
             try:
                 if self.stop.is_set():
                     raise engine.Cancelled()
+                if gone := book_list.look(row.book)[0]:
+                    about = self._about_missing(row.book, gone)
+                    log(about)
+                    self.signals.finished.emit(row, MISSING, about)
+                    return
                 stage = lambda text: self.signals.stage.emit(row, text)
                 if only_tags:
                     log("Updating the tags and the cover")
@@ -1197,10 +1380,11 @@ class Window(QMainWindow):
         if row.book.files:
             self._remember_joins(self.joins.forget, row.book)
         row.book = book
+        self.saving.start()
 
     def _finished(self, row, status, detail):
         row.status, row.detail = status, detail
-        if status in ("Done", "Failed"):
+        if status in ("Done", "Failed", MISSING):
             row.seconds, row.parts = self._work(row), None
             self._show_progress()
         if status == "Done":
@@ -1225,6 +1409,8 @@ class Window(QMainWindow):
             return
         good = sum(r.status == "Done" for r, _, _ in self.job)
         bad = sum(r.status == "Failed" for r, _, _ in self.job)
+        gone = sum(r.status == MISSING for r, _, _ in self.job)
+        self.left_out += gone
         text = f"{good} of {len(self.job)} books converted and checked."
         seconds = time.monotonic() - self.started
         audio = sum(r.seconds for r, _, tags in self.job if not tags)
@@ -1234,7 +1420,7 @@ class Window(QMainWindow):
             text += f" {bad} failed. Select one to see why."
         self.was_stopped = self.stop.is_set()
         if self.was_stopped:
-            left = len(self.job) - good - bad
+            left = len(self.job) - good - bad - gone
             text = (f"Stopped. {good} of {len(self.job)} books are finished"
                     + (f", {bad} failed" if bad else "")
                     + (f" and {left} not. Convert all starts those from the beginning."
@@ -1243,6 +1429,7 @@ class Window(QMainWindow):
                                (self.current, self.current_percent)):
                 bar.show_parts([])
                 label.clear()
+        text += self._say_left_out()
         done = [row for row, _, _ in self.job if row.status == "Done"]
         if self.remove_done.isChecked() and done:
             names = [row.book.title or row.book.path.stem for row in done]
@@ -1261,6 +1448,7 @@ class Window(QMainWindow):
             if answer != QMessageBox.Yes:
                 event.ignore()
                 return
+        self._save_list()
         self.closing.set()
         self._save_columns()
         settings.save_place(self)
@@ -1311,6 +1499,7 @@ def main():
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.showMaximized() if window.start_maximized else window.show()
     window.check_sources(window.store.value("Lookup/update_sources", True, bool))
+    window.restore_list()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])
     sys.exit(app.exec())
