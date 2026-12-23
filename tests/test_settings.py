@@ -103,6 +103,7 @@ def visible_width(table):
 def test_columns_fill_the_view(window, m4b):  # noqa: F811
     drop(window, m4b)
     table = window.table
+    window.resize(1200, 760)        # the screen of a test can be smaller than the usual window
     QApplication.processEvents()
     assert visible_width(table) == table.viewport().width()
     assert not table.horizontalScrollBar().isVisible()

@@ -185,6 +185,7 @@ class LinuxReader:
                                         returnByValue=True)
                     page = answer.get("result", {}).get("value")
                     if page and (data := content(page, address, is_page)) is not None:
+                        self.close()        # its folder keeps the cookies for the next page
                         return data
             except (OSError, ValueError):
                 self.close()
