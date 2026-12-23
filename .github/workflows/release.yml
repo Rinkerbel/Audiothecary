@@ -1,0 +1,155 @@
+# Builds and tests the app for Windows and Linux. A tag such as v1.4 also publishes a release, with
+# the text for that version from CHANGELOG.md. It can be started by hand to only build and test.
+name: Build and release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [release-workflow]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag, engine.py and CHANGELOG.md agree
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' engine.py)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::engine.py says $version"; exit 1; }
+          grep -qx "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no $version"; exit 1; }
+
+  # Both are built on Linux. The result is kept until something in the ffmpeg folder changes.
+  ffmpeg:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: bin
+          key: ffmpeg-${{ hashFiles('ffmpeg/**') }}
+      - name: Build ffmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake nasm pkg-config zlib1g-dev \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 libz-mingw-w64-dev
+          bash ffmpeg/build.sh linux
+          bash ffmpeg/build.sh windows
+          strip bin/ffmpeg bin/ffprobe
+          x86_64-w64-mingw32-strip bin/*.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-Linux
+          path: |
+            bin/ffmpeg
+            bin/ffprobe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-Windows
+          path: bin/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  app:
+    needs: ffmpeg
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            file: voice-audiobook-converter
+          - os: windows-2025
+            file: Voice Audiobook Converter.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-${{ runner.os }}
+          path: bin
+      - name: Install what the app and the tests need
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            chmod +x bin/*
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          else
+            choco install ffmpeg --no-progress -y
+          fi
+          python -m pip install -r requirements.txt pyinstaller pytest pytest-xdist
+      - name: Test
+        run: python -m pytest -q -n auto
+      - name: Build
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          root=$(python -c "import os; print(os.getcwd())")
+          python -m PyInstaller --noconfirm --onefile --windowed --icon "$root/icon.ico" \
+            --add-data "$root/icon.ico:." --add-data "$root/bin:bin" --name "${FILE%.exe}" \
+            --workpath build --specpath build --distpath dist app.py
+      - name: Start it once
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          mkdir started
+          cp "dist/$FILE" started/
+          "started/$FILE" &
+          app=$!
+          for _ in $(seq 60); do
+            sleep 1
+            grep -q "Using ffmpeg" started/converter.log 2>/dev/null && break
+          done
+          kill $app || true
+          cat started/converter.log
+          grep -q "Using ffmpeg" started/converter.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ runner.os }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          chmod +x dist/voice-audiobook-converter
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "Voice Audiobook Converter $version" --notes-file notes.md
