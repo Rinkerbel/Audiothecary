@@ -331,7 +331,7 @@ class TagEditor(QDialog):
     def _fill(self, typed):
         """Build the form. typed holds what was changed already, as tag or field: text."""
         form = QFormLayout()
-        self.fields = {}
+        self.fields, self.start = {}, {}
         for field in self.shown:
             values = {book.get(field.name) for book in self.books}
             text = values.pop() if len(values) == 1 else None
@@ -343,7 +343,7 @@ class TagEditor(QDialog):
             if field.kind == "number" and isinstance(edit, QLineEdit):
                 shown = NumberBox(text or "")
                 edit = shown.lineEdit()
-            self.fields[field.name] = edit
+            self.fields[field.name], self.start[field.name] = edit, self._text(edit)
             row = QHBoxLayout()
             row.addWidget(shown, 1)
             if isinstance(shown, NumberBox) and not is_number(text or ""):
@@ -484,13 +484,14 @@ class TagEditor(QDialog):
         self.fields_changed.emit(fields)
 
     @staticmethod
+    def _text(edit):
+        return edit.text() if isinstance(edit, QLineEdit) else edit.toPlainText()
+
+    @staticmethod
     def _type(edit, text):
-        if isinstance(edit, QLineEdit):
-            edit.setText(text)
-            edit.setModified(True)
-        else:
-            edit.setPlainText(text)
-            edit.document().setModified(True)
+        edit.setText(text) if isinstance(edit, QLineEdit) else edit.setPlainText(text)
+        # Also if it is the text that was there: an empty one clears the tag of several books.
+        edit.setProperty("typed", True)
 
     def _clear(self, edit):
         self._type(edit, "")
@@ -520,12 +521,9 @@ class TagEditor(QDialog):
         """What to set, as (tag or field, text) pairs."""
         found = []
         for name, edit in self.fields.items():
-            if isinstance(edit, QLineEdit):
-                changed, text = edit.isModified(), edit.text()
-            else:
-                changed, text = edit.document().isModified(), edit.toPlainText()
-            if changed:
-                found.append((name, text.strip()))
+            # Not isModified(), because Enter in a number field sets that back.
+            if self._text(edit) != self.start[name] or edit.property("typed"):
+                found.append((name, self._text(edit).strip()))
         found += [(name, "") for name in self.removed if name in self.before]
         for row in range(self.others.rowCount()):
             name = self.others.item(row, 0).text().strip().upper()

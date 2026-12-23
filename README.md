@@ -51,7 +51,7 @@ cover, chapters and length), and one that does not match is reported as failed a
 - With several books, **Back** goes to the book before, with what you chose there. Another site or store
   is searched at once, and what was found before is still there when you return to it.
 - The **match** says how well a result fits your book. Point at it to see what was compared.
-- Answers are kept for a week in the folder `lookup-cache`. Press **Search** again with the same words to
+- Answers are kept for a week. Press **Search** again with the same words to
   ask the site anew. **More** can clear what is kept.
 - A site may want to see that you are a person. **Open the page here…** then shows it in a small window.
   Pass the check there, and the app reads the page as soon as it appears. Or save the page with your
@@ -70,16 +70,17 @@ cover, chapters and length), and one that does not match is reported as failed a
 
 ## The sites of the lookup
 
-The app comes without sites. They are small Python files, called sources, in a folder `sources` next to the
-app. For Audnexus, Yen Press and Seven Seas, unpack `lookup-sources.zip` from the release there, or copy the
+The app comes without sites. They are small Python files, called sources, in the folder `sources` with
+the files of the app. For Audnexus, Yen Press and Seven Seas, unpack `lookup-sources.zip` from the release there, or copy the
 `.py` files from [sources](sources). If the lookup has no sites yet, it has a button that opens the folder.
 
 The piece of a puzzle in the lower right corner of the app shows what is installed, with the version and the
-status. **Check again** also finds files that you just put in the folder.
+status. **Open sources folder** makes the folder and opens it. **Check again** also finds files that you just put in the folder.
 
 - When it starts, the app asks the update address of every source whether there is a newer version. If there
   is, it asks you first. After **Not now** it does not ask again for that version, but the piece of the puzzle
   stays orange. It is red if a source cannot be loaded.
+- Point at an address to see all of it. Right-click it to open its page or copy it.
 - The file before an update is kept, as `name.py.old`. If the new one does not work, the old one comes back.
 - A file that you changed is not ticked for an update by itself.
 - To only look when you click **Check again**, close the app and put `update_sources=false` under `[Lookup]`
@@ -87,7 +88,7 @@ status. **Check again** also finds files that you just put in the folder.
 
 ## Add a site to the lookup
 
-Put a Python file in the folder `sources` next to the app and start the app again. The site is then
+Put a Python file in the folder `sources` (**Open sources folder** opens it) and start the app again. The site is then
 in the list of the lookup. If something is wrong with the file, the log says what.
 
 The app asks the file for a book and gets back a list of values, which it checks. The file is still
@@ -135,8 +136,10 @@ results, keeps answers for a week, and waits between requests.
 - Folders called `Converted` and converted files next to their originals are skipped when you drop a
   folder.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
-- Settings and edits are saved next to the app: `settings.ini`, `edits.json`, `converted.json` and
-  `cover-` files. Move them along with it. The log is there too, as `converter.log`. **Debug log** adds the
-  ffmpeg commands and their output and where the parts of a book were joined, for finding problems. It
-  can be ticked while books are converted. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on
-  Linux, and says so in the log.
+- Everything the app saves is in one folder next to it: `Voice Audiobook Converter data` on Windows and
+  `voice-audiobook-converter-data` on Linux. It has the settings, your edits, the log, the lookup sources
+  and what the lookup keeps. Move it along with the app. Files of older versions that are next to the app
+  move into it at the first start. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on
+  Windows or `~/.config/VoiceConverter` on Linux, and says so in the log.
+- The log is also saved, as `converter.log`. **Debug log** adds the ffmpeg commands and their output and
+  where the parts of a book were joined, for finding problems. It can be ticked while books are converted.

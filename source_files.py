@@ -1,4 +1,4 @@
-"""The lookup sources: Python files in the folder "sources" next to the app, and newer ones for them.
+"""The lookup sources: Python files in the folder "sources" of the app, and newer ones for them.
 
 The packed app has none of them inside. Their version and address are read as text, so that a file is
 only run after the user chose it.
@@ -24,6 +24,7 @@ from urllib.parse import urljoin, urlsplit
 import base64, csv, datetime, html.parser, unicodedata, xml.etree.ElementTree  # noqa: E401, F401
 
 import lookup
+import sites
 
 PLACE = "https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/sources/"
 INDEX = "index.json"            # the names of the files there
@@ -226,9 +227,9 @@ def _look(state, old, known, deleted, debug):
     said.append("You changed this file, version" if changed else "Version" if old else
                 "Not installed, version")
     said.append(f"{new.version} available")
-    host = urlsplit(new.update_url).hostname
-    if old and host and host != urlsplit(state.address).hostname:
-        said.append(f"(later updates will come from {host})")
+    later = sites.place(new.update_url).origin
+    if old and later and later.lower() != sites.place(state.address).origin.lower():
+        said.append(f"(later updates will come from {later})")
     return " ".join(said)
 
 

@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 
 import engine
 import check_window
+import data_folder
 import lookup
 import settings
 import source_files
@@ -45,34 +45,30 @@ from table import BookModel, BookTable, Row, clock
 
 NAME = "Voice Audiobook Converter"
 ICON = Path(__file__).resolve().parent / "icon.ico"
-SOURCES = engine.APP_DIR / "sources"
 
 
-def open_store(folder=engine.APP_DIR, old=None):
-    """The saved settings, which sit next to the app, and a line for the log.
+def open_store(app_folder=engine.APP_DIR, old=None):
+    """The saved settings, whose folder has everything else that the app saves. Also lines for the log.
 
-    Older versions kept them in the settings folder of the user. The first start copies them from
-    there. That folder is still used where the app may not write next to itself.
+    The first versions kept them in the settings folder of the user, so they are copied from there.
     """
     old = old or QSettings(QSettings.IniFormat, QSettings.UserScope, "VoiceConverter",
                            "VoiceConverter")
-    before, file = Path(old.fileName()), Path(folder) / "settings.ini"
+    before = Path(old.fileName())
+    folder, said = data_folder.find(app_folder, before.parent)
+    if folder == before.parent:
+        return old, said
+    file = folder / "settings.ini"
     try:
-        tempfile.TemporaryFile(dir=folder).close()
-        if file.exists():
-            with open(file, "r+b"):
-                pass
-        elif before.exists():
+        if not file.exists() and before.exists():
             for path in [before.parent / "edits.json", *before.parent.glob("cover-*")]:
-                if path.exists() and not (Path(folder) / path.name).exists():
-                    shutil.copyfile(path, Path(folder) / path.name)
+                if path.exists() and not (folder / path.name).exists():
+                    shutil.copyfile(path, folder / path.name)
             shutil.copyfile(before, file)       # last, because it marks the copy as complete
-            return (QSettings(str(file), QSettings.IniFormat),
-                    f"Copied your settings from {before.parent} to {folder}")
+            said.append(f"Copied your settings from {before.parent}")
     except OSError as error:
-        return old, (f"The settings cannot be saved next to the app, so they are in "
-                     f"{before.parent}. {error}")
-    return QSettings(str(file), QSettings.IniFormat), f"Settings: {file}"
+        said.append(f"Your settings in {before.parent} could not be copied: {error}")
+    return QSettings(str(file), QSettings.IniFormat), [*said, f"Settings: {file}"]
 
 
 def open_log(folder):
@@ -107,9 +103,10 @@ class Window(QMainWindow):
         widgets.load = lambda name, usual: store.value(name, usual, int)
         widgets.save = store.setValue
         folder = Path(store.fileName()).parent
+        self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         self.edits, self.made = EditStore(folder), MadeStore(folder)
-        self.log_file = open_log(Path(self.store.fileName()).parent)
+        self.log_file = open_log(folder)
         self.fields = settings.load_fields(self.store)
         self.model = BookModel()
         self.model.set_columns(settings.load_columns(self.store))
@@ -143,7 +140,7 @@ class Window(QMainWindow):
         self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places), ""), str),
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
-                             self.store.value("Lookup/browser", "", str), SOURCES,
+                             self.store.value("Lookup/browser", "", str), self.sources,
                              self._load_sources)
         self._find_ffmpeg()
         self._refresh()
@@ -526,7 +523,7 @@ class Window(QMainWindow):
     def _load_sources(self):
         source_files.forget()
         self.source_problems = {}
-        return source_files.load(SOURCES, self._log, self.source_problems)
+        return source_files.load(self.sources, self._log, self.source_problems)
 
     def check_sources(self, online=True):
         """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
@@ -539,7 +536,7 @@ class Window(QMainWindow):
                 self.signals.log.emit(text)
 
         def work():
-            found = source_files.check(SOURCES, known, problems, online, debug)
+            found = source_files.check(self.sources, known, problems, online, debug)
             if not self.closing.is_set():
                 self.signals.sources_checked.emit(number, found)
 
@@ -564,7 +561,7 @@ class Window(QMainWindow):
         window.show_states(self.source_states, self.source_remark)
         window.again.clicked.connect(self._check_sources_again)
         window.update_button.clicked.connect(lambda: self._use_sources(window.chosen()))
-        window.open_folder.clicked.connect(lambda: open_sources(SOURCES, window))
+        window.open_folder.clicked.connect(lambda: open_sources(self.sources, window))
         window.finished.connect(self._sources_closed)
         window.open()
 
@@ -588,7 +585,7 @@ class Window(QMainWindow):
         known, failed = self._stored("known_files"), []
         for offer in chosen:
             try:
-                source_files.install(SOURCES, offer, known)
+                source_files.install(self.sources, offer, known)
             except (OSError, ValueError) as error:
                 failed.append(f"{offer.name}: {error}")
                 self._log(f"Version {offer.version} of the lookup source {offer.name} does not work, so "
@@ -1189,10 +1186,11 @@ def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
-    store, note = open_store()
+    store, notes = open_store()
     use_style(app, store.value("Window/theme", "auto", str))
     window = Window(store)
-    window._log(note)
+    for note in notes:
+        window._log(note)
 
     def crashed(kind, error, trace):
         text = "".join(traceback.format_exception(kind, error, trace))
@@ -1201,9 +1199,7 @@ def main():
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.showMaximized() if window.start_maximized else window.show()
-    # From the source code, Git updates them.
-    window.check_sources(hasattr(sys, "_MEIPASS")
-                         and window.store.value("Lookup/update_sources", True, bool))
+    window.check_sources(window.store.value("Lookup/update_sources", True, bool))
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])
     sys.exit(app.exec())

@@ -506,6 +506,8 @@ def test_series_in_other_places(tags, expected):
     engine._fill_in(book)
     assert (book.series, book.part) == expected
     book.set("series", "")
+    assert book.series == "" and book.part == (expected[1] if "GROUPING" not in tags else "")       # it is kept for the next series
+    book.set("part", "")
     assert (book.series, book.part) == ("", "")
 
 

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QStyle, QStyleOptionViewI
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
+import test_lookup
 from test_lookup import (  # noqa: F401
     DEFAULTS, HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
 )
@@ -475,6 +476,7 @@ def test_source_that_never_answers(server, pictures, monkeypatch):
 
 def test_place_is_remembered(window, pictures, server, monkeypatch):  # noqa: F811
     server.answers = [(404, {}, {})] * 5
+    window.lookup.sources = {test_lookup.AUDNEXUS.name: test_lookup.AUDNEXUS}
     window.lookup.region = "uk"
     editor = TagEditor([make_book(title="x")], window, lookup=window.lookup)
     dialog = LookupDialog([make_book(title="x")], default_fields(), editor.lookup)

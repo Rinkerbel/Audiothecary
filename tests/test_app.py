@@ -308,38 +308,6 @@ def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_pat
     assert not window.warning_bar.isHidden() and not window.add_files.isEnabled()
 
 
-def test_settings_move_next_to_the_app(tmp_path):
-    old, new = tmp_path / "old", tmp_path / "new"
-    old.mkdir()
-    new.mkdir()
-    before = QSettings(str(old / "VoiceConverter.ini"), QSettings.IniFormat)
-    before.setValue("opus", '{"application": "voip", "bitrate": 24}')
-    before.sync()
-    (old / "edits.json").write_text("{}")
-    (old / "cover-1").write_bytes(b"x")
-    names = sorted(p.name for p in old.iterdir())
-
-    store, note = app.open_store(new, before)
-    assert "Copied" in note and Path(store.fileName()) == new / "settings.ini"
-    assert sorted(p.name for p in new.iterdir()) == ["cover-1", "edits.json", "settings.ini"]
-    assert sorted(p.name for p in old.iterdir()) == names
-    store.setValue("opus", '{"mode": "music"}')
-    store.sync()
-    again, note = app.open_store(new, before)       # the second start copies nothing
-    assert "music" in again.value("opus") and "Copied" not in note
-    assert "voip" in before.value("opus")
-
-
-def test_settings_when_the_folder_is_not_writable(tmp_path, monkeypatch):
-    before = QSettings(str(tmp_path / "old" / "VoiceConverter.ini"), QSettings.IniFormat)
-
-    def refuse(**_):
-        raise PermissionError("no")
-    monkeypatch.setattr(app.tempfile, "TemporaryFile", refuse)
-    store, note = app.open_store(tmp_path, before)
-    assert store is before and "cannot be saved next to the app" in note
-
-
 def test_rows_alternate_softly_in_any_theme(window):
     qt = QApplication.instance()
     usual = qt.palette()
@@ -591,7 +559,7 @@ def test_date_and_number_helpers(window, m4b):
     button.open()
     assert button.calendar.selectedDate().year() == 2006
     button.pick(button.calendar.selectedDate())
-    assert date.text() == "2006-01-01" and date.isModified()
+    assert date.text() == "2006-01-01"
     part.setText("9")
     QTest.keyClick(part, Qt.Key_Up)
     assert part.text() == "10"
@@ -599,7 +567,7 @@ def test_date_and_number_helpers(window, m4b):
     assert part.text() == "10.5"
     box = part.parent()
     box.stepBy(-1)
-    assert part.text() == "9.5" and part.isModified()
+    assert part.text() == "9.5"
     part.clear()
     QTest.keyClicks(part, ".5")
     assert part.text() == ".5"
@@ -1001,7 +969,7 @@ def update(window, tmp_path, monkeypatch, own_modules):  # noqa: F811
     folder = tmp_path / "sources"
     folder.mkdir()
     (folder / "x.py").write_bytes(made(1, "X"))
-    monkeypatch.setattr(app, "SOURCES", folder)
+    window.sources = folder
 
     def check(place, known, problems, online, debug):
         update.calls += 1
@@ -1011,7 +979,8 @@ def update(window, tmp_path, monkeypatch, own_modules):  # noqa: F811
     def update(*states, action=window.check_sources):
         update.states, before = list(states), window.source_check
         action()
-        wait(lambda: update.calls == window.source_check > before)
+        wait(lambda: update.calls == window.source_check > before
+             and window.source_states is update.states)
         for _ in range(10):
             QApplication.processEvents()
             time.sleep(0.01)
@@ -1036,9 +1005,9 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     question = update(state_of(2))
     assert question.isVisible() and question.update_button.isEnabled()
     assert [question.table.item(0, c).text() for c in range(1, 6)] == [
-        "X", "1", "x.py", "x.test", "Version 2 available"]
+        "X", "1", "x.py", "x.test/x.py", "Version 2 available"]
     question.reject()
-    file = app.SOURCES / "x.py"
+    file = window.sources / "x.py"
     assert file.read_bytes() == made(1, "X") and window.sources_window is None
     assert "1 update" in window.puzzle.toolTip() and window.puzzle.color != quiet
     assert not update(state_of(2))                          # it was refused before
@@ -1066,12 +1035,12 @@ def test_window_with_the_sources(window, update, monkeypatch):
     ticks = [question.table.item(row, 0).checkState() == Qt.Checked for row in range(4)]
     assert ticks == [False, True, True, False]
     update(*states, action=question.update_button.click)
-    assert "ZeroDivisionError" in said[0] and not (app.SOURCES / "z.py").exists()
-    assert (app.SOURCES / "y.py").exists() and (app.SOURCES / "x.py").read_bytes() == made(1, "X")
+    assert "ZeroDivisionError" in said[0] and not (window.sources / "z.py").exists()
+    assert (window.sources / "y.py").exists() and (window.sources / "x.py").read_bytes() == made(1, "X")
     question.reject()
     window.puzzle.click()
     question = window.sources_window
-    (app.SOURCES / "late.py").write_bytes(made(1, "Late"))
+    (window.sources / "late.py").write_bytes(made(1, "Late"))
     update(action=question.again.click)
     assert "Late" in window.lookup.sources and "no sources yet" in question.remark.text()
     question.reject()

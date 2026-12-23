@@ -200,16 +200,16 @@ class LongText(QWidget):
 class NumberBox(QAbstractSpinBox):
     """A field for a number such as 3 or 1.5, which can be empty.
 
-    Another text that is there already, such as "1-3", stays until somebody changes it. The text and
-    whether it was changed are in lineEdit(), as for any other field.
+    Another text that is there already, such as "1-3", stays until somebody changes it. The text is in
+    lineEdit(). Whether it was changed is not, because Qt forgets that when Enter is pressed: compare it
+    with start.
     """
 
     def __init__(self, text="", parent=None):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.before = text
+        self.before = self.start = text
         self.lineEdit().setText(text)
-        self.lineEdit().setModified(False)
         self.lineEdit().textChanged.connect(self._remember)
 
     def _remember(self, text):
@@ -235,7 +235,6 @@ class NumberBox(QAbstractSpinBox):
         number = self._number()
         if number is not None:
             self.lineEdit().setText(str(max(Decimal(0), number + steps)))
-            self.lineEdit().setModified(True)
 
     def wheelEvent(self, event):
         event.ignore()      # scrolling the window must not change a number
@@ -370,5 +369,4 @@ class DateButton(QToolButton):
 
     def pick(self, date):
         self.edit.setText(date.toString(Qt.ISODate))
-        self.edit.setModified(True)
         self.popup.hide()

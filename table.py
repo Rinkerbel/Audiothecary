@@ -255,7 +255,7 @@ class TintedDelegate(QStyledItemDelegate):
     def setModelData(self, editor, model, index):
         if not isinstance(editor, NumberBox):
             super().setModelData(editor, model, index)
-        elif editor.lineEdit().isModified():
+        elif editor.lineEdit().text() != editor.start:
             model.setData(index, editor.lineEdit().text())
 
     def initStyleOption(self, option, index):

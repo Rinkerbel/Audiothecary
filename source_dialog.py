@@ -1,14 +1,13 @@
 """The window with the lookup sources: what is installed, and whether there is something newer."""
 
-from urllib.parse import urlsplit
-
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPalette
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
 )
 
+import sites
 from theme import follow
 from widgets import Ticks, puzzle_icon, wrap
 
@@ -86,6 +85,8 @@ class SourcesDialog(QDialog):
         self.table.setColumnWidth(0, 28)
         self.table.setItemDelegateForColumn(0, Ticks(self.table))
         self.table.itemChanged.connect(self._refresh)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._open_menu)
         self.remark = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.again, self.update_button = QPushButton("Check again"), QPushButton("Update selected")
         self.open_folder = QPushButton("Open sources folder")
@@ -107,7 +108,23 @@ class SourcesDialog(QDialog):
         layout.addWidget(self.table, 1)
         layout.addWidget(self.remark)
         layout.addLayout(buttons)
-        self.resize(820, 330)
+        self.resize(940, 330)
+
+    def _open_menu(self, point):
+        row = self.table.rowAt(point.y())
+        if row >= 0 and (menu := self.address_menu(self.states[row].address)):
+            menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def address_menu(self, address):
+        """What can be done with an address, or None without one."""
+        page = sites.place(address).page
+        if not address:
+            return None
+        menu = QMenu(self)
+        opened = menu.addAction("Open in browser", lambda: QDesktopServices.openUrl(QUrl(page)))
+        opened.setEnabled(page.startswith("https://"))
+        menu.addAction("Copy address", lambda: QGuiApplication.clipboard().setText(address))
+        return menu
 
     def show_checking(self):
         self.again.setEnabled(False)
@@ -128,10 +145,9 @@ class SourcesDialog(QDialog):
                 tick.setCheckState(Qt.Checked if ticked else Qt.Unchecked)
             self.table.setItem(row, 0, tick)
             version = "" if state.version is None else str(state.version)
-            host = urlsplit(state.address).hostname or ""
             for column, (text, tip) in enumerate((
                     (state.name or state.file, state.name), (version, ""), (state.file, state.file),
-                    (host, state.address), (state.status, state.status)), 1):
+                    (sites.place(state.address).label, state.address), (state.status, state.status)), 1):
                 item = QTableWidgetItem(" ".join(text.split())[:300])
                 item.setToolTip(wrap(tip) if tip else "")
                 item.setFlags(Qt.ItemIsEnabled)
@@ -139,9 +155,9 @@ class SourcesDialog(QDialog):
         self.table.blockSignals(False)
         for column in range(1, STATUS):
             self.table.resizeColumnToContents(column)
-            self.table.setColumnWidth(column, min(230, self.table.columnWidth(column) + 12))
-        self.remark.setText(remark or ("" if states else "There are no sources yet. Put their files in "
-                                       "the folder and choose Check again."))
+            self.table.setColumnWidth(column, min(330 if column == STATUS - 1 else 230, self.table.columnWidth(column) + 12))
+        self.remark.setText(remark or ("" if states else "There are no sources yet. Put their files "
+                                       "in the folder and choose Check again."))
         self.remark.setVisible(bool(self.remark.text()))
         self.again.setEnabled(True)
         self._refresh()

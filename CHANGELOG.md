@@ -12,7 +12,9 @@ The text under a version becomes the text of its release on GitHub.
 - Open in browser and Copy link for Audnexus lead to its own data, because Audible asks for a login.
 - Long texts in the online lookup can be scrolled and read as a whole, and the found one is edited in place.
 - **The sites of the online lookup are no longer part of the app.** They are in `lookup-sources.zip`: unpack
-  it into a folder called `sources` next to the app.
+  it into the folder that **Open sources folder** opens.
+- **Everything the app saves is in one folder** next to it, `Voice Audiobook Converter data`. Files of older
+  versions move into it at the first start.
 - The piece of a puzzle in the corner opens a window with the sources, their versions and their status. The
   app looks for newer ones when it starts, and asks before it uses them.
 - A button in the corner switches between the light theme, the dark theme and that of the system.
@@ -22,6 +24,9 @@ The text under a version becomes the text of its release on GitHub.
 - The chapters of a book can be edited: their names, when they start, and how many there are. The online
   lookup can also bring chapters with their times, for books that have none or other ones.
 - The part of a book without a series is kept and shown. Before, it disappeared when it was typed in.
+- Enter takes over a number that was typed in the list of books. Before, only Tab did.
+- The window with the sources shows readable addresses, such as GitHub: user/project, file.
+- The log always opens at its end.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 
 **Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu

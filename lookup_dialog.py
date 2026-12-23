@@ -73,7 +73,7 @@ def can_look_up(online, parent):
         box = QMessageBox(QMessageBox.Information, "Online lookup",
                           "There are no sites to look books up at yet.", QMessageBox.Close, parent)
         box.setInformativeText("Put the files of the lookup sources that you want in the folder "
-                               "“sources” next to the app, and open the lookup again.")
+                               "“sources”, and open the lookup again.")
         opened = box.addButton("Open sources folder", QMessageBox.ActionRole)
         opened.setEnabled(online.folder is not None)
         box.exec()
