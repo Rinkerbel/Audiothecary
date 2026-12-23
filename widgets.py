@@ -10,8 +10,9 @@ from PySide6.QtGui import (
     QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QSplitter,
-    QSplitterHandle, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QHeaderView,
+    QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionHeader, QStyleOptionHeaderV2,
+    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from drawing import draw
@@ -321,6 +322,75 @@ def _arrow_icon(color, left):
         tip, back = (12, 20) if left else (20, 12)
         painter.drawPolyline([QPointF(back, 8), QPointF(tip, 16), QPointF(back, 24)])
     return draw(color, paint)
+
+
+PADDING = 10        # pixels on both sides of a cell and of its heading
+
+
+def line_color(palette):
+    """For the thin lines between columns: a hint of the text colour."""
+    color = palette.color(QPalette.Text)
+    color.setAlpha(34)
+    return color
+
+
+class Header(QHeaderView):
+    """Headings that begin or end where the text of their cells does.
+
+    The model says how with Qt.TextAlignmentRole. The sort arrow is in the padding on the other side, so
+    it never moves or covers the text.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Horizontal, parent)
+        self.setSectionsClickable(True)
+        self.setHighlightSections(False)
+
+    def _is_right(self, index):
+        found = self.model().headerData(index, Qt.Horizontal, Qt.TextAlignmentRole)
+        return bool(found) and bool(int(found) & int(Qt.AlignRight))
+
+    def _text(self, index):
+        return str(self.model().headerData(index, Qt.Horizontal, Qt.DisplayRole) or "")
+
+    def paintSection(self, painter, rect, index):
+        if not rect.isValid():
+            return
+        option = QStyleOptionHeaderV2()
+        self.initStyleOption(option)
+        self.initStyleOptionForIndex(option, index)
+        option.rect, option.text = rect, ""
+        option.sortIndicator = QStyleOptionHeader.SortIndicator.None_
+        painter.save()
+        self.style().drawControl(QStyle.CE_Header, option, painter, self)
+        right, inside = self._is_right(index), rect.adjusted(PADDING, 0, -PADDING, 0)
+        text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
+        self.style().drawItemText(
+            painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
+            option.palette, self.isEnabled(), text, QPalette.ButtonText)
+        if self.isSortIndicatorShown() and self.sortIndicatorSection() == index:
+            middle = rect.left() + PADDING / 2 if right else rect.right() + 0.5 - PADDING / 2
+            up = 1 if self.sortIndicatorOrder() == Qt.AscendingOrder else -1
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(option.palette.color(QPalette.ButtonText))
+            y = rect.center().y() + 0.5
+            painter.drawPolygon([QPointF(middle - 3.5, y + 2 * up), QPointF(middle + 3.5, y + 2 * up),
+                                 QPointF(middle, y - 2 * up)])
+        painter.restore()
+
+    def sectionSizeFromContents(self, index):
+        size = super().sectionSizeFromContents(index)
+        size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * PADDING + 2)
+        return size
+
+
+def line_up(table, *right):
+    """Headings of a small table that begin where the text of their cells does. Those of the columns
+    right end there."""
+    table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    for column in right:
+        table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
 
 class WholeRows(QStyledItemDelegate):

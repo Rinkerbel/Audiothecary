@@ -38,6 +38,9 @@ The text under a version becomes the text of its release on GitHub.
 - Books without a cover show the same drawn book everywhere, without "No cover" in it.
 - Entries of the right-click menu that would change nothing are greyed out, such as swapping the author and
   narrator of a book that has neither.
+- The columns of the list are easier to tell apart: each heading begins or ends where its cells do, there is
+  more space beside them and a thin line between them. Only amounts such as the length and size are at the
+  right.
 - **The list of books is still there after a restart.** Books whose files are not where they were are red and
   say File not found. **Remove missing
   books** in the right-click menu takes all of them out of the list.

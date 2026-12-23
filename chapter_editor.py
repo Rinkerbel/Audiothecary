@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from engine import chapter_problem
 from table import clock
-from widgets import WholeRows
+from widgets import WholeRows, line_up
 
 START, LENGTH, NAME = range(3)
 SHORTEST = 0.001
@@ -77,6 +77,7 @@ class ChapterEditor(QWidget):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Start", "Length", "Name"])
         self.table.horizontalHeader().setSectionResizeMode(NAME, QHeaderView.Stretch)
+        line_up(self.table, START, LENGTH)
         self.table.setColumnWidth(START, 110)
         self.table.setColumnWidth(LENGTH, 80)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)

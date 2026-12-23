@@ -153,7 +153,7 @@ def load_layout(store):
                         more[1] == "shown" if len(more) > 1 else column.shown])
     if not columns:
         return None
-    return {"columns": columns, "sort": [store.value("Columns/sorted_by", "", str),
+    return {"padded": store.value("Columns/padded", False, bool), "columns": columns, "sort": [store.value("Columns/sorted_by", "", str),
                                          store.value("Columns/descending", False, bool)]}
 
 
@@ -165,6 +165,7 @@ def save_columns(store, columns, state=None):
                    for entry, (_, width, shown) in zip(entries, state["columns"])]
     _save_list(store, "Columns", entries)
     if state:
+        store.setValue("Columns/padded", True)      # the widths are with the space beside the text
         store.setValue("Columns/sorted_by", state["sort"][0])
         store.setValue("Columns/descending", state["sort"][1])
 

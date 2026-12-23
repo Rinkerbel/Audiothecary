@@ -27,7 +27,9 @@ from fields import Field
 from source_dialog import open_sources
 from table import clock, natural
 from theme import follow
-from widgets import NumberBox, Picture, Ticks, WholeRows, picture_info, warning_icon, wrap
+from widgets import (
+    NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap,
+)
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match"]
 THUMBNAIL, LARGE_THUMBNAIL = 56, 110
@@ -108,6 +110,7 @@ def _hours(minutes):
 def _table(columns):
     table = QTableWidget(0, len(columns))
     table.setHorizontalHeaderLabels(columns)
+    line_up(table)
     table.verticalHeader().hide()
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)

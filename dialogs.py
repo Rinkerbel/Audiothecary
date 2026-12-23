@@ -24,7 +24,7 @@ from fields import (
 )
 from lookup_dialog import Choice, LookupDialog, Online, can_look_up
 from theme import follow
-from widgets import DateButton, LongText, NumberBox, Picture, WholeRows, is_number, wrap
+from widgets import DateButton, LongText, NumberBox, Picture, WholeRows, is_number, line_up, wrap
 
 
 # ---------------------------------------------------------------- Opus settings
@@ -397,6 +397,7 @@ class TagEditor(QDialog):
         self.others = QTableWidget(0, 2)
         self.others.setHorizontalHeaderLabels(["Tag", "Value"])
         self.others.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        line_up(self.others)
         self.others.setColumnWidth(0, 200)
         self.others.verticalHeader().hide()
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -661,6 +662,7 @@ class ListDialog(QDialog):
         self.fields = [replace(field) for field in fields]
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Display name", self.source, "Type"])
+        line_up(self.table)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)

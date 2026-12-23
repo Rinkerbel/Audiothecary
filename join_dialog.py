@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 import joining
 import settings
 from table import clock
-from widgets import WholeRows
+from widgets import WholeRows, line_up
 
 
 class JoinDialog(QDialog):
@@ -24,6 +24,7 @@ class JoinDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setItemDelegate(WholeRows(self.table))
+        line_up(self.table, 3)
         header = self.table.horizontalHeader()
         for column, mode in enumerate((QHeaderView.Stretch, QHeaderView.ResizeToContents,
                                        QHeaderView.Stretch, QHeaderView.ResizeToContents)):
@@ -102,7 +103,7 @@ class JoinDialog(QDialog):
                                            book.tag("TITLE"), clock(book.duration))):
                 item = QTableWidgetItem(text)
                 item.setToolTip(str(book.path) if column == 0 else "")
-                if column in (1, 3):
+                if column == 3:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(row, column, item)
         self.total.setText(f"{len(self.files)} files, "

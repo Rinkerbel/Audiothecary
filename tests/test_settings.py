@@ -64,7 +64,7 @@ def test_settings_of_an_older_version(tmp_path):
     assert not store.childKeys() and settings.update(store) == ""
     ini = (tmp_path / "settings.ini").read_text(encoding="utf-8")
     assert "[Opus]" in ini and "bitrate=48" in ini and "{" not in ini and "@" not in ini
-    assert "02=Title, title, text, 250, shown" in ini
+    assert "02=Title, title, text, 262, shown" in ini
 
 
 def test_damaged_settings(tmp_path):
@@ -111,12 +111,12 @@ def test_columns_fill_the_view(window, m4b):  # noqa: F811
     table.setColumnWidth(title, 100)
     assert visible_width(table) == table.viewport().width()
     table.setColumnWidth(title, 2000)
-    assert table.columnWidth(status) == 165 and visible_width(table) > table.viewport().width()
+    assert table.columnWidth(status) == 177 and visible_width(table) > table.viewport().width()
     table.setColumnWidth(title, 100)
     # Another last column gets the space, and what is saved is the width without it.
     table._show_column(status, False)
     assert visible_width(table) == table.viewport().width()
-    assert ["status", 165, False] in table.layout_state()["columns"]
+    assert ["status", 177, False] in table.layout_state()["columns"]
     window.resize(window.width() - 60, window.height())
     QApplication.processEvents()
     assert visible_width(table) == table.viewport().width()

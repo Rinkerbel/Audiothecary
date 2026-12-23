@@ -96,7 +96,7 @@ def test_the_badge_is_painted_at_the_right_end(window, status, selected):
     with_badge, without = (painted(window, cell(window, "Title", n), 250, selected) for n in (0, 1))
     different = [x for x in range(250) if any(with_badge.pixel(x, y) != without.pixel(x, y)
                                               for y in range(30))]
-    assert different and min(different) > 125 and 240 <= max(different) < 248
+    assert different and min(different) > 125 and 230 <= max(different) < 240
 
 
 def test_the_badge_is_no_part_of_the_text(window):
