@@ -130,11 +130,11 @@ jobs:
           app=$!
           for _ in $(seq 60); do
             sleep 1
-            grep -q "Using ffmpeg" started/converter.log 2>/dev/null && break
+            grep -qs "Using ffmpeg" started/*data/converter.log && break
           done
           kill $app || true
-          cat started/converter.log
-          grep -q "Using ffmpeg" started/converter.log
+          cat started/*data/converter.log
+          grep -q "Using ffmpeg" started/*data/converter.log
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ runner.os }}
