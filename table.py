@@ -38,6 +38,7 @@ class Row:
     estimate: float = 0
     saved: object = None        # the tags, cover and chapters that the converted file has
     made: object = None         # the file and the settings it was converted with
+    there: bool = False         # whether it has a converted file
     colored: str = ""           # the status that the list shows
 
     @property
@@ -162,7 +163,7 @@ def by_date(text):
 # See-through, so that they fit on the rows of a light and of a dark theme.
 GREEN, RED = QColor(40, 180, 90, 70), QColor(230, 60, 50, 75)
 MISSING = "File not found"
-ROW_COLORS = {"Done": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
+ROW_COLORS = {"Done": GREEN, "Tags updated": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
               MISSING: RED}
 ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items()}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled

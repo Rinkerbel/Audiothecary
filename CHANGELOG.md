@@ -30,6 +30,9 @@ The text under a version becomes the text of its release on GitHub.
 - **More players and servers understand the converted books**, such as Audiobookshelf. They get a title, an album
   artist and a sort order that keeps a series in order, if they have none. In `.m4b` files the publisher is also
   where other programs look, all genres are found, and the file says that it is an audiobook.
+- **Update tags** writes the tags, cover and chapters into the converted books, for the selected ones or the whole
+  list. A `.m4b`, `.m4a`, `.mp4` or `.opus` file without a converted book gets its edits itself, so the app is also
+  a tag editor for finished books. Nothing is encoded, and the files keep their names.
 - Selecting a book, double-clicking it and resizing columns respond at once, also in a long list. The cover
   is read in the background.
 - The chapters of a book can be edited: their names, when they start, and how many there are. The online
@@ -55,6 +58,7 @@ The text under a version becomes the text of its release on GitHub.
 - The tag editor of one book has Back and Next, which save it and go through the books in the order of the
   list. Alt+Left and Alt+Right do the same, and the cursor stays in its field. Cancel only discards the changes
   to the book that is shown.
+- Chosen covers are kept in the folder `covers` of the app's data, no longer loose beside the settings.
 - Looking up the covers of several books saves each one when you choose it, so Cancel keeps the ones before.
 - There is no frame around a single cell any more in the other tables where whole rows are selected.
 - The window for joining always shows all choices for the chapters and says how many come out. Merging puts a

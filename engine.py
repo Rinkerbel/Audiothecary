@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
+from mutagen import MutagenError
 from mutagen.flac import Picture
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.ogg import OggPage
@@ -923,14 +924,41 @@ def convert(book, target, settings, tools, clip_minutes=0, progress=None, cancel
     return target
 
 
-def update_tags(book, target, tools, clip_minutes=0):
-    """Bring the tags and cover of a book that is already converted up to date."""
-    _refuse_originals(book, target)
-    if read_book(target, tools).codec != "opus":
+class OtherLength(ConversionError):
+    """The converted file does not belong to the book as it is now."""
+
+
+def _like_converted(book, target, tools, limit, cancelled=None):
+    """The book with its exact length, as when it was converted, if it is needed."""
+    result = read_book(target, tools)
+    if result.codec != "opus":
         raise ConversionError("The file in the output folder was not made by this app.")
-    limit = clip_minutes * 60 if clip_minutes else 0
     if book.files:
-        book = _measured(book, tools)
+        return _measured(book, tools, cancelled=cancelled)
+    if _is_mp3(book.path) and _other_length(book, result, limit):
+        # What an MP3 says about its length is often a guess.
+        exact = _measured(replace(book, files=[replace(book)]), tools, cancelled=cancelled)
+        return replace(book, duration=exact.duration, chapters=exact.chapters)
+    return book
+
+
+def needs_update(book, target, tools, clip_minutes=0, cancelled=None):
+    """Whether the tags, cover or chapters of a converted book are not those of the book any more."""
+    limit = clip_minutes * 60 if clip_minutes else 0
+    book = _like_converted(book, target, tools, limit, cancelled)
+    if problem := _other_length(book, read_book(target, tools), limit):
+        raise OtherLength(problem)
+    return bool(compare(book, target, tools, limit))
+
+
+def update_tags(book, target, tools, clip_minutes=0, cancelled=None):
+    """Bring the tags and cover of a book that is already converted up to date. Nothing is encoded.
+
+    The new file only takes the place of the old one once it is complete and was checked.
+    """
+    _refuse_originals(book, target)
+    limit = clip_minutes * 60 if clip_minutes else 0
+    book = _like_converted(book, target, tools, limit, cancelled)
     part = target.with_name(target.name + ".part")
     try:
         shutil.copyfile(target, part)
@@ -944,6 +972,94 @@ def update_tags(book, target, tools, clip_minutes=0):
     finally:
         part.unlink(missing_ok=True)
     return target
+
+
+def can_hold_tags(book):
+    """Whether the edits of this book can be written into its own file."""
+    return not book.files and _kind(book.path) != "other"
+
+
+def save_tags(book, tools):
+    """Write the edits into the file of the book itself, like a tag editor. The sound stays as it is.
+
+    What was not edited stays, also tags that are not known here. What _derived adds is only filled in.
+    """
+    path, mp4 = book.path, _kind(book.path) == "mp4"
+    file = MP4(path) if mp4 else OggOpus(path)
+    if file.tags is None:
+        file.add_tags()
+    before = book.original_tags()
+    if book.tags != before:
+        raw = _mp4_to_names(file.tags) if mp4 else {k.upper(): list(v) for k, v in file.items()}
+        # A value that followed from the other tags still does.
+        others = {name: {n: v for n, v in before.items() if n != name} for name in before}
+        tags = {name: values for name, values in book.tags.items()
+                if values != before.get(name) or _derived(others[name]).get(name) != values}
+        tags.update(_derived(tags))
+        for name in {**before, **book.tags, **tags}:
+            values = tags.get(name, [])
+            if values == raw.get(name, []) or name == "GENRE" and values == before.get(name):
+                continue
+            if not mp4:
+                file.pop(_vorbis_key(name), None)
+                if values:
+                    file[_vorbis_key(name)] = values
+                continue
+            for key in [k for k in file.tags if _mp4_name(k) == name]:
+                del file.tags[key]
+            if values:
+                values = ["; ".join(_split_genres(values))] if name == "GENRE" else values
+                file.tags.update(_names_to_mp4(name, values))
+        if mp4:
+            if publisher := tags.get("PUBLISHER"):
+                file.tags[FREEFORM + "PUBLISHER"] = [MP4FreeForm(v.encode("utf-8")) for v in publisher]
+            for key, value in (("stik", [2]), ("pgap", True)):
+                file.tags.setdefault(key, value)
+    if book.new_cover is not None:
+        _put_cover(file, book.new_cover, mp4)
+    language = audio_language(book) if book.get("LANGUAGE") != replace(book, tags=before).get("LANGUAGE") else ""
+
+    if mp4 and book.chapters != book.file_chapters:
+        _save_with_chapters(book, file.tags, language, tools)
+        return
+    if book.chapters != book.file_chapters:
+        for key in [k for k in file if _is_chapter_tag(k.upper())]:
+            del file[key]
+        _put_chapters(file, book.chapters)
+    try:
+        file.save()
+        if mp4 and language:
+            _set_language(path, language)
+    except (MutagenError, OSError) as error:
+        raise ConversionError(f"The tags could not be written into the file: {error}") from None
+
+
+def _save_with_chapters(book, atoms, language, tools):
+    """The chapters of an m4b file are a track of their own, so ffmpeg has to put the file together."""
+    tracks = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_streams",
+                              str(book.path)])).get("streams", [])
+    if sum(t.get("codec_type") == "audio" or t.get("codec_type") == "video"
+           and not t.get("disposition", {}).get("attached_pic") for t in tracks) > 1:
+        raise ConversionError("The chapters cannot be changed, because the file has more than one track.")
+    part = book.path.with_name(book.path.name + ".part")
+    job = _Job(book, OpusSettings(), tools, 0, None, threading.Event(), lambda text: None)
+    try:
+        _copy_with_chapters(job, book.path, part)
+        new = MP4(part)
+        if new.tags is None:
+            new.add_tags()
+        new.tags.clear()
+        new.tags.update(atoms)
+        new.save()
+        _set_language(part, language or book.track_language)
+        result = read_book(part, tools)
+        if len(result.chapters) != len(book.chapters) or _other_length(book, result):
+            raise ConversionError("The chapters could not be written.")
+        os.replace(part, book.path)
+    except (MutagenError, OSError) as error:
+        raise ConversionError(f"The tags could not be written into the file: {error}") from None
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _refuse_originals(book, target):
@@ -1250,6 +1366,9 @@ def _measured(book, tools, pool=None, cancelled=None):
 
     What a file says about its own length is often not exact, above all in MP3.
     """
+    if not pool:
+        with ThreadPoolExecutor(processors()) as own:
+            return _measured(book, tools, own, cancelled)
     files = [replace(file, chapters=[]) for file in book.files]     # with the same measured
     found = replace(book, files=files)
 
@@ -1259,11 +1378,8 @@ def _measured(book, tools, pool=None, cancelled=None):
         return _measure(file, _filter(found, file), tools, cancelled)
 
     def all_files():
-        if pool:
-            _measure_in_pieces([f for f in files if not _filter(found, f)], tools, pool, cancelled)
-            return list(pool.map(measure, files))
-        with ThreadPoolExecutor(processors()) as own:
-            return list(own.map(measure, files))
+        _measure_in_pieces([f for f in files if not _filter(found, f)], tools, pool, cancelled)
+        return list(pool.map(measure, files))
 
     # Files can also say the wrong thing about their rate. Then they are measured as they really are.
     lengths = all_files()
@@ -1542,6 +1658,28 @@ def _image_type(data):
     raise ConversionError("The cover is neither JPEG nor PNG.")
 
 
+def _put_cover(tags, cover, mp4):
+    """Replace the cover in the tags of a file. An empty one removes it."""
+    tags.pop("covr" if mp4 else "METADATA_BLOCK_PICTURE", None)
+    if cover and mp4:
+        png = _image_type(cover) == "image/png"
+        tags["covr"] = [MP4Cover(cover, MP4Cover.FORMAT_PNG if png else MP4Cover.FORMAT_JPEG)]
+    elif cover:
+        picture = Picture()
+        picture.type, picture.mime, picture.data = 3, _image_type(cover), cover
+        tags["METADATA_BLOCK_PICTURE"] = [base64.b64encode(picture.write()).decode("ascii")]
+
+
+def _put_chapters(tags, chapters):
+    """An .opus file stores its chapters as tags. ffmpeg can write their times a second too late, so they
+    are written here instead."""
+    for number, (start, name) in enumerate(chapters):
+        minutes, ms = divmod(round(start * 1000), 60_000)
+        tags[f"CHAPTER{number:03}"] = (f"{minutes // 60:02}:{minutes % 60:02}:"
+                                       f"{ms // 1000:02}.{ms % 1000:03}")
+        tags[f"CHAPTER{number:03}NAME"] = name
+
+
 def _mp4_atoms(book, tools):
     """Everything the tag list of an m4b file should hold for this book."""
     # From the same kind of file, take over the whole set as it is, then apply the differences.
@@ -1566,10 +1704,7 @@ def _mp4_atoms(book, tools):
     atoms.update({"stik": [2], "pgap": True, "\xa9too": [MAKER]})
     if _kind(book.path) != "mp4" or book.new_cover is not None:
         cover = read_cover(book, tools)
-        atoms.pop("covr", None)
-        if cover:
-            png = _image_type(cover) == "image/png"
-            atoms["covr"] = [MP4Cover(cover, MP4Cover.FORMAT_PNG if png else MP4Cover.FORMAT_JPEG)]
+        _put_cover(atoms, cover, True)
     return atoms
 
 
@@ -1632,23 +1767,22 @@ def _write_tags(book, part, tools, limit):
     target = OggOpus(part)
     target.delete()
     target = OggOpus(part)
-    # An .opus file stores its chapters as tags. ffmpeg can write their times a second too late,
-    # so they are written here instead.
-    for number, (start, name) in enumerate(book.chapters):
-        if limit and start >= limit:
-            break
-        minutes, ms = divmod(round(start * 1000), 60_000)
-        target[f"CHAPTER{number:03}"] = (f"{minutes // 60:02}:{minutes % 60:02}:"
-                                         f"{ms // 1000:02}.{ms % 1000:03}")
-        target[f"CHAPTER{number:03}NAME"] = name
+    _put_chapters(target, [c for c in book.chapters if not limit or c[0] < limit])
     for name, values in {**book.tags, **_derived(book.tags), "ENCODER": [MAKER]}.items():
         target[_vorbis_key(name)] = values
     cover = read_cover(book, tools)
     if cover:
-        picture = Picture()
-        picture.type, picture.mime, picture.data = 3, _image_type(cover), cover
-        target["METADATA_BLOCK_PICTURE"] = [base64.b64encode(picture.write()).decode("ascii")]
+        _put_cover(target, cover, False)
     target.save()
+
+
+def _other_length(book, result, limit=0):
+    duration = min(book.duration, limit) if limit else book.duration
+    # The length of an MP3 is often only an estimate, so allow more room there.
+    margin = max(2, duration * 0.01) if _kind(book.path) == "other" and not book.files else 2
+    if abs(duration - result.duration) > margin:
+        return f"length differs ({duration:.0f}s expected, {result.duration:.0f}s found)"
+    return ""
 
 
 def compare(book, target, tools, limit=0):
@@ -1679,9 +1813,6 @@ def compare(book, target, tools, limit=0):
     if not same:
         problems.append(f"chapters differ ({len(chapters)} expected, {len(result.chapters)} found)")
 
-    duration = min(book.duration, limit) if limit else book.duration
-    # The length of an MP3 is often only an estimate, so allow more room there.
-    margin = max(2, duration * 0.01) if _kind(book.path) == "other" and not book.files else 2
-    if abs(duration - result.duration) > margin:
-        problems.append(f"length differs ({duration:.0f}s expected, {result.duration:.0f}s found)")
+    if problem := _other_length(book, result, limit):
+        problems.append(problem)
     return problems

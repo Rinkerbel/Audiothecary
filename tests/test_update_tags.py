@@ -1,0 +1,226 @@
+"""The button Update tags: only tags, only for converted books, and it says what it did."""
+
+import shutil
+import subprocess
+
+import pytest
+from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
+from PySide6.QtWidgets import QApplication
+
+import engine
+from engine import OpusSettings, convert, read_book
+from test_app import drop, window  # noqa: F401  (fixture)
+from test_app import wait
+from test_engine import TOOLS, cover, digest, make_source  # noqa: F401  (fixture)
+
+
+@pytest.fixture
+def books(tmp_path):
+    """Three books, of which two are converted: one by an older version and one just now."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    source = make_source(folder, "a.flac", [6], "flac", extra=["-metadata", "album=Tale", "-metadata", "artist=A B"])
+    for name in "bc":
+        shutil.copy(source, folder / f"{name}.flac")
+    old = pytest.MonkeyPatch()
+    old.setattr(engine, "_derived", lambda tags: {})
+    convert(read_book(source, TOOLS), folder / "Converted" / "a.m4b", OpusSettings(), TOOLS)
+    old.undo()
+    convert(read_book(folder / "b.flac", TOOLS), folder / "Converted" / "b.m4b", OpusSettings(), TOOLS)
+    return folder
+
+
+def run(window):  # noqa: F811
+    """For all books, because none is selected."""
+    window.table.clearSelection()
+    assert window.update_button.isEnabled()
+    window.update_button.click()
+    wait(lambda: not window.running)
+    return window.left.text()
+
+
+def by_name(window):  # noqa: F811
+    return {row.book.path.stem: row for row in window.rows}
+
+
+@pytest.fixture
+def no_encoding(monkeypatch):
+    monkeypatch.setattr(engine, "_encode", None)
+    monkeypatch.setattr(engine, "_encode_in_parts", None)
+
+
+def test_all_converted_books(window, books, no_encoding):  # noqa: F811
+    before = {path: digest(path) for path in books.glob("*.flac")}
+    drop(window, books)
+    window.settings.bitrate = 96            # the encoder settings do not matter
+    assert run(window) == ("Updated 1 book. 1 was already up to date. 1 has not been converted yet.")
+    assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Tale"]
+    assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
+    assert [by_name(window)[name].status for name in "abc"] == ["Done", "Done", "Ready"]
+    assert run(window) == ("Updated 0 books. 2 were already up to date. 1 has not been converted yet.")
+    assert {path: digest(path) for path in books.glob("*.flac")} == before
+    # An edit is taken over, also when books that are converted already would be encoded again.
+    window.replace.setChecked(True)
+    by_name(window)["b"].book.set("title", "Other")
+    window.table.selectRow(window.table.ordered_rows().index(by_name(window)["b"]))
+    action = next(a for a in window._book_menu().actions() if a.text() == "Update tags")
+    assert action.isEnabled() and window.update_button.text() == "Update tags (1)"
+    action.trigger()
+    wait(lambda: not window.running)
+    assert window.left.text() == "Updated 1 book."
+    assert read_book(books / "Converted" / "b.m4b", TOOLS).title == "Other"
+
+
+def test_nothing_to_update(window, books):  # noqa: F811
+    assert not window.update_button.isEnabled() and "no books" in window.update_button.toolTip()
+    drop(window, books / "c.flac")
+    window.output.setText(str(books / "Converted"))
+    window._refresh()
+    assert not window.update_button.isEnabled() and "nothing to update" in window.update_button.toolTip()
+
+
+def test_another_length_is_left_alone(window, books, no_encoding, tmp_path):  # noqa: F811
+    longer = make_source(tmp_path, "long.flac", [15], "flac")
+    shutil.copy(longer, books / "b.flac")
+    before = digest(books / "Converted" / "b.m4b")
+    drop(window, books)
+    window.remove_done.setChecked(True)     # that is about converting
+    assert run(window) == ("Updated 1 book. 1 has not been converted yet. 1 was left alone, because its "
+                           "converted file has another length.")
+    assert digest(books / "Converted" / "b.m4b") == before and len(window.rows) == 3
+    assert by_name(window)["b"].status == "Already converted"
+
+
+def test_stopped_and_failed(window, books, monkeypatch):  # noqa: F811
+    drop(window, books)
+    before, real = digest(books / "Converted" / "a.m4b"), engine.needs_update
+
+    def stopping(*args):
+        window.stop.set()
+        raise engine.Cancelled()
+    monkeypatch.setattr(engine, "needs_update", stopping)
+    assert run(window) == ("Stopped. Updated 0 books. 1 has not been converted yet. 2 were not looked at.")
+    assert [by_name(window)[name].status for name in "ab"] == ["Already converted"] * 2
+    monkeypatch.setattr(engine, "needs_update", real)
+
+    def broken(*args):
+        raise engine.ConversionError("no room")
+    monkeypatch.setattr(engine, "_write_tags", broken)
+    assert "1 failed. Select it to see why." in run(window)
+    assert digest(books / "Converted" / "a.m4b") == before
+    assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
+
+
+def test_wrong_length_of_an_mp3(tmp_path):
+    """Its length was a guess, and the converted file has the real one."""
+    source = make_source(tmp_path, "a.mp3", [20], "libmp3lame", extra=["-ar", "44100"])
+    book = read_book(source, TOOLS)
+    target = convert(book, tmp_path / "x.m4b", OpusSettings(), TOOLS)
+    book.duration = 40
+    assert not engine.needs_update(book, target, TOOLS)
+    book.set("title", "New")
+    assert engine.needs_update(book, target, TOOLS)
+    engine.update_tags(book, target, TOOLS)
+    assert read_book(target, TOOLS).title == "New"
+
+
+def test_it_fits_on_a_small_screen(window, books):  # noqa: F811
+    drop(window, books)
+    window.update_button.hide()
+    QApplication.processEvents()
+    before = window.minimumSizeHint()
+    window.update_button.show()
+    QApplication.processEvents()
+    assert window.minimumSizeHint().height() <= before.height() + 6
+    assert window.minimumSizeHint().width() == before.width()
+    assert window.update_button.geometry().bottom() < window.start_button.geometry().top()
+
+
+# ---------------------------------------------------------------- into the file itself
+
+def sound(path):
+    """The time, size and content of every packet of the sound."""
+    said = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a", "-c", "copy", "-f", "framemd5",
+                           "-"], capture_output=True, check=True, text=True).stdout
+    return [line.split(",")[1:6] for line in said.splitlines() if not line.startswith("#")]
+
+
+@pytest.fixture(params=["a.m4b", "o.m4b", "a.m4a", "o.opus"])
+def own(request, tmp_path, cover):  # noqa: F811
+    """A finished book, with AAC or Opus, a cover, two genres and a tag that nobody knows."""
+    codec = "aac" if request.param.startswith("a") else "libopus"
+    folder = tmp_path / "own"
+    folder.mkdir()
+    path = make_source(folder, request.param, [5, 5], codec, extra=[
+        "-metadata", "album=Tale", "-metadata", "artist=A B", "-metadata", "genre=X",
+        *(["-f", "mp4"] if request.param == "o.m4b" else [])])
+    (folder / "meta.txt").unlink()
+    file = MP4(path) if path.suffix != ".opus" else OggOpus(path)
+    engine._put_cover(file, cover, path.suffix != ".opus")
+    if path.suffix != ".opus":
+        file["\xa9gen"], file["----:com.other:Odd"], file["xyzw"] = ["X", "Y"], [b"\1\2\3"], ["strange"]
+    else:
+        file["GENRE"], file["ODD"] = ["X", "Y"], ["strange"]
+    file.save()
+    return path
+
+
+@pytest.mark.parametrize("chapters", [False, True])
+def test_edits_go_into_the_file_itself(window, own, cover, chapters, no_encoding):  # noqa: F811
+    before, size = sound(own), own.stat().st_size
+    drop(window, own)
+    row = window.rows[0]
+    assert not window.update_button.isEnabled()
+    row.book.set("title", "New")
+    if chapters:
+        row.book.set_chapters([(0, "One"), (3, "Two"), (6, "Three")])
+    window._edited([row])
+    assert window.update_button.isEnabled() and window.edits.edits
+    assert run(window) == "Updated 1 book."
+    assert (row.status, row.book.title, row.book.is_edited()) == ("Tags updated", "New", False)
+    assert not window.edits.edits and list(own.parent.iterdir()) == [own]
+    assert (row.book.size, row.book.modified) == (own.stat().st_size, own.stat().st_mtime_ns) and size
+    found = read_book(own, TOOLS)
+    assert engine.read_cover(found, TOOLS) == cover and sound(own) == before
+    assert found.tags["GENRE"] == ["X", "Y"] and found.author == "A B"
+    assert found.chapter_names == (["One", "Two", "Three"] if chapters else ["Chapter 1 – é狼", "Chapter 2 – é狼"])
+    if own.suffix == ".opus":
+        file = OggOpus(own)
+        assert file["ODD"] == ["strange"] and file["ALBUMARTIST"] == ["A B"]
+    else:
+        file = MP4(own)
+        assert file["----:com.other:Odd"] == [b"\1\2\3"] and file["xyzw"] == ["strange"]
+        assert file["aART"] == ["A B"] and file["stik"] == [2] and file["\xa9nam"] == ["New"]
+        assert file.get("\xa9too") != [engine.MAKER]
+    # Once more: what followed from the author before still does, and the new cover is there.
+    row.book.set("author", "C D")
+    row.book.set("GENRE", "Z; Y")
+    row.book.set_cover(cover + b"x")
+    window._edited([row])
+    assert row.status == "Ready" and run(window) == "Updated 1 book."
+    file = MP4(own) if own.suffix != ".opus" else OggOpus(own)
+    assert file["aART" if own.suffix != ".opus" else "ALBUMARTIST"] == ["C D"]
+    assert engine.read_cover(read_book(own, TOOLS), TOOLS) == cover + b"x" and sound(own) == before
+
+
+def test_both_kinds_and_a_file_that_cannot_be_written(window, books, no_encoding, monkeypatch):  # noqa: F811
+    alone = make_source(books, "own.m4b", [5], "aac")
+    source = make_source(books, "z.m4b", [5], "aac")
+    shutil.copy(books / "Converted" / "b.m4b", books / "Converted" / "z.m4b")
+    monkeypatch.setattr(engine, "_other_length", lambda *args: "")
+    before = digest(source)
+    drop(window, books)
+    rows = by_name(window)
+    for name in ("own", "z", "c"):
+        rows[name].book.set("title", "New " + name)
+    alone.chmod(0o444)
+    text = run(window)
+    assert "1 failed" in text and "1 has not been converted yet" in text
+    if rows["own"].status == "Failed":              # root on Linux may write everything
+        assert "could not be written" in rows["own"].detail and rows["own"].book.is_edited()
+    assert digest(source) == before                 # it has a converted file, which was updated
+    assert read_book(books / "Converted" / "z.m4b", TOOLS).title == "New z"
+    alone.chmod(0o644)
+    run(window)
+    assert rows["own"].status == "Tags updated" and read_book(alone, TOOLS).title == "New own"

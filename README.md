@@ -28,7 +28,7 @@ from the beginning.
 **Replace the originals** moves each original to the recycle bin, but only after its new file is complete
 and was checked. The app asks before every run, and this option is off again after a restart.
 
-Without that option, the originals are only read, never changed. Every finished book is compared with its original (tags,
+Without that option, converting only reads the originals and never changes them. Every finished book is compared with its original (tags,
 cover, chapters and length), and one that does not match is reported as failed and not kept.
 
 ## Books in several files
@@ -75,6 +75,12 @@ the list, right-click it and choose **Remove missing books**.
   remove chapters, number all, and paste a list of names.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags, cover and chapters.
+- **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
+  selected (Ctrl+A selects all). If a book has a converted file, that one is updated, and the original is not touched. Use it once for
+  books that an older version converted, so that they get the tags described below.
+- If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
+  `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. As in other
+  tag editors, this cannot be undone. Other kinds of files are skipped.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only

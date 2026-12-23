@@ -37,7 +37,7 @@ from book_info import BookInfo
 from book_list import ListStore
 from covers import Covers
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
-from edits import EditStore
+from edits import COVERS, EditStore
 from join_dialog import JoinDialog
 from joining import JoinStore
 from made import MadeStore
@@ -51,6 +51,9 @@ from table import MISSING, BookModel, BookTable, Row, clock
 from widgets import Splitter
 
 NAME = "Voice Audiobook Converter"
+# What came out of updating the tags of a book. Nothing for those that were not looked at.
+UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
+TAGS_UPDATED = "Tags updated"       # in the file of the book itself
 ICON = Path(__file__).resolve().parent / "icon.ico"
 
 
@@ -68,9 +71,12 @@ def open_store(app_folder=engine.APP_DIR, old=None):
     file = folder / "settings.ini"
     try:
         if not file.exists() and before.exists():
-            for path in [before.parent / "edits.json", *before.parent.glob("cover-*")]:
-                if path.exists() and not (folder / path.name).exists():
-                    shutil.copyfile(path, folder / path.name)
+            covers = [*before.parent.glob("cover-*"), *before.parent.glob(f"{COVERS}/cover-*")]
+            for path in [before.parent / "edits.json", *covers]:
+                target = folder / path.relative_to(before.parent)
+                if path.exists() and not target.exists():
+                    target.parent.mkdir(exist_ok=True)
+                    shutil.copyfile(path, target)
             shutil.copyfile(before, file)       # last, because it marks the copy as complete
             said.append(f"Copied your settings from {before.parent}")
     except OSError as error:
@@ -129,6 +135,7 @@ class Window(QMainWindow):
         for changed in (self.model.rowsInserted, self.model.modelReset):
             changed.connect(lambda *_: self.saving.start())
         self.job, self.tools = [], None
+        self.updating, self.not_converted, self.no_edits, self.outcome = False, 0, 0, {}
         self.was_stopped, self.grown = False, 0
         self.reading, self.running = 0, False
         self.stop, self.closing = threading.Event(), threading.Event()
@@ -154,6 +161,8 @@ class Window(QMainWindow):
         self._log(f"{NAME} {engine.VERSION}")
         if note:
             self._log(note)
+        if moved := self.edits.moved:
+            self._log(f"Moved {moved} cover{'' if moved == 1 else 's'} to {self.edits.covers}")
         lookup.log = self.signals.log.emit      # it is used from other threads
         self.source_states, self.source_remark, self.source_check = [], "", 0
         self.sources_window = None
@@ -320,6 +329,8 @@ class Window(QMainWindow):
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
         self.selected_button.clicked.connect(self.convert_selected)
+        self.update_button = QPushButton("Update tags")
+        self.update_button.clicked.connect(lambda: self.update_tags())
 
         self.log_button = QToolButton(text="Log", checkable=True, autoRaise=True)
         self.log_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -356,7 +367,8 @@ class Window(QMainWindow):
         grid.addWidget(self.summary, 2, 1)
         grid.addWidget(self.opus_button, 2, 2, 1, 2)
         grid.addLayout(options, 3, 0, 1, 4)
-        grid.addWidget(self.remove_done, 4, 0, 1, 4)
+        grid.addWidget(self.remove_done, 4, 0, 1, 2)
+        grid.addWidget(self.update_button, 4, 2, 1, 2)
         grid.addWidget(QLabel("All books:"), 5, 0)
         grid.addLayout(bars[0], 5, 1)
         grid.addWidget(self.start_button, 5, 2, 1, 2)
@@ -691,11 +703,13 @@ class Window(QMainWindow):
         for row in rows:
             if row.status == "Done" and row.has_unsaved_edits():
                 row.status = "Tags changed"
-                row.detail = "Convert again to update the tags. The audio stays as it is."
+                row.detail = "Update tags writes them into the converted book. The audio stays as it is."
+            elif row.status == TAGS_UPDATED and row.book.is_edited():
+                row.status, row.detail = "Ready", ""
             elif row.status == "Tags changed" and not row.has_unsaved_edits():
                 row.status, row.detail = "Done", ""
         self.model.refresh()
-        self._show_details()
+        self._selection_changed()
 
     # ---- several files as one book
 
@@ -970,6 +984,8 @@ class Window(QMainWindow):
         menu.addSeparator()
         menu.addAction("Convert selected", self.convert_selected).setEnabled(
             free and self.start_button.isEnabled())
+        menu.addAction("Update tags", self.update_tags).setEnabled(
+            free and self._why_no_update(rows) == "")
         menu.addSeparator()
         menu.addAction("Show in Explorer" if sys.platform == "win32" else "Show in folder",
                        lambda: self._reveal(rows[0].book.originals[0])).setEnabled(
@@ -1034,6 +1050,22 @@ class Window(QMainWindow):
         self._count_selected()
         self.model.lock(self.running)
 
+    def _why_no_update(self, rows):
+        """Why the tags of these books cannot be updated now, or an empty text."""
+        if self.running:
+            return "Wait until the books are finished."
+        if not self._is_ready():
+            return "There are no books yet." if not self.reading else "Wait until all files are read."
+        if not any(row.status != MISSING and (row.there or self._has_own_edits(row)) for row in rows):
+            return ("There is nothing to update: no book has a converted file, and no .m4b, .m4a, .mp4 or "
+                    ".opus file was edited.")
+        return ""
+
+    @staticmethod
+    def _has_own_edits(row):
+        """Whether there are edits that can be written into the file of the book itself."""
+        return engine.can_hold_tags(row.book) and row.book.is_edited()
+
     def _where(self):
         """Where the converted books go."""
         if self.in_place.isChecked():
@@ -1052,10 +1084,12 @@ class Window(QMainWindow):
         for row in self.rows:
             target = targets.get(row)
             if row.status == MISSING and target is None:
+                row.there = False
                 continue
             in_place = self._where() == engine.REPLACE and engine.is_converted(row.book)
             size = (target.stat().st_size if target and target.is_file()
                     and (in_place or target.resolve() not in originals) else 0)
+            row.there = bool(size) and not in_place
             if row.made and row.made[0] != target:
                 # For example after a test with only the first minutes.
                 row.made = row.saved = None
@@ -1074,9 +1108,17 @@ class Window(QMainWindow):
         self._count_selected()
 
     def _count_selected(self):
-        count = len(self.table.selected_rows())
+        rows = self.table.selected_rows()
+        count = len(rows)
         self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
         self.selected_button.setEnabled(self._is_ready() and count > 0)
+        why = self._why_no_update(rows or self.rows)
+        self.update_button.setText(f"Update tags ({count})" if count else "Update tags")
+        self.update_button.setEnabled(not why)
+        self.update_button.setToolTip(widgets.wrap(why or (
+            "Writes the tags into the converted book, or into the file itself if it was not converted. The "
+            "sound is not changed. It is for the selected books, or for all if none is selected. Ctrl+A "
+            "selects all.")))
 
     def _is_ready(self):
         return bool(not self.running and self.rows and self.tools and not self.reading)
@@ -1153,8 +1195,12 @@ class Window(QMainWindow):
 
     # ---- converting
 
-    def _targets(self):
-        """Where each book goes. Always planned for the whole list, so that names stay the same."""
+    def _targets(self, again=None):
+        """Where each book goes. Always planned for the whole list, so that names stay the same.
+
+        again says whether books are encoded again that are Opus already.
+        """
+        again = self.replace.isChecked() if again is None else again
         output = Path(self.output.text().strip()).expanduser()
         if self._where() == engine.FOLDER and not output.is_absolute():
             return {}
@@ -1163,11 +1209,17 @@ class Window(QMainWindow):
                 if row.status != MISSING or self._where() == engine.FOLDER]
         return dict(zip(rows, engine.plan_targets(
             [row.book for row in rows], output, self.settings, self._limit(), self._where(),
-            self.keep_folders.isChecked(), self.made, self.replace.isChecked())))
+            self.keep_folders.isChecked(), self.made, again)))
 
     def convert_selected(self):
         if not self.running:
             self._start(self.table.selected_rows(), True)
+
+    def update_tags(self):
+        """Write the tags of the selected books, or of all, without encoding anything."""
+        rows = self.table.selected_rows() or self.table.ordered_rows()
+        if not self._why_no_update(rows):
+            self._start(rows, update=True)
 
     def _start_or_stop(self):
         if self.running:
@@ -1177,17 +1229,34 @@ class Window(QMainWindow):
             return
         self._start(self.table.ordered_rows())
 
-    def _start(self, rows, chosen=False):
-        """chosen says that the user selected just these books."""
-        targets, replacing = self._targets(), self._where() == engine.REPLACE
-        if not targets and any(row.status != MISSING for row in rows):
+    def _start(self, rows, chosen=False, update=False):
+        """chosen says that the user selected just these books. With update, only tags are written."""
+        targets = self._targets(again=False if update else None)
+        replacing = self._where() == engine.REPLACE and not update
+        if not update and not targets and any(row.status != MISSING for row in rows):
             QMessageBox.information(self, NAME, "Choose an output folder first.")
             return
         minutes = self._limit()
         originals = self._originals()
-        self.job, self.left_out = [], 0
+        self.job, self.left_out, self.updating = [], 0, update
+        self.not_converted = self.no_edits = 0
+        self.outcome = {}
         for row in rows:
             target = targets.get(row)
+            if update and row.status != MISSING:
+                if not (target and target.is_file() and target.resolve() not in originals):
+                    # There is no converted file, so it is about the file of the book itself.
+                    target = row.book.path if self._has_own_edits(row) else None
+                if target:
+                    self.outcome[row] = row.status
+                    row.seconds, row.started, row.parts, row.share = 0, 0, None, 0
+                    row.status, row.detail = "Waiting", ""
+                    self.job.append((row, target, True))
+                elif engine.can_hold_tags(row.book):
+                    self.no_edits += 1
+                else:
+                    self.not_converted += 1
+                continue
             finished = (row.status == "Done" and row.made == self._made_with(target)
                         and not row.has_unsaved_edits() and target.exists())
             if finished and (replacing or self.was_stopped and not chosen):
@@ -1210,6 +1279,10 @@ class Window(QMainWindow):
                 self.job.append((row, target, only_tags))
         self.model.refresh()
         self._show_details()
+ 
+        if not self.job and update:
+            self.left.setText(self._say_updated())
+            return
         if not self.job:
             self.left.setText("Nothing to do." + self._say_left_out() if self.left_out else
                               "Nothing to do. These books are already converted.")
@@ -1221,7 +1294,9 @@ class Window(QMainWindow):
             self._refresh()
             return
 
-        self.running, self.started, self.was_stopped = True, time.monotonic(), False
+        self.running, self.started = True, time.monotonic()
+        if not update:
+            self.was_stopped = False
         self.stop.clear()
         self._show_progress()
         self.left.setText("Starting…")
@@ -1229,7 +1304,7 @@ class Window(QMainWindow):
         threading.Thread(target=self._convert_all, daemon=True,
                          args=(list(self.job), self.settings, minutes, self.tools,
                                self.processes.value(), self.split.isChecked(),
-                               replacing)).start()
+                               replacing, update)).start()
 
     def _say_left_out(self):
         return "" if not self.left_out else (
@@ -1253,7 +1328,27 @@ class Window(QMainWindow):
         done = QFile.moveToTrash(str(path))
         return done[0] if isinstance(done, tuple) else done
 
-    def _convert_all(self, job, settings, minutes, tools, processes, split, replacing):
+    def _say_updated(self):
+        """What came out of updating the tags."""
+        def books(count, one, more):
+            return f" {count} {one if count == 1 else more}" if count else ""
+
+        ends = [self.outcome.get(row) for row, _, _ in self.job]
+        good, bad = ends.count(UPDATED), ends.count(FAILED)
+        gone = sum(row.status == MISSING for row, _, _ in self.job)
+        text = f"Updated {good} book{'' if good == 1 else 's'}."
+        text += books(ends.count(SAME), "was already up to date.", "were already up to date.")
+        text += books(self.no_edits, "has no edits.", "have no edits.")
+        text += books(self.not_converted, "has not been converted yet.", "have not been converted yet.")
+        text += books(ends.count(OTHER), "was left alone, because its converted file has another length.",
+                      "were left alone, because their converted files have another length.")
+        text += books(bad, "failed. Select it to see why.", "failed. Select one to see why.")
+        if self.stop.is_set() and self.job:
+            left = len(self.job) - good - bad - gone - ends.count(SAME) - ends.count(OTHER)
+            text = "Stopped. " + text + books(left, "was not looked at.", "were not looked at.")
+        return text + self._say_left_out()
+
+    def _convert_all(self, job, settings, minutes, tools, processes, split, replacing, update=False):
         def work(number, row, target, only_tags):
             name = row.book.title or row.book.path.stem
 
@@ -1263,6 +1358,7 @@ class Window(QMainWindow):
             turns[number].wait()
             began = time.monotonic()
             place = engine.unfinished(target) if replacing else target
+            before = self.outcome.pop(row, "")
             try:
                 if self.stop.is_set():
                     raise engine.Cancelled()
@@ -1272,13 +1368,39 @@ class Window(QMainWindow):
                     self.signals.finished.emit(row, MISSING, about)
                     return
                 stage = lambda text: self.signals.stage.emit(row, text)
+                same_file = row.made and row.made[0] == target
+                if update and target == row.book.path:
+                    log("Writing the tags into the file itself")
+                    stage(engine.WRITING)
+                    engine.save_tags(row.book, tools)
+                    self.outcome[row] = UPDATED
+                    self.signals.replaced.emit(row, engine.read_book(target, tools, row.book.subfolder))
+                    self.signals.finished.emit(row, TAGS_UPDATED, f"The tags were written into {target}")
+                    return
+                if update:
+                    stage(engine.CHECKING)
+                    try:
+                        needed = engine.needs_update(row.book, target, tools, minutes, self.stop)
+                    except engine.OtherLength as error:
+                        log(f"The tags were not updated, because the {error}")
+                        self.outcome[row] = OTHER
+                        self.signals.finished.emit(
+                            row, "Already converted" if before == "Done" else before,
+                            "The converted file has another length, so it was left alone.")
+                        return
+                    if not needed:
+                        self.outcome[row] = SAME
+                        row.new_size = target.stat().st_size
+                        row.made = row.made if same_file else (target, None, minutes)
+                        self.signals.finished.emit(row, "Done", "The tags were already up to date.")
+                        return
                 if only_tags:
                     log("Updating the tags and the cover")
                     stage(engine.WRITING)
                     if replacing:
                         shutil.copyfile(row.book.path, place)
                     try:
-                        engine.update_tags(row.book, place, tools, minutes)
+                        engine.update_tags(row.book, place, tools, minutes, self.stop)
                     except BaseException:
                         if replacing:
                             place.unlink(missing_ok=True)       # the original is still there
@@ -1300,21 +1422,24 @@ class Window(QMainWindow):
                     self.signals.replaced.emit(
                         row, engine.read_book(target, tools, row.book.subfolder))
                 row.new_size = target.stat().st_size
-                row.made = target, None if only_tags else asdict(settings), minutes
+                if not (only_tags and same_file):
+                    row.made = target, None if only_tags else asdict(settings), minutes
                 took, facts = max(time.monotonic() - began, 0.1), size_text(row.new_size)
                 if not only_tags:
                     rate = (row.new_size - cover_size) / 125 / max(length, 1)
                     facts += f", {rate:.1f} kbps, {length / took:.0f}x speed"
                 log(f"Done in {took:.1f} s: {facts}, saved as {target}")
+                self.outcome[row] = UPDATED
                 self.signals.finished.emit(
                     row, "Done", f"All tags, chapters and the cover were checked. "
                                  f"Saved as {target}")
             except engine.Cancelled:
                 log("Stopped")
-                self.signals.finished.emit(row, "Stopped", "")
+                self.signals.finished.emit(row, before if update else "Stopped", "")
             except Exception as error:
                 known = isinstance(error, (engine.ConversionError, OSError))
                 log(f"Failed: {error if known else traceback.format_exc()}")
+                self.outcome[row] = FAILED
                 self.signals.finished.emit(row, "Failed", str(error))
             finally:
                 turns[number + 1].set()
@@ -1330,6 +1455,15 @@ class Window(QMainWindow):
         self.signals.all_done.emit()
 
     def _show_progress(self):
+        if self.updating:
+            done = sum(row.status not in ("Waiting", *engine.STAGES) for row, _, _ in self.job)
+            self.total.show_parts([(done, len(self.job))])
+            self.current.show_parts([])
+            self.total_percent.setText(f"{self.total.share():.0%}")
+            self.current_percent.clear()
+            if done:
+                self.left.setText(f"{done} of {len(self.job)} books looked at.")
+            return
         work = [(row, self._work(row)) for row, _, only_tags in self.job if not only_tags]
         everything = sum(seconds for _, seconds in work)
         self.total.show_parts([(sum(row.seconds for row, _ in work), everything)])
@@ -1391,7 +1525,7 @@ class Window(QMainWindow):
 
     def _finished(self, row, status, detail):
         row.status, row.detail = status, detail
-        if status in ("Done", "Failed", MISSING):
+        if status in ("Done", "Failed", MISSING) or self.updating:
             row.seconds, row.parts = self._work(row), None
             self._show_progress()
         if status == "Done":
@@ -1418,6 +1552,13 @@ class Window(QMainWindow):
         bad = sum(r.status == "Failed" for r, _, _ in self.job)
         gone = sum(r.status == MISSING for r, _, _ in self.job)
         self.left_out += gone
+        if self.updating:
+            self.left.setText(self._say_updated())
+            for bar, label in ((self.total, self.total_percent), (self.current, self.current_percent)):
+                bar.show_parts([])
+                label.clear()
+            self._refresh()
+            return
         text = f"{good} of {len(self.job)} books converted and checked."
         seconds = time.monotonic() - self.started
         audio = sum(r.seconds for r, _, tags in self.job if not tags)
