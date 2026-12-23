@@ -11,6 +11,8 @@ The text under a version becomes the text of its release on GitHub.
 - There is no frame around a single cell any more in the list of books and the results of the lookup.
 - Open in browser and Copy link for Audnexus lead to its own data, because Audible asks for a login.
 - Long texts in the online lookup can be scrolled and read as a whole, and the found one is edited in place.
+- The sites of the online lookup are files in a `sources` folder next to the app, and the app looks
+  for newer ones on GitHub when it starts. A file that you changed is never overwritten.
 - The pop-ups with texts of a book show them as they are stored, in a box instead of one long line.
 
 **Windows:** start `Voice.Audiobook.Converter.exe`. **Linux:** needs glibc 2.38 or newer, such as Ubuntu

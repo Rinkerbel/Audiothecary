@@ -64,6 +64,11 @@ PySide6-Addons has the small window in which you can show a site that you are a 
 `hooks` makes sure that only that part ends up in the exe. When you run the app from the code, it also
 works without PySide6-Addons, but then you save such a page with your browser instead.
 
+The other file in `hooks` packs the lookup sources as files too. The app writes them to `sources` next to
+itself. When you change one, raise its `version` and run `python source_files.py`, which updates
+`sources/index.json`. The app looks at that list on the `main` branch when it starts, so a changed source
+reaches everyone who uses the app as soon as it is pushed there.
+
 ## Build the Linux file
 
 This has to be done on Linux, because PyInstaller only builds for the system it runs on. Start the app
@@ -72,7 +77,7 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 ```sh
 .venv/bin/python -m pip install -r requirements-build.txt
 .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
-    --add-data "$PWD/icon.ico:." \
+    --add-data "$PWD/icon.ico:." --additional-hooks-dir "$PWD/hooks" \
     --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \
     --name voice-audiobook-converter \
     --workpath build --specpath build --distpath dist app.py

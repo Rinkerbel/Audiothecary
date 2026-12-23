@@ -65,9 +65,23 @@ cover, chapters and length), and one that does not match is reported as failed a
   show the first.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
 
+## Update the sites of the lookup
+
+The app saves its own three sites as files in a folder called `sources` next to itself, and uses them from
+there. So a site can be fixed by replacing its file, without a new version of the app.
+
+- When it starts, the app looks for newer files on GitHub in the background. If that does not work, it goes
+  on with the files it has, and only the debug log mentions it. To turn it off, close the app and put
+  `update_sources=false` under `[Lookup]` in `settings.ini`.
+- A file that you changed is never overwritten. The log says when there is a newer one.
+- A site whose file you delete stays away. Delete the whole folder to get all of them back as they come with
+  the app, but keep a copy of your own files.
+- If a file does not work or the folder cannot be written to, the app uses the one it has inside, and the
+  log says so.
+
 ## Add a site to the lookup
 
-Put a Python file in a folder called `sources` next to the app and start the app again. The site is then
+Put a Python file in the folder `sources` next to the app and start the app again. The site is then
 in the list of the lookup. If something is wrong with the file, the log says what.
 
 The app asks the file for a book and gets back a list of values, which it checks. The file is still

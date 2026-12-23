@@ -971,3 +971,36 @@ def test_no_frame_around_a_cell(window, m4b):
     window.table.setCurrentIndex(index)
     QTest.keyClick(window.table, Qt.Key_F2)
     assert window.table.findChildren(QLineEdit)     # editing still works
+
+
+def test_new_sources_while_the_app_runs(window, tmp_path, monkeypatch):
+    calls = []
+
+    def update(folder, log, debug):
+        calls.append(folder)
+        debug("only for the debug log")
+        log("Updated the lookup source X to version 2")
+        return True
+
+    monkeypatch.setattr(app.source_files, "update", update)
+    monkeypatch.setattr(app, "SOURCES", tmp_path / "sources")
+    window.store.setValue("Lookup/update_sources", False)
+    window.update_sources()
+    window.store.setValue("Lookup/update_sources", True)
+    before = window.lookup.sources
+    window.update_sources()
+    wait(lambda: window.lookup.sources is not before)
+    assert calls == [tmp_path / "sources"] and "Audnexus" in window.lookup.sources
+    text = window.log.toPlainText()
+    assert "to version 2" in text and "only for the debug log" not in text
+
+
+def test_no_sites_to_ask(window, monkeypatch):
+    said = []
+    monkeypatch.setattr(app.QMessageBox, "information", lambda *a: said.append(a[2]))
+    window.lookup.sources = {}
+    assert not app.can_look_up(window.lookup, window) and "no sites" in said[0]
+    editor = TagEditor([engine.Book(Path("x.m4b"))], window, window.fields, window.lookup)
+    editor.look_up()
+    assert len(said) == 2
+    editor.deleteLater()

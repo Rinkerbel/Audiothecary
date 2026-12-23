@@ -17,6 +17,8 @@ def _names(people):
 
 class Audnexus(Source):
     name = "Audnexus"
+    version = 1
+    needs = 1
     about = "The audiobooks of Audible, with chapter names"
     hosts = (ADDRESS, COVERS)
     # Every store has its own books, and often another ASIN for the same one.

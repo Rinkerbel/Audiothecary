@@ -54,6 +54,14 @@ class Online:
     browser: str = ""       # for the window for checks on Linux, a name or a path
 
 
+def can_look_up(online, parent):
+    """Whether there is a site to ask. Tells the user if not."""
+    if not online.sources:
+        QMessageBox.information(parent, "Online lookup", "There are no sites to ask. Delete the folder "
+                                "sources next to the app and start the app again to get them back.")
+    return bool(online.sources)
+
+
 @dataclass
 class View:
     """What was found and chosen for a book in one place, for when the user comes back to it."""
@@ -225,7 +233,8 @@ class LookupDialog(QDialog):
         self.text.setToolTip("Words, an ASIN or an ISBN")
         self.text.returnPressed.connect(self.search)
         self.place, self.region = QComboBox(), QComboBox()
-        for name, source in self.online.sources.items():
+        self.sources = dict(self.online.sources)    # new ones are for the next window
+        for name, source in self.sources.items():
             self.place.addItem(name)
             self.place.setItemData(self.place.count() - 1, source.about, Qt.ToolTipRole)
         self.place.setCurrentIndex(max(0, self.place.findText(self.online.source)))
@@ -453,7 +462,7 @@ class LookupDialog(QDialog):
 
     @property
     def source(self):
-        return self.online.sources[self.place.currentText()]
+        return self.sources[self.place.currentText()]
 
     def _list_regions(self):
         self.region.clear()

@@ -24,6 +24,9 @@ from statistics import median
 
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
 # In a file name only what looks like B0099RKI5W counts. In a tag it can also be a number.
+# What a source can use of the app. It goes up when a source could need something new.
+INTERFACE = 1
+
 ASIN = re.compile(r"(?<![A-Z0-9])B(?=[A-Z]*\d)[A-Z0-9]{9}(?![A-Z0-9])")
 ASIN_IN_TAG = re.compile(r"B[A-Z0-9]{9}|\d{9}[\dX]")
 ISBN = re.compile(r"97[89]\d{10}|\d{9}[\dX]")
@@ -112,6 +115,8 @@ class Source:
     """
 
     name = ""                   # as shown in the list of sources
+    version = 1                 # goes up with every change of the file
+    needs = 1                   # the INTERFACE of the app that the file needs
     about = ""                  # a short tooltip
     hosts = ()                  # the only places it may ask, such as "https://api.audnex.us"
     regions = {}                # code: name, if the user can choose between several stores

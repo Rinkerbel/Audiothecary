@@ -20,7 +20,7 @@ from fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields,
     info_column, name_of, problem,
 )
-from lookup_dialog import Choice, LookupDialog, Online
+from lookup_dialog import Choice, LookupDialog, Online, can_look_up
 from widgets import DateButton, LongText, NumberBox, Picture, is_number, wrap
 
 
@@ -426,6 +426,8 @@ class TagEditor(QDialog):
 
     def look_up(self):
         self.setFocus()     # finishes a cell that is still being typed in
+        if not can_look_up(self.lookup, self):
+            return
         dialog = LookupDialog(self._with_changes(), self.shown, self.lookup, self)
         if dialog.exec():
             self.use_found(dialog.chosen)

@@ -28,19 +28,21 @@ import engine
 import check_window
 import lookup
 import settings
+import source_files
 import sources
 from book_info import BookInfo
 from dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
 from edits import EditStore
 from made import MadeStore
 import widgets
-from lookup_dialog import LookupDialog, Online
+from lookup_dialog import LookupDialog, Online, can_look_up
 from progress import ProgressBar
 from sizes import size_text
 from table import BookModel, BookTable, Row, clock
 
 NAME = "Voice Audiobook Converter"
 ICON = Path(__file__).resolve().parent / "icon.ico"
+SOURCES = engine.APP_DIR / "sources"
 
 
 def open_store(folder=engine.APP_DIR, old=None):
@@ -89,6 +91,7 @@ class Signals(QObject):
     replaced = Signal(object, object)
     all_done = Signal()
     log = Signal(str)
+    new_sources = Signal()
 
 
 class Window(QMainWindow):
@@ -124,14 +127,16 @@ class Window(QMainWindow):
         self.signals.replaced.connect(self._replaced)
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
+        self.signals.new_sources.connect(self._load_sources)
 
         self._build()
         self._log(f"{NAME} {engine.VERSION}")
         if note:
             self._log(note)
         lookup.log = self.signals.log.emit      # it is used from other threads
-        places = sources.load(engine.APP_DIR / "sources", self._log)
-        self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places)), str),
+        source_files.offer_own(SOURCES, self._log)
+        places = sources.load(SOURCES, self._log)
+        self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places), ""), str),
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
                              self.store.value("Lookup/browser", "", str))
@@ -495,13 +500,30 @@ class Window(QMainWindow):
                 self._edited(rows)
             self._remember_lookup()
 
+    def update_sources(self):
+        """Look for newer files of the lookup sources, without anyone waiting for it."""
+        def debug(text):
+            if self.debugging.is_set():
+                self.signals.log.emit(text)
+
+        def work():
+            if (source_files.update(SOURCES, self.signals.log.emit, debug)
+                    and not self.closing.is_set()):
+                self.signals.new_sources.emit()
+
+        if self.store.value("Lookup/update_sources", True, bool):
+            threading.Thread(target=work, daemon=True).start()
+
+    def _load_sources(self):
+        self.lookup.sources = sources.load(SOURCES, self._log)
+
     def _remember_lookup(self):
         self.store.setValue("Lookup/source", self.lookup.source)
         self.store.setValue("Lookup/store", self.lookup.region)
 
     def look_up_cover(self):
         rows = self._editable_rows()
-        if rows:
+        if rows and can_look_up(self.lookup, self):
             dialog = LookupDialog([row.book for row in rows], self.fields, self.lookup, self, True)
             if dialog.exec():
                 for number, choice in dialog.chosen.items():
@@ -1087,6 +1109,8 @@ def main():
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.showMaximized() if window.start_maximized else window.show()
+    if hasattr(sys, "_MEIPASS"):        # from the source code, Git updates them
+        window.update_sources()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])
     sys.exit(app.exec())

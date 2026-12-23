@@ -10,6 +10,8 @@ SITE = "https://sevenseasentertainment.com"
 
 class SevenSeas(Source):
     name = "Seven Seas"
+    version = 1
+    needs = 1
     about = "The audiobooks of Seven Seas. No ISBNs or chapter names."
     hosts = (SITE,)
     exact = ()

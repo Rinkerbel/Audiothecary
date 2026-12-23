@@ -1,0 +1,17 @@
+{
+ "audnexus.py": {
+  "version": 1,
+  "needs": 1,
+  "sha256": "deb41fa36f6b543c8f3593ed69f729c3f20761f9fd125fb53a827652830536bf"
+ },
+ "sevenseas.py": {
+  "version": 1,
+  "needs": 1,
+  "sha256": "a4a5428e83de94bb0f3e2f6fdfcc1dda36c139d97397083a9cd35dcc5ce4591d"
+ },
+ "yenpress.py": {
+  "version": 1,
+  "needs": 1,
+  "sha256": "b827ecf1984cb505994001800e0aa0c7d6b2c6afefab6eaf50294c8219f21c52"
+ }
+}
