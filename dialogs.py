@@ -270,6 +270,8 @@ class OpusDialog(QDialog):
 DIFFERENT = "<different values>"
 SEVERAL = (f"Values separated by {engine.SEPARATOR} are stored as separate values of one tag. Some "
            "players only show the first.")
+HINTS = {"GENRE": "Separate several genres with ;", "author": "Separate several names with a comma.",
+         "narrator": "Separate several names with a comma."}
 
 
 def _copy(book):
@@ -391,7 +393,7 @@ class TagEditor(QDialog):
             caption = QLabel(field.label + ":")
             tag = self.books[0].tag_of(field.name) if field.tag == field.name else field.tag
             for widget in (caption, edit):
-                widget.setToolTip(wrap(f"Stored as {tag}.\n\n{SEVERAL}"))
+                widget.setToolTip(wrap(f"Stored as {tag}.\n\n{HINTS.get(field.name, SEVERAL)}"))
             form.addRow(caption, row)
 
         self.others = QTableWidget(0, 2)

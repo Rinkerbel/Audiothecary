@@ -103,7 +103,20 @@ the list, right-click it and choose **Remove missing books**.
   field are under **Other tags** and are kept.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
   show the first.
+- Several genres are separated with `;`, and several authors or narrators with a comma.
 - Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
+
+### What is written for which app
+
+All tags of the book are kept. These are added or written in another way, only in the converted file, and
+follow when you change the title, author, series or part:
+
+- **Voice:** the title as album, the author as artist, the narrator as composer, and `SERIES` with
+  `SERIES-PART`.
+- **Audiobookshelf:** in `.m4b` files, the publisher also as a tag with that name, and all genres in one tag with
+  `;` between them. In `.opus` files each genre is a tag of its own.
+- **Other players:** the title as title too, the author as album artist, and a sort order such as `Series 02 -
+  Title`. Values that the book has already are not replaced. An `.m4b` file is also marked as an audiobook that plays without gaps.
 
 ## The sites of the lookup
 

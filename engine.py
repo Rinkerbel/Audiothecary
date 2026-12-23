@@ -286,6 +286,51 @@ def _names_to_mp4(name, values):
     return {FREEFORM + name: [MP4FreeForm(v.encode("utf-8")) for v in values]}
 
 
+# This is in every file from here, in the place for the program that made it.
+MAKER = "Voice Audiobook Converter"
+
+
+def _derived(tags):
+    """What other players and servers look for, for a book that does not have it by itself.
+
+    It is worked out again whenever tags are written, and left out when such a file is read. So it always
+    follows the title, author, series and part.
+    """
+    book, found = Book(Path(), tags=tags), {}
+    if book.title and not book.tag("TITLE"):
+        found["TITLE"] = [book.title]
+    if book.author and not book.tag("ALBUMARTIST"):
+        found["ALBUMARTIST"] = list(tags["ARTIST"])
+    if book.title and book.series and book.part and not book.tag("ALBUMSORT"):
+        # Two digits, so that players which sort by this put part 10 after part 9.
+        number = re.fullmatch(r"(\d+)(\.\d+)?", book.part)
+        part = number[1].zfill(2) + (number[2] or "") if number else book.part
+        found["ALBUMSORT"] = [f"{book.series} {part} - {book.title}"]
+    return found
+
+
+def _without_derived(tags):
+    """The tags of a file from here, as they were before it was written.
+
+    A title that is the same as the album can stay, because editing the title changes both.
+    """
+    tags = dict(tags)
+    for name in ("ALBUMSORT", "ALBUMARTIST"):
+        others = {n: values for n, values in tags.items() if n != name}
+        if name in tags and _derived(others).get(name) == tags[name]:
+            tags = others
+    return tags
+
+
+def _split_genres(values):
+    """Single genres, each only once."""
+    found = {}
+    for genre in (part.strip() for value in values for part in value.split(";")):
+        if genre:
+            found.setdefault(genre.casefold(), genre)
+    return list(found.values())
+
+
 def _vorbis_key(name):
     return "".join(c if " " <= c <= "}" and c != "=" else "_" for c in name)
 
@@ -613,11 +658,17 @@ def read_book(path, tools, subfolder=Path()):
         # Some programs write QuickTime keys, which only ffprobe can read.
         book.file_tags = _mp4_to_names(atoms) or {
             name: values for name, values in from_ffprobe.items() if name != "LANGUAGE"}
+        if atoms.get("\xa9too") == [MAKER]:
+            book.file_tags = _without_derived(book.file_tags)
+            if "GENRE" in book.file_tags:
+                book.file_tags["GENRE"] = _split_genres(book.file_tags["GENRE"])
         book.has_cover = bool(atoms.get("covr"))
         book.file_cover_size = sum(map(len, atoms.get("covr") or []))
     elif suffix == "opus":
         opus = OggOpus(path)
         book.file_tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
+        if opus.get("ENCODER") == [MAKER]:
+            book.file_tags = _without_derived(book.file_tags)
         book.has_cover = "metadata_block_picture" in opus
     else:
         book.file_tags = from_ffprobe
@@ -1495,13 +1546,24 @@ def _mp4_atoms(book, tools):
     """Everything the tag list of an m4b file should hold for this book."""
     # From the same kind of file, take over the whole set as it is, then apply the differences.
     atoms = dict(MP4(book.path).tags or {}) if _kind(book.path) == "mp4" else {}
-    before = _mp4_to_names(atoms)
-    for name in {**before, **book.tags}:
-        if before.get(name) != book.tags.get(name):
+    before, tags = _mp4_to_names(atoms), {**book.tags, **_derived(book.tags)}
+    if genres := _split_genres(tags.get("GENRE", [])):
+        # Of several values, ffprobe and Voice only read the first.
+        tags["GENRE"] = ["; ".join(genres)]
+    for name in {**before, **tags}:
+        if before.get(name) != tags.get(name):
             for key in [k for k in atoms if _mp4_name(k) == name]:
                 del atoms[key]
-            if book.tags.get(name):
-                atoms.update(_names_to_mp4(name, book.tags[name]))
+            if tags.get(name):
+                atoms.update(_names_to_mp4(name, tags[name]))
+    if tags.get("PUBLISHER"):
+        # ffprobe, and so Audiobookshelf, only knows the one with a name.
+        for key in [k for k in atoms if _mp4_name(k) == "PUBLISHER"]:
+            del atoms[key]
+        atoms.update(_names_to_mp4("PUBLISHER", tags["PUBLISHER"]))
+        atoms[FREEFORM + "PUBLISHER"] = [MP4FreeForm(v.encode("utf-8")) for v in tags["PUBLISHER"]]
+    # An audiobook, whose chapters or files follow each other without a gap.
+    atoms.update({"stik": [2], "pgap": True, "\xa9too": [MAKER]})
     if _kind(book.path) != "mp4" or book.new_cover is not None:
         cover = read_cover(book, tools)
         atoms.pop("covr", None)
@@ -1579,7 +1641,7 @@ def _write_tags(book, part, tools, limit):
         target[f"CHAPTER{number:03}"] = (f"{minutes // 60:02}:{minutes % 60:02}:"
                                          f"{ms // 1000:02}.{ms % 1000:03}")
         target[f"CHAPTER{number:03}NAME"] = name
-    for name, values in book.tags.items():
+    for name, values in {**book.tags, **_derived(book.tags), "ENCODER": [MAKER]}.items():
         target[_vorbis_key(name)] = values
     cover = read_cover(book, tools)
     if cover:
@@ -1595,11 +1657,12 @@ def compare(book, target, tools, limit=0):
 
     if _kind(target) == "mp4":
         atoms = _mp4_atoms(book, tools)
-        want = _mp4_to_names(atoms)
+        want, there = _mp4_to_names(atoms), _mp4_to_names(MP4(target).tags)
     else:
-        want = {_vorbis_key(name): values for name, values in book.tags.items()}
-    lost = sorted(name for name in {**want, **result.file_tags}
-                  if result.file_tags.get(name) != want.get(name))
+        want = {_vorbis_key(name): values
+                for name, values in {**book.tags, **_derived(book.tags)}.items()}
+        there = _keep({key.upper(): list(values) for key, values in OggOpus(target).items()})
+    lost = sorted(name for name in {**want, **there} if there.get(name) != want.get(name))
     if lost:
         problems.append("tags differ (" + ", ".join(lost) + ")")
     elif _kind(target) == "mp4" and dict(MP4(target).tags or {}) != atoms:

@@ -107,7 +107,10 @@ def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
     assert seen and seconds(seen[-1]) > 100
     assert [p.name for p in target.parent.iterdir()] == [target.name]
     if container == "m4b":
-        assert dict(MP4(target).tags) == dict(MP4(m4b).tags)
+        # And what test_players.py is about.
+        more = {"aART": ["Isuna Hasekura"], "soal": ["Spice and Wolf 01 - Spice and Wolf, Vol. 1"],
+                "stik": [2], "pgap": True, "\xa9too": [engine.MAKER]}
+        assert dict(MP4(target).tags) == {**MP4(m4b).tags, **more}
 
 
 def test_opus_back_to_m4b(m4b, tmp_path, cover):
