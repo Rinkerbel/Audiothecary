@@ -26,7 +26,8 @@ cover, chapters and length), and one that does not match is reported as failed a
 
 - Double-click a book, or right-click it, for the tag editor. With several books selected, it edits
   all of them. Click a cell of a selected row, or press F2, to edit it in the list.
-- Click the cover to choose another one. Right-click it to compress, save or remove it.
+- Click the cover to choose another one. Right-click it to look one up online, or to convert, shrink,
+  save or remove it.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
@@ -34,7 +35,18 @@ cover, chapters and length), and one that does not match is reported as failed a
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
   the words in the search field are sent, and the store for Audnexus.
 - You choose the book and tick what to take over, also the cover and the names of the chapters, which
-  keep their times. Double-click a found value to change it first.
+  keep their times. Double-click a found value to change it first. A found cover can be saved as JPEG or
+  PNG and made smaller.
+- With several books, **Back** goes to the book before, with what you chose there. Another site or store
+  is searched at once, and what was found before is still there when you return to it.
+- The **match** says how well a result fits your book. Point at it to see what was compared.
+- Answers are kept for a week in the folder `lookup-cache`. Press **Search** again with the same words to
+  ask the site anew. **More** can clear what is kept.
+- A site may want to see that you are a person. **Open the page here…** then shows it in a small window.
+  Pass the check there, and the app reads the page as soon as it appears. Or save the page with your
+  browser and drop the file on the lookup window, which works for Seven Seas. On Windows, the small window
+  uses the web view of Windows. On Linux, it uses an installed Chrome, Chromium, Edge, Brave or Vivaldi,
+  and `browser` under `[Lookup]` in `settings.ini` chooses another one.
 - **Customize fields…** in the tag editor chooses which tags have their own field there. Tags without a
   field are under **Other tags** and are kept.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
@@ -69,12 +81,12 @@ source = Example()
 
 `Source` in [lookup.py](lookup.py) lists what else a site can have, such as details from another page or
 chapter names. [sources/yenpress.py](sources/yenpress.py) reads a web page. The app itself sorts the
-results, keeps answers until it is closed, and waits between requests.
+results, keeps answers for a week, and waits between requests.
 
 ## Good to know
 
-- The lines between the list, the selected book and the log can be dragged. The app remembers them, the
-  columns and the size of its windows.
+- The lines between the parts of a window can be dragged, and so can the lower edge of long texts. The
+  app remembers them, the columns and the size of its windows.
 - Click a column header to sort, right-click it to choose columns, drag it to move it. **Customize
   columns…** in that menu adds columns for other tags or properties of the file.
 - A book counts as converted when the output folder has a file with its name.
@@ -84,5 +96,6 @@ results, keeps answers until it is closed, and waits between requests.
 - An MP3 book split into many files becomes many books. Joining them is not supported.
 - Settings and edits are saved next to the app: `settings.ini`, `edits.json` and `cover-` files. Move
   them along with it. The log is there too, as `converter.log`. It says where the parts of a book were
-  joined. **Detailed log** also adds the ffmpeg commands and their output, for finding problems. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows
-  or `~/.config/VoiceConverter` on Linux, and says so in the log.
+  joined. **Detailed log** also adds the ffmpeg commands and their output, for finding problems. Where the
+  app may not write there, it uses `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on
+  Linux, and says so in the log.

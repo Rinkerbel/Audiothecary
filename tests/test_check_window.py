@@ -93,3 +93,6 @@ def test_passing_a_check(site, tmp_path, monkeypatch):
         assert json.loads(answers.pop()) == {"a": 1}
     finally:
         reader.close()
+    clearing = check_window.clear()
+    wait(lambda: not clearing.is_alive(), 20)
+    assert not check_window.folder.exists()

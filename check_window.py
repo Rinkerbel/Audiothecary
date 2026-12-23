@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -34,8 +35,18 @@ folder = None       # where the window keeps its cookies
 
 
 def clear():
+    """Delete the cookies. The browser of a window that was just closed holds them for a moment."""
+    def work(place=folder):
+        for _ in range(40):
+            shutil.rmtree(place, ignore_errors=True)
+            if not place.exists():
+                return
+            time.sleep(0.25)
+
     if folder:
-        shutil.rmtree(folder, ignore_errors=True)
+        thread = threading.Thread(target=work)
+        thread.start()
+        return thread
 
 
 def content(page, address, is_page):
@@ -135,8 +146,12 @@ class WindowsReader(QObject):
     def close(self):
         self._finish(None)
         if self.window:
+            self.window.hide()
+            # In this order, because otherwise the app crashes at its end or the browser goes on.
+            self.view.destroy()
+            self.view.deleteLater()
             self.window.deleteLater()
-            self.window = None
+            self.window = self.view = None
 
 
 class LinuxReader:
@@ -179,7 +194,6 @@ class LinuxReader:
     @classmethod
     def installed(cls, wanted=""):
         """The browsers that can be used, the best one first."""
-        import subprocess
         if wanted:
             return list(filter(None, [shutil.which(wanted)]))
         try:
@@ -204,7 +218,6 @@ class LinuxReader:
         raise OSError("no browser")
 
     def _start(self, address, browser):
-        import subprocess
         commands, self.write = os.pipe()
         self.answers, replies = os.pipe()
 
@@ -270,7 +283,8 @@ class LinuxReader:
         try:
             self.session = None
             self._call("Browser.close", 3)
-        except (OSError, ValueError):
+            self.process.wait(5)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             self.process.terminate()
         for pipe in (self.write, self.answers):
             os.close(pipe)
