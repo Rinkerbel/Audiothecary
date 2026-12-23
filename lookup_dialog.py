@@ -97,6 +97,7 @@ class View:
     cover: bool
     names: lookup.Chapters | None   # with what the user typed
     chapters: bool
+    own: bool                       # whether the user typed the text of the search
 
 
 class _Answers(QObject):
@@ -230,7 +231,8 @@ class LookupDialog(QDialog):
         names = {f.name for f in fields}
         self.fields = [*fields, *(f for f in MORE_FIELDS if f.name not in names)]
         self.books, self.names, self.ways = books, lookup.Chapters(), []
-        self.at, self.chosen, self.searching = -1, {}, False
+        self.at, self.chosen, self.searching, self.searched = -1, {}, False, ""
+        self.nothing = set()    # (place, text) of the searches that found nothing
         # The results are always in the order of their match. order says which one is in each row.
         self.results, self.order, self.icons = [], [], {}
         self.sorting = -1, Qt.AscendingOrder        # the column, and which way
@@ -248,7 +250,7 @@ class LookupDialog(QDialog):
         self.warning.setAccessibleName("Failed")
         self.text = QLineEdit()
         self.text.setPlaceholderText("Words, an ASIN or an ISBN")
-        self.text.returnPressed.connect(self.search)
+        self.text.returnPressed.connect(self._enter)
         self.place, self.region = QComboBox(), QComboBox()
         self.sources = dict(self.online.sources)    # new ones are for the next window
         for name, source in self.sources.items():
@@ -524,7 +526,8 @@ class LookupDialog(QDialog):
             self.views[self.here] = View(
                 self.text.text(), self.status.text(), self.results, self.clear,
                 max(0, self.chosen_result()), self.failed, values, self.cover.isChecked(),
-                None if self.waiting else self.names, self.chapters.isChecked())
+                None if self.waiting else self.names, self.chapters.isChecked(),
+                self.text.isModified())
         self._stop()
 
     def _arrive(self, text=""):
@@ -535,6 +538,7 @@ class LookupDialog(QDialog):
         self.person.hide()
         if view := self.views.get(self.here):
             self.text.setText(view.text)
+            self.text.setModified(view.own)
             self.summary = view.status
             self._say(view.status, view.failed)
             self.last = self.here, view.text.strip()
@@ -542,6 +546,7 @@ class LookupDialog(QDialog):
             self._show(view.results, view.clear, view.row)
             return
         self.text.setText(text or (self.ways[0].text if self.ways else ""))
+        self.text.setModified(bool(text))
         self._show([])
         if self.text.text():
             self._search()
@@ -668,6 +673,12 @@ class LookupDialog(QDialog):
         self.current_cover = False      # whether it was read
         self._arrive()
 
+    def _enter(self):
+        """Like the button, but other words than those that are searched now start a new search."""
+        if self.searching and self.text.text().strip() not in ("", self.searched):
+            self._stop()
+        self.search()
+
     def search(self):
         """The button. The same words once more ask the site again instead of the cache."""
         if self.searching:
@@ -680,7 +691,7 @@ class LookupDialog(QDialog):
     def _search(self, fresh=False):
         self._stop()
         text, region, book = self.text.text().strip(), self.region.currentData() or "", self.book
-        source, self.restoring = self.source, None
+        source, self.restoring, self.searched = self.source, None, text
         self.views.pop(self.here, None)
         self.person.hide()
         self._show([])
@@ -692,12 +703,20 @@ class LookupDialog(QDialog):
             job = lambda stopped: lookup.find(source, book, region, stopped, fresh, way)
         else:
             way = lookup.typed(text, source)
+            # The one of the app knows more, such as the region of an ASIN.
+            way = next((w for w in self.ways if (w.text, w.exact) == (way.text, way.exact)), way)
+            fresh = fresh or (self.here, way.text) in self.nothing     # not the empty answer once more
             job = lambda stopped: (way, lookup.search(source, way, region, book, stopped, fresh))
         here = self.here
         self._start(job, lambda answer, problem: self._searched(answer, problem, here, text))
 
     def _way(self):
-        """Which of the ways to look for this book the text is, or None if it is something else."""
+        """Which of the ways to look for this book the text is, or None if the user typed it.
+
+        What somebody typed is searched as it is, and nothing else, also if the app tried it before.
+        """
+        if self.text.isModified():
+            return None
         text = self.text.text().strip()
         return next((n for n, way in enumerate(self.ways) if way.text == text), None)
 
@@ -711,17 +730,24 @@ class LookupDialog(QDialog):
             self._report(problem, self._search, f"The search on {self.source.name} failed.")
             return
         way, results = answer
+        tried = [w.text for w in self.ways]
+        if not results:
+            empty = [way.text] if way else tried[tried.index(text):]
+        else:
+            empty = tried[tried.index(text):tried.index(way.text)] if {text, way.text} <= set(tried) else []
+        self.nothing.update((here, words) for words in empty)
         nothing = ""
-        if way and way.text != text:
+        first = next((w for w in self.ways if w.text == text), None)
+        if way and way.text != text and first:
             # The first way found nothing and another one did, so now that is in the field.
-            first = next(w for w in self.ways if w.text == text)
             nothing = f"Nothing for {first.by + ' ' if first.exact else ''}{text}. "
             if self.text.text().strip() == text:
                 self.text.setText(way.text)
             text = way.text
         self.last = here, text
         if not results:
-            self._say(f"Nothing was found on {self.source.name}. Try other words or another place.")
+            what = f" for {way.by} {way.text}" if way and way.exact else ""
+            self._say(f"Nothing was found{what} on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
         self.summary = f"{nothing}Found {count} by {way.by}: {way.text}"

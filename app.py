@@ -1004,7 +1004,7 @@ class Window(QMainWindow):
             one and here)
         target = self._targets().get(rows[0]) if one and not self.output_away else None
         menu.addAction("Show converted file", lambda: self._reveal(target)).setEnabled(
-            bool(target and target.exists()))
+            bool(target and target.is_file() and engine.real(target) not in self._originals()))
         menu.addSeparator()
         menu.addAction("Remove from list\tDel", self._remove_selected).setEnabled(
             bool(rows) and not self.running)

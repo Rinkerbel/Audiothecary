@@ -196,6 +196,52 @@ def test_the_field_shows_what_was_searched(server, pictures):
     dialog.reject()
 
 
+def type_and_enter(dialog, text):
+    dialog.text.selectAll()
+    QTest.keyClicks(dialog.text, text)
+    QTest.keyClick(dialog.text, Qt.Key_Return)
+    wait(lambda: not dialog.searching)
+
+
+@pytest.mark.parametrize("typed", ["9780000000019", "978-0-00-000001-9"])
+def test_a_typed_isbn_is_what_is_searched(server, pictures, typed):
+    """Also if it is the one of the book, which found nothing before. Then nothing else is searched."""
+    server.answers = [(200, {}, []), (200, {}, [HOBBIT])] + [(200, {}, [])] * 9
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    assert dialog.text.text() == "The Hobbit Tolkien"
+    asked = len(server.asked)
+    for again in range(1, 3):           # Enter a second time asks for the same
+        type_and_enter(dialog, typed)
+        assert len(server.asked) == asked + again and server.asked[-1] == server.asked[0]
+        assert dialog.text.text() == typed
+        assert dialog.status.text().startswith("Nothing was found for ISBN 9780000000019 on ")
+    dialog.region.setCurrentIndex((dialog.region.currentIndex() + 1) % dialog.region.count())
+    dialog._other_region()              # it stays what the user wants
+    assert dialog.text.text() == typed and dialog.text.isModified()
+    dialog.reject()
+
+
+def test_a_typed_isbn_that_finds_the_book(server, pictures):
+    server.answers = [(200, {}, []), (200, {}, [HOBBIT]), (200, {}, [HOBBIT])] + [(200, {}, [HOBBIT])] * 5
+    dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))
+    search(dialog)
+    type_and_enter(dialog, "978-1-4703-3758-2")
+    assert dialog.text.text() == "978-1-4703-3758-2"
+    assert dialog.status.text() == "Found 1 book by ISBN: 9781470337582"
+    dialog.reject()
+
+
+def test_enter_during_a_search(server, pictures):
+    """Other words start a new search, instead of only stopping the old one."""
+    server.answers = [(429, {"Retry-After": "20"}, {}), (200, {}, [HOBBIT])]
+    dialog = open_dialog(make_book(title="The Hobbit"))
+    wait(lambda: server.asked)
+    type_and_enter(dialog, "bilbo")
+    assert server.asked[-1][1]["q"] == ["bilbo"] and "bilbo" in dialog.status.text()
+    dialog.reject()
+
+
 def test_the_field_stays_when_nothing_was_found(server, pictures):
     server.answers = [(200, {}, [])] * 9
     dialog = open_dialog(make_book(ISBN="9780000000019", title="The Hobbit", author="Tolkien"))

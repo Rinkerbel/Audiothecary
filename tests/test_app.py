@@ -1187,3 +1187,22 @@ def test_messages(window, monkeypatch):
                                    app.MessageBox.No) == app.MessageBox.Yes
     [(text, button, same)] = seen
     assert text == "Sure?" and "No" in button and same
+
+
+def test_show_converted_file_only_with_one(window, m4b, monkeypatch):
+    """The original itself is not the converted file, also where it has the name that this will get."""
+    def is_offered():
+        return next(a for a in window._book_menu().actions() if a.text() == "Show converted file").isEnabled()
+
+    drop(window, m4b)
+    window.table.selectRow(0)
+    assert not is_offered()
+    window.save_to(engine.REPLACE)
+    assert window.rows[0].status == "Ready" and not is_offered()
+    window.save_to(engine.FOLDER)
+    folder = window.output.text()
+    window.output.setText(str(m4b.parent))
+    assert window.rows[0].status == "Ready" and not is_offered()
+    window.output.setText(folder)
+    window.start_button.click()
+    assert finish(window) == ["Done"] and is_offered()

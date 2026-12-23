@@ -16,6 +16,9 @@ The text under a version becomes the text of its release on GitHub.
   and remove.
 - **The search field of the online lookup shows what was searched.** If an ISBN finds nothing and the title does,
   the title is in the field, the text above the results says so, and **Search** looks for that again.
+  What you type yourself, such as an ISBN, is searched as it is and nothing else.
+- **Show converted file** is no longer offered for a book that was not converted, if its original has the name that
+  the new file will get.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
 - The lines between the headings of the list are exactly above those between its columns.
 

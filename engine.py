@@ -737,22 +737,6 @@ def is_known_as(path, place):
     _real.setdefault(str(path), Path(place))
 
 
-_real = {}          # paths that were looked up before
-
-
-def real(path):
-    """The path without links. It is looked up only once, because a network drive can be slow."""
-    path = str(path)
-    if path not in _real:
-        _real[path] = Path(path).resolve()
-    return _real[path]
-
-
-def is_known_as(path, place):
-    """Use what real() said at an earlier start."""
-    _real.setdefault(str(path), Path(place))
-
-
 def read_book(path, tools, subfolder=Path()):
     path = Path(path)
     info = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_format",
