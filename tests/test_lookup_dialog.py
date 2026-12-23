@@ -295,11 +295,14 @@ def test_another_source(server, pictures):
 
 
 def test_back(server, pictures):
+    data = pictures[0]
     server.answers = [(200, {}, [HOBBIT]), (404, {}, {}), (200, {}, [HOBBIT]), (404, {}, {})]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"),
-                         make_book(title="Hobbit", author="Tolkien"))
+                         make_book(title="Hobbit", author="Tolkien"),
+                         read_cover=lambda book: data)
     search(dialog)
     wait(dialog.use.isEnabled)
+    assert not dialog.now.picture.isNull()
     assert not dialog.back.isEnabled()
     dialog._set_value(row_of(dialog, "Author"), "First", True)
     dialog.cover.setChecked(True)
@@ -354,6 +357,7 @@ def test_only_covers(server, pictures):
     wait(dialog.use.isEnabled)
     wait(lambda: dialog.options.original)
     assert not dialog.tabs.isVisible() and dialog.cover.isChecked()
+    assert dialog.now.text == "No cover"
     assert ", JPEG, " in dialog.new_info.text() + dialog.options.after.text()
     dialog.options.kind.setCurrentText("PNG")
     dialog.use.click()

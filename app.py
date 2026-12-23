@@ -322,7 +322,18 @@ class Window(QMainWindow):
     # ---- settings and ffmpeg
 
     def _edit_settings(self):
-        dialog = OpusDialog(self.settings, self)
+        rows = self.table.selected_rows() or self.rows
+
+        def size(chosen):
+            if not rows:
+                return ""
+            old = sum(row.book.size for row in rows)
+            new = sum(chosen.estimate(self._work(row), row.book.cover_size) for row in rows)
+            which = ("the whole list" if len(rows) == len(self.rows) and len(rows) > 1 else
+                     "the selected book" if len(rows) == 1 else f"{len(rows)} selected books")
+            return f"{megabytes(old)} to about {megabytes(new)} for {which}"
+
+        dialog = OpusDialog(self.settings, self, size)
         if dialog.exec():
             self.settings = dialog.settings()
             settings.save_opus(self.store, self.settings)

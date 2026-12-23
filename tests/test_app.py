@@ -116,6 +116,32 @@ def test_every_option_is_available_in_every_mode(window):
     assert not dialog.constrained.isEnabled()       # it means nothing there
 
 
+def test_opus_window(window, m4b):
+    sizes = []
+    dialog = OpusDialog(OpusSettings(), size=lambda s: sizes.append(s.bitrate) or f"{s.bitrate}")
+    dialog.show()
+    assert not dialog.advanced.isVisible() and dialog.changes.text() == "all as usual"
+    assert dialog.bitrates[32].isChecked() and not dialog.restore.isEnabled()
+    dialog.bitrates[48].click()
+    assert dialog.settings().bitrate == 48 and dialog.size_text.text() == "48"
+    assert dialog.bitrates[48].isChecked() and not dialog.bitrates[32].isChecked()
+    dialog.fold.click()
+    assert dialog.advanced.isVisible()
+    dialog.complexity.setValue(5)
+    dialog.constrained.setChecked(True)
+    assert dialog.changes.text() == "changed: variable bitrate constrained, complexity 5"
+    assert "bitrate 48 kbps" in dialog.restore.toolTip()
+    texts = [label.text() for label in dialog.advanced.findChildren(QLabel)]
+    assert not any("ecommended" in text for text in texts)
+    dialog.restore.click()
+    assert dialog.settings() == OpusSettings() and dialog.bitrates[32].isChecked()
+    dialog.reject()
+    changed = OpusDialog(OpusSettings(complexity=5))
+    changed.show()
+    assert changed.advanced.isVisible()         # what differs is not hidden
+    changed.reject()
+
+
 def test_nothing_is_selected_at_the_start(window):
     assert window.swap.isHidden() and not window.rows
 

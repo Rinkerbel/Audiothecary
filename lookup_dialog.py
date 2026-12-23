@@ -324,6 +324,7 @@ class LookupDialog(QDialog):
         if covers_only:
             for widget in (self.tabs, self.chapters, self.cover):
                 widget.hide()
+            self.found.setColumnHidden(5, True)     # the language
 
         several = len(books) > 1
         self.use = QPushButton("Use and go to next" if several else
@@ -464,6 +465,7 @@ class LookupDialog(QDialog):
 
     def _arrive(self, text=""):
         """Show this book in this place, as it was left or with a new search."""
+        self._read_current()
         self.here = (self.at, self.source.name, self.region.currentData() or "")
         self.ways = lookup.searches(self.book, self.source)
         self.person.hide()
@@ -577,8 +579,7 @@ class LookupDialog(QDialog):
         self.finish.setEnabled(bool(self.chosen))
         self.back.setEnabled(self.at > 0)
         self._picture(self.now, self.now_info, None, "")
-        self._start(lambda stopped: self.online.read_cover(book),
-                    lambda data, _: self._picture(self.now, self.now_info, data))
+        self.current_cover = False      # whether it was read
         self._arrive()
 
     def search(self):
@@ -597,6 +598,7 @@ class LookupDialog(QDialog):
         self.views.pop(self.here, None)
         self.person.hide()
         self._show([])
+        self._read_current()        # stopping the search before this one stopped that too
         self._set_searching(True)
         self.status.setText(f"Searching {source.name}…")
         if self.ways and text == self.ways[0].text:
@@ -667,6 +669,15 @@ class LookupDialog(QDialog):
     def _picture(picture, info, data, otherwise="No cover"):
         picture.show_picture(data, otherwise)
         info.setText(picture_info(data))
+
+    def _read_current(self):
+        def show(data, _):
+            self.current_cover = True
+            self._picture(self.now, self.now_info, data)
+
+        if not self.current_cover:
+            book = self.book
+            self._start(lambda stopped: self.online.read_cover(book), show)
 
     def _show_found_cover(self, data):
         self._picture(self.new, self.new_info, data)
