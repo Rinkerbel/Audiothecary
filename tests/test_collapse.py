@@ -24,6 +24,11 @@ def add(window, title="A title", author="An Author", narrator="A Reader", status
     return row
 
 
+def colors(widget):
+    picture = widget.grab().toImage()
+    return len({picture.pixel(x, y) for x in range(picture.width()) for y in range(picture.height())})
+
+
 def test_collapse_and_expand(window):
     window.resize(1100, 800)
     add(window)
@@ -41,13 +46,36 @@ def test_collapse_and_expand(window):
     assert not info.author.isVisible() and not info.splitter.isVisible()
     assert info.height() < 100 and window.table.height() > before[0] + 150
     assert info.cover.isVisible() and 40 <= info.cover.width() == info.cover.height() < 80
-    assert not window.books.handle(1).isEnabled()
+    handle = window.books.handle(1)
+    assert not handle.isEnabled() and handle.cursor().shape() != Qt.SplitVCursor
+    assert colors(handle) == 1                  # nothing is drawn on it
     assert window.minimumSizeHint().height() < least
     info.arrow.click()
     QApplication.processEvents()
     assert window.books.sizes() == before and info.splitter.sizes() == dividers
     assert info.author.isVisible() and not info.people.isVisible()
-    assert window.books.handle(1).isEnabled() and info.cover.width() >= 120
+    assert handle.isEnabled() and handle.cursor().shape() == Qt.SplitVCursor and colors(handle) > 1
+    assert info.cover.width() >= 120
+
+
+def test_no_handle_after_a_start_with_collapsed_details(tmp_path):
+    qt = QApplication.instance() or QApplication([])
+    store = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    store.setValue("Window/book_collapsed", True)
+    store.setValue("Window/book_height", 300)
+    window = app.Window(store)
+    window.resize(1100, 900)
+    window.show()
+    add(window)
+    handle = window.books.handle(1)
+    assert window.info.is_collapsed and not handle.isEnabled() and colors(handle) == 1
+    assert handle.height() <= 8
+    window.info.arrow.click()
+    qt.processEvents()
+    assert colors(handle) > 1 and abs(window.info.height() - 300) <= 2
+    window.close()
+    window.deleteLater()
+    qt.processEvents()
 
 
 def test_warnings_stay_visible(window):

@@ -4,14 +4,14 @@ import html
 import re
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QDate, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QBuffer, QDate, QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QImage, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap,
     QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit,
-    QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QMenu, QPlainTextEdit, QSplitter,
+    QSplitterHandle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from drawing import draw
@@ -321,6 +321,28 @@ def _arrow_icon(color, left):
         tip, back = (12, 20) if left else (20, 12)
         painter.drawPolyline([QPointF(back, 8), QPointF(tip, 16), QPointF(back, 24)])
     return draw(color, paint)
+
+
+class Divider(QSplitterHandle):
+    """The handle between two parts of a window. It is not there to see while it cannot be used."""
+
+    def paintEvent(self, event):
+        if self.isEnabled():
+            super().paintEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.EnabledChange:
+            if self.isEnabled():
+                self.setCursor(Qt.SplitVCursor if self.orientation() == Qt.Vertical else Qt.SplitHCursor)
+            else:
+                self.unsetCursor()
+            self.update()
+
+
+class Splitter(QSplitter):
+    def createHandle(self):
+        return Divider(self.orientation(), self)
 
 
 class Calendar(QCalendarWidget):

@@ -46,6 +46,7 @@ from source_dialog import SourcesButton, SourcesDialog, news, open_sources
 from progress import ProgressBar
 from sizes import size_text
 from table import BookModel, BookTable, Row, clock
+from widgets import Splitter
 
 NAME = "Voice Audiobook Converter"
 ICON = Path(__file__).resolve().parent / "icon.ico"
@@ -206,7 +207,7 @@ class Window(QMainWindow):
         self.swap.clicked.connect(self.swap_author_and_narrator)
         self.info.description.edit.connect(lambda: self.edit_tags("DESCRIPTION"))
         self.info.extra.addWidget(self.swap, 0, Qt.AlignLeft)
-        self.books = QSplitter(Qt.Vertical, childrenCollapsible=False)
+        self.books = Splitter(Qt.Vertical, childrenCollapsible=False)
         self.books.addWidget(self.table)
         self.books.addWidget(self.info)
         self.books.setStretchFactor(0, 1)

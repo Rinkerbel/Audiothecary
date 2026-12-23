@@ -33,7 +33,8 @@ The text under a version becomes the text of its release on GitHub.
 - The log always opens at its end.
 - Seven Seas looks in the list of all its audiobooks, so spelling and "Vol. 01" do not matter any more. The
   description, narrator, ASIN and ISBN are also found on its newer pages, and the cover of a saved page.
-- The arrow beside the title of the selected book collapses its details, for small screens.
+- The arrow beside the title of the selected book collapses its details, for small screens. There is no handle
+  to drag above them then.
 - Books without a cover show the same drawn book everywhere, without "No cover" in it.
 - Entries of the right-click menu that would change nothing are greyed out, such as swapping the author and
   narrator of a book that has neither.
