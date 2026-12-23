@@ -22,6 +22,7 @@ import lookup
 import settings
 import widgets
 from cover_options import CoverOptions
+from engine import SEPARATOR
 from sizes import size_text
 from fields import Field
 from source_dialog import open_sources
@@ -955,6 +956,9 @@ class LookupDialog(QDialog):
         font.setItalic(not text)
         new.setFont(font)
         differs = text != old
+        if self._field(row).name == "GENRE":
+            # Separate values are the same as one with ; between them.
+            differs = "; ".join(old.split(SEPARATOR)) != text != old
         tick.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if differs else Qt.NoItemFlags)
         tick.setCheckState(Qt.Checked if differs and ticked else Qt.Unchecked)
         self._color_row(row)
@@ -1004,8 +1008,8 @@ class LookupDialog(QDialog):
         self.names, self.waiting = names, False
         self.names_note.setText(names.note)
         self.names_note.setVisible(bool(names.note))
-        self.tabs.setTabText(1, f"Chapter names ({len(names.names)})" if names.names
-                             else "Chapter names")
+        tab = "Chapter names" if self.book.chapters else "Chapters"
+        self.tabs.setTabText(1, f"{tab} ({len(names.names)})" if names.names else tab)
         self.names_table.setRowCount(len(names.names))
         for row, new in enumerate(names.names):
             if names.starts:
@@ -1017,9 +1021,10 @@ class LookupDialog(QDialog):
                 item.setFlags(Qt.ItemIsEnabled)
                 self.names_table.setItem(row, column, item)
             self._set_name(row, new)
-        self.chapters.setText("Replace the chapters and their times" if names.starts
+        self.chapters.setText("Add these chapters" if not self.book.chapters else
+                              "Replace the chapters and their times" if names.starts
                               else "Replace the chapter names")
-        self.chapters.setToolTip("" if names.starts else "The chapters keep their times")
+        self.chapters.setToolTip("" if names.starts or not self.book.chapters else "The chapters keep their times")
         self.chapters.setEnabled(bool(names.names))
         self.chapters.setChecked(names.suggested if ticked is None else ticked)
         self._ticks_changed()

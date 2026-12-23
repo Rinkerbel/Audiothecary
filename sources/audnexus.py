@@ -17,7 +17,7 @@ def _names(people):
 
 class Audnexus(Source):
     name = "Audnexus"
-    version = 2
+    version = 3
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/audnexus.py")
@@ -67,7 +67,7 @@ class Audnexus(Source):
                 "title": book.get("title"), "author": _names(book.get("authors")),
                 "narrator": _names(book.get("narrators")), "series": series.get("name"),
                 "part": series.get("position"),
-                "GENRE": ", ".join(dict.fromkeys(g["name"] for g in genres if g.get("name"))),
+                "GENRE": "; ".join(dict.fromkeys(g["name"] for g in genres if g.get("name"))),
                 "DATE": (book.get("releaseDate") or "")[:10],
                 "PUBLISHER": book.get("publisherName"),
                 "LANGUAGE": (book.get("language") or "").title(), "ASIN": book.get("asin"),

@@ -63,6 +63,10 @@ The text under a version becomes the text of its release on GitHub.
 - Chosen covers are kept in the folder `covers` of the app's data, no longer loose beside the settings.
 - Chapters that were all removed stay removed after a restart, and chapters that were added or removed in single
   files are still so when the files are joined.
+- The online lookup can add chapters to a book without any, also if the book is up to 10 percent longer or shorter.
+  Their times are estimates then, which it says.
+- The lookup puts `;` between genres, so that they stay separate in other programs. This needs the new
+  `lookup-sources.zip`.
 - Looking up the covers of several books saves each one when you choose it, so Cancel keeps the ones before.
 - There is no frame around a single cell any more in the other tables where whole rows are selected.
 - The window for joining always shows all choices for the chapters and says how many come out. Merging puts a

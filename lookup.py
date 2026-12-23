@@ -512,6 +512,7 @@ _GENERIC = re.compile(
     rf"parte|第)?[\s_#.-]*{_NUMBER}[\s.:]*章?)?", re.IGNORECASE)
 _CREDITS = re.compile(r"(?:opening|end|closing) credits|intro|outro", re.IGNORECASE)
 SAME_START = 4      # seconds that a chapter may be away from where it should be
+OTHER_EDITION = 0.1     # of the length. With a larger difference, it is probably not the same recording
 
 
 @dataclass
@@ -526,8 +527,21 @@ def _is_generic(name):
     return bool(_GENERIC.fullmatch(name.strip()))
 
 
-def _with_times(theirs, book, sure):
-    """All their chapters instead of those of the book, if the book is as long as theirs."""
+def _clock(seconds):
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}"
+
+
+def _in_words(seconds):
+    """Such as 3 min 12 s."""
+    minutes, seconds = divmod(round(seconds), 60)
+    parts = (minutes // 60, "h"), (minutes % 60, "min"), (seconds, "s")
+    return " ".join(f"{number} {unit}" for number, unit in parts if number)
+
+
+def _with_times(theirs, book, sure, name):
+    """All their chapters instead of those of the book. If it is not as long as theirs, the times are
+    estimates, and nothing is offered if it is probably another edition."""
     if not theirs.length or not book.duration:
         return None
     # What they have more than the book, with what would have to be left out at the start for that.
@@ -535,8 +549,15 @@ def _with_times(theirs, book, sure):
             (theirs.intro + theirs.outro, theirs.intro)]
     more = theirs.length - book.duration
     usual, shift = min(ways, key=lambda way: abs(more - way[0]))
-    starts = [round(max(0, start - shift), 3) for start in theirs.starts]
-    if abs(more - usual) > SAME_START or starts[0] > theirs.intro + SAME_START:
+    exact, stretch = abs(more - usual) <= SAME_START, 1
+    if not exact:
+        if abs(more) > OTHER_EDITION * theirs.length:
+            return Chapters(note=f"Not offered: the book of {name} lasts {_clock(theirs.length)} and yours "
+                                 f"{_clock(book.duration)}, so it is probably another edition.")
+        # Nobody knows where the difference is, so it is spread over the whole book.
+        stretch = book.duration / (theirs.length - usual)
+    starts = [round(max(0, start - shift) * stretch, 3) for start in theirs.starts]
+    if starts[0] > theirs.intro + SAME_START:
         return None
     starts[0] = 0
     if chapter_problem([(start, "") for start in starts], book.duration):
@@ -545,9 +566,13 @@ def _with_times(theirs, book, sure):
             if book.chapters else "This book has no chapters, so these bring their times.")
     if not theirs.accurate:
         note += " They may be inaccurate."
-    return Chapters([" ".join(name.split()) or f"Chapter {number}"
-                     for number, name in enumerate(theirs.names, 1)], starts, note,
-                    sure and theirs.accurate and not book.chapters)
+    if not exact:
+        note += (f" Your book is {_in_words(abs(more))} {'shorter' if more > 0 else 'longer'} than the one of "
+                 f"{name}, so these times are estimates. Check a few of them in the Chapters tab of the tag "
+                 "editor.")
+    return Chapters([" ".join(title.split()) or f"Chapter {number}"
+                     for number, title in enumerate(theirs.names, 1)], starts, note,
+                    sure and theirs.accurate and exact and not book.chapters)
 
 
 def chapters(source, found, book, stopped=None):
@@ -563,15 +588,14 @@ def chapters(source, found, book, stopped=None):
     sure = score(found, book) >= 0.8
     if len(theirs.names) != len(book.chapters):
         why = (f"{source.name} has {len(theirs.names)} chapters, and this book has {len(book.chapters)}."
-               if book.chapters else "this book has no chapters, and another length than the one of "
-                                     f"{source.name}.")
-        return _with_times(theirs, book, sure) or Chapters(note=f"Not offered: {why}")
+               if book.chapters else f"this book has no chapters, and those of {source.name} do not fit.")
+        return _with_times(theirs, book, sure, source.name) or Chapters(note=f"Not offered: {why}")
     # Without Audible's spoken intro, everything after the first chapter is a few seconds earlier.
     away = [their - start for their, (start, _) in zip(theirs.starts, book.chapters)]
     shift, most = median(away[1:]) if len(away) > 1 else 0, theirs.intro + SAME_START
     if (abs(shift) > most or abs(away[0]) > most
             or any(abs(seconds - shift) > SAME_START for seconds in away[1:])):
-        return _with_times(theirs, book, sure) or Chapters(
+        return _with_times(theirs, book, sure, source.name) or Chapters(
             note=f"Not offered: the chapters of {source.name} start at other times.")
     names = [" ".join(name.split()) for name in theirs.names]
     if all(_is_generic(name) or _CREDITS.fullmatch(name) for name in names):

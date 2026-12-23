@@ -89,8 +89,9 @@ the list, right-click it and choose **Remove missing books**.
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
   the words in the search field are sent, and the store for Audnexus.
 - You choose the book and tick what to take over, also the cover and the names of the chapters, which
-  keep their times. If the book has other chapters or none, and is as long as the one that was found, you
-  can also take over the chapters with their times. Double-click a found value to change it first. A found cover can be saved as JPEG or
+  keep their times. If the book has no chapters or other ones, you can add or
+  replace them with their times. If it is up to 10 percent longer or shorter than the one that was found, the times
+  are estimates, so check a few of them. With a larger difference it is probably another edition, and they are not offered. Double-click a found value to change it first. A found cover can be saved as JPEG or
   PNG and made smaller.
 - With several books, **Back** goes to the book before, with what you chose there. Another site or store
   is searched at once, and what was found before is still there when you return to it.
@@ -170,6 +171,8 @@ class Example(Source):
 
 source = Example()
 ```
+
+Put `; ` between several genres, such as `"GENRE": "Fantasy; Epic"`, so that other programs can tell them apart.
 
 Three more lines in the class make updates work: `version`, a whole number that goes up with every change,
 `update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in

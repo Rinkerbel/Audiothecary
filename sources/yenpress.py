@@ -13,7 +13,7 @@ PICTURES = "https://images.yenpress.com"
 
 class YenPress(Source):
     name = "Yen Press"
-    version = 1
+    version = 2
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/yenpress.py")
@@ -71,7 +71,7 @@ class YenPress(Source):
             **found.values, **filled({
                 "author": people("Author"), "narrator": people("Read by"),
                 "series": about("Series").removesuffix("(audio)"),
-                "GENRE": ", ".join(dict.fromkeys(filter(None, map(one_line, genres)))),
+                "GENRE": "; ".join(dict.fromkeys(filter(None, map(one_line, genres)))),
                 "DATE": iso_date(about("Release Date")), "PUBLISHER": about("Imprint")})})
 
 

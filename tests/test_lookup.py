@@ -179,7 +179,7 @@ def test_values(server):
     assert found.values == {
         "title": "The Hobbit", "author": "J.R.R. Tolkien", "narrator": "Rob Inglis, Second Reader",
         "series": "The Lord of the Rings", "part": "0.5",
-        "GENRE": "Fantasy, Epic", "DATE": "2012-10-09",
+        "GENRE": "Fantasy; Epic", "DATE": "2012-10-09",
         "PUBLISHER": "Recorded Books", "LANGUAGE": "English", "ASIN": "B0099RKI5W",
         "DESCRIPTION": "One & two\nThree\nfour", "ISBN": "9781470337582"}
     assert (found.minutes, found.abridged, found.region) == (664, False, "uk")
@@ -354,7 +354,7 @@ def test_yen_press(server):
     assert found.values == {
         "title": "Spice and Wolf, Vol. 1", "part": "1", "ISBN": "978",
         "DESCRIPTION": "One line.\n\nTwo.", "author": "Isuna & Co", "narrator": "J. Tatum",
-        "series": "Spice and Wolf", "GENRE": "Comedy, Drama", "DATE": "2022-03-15",
+        "series": "Spice and Wolf", "GENRE": "Comedy; Drama", "DATE": "2022-03-15",
         "PUBLISHER": "Yen Audio"}
     assert found.cover.endswith("w=408&s=b")
     assert "no chapter names" in lookup.chapters(source, found, make_book()).note

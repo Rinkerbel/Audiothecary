@@ -130,9 +130,9 @@ def test_saved_and_undone(window, tmp_path, monkeypatch):  # noqa: F811
 
 @pytest.mark.parametrize("duration, starts", [
     (7200, [0, 64, 3604]), (7196, [0, 60, 3600]), (7191, [0, 60, 3600]), (7195, [0, 64, 3604]),
-    (7100, None), (7300, None)])
+    (6400, None), (8000, None)])
 def test_found_chapters_with_times(server, duration, starts):  # noqa: F811
-    """They are used if the book is as long as theirs, with or without the intro and outro."""
+    """They are exact if the book is as long as theirs, with or without the intro and outro."""
     more = {"brandOutroDurationMs": 5000, "runtimeLengthMs": 7_200_000, "brandIntroDurationMs": 4000}
     server.answers = [(200, {}, audnexus_chapters([0, 64, 3604], ["Intro", "One", "Two"], **more))]
     book = book_with([], duration)
@@ -140,6 +140,9 @@ def test_found_chapters_with_times(server, duration, starts):  # noqa: F811
     assert offered.starts == (starts or [])
     if starts:
         assert "no chapters" in offered.note and offered.names == ["Intro", "One", "Two"]
+        assert "estimates" not in offered.note
+    else:
+        assert "2:00:00" in offered.note and "another edition" in offered.note
 
 
 def test_found_times_in_the_editor(window):  # noqa: F811
