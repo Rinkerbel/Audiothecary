@@ -1,0 +1,206 @@
+"""The window that takes metadata from one book to another, whichever file it belongs to."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout,
+)
+
+from converter.audio import engine
+from converter.books import library, settings
+from converter.window.table import clock
+from converter.window.widgets import MessageBox, OkCancel, Ticks, WholeRows, line_up, wrap
+from converter.window.work import Work
+
+BOOK, SOURCE, FIRST = range(3)
+KINDS = list(library.KINDS)
+NOTHING = "Nothing"
+
+
+def _shown(text, most=150):
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[:most] + "…"
+
+
+def _name(record):
+    return " · ".join(filter(None, (record.title, clock(record.duration), str(Path(record.place).parent.name))))
+
+
+class MetadataDialog(QDialog):
+    """records are the books that something can be taken from. chosen() has (book, Record, kinds) after exec()."""
+
+    def __init__(self, books, records, tools, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Take over metadata")
+        self.books, self.records, self.tools = books, list(records), tools
+        self.work, self.sources, self.from_file = Work(self), [], []
+        about = QLabel("Choose for every book where it gets metadata from, and tick what to take over. A click on a "
+                       "heading ticks the whole column. With several rows selected, a tick counts for all of them.",
+                       wordWrap=True)
+        self.table = QTableWidget(len(books), FIRST + len(KINDS))
+        self.table.setHorizontalHeaderLabels(["Book", "Take from", *library.KINDS.values()])
+        line_up(self.table)
+        header = self.table.horizontalHeader()
+        self.table.setColumnWidth(BOOK, 220)
+        header.setSectionResizeMode(SOURCE, QHeaderView.Stretch)
+        for column in range(FIRST, FIRST + len(KINDS)):
+            self.table.setColumnWidth(column, header.fontMetrics().horizontalAdvance(
+                self.table.horizontalHeaderItem(column).text()) + 26)
+        header.sectionClicked.connect(self._switch)
+        self.table.verticalHeader().hide()
+        self.table.setWordWrap(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setItemDelegate(WholeRows(self.table))
+        for column in range(FIRST, FIRST + len(KINDS)):
+            self.table.setItemDelegateForColumn(column, Ticks(self.table))
+        self.note = QLabel(wordWrap=True)
+        self.add = QPushButton("From a file…")
+        self.add.setAutoDefault(False)
+        self.add.setToolTip(wrap("Metadata that was exported, or another audiobook"))
+        self.add.clicked.connect(self.choose_file)
+        self.box = OkCancel(self)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.add)
+        bottom.addWidget(self.note, 1)
+        bottom.addWidget(self.box)
+        layout = QVBoxLayout(self)
+        layout.addWidget(about)
+        layout.addWidget(self.table, 1)
+        layout.addLayout(bottom)
+        for row, book in enumerate(books):
+            item = QTableWidgetItem(book.title or book.path.name)
+            item.setToolTip(wrap(str(book.originals[0])))
+            self.table.setItem(row, BOOK, item)
+            source = QComboBox()
+            source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            source.activated.connect(lambda _, row=row: self._show(row))
+            self.sources.append(source)
+            self.table.setCellWidget(row, SOURCE, source)
+            self._fill(row)
+        self.table.itemChanged.connect(self._ticked)
+        self.resize(1000, 460)
+        settings.keep_size(self, "metadata")
+        self._count()
+
+    def _fill(self, row, chosen=None):
+        """The sources of one book, those that seem to be the same recording first."""
+        book, source = self.books[row], self.sources[row]
+        own = {str(path) for path in book.originals}
+        others = [record for record in self.records if record.place not in own or record in self.from_file]
+        like = [record for record in others if record.fits(book)]
+        rest = sorted((record for record in others if record not in like),
+                      key=lambda record: (abs(record.duration - book.duration), record.title))
+        source.clear()
+        source.addItem(NOTHING, None)
+        for record in like:
+            source.addItem(_name(record), record)
+        if like and rest:
+            source.insertSeparator(source.count())
+        for record in rest:
+            source.addItem(_name(record), record)
+        useful = next((record for record in like if library.differences(record, book)), None)
+        chosen = chosen if chosen is not None else useful
+        place = next((n for n in range(source.count()) if source.itemData(n) is chosen), 0) if chosen else 0
+        source.setCurrentIndex(place)
+        self._show(row)
+
+    def _show(self, row):
+        book, record = self.books[row], self.sources[row].currentData()
+        changes = library.differences(record, book) if record else {}
+        same = bool(record) and abs(record.duration - book.duration) <= library.SAME_LENGTH
+        self.table.blockSignals(True)
+        for column, kind in enumerate(KINDS, FIRST):
+            item = QTableWidgetItem()
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            if kind in changes:
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                # Another recording has its chapters at other times.
+                item.setCheckState(Qt.Checked if same or kind != library.CHAPTERS else Qt.Unchecked)
+                tip = "\n".join(f"{name.capitalize()}: {_shown(now) or 'nothing'} → {_shown(new)}"
+                                for name, now, new in changes[kind][:12])
+                if kind == library.CHAPTERS and not same:
+                    tip += "\nThe other recording has another length, so the times may be wrong."
+                item.setToolTip(wrap(tip))
+            elif record:
+                item.setToolTip(wrap("Nothing else than the book has"))
+            self.table.setItem(row, column, item)
+        self.table.blockSignals(False)
+        self._count()
+
+    # ---- ticks
+
+    def _set(self, rows, column, state):
+        self.table.blockSignals(True)
+        for row in rows:
+            item = self.table.item(row, column)
+            if item.flags() & Qt.ItemIsUserCheckable:
+                item.setCheckState(state)
+        self.table.blockSignals(False)
+        self._count()
+
+    def _ticked(self, item):
+        rows = {index.row() for index in self.table.selectionModel().selectedRows()}
+        if item.column() >= FIRST:
+            self._set(rows if item.row() in rows else {item.row()}, item.column(), item.checkState())
+
+    def _switch(self, column):
+        """All of this column, or none if all are ticked."""
+        if column >= FIRST:
+            items = [self.table.item(row, column) for row in range(len(self.books))]
+            on = any(item.flags() & Qt.ItemIsUserCheckable and item.checkState() != Qt.Checked for item in items)
+            self._set(range(len(self.books)), column, Qt.Checked if on else Qt.Unchecked)
+
+    def chosen(self):
+        found = []
+        for row, book in enumerate(self.books):
+            kinds = [kind for column, kind in enumerate(KINDS, FIRST)
+                     if (item := self.table.item(row, column)) and item.flags() & Qt.ItemIsUserCheckable
+                     and item.checkState() == Qt.Checked]
+            if kinds:
+                found.append((book, self.sources[row].currentData(), kinds))
+        return found
+
+    def _count(self):
+        count = len(self.chosen())
+        self.box.button(self.box.StandardButton.Ok).setEnabled(bool(count))
+        self.note.setText(f"{count} book{' gets' if count == 1 else 's get'} new metadata." if count else
+                          "Nothing is ticked.")
+
+    # ---- a file
+
+    def choose_file(self):
+        kinds = " ".join("*" + kind for kind in [".json", *sorted(engine.EXTENSIONS)])
+        path, _ = QFileDialog.getOpenFileName(self, "Metadata from a file", "", f"Metadata and audiobooks ({kinds})")
+        if path:
+            self.read_file(Path(path))
+
+    def read_file(self, path):
+        def job(stopped, _):
+            if path.suffix.lower() not in engine.EXTENSIONS:
+                return library.read(path)
+            tools = self.tools.until(stopped)
+            book = engine.read_book(path, tools)
+            return [library.Record.of(book, engine.read_cover(book, tools) or b"")]
+
+        def then(records, problem):
+            self.add.setEnabled(True)
+            if problem:
+                self._count()
+                MessageBox.warning(self, "Metadata", str(problem))
+                return
+            self.from_file += records       # also one of the same file, because it can have other tags now
+            self.records = records + self.records
+            alone = records[0] if len(records) == len(self.books) == 1 else None
+            for row, book in enumerate(self.books):
+                new = next((record for record in records if record.fits(book)), alone)
+                self._fill(row, new or self.sources[row].currentData())
+        self.add.setEnabled(False)
+        self.note.setText(f"Reading {path.name}…")
+        self.work.start(job, then)
+
+    def done(self, result):
+        self.work.stop()
+        super().done(result)

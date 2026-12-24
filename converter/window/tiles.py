@@ -1,0 +1,140 @@
+"""Small facts beside each other: an icon, a large value and a bar for each of them."""
+
+from dataclasses import dataclass
+from html import escape
+
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QPainter, QPainterPath, QPalette
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+
+from converter.window.look import accent, faint, icon, tone, working
+from converter.window.theme import follow
+from converter.window.widgets import wrap
+
+FULL, SOFT, GREY, ODD = range(4)        # how a part of a bar is coloured
+
+
+@dataclass(frozen=True)
+class Fact:
+    icon: str
+    name: str
+    value: str
+    more: str = ""          # beside the value, smaller
+    detail: str = ""        # below it
+    bar: tuple = ()         # (colour, from, to) with shares of 1
+    tip: str = ""
+    link: tuple = ()        # (text, address) of a page about it
+
+    def __str__(self):
+        return f"{self.name}: {' '.join(filter(None, (self.value, self.more)))}. {self.detail}".strip()
+
+
+class _Bar(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.parts = ()
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        return QSize(60, 5)
+
+    def paintEvent(self, _):
+        painter, area, colours = QPainter(self), QRectF(self.rect()), {
+            FULL: accent(), SOFT: accent(), GREY: faint(self.palette(), 0.55), ODD: tone(self.palette(), "odd")}
+        colours[SOFT].setAlphaF(0.35)
+        painter.setRenderHint(QPainter.Antialiasing)
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 2.5, 2.5)
+        painter.setClipPath(shape)
+        painter.fillRect(area, faint(self.palette(), 0.18))
+        for kind, first, last in self.parts:
+            left = area.width() * max(0, min(1, first))
+            # A little is still something.
+            painter.fillRect(QRectF(left, 0, max(3, area.width() * max(0, min(1, last)) - left), area.height()), colours[kind])
+
+
+class _Tile(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.fact = None
+        self.setObjectName("tile")
+        self.setStyleSheet("#tile { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
+        self.picture, self.name, self.value, self.more = QLabel(), QLabel(), QLabel(), QLabel()
+        self.detail, self.bar = QLabel(wordWrap=True), _Bar()
+        self.link = QLabel(openExternalLinks=True, textInteractionFlags=Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        font = self.font()
+        font.setPointSizeF(font.pointSizeF() * 1.15)
+        font.setBold(True)
+        self.value.setFont(font)
+        for label in (self.name, self.more, self.detail, self.link):
+            small = label.font()
+            small.setPointSizeF(small.pointSizeF() * 0.92)
+            label.setFont(small)
+            label.setForegroundRole(QPalette.PlaceholderText)
+        for label in (self.name, self.value, self.more, self.detail):
+            label.setTextFormat(Qt.PlainText)
+        line = QHBoxLayout()
+        line.addWidget(self.value)
+        line.addWidget(self.more, 1, Qt.AlignBottom)
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        text.addWidget(self.name)
+        text.addLayout(line)
+        text.addWidget(self.bar)
+        text.addWidget(self.detail)
+        text.addWidget(self.link)
+        text.addStretch()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 8, 12, 8)
+        layout.setSpacing(10)
+        layout.addWidget(self.picture, 0, Qt.AlignTop)
+        layout.addLayout(text, 1)
+        follow(self, self._colour)
+
+    def _colour(self):
+        if self.fact:
+            self.picture.setPixmap(icon(self.fact.icon, accent()).pixmap(24, 24))
+            text, address = map(escape, self.fact.link or ("", ""))
+            self.link.setText(f'<a href="{address}" style="color: {working(self.palette()).name()}">{text}</a>')
+
+    def show_fact(self, fact):
+        if fact == self.fact:
+            return
+        self.fact = fact
+        self._colour()
+        for label, text in ((self.name, fact.name), (self.value, fact.value), (self.more, fact.more),
+                            (self.detail, fact.detail)):
+            label.setText(text)
+        self.detail.setVisible(bool(fact.detail))
+        self.link.setVisible(bool(fact.link and fact.link[1]))
+        self.bar.setVisible(bool(fact.bar))
+        self.bar.parts = fact.bar
+        self.bar.update()
+        self.setToolTip(wrap(fact.tip))
+
+
+class Tiles(QWidget):
+    """Two beside each other. If one is left, it gets the whole width."""
+
+    def __init__(self):
+        super().__init__()
+        self.tiles, self.count = [], 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(8)
+        for column in (0, 1):
+            self.grid.setColumnStretch(column, 1)
+
+    def show_facts(self, facts):
+        while len(self.tiles) < len(facts):
+            self.tiles.append(_Tile())
+        if len(facts) != self.count:
+            self.count = len(facts)
+            for place, tile in enumerate(self.tiles):
+                self.grid.removeWidget(tile)
+                tile.setVisible(place < self.count)
+                if place < self.count:
+                    wide = 2 if place == self.count - 1 and not place % 2 else 1
+                    self.grid.addWidget(tile, place // 2, place % 2, 1, wide)
+        for tile, fact in zip(self.tiles, facts):
+            tile.show_fact(fact)

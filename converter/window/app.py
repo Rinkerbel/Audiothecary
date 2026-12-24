@@ -1,5 +1,6 @@
 """The window of the audiobook converter. The converting itself is in engine.py."""
 
+import copy
 import ctypes.wintypes
 import json
 import logging
@@ -32,6 +33,7 @@ from converter.books import book_list, checks, data_folder, fill, settings, sugg
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
+from converter.books.library import Library, Record, take, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
 from converter.online import lookup, source_files
@@ -45,13 +47,16 @@ from converter.window.join_dialog import JoinDialog
 from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
+from converter.window.metadata_dialog import MetadataDialog
 from converter.window.progress import ProgressBar
+from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
 from converter.window.source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
 from converter.window.table import MISSING, BookModel, BookTable, Row, clock
 from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
-from converter.window.widgets import MessageBox, Splitter
+from converter.window.widgets import MessageBox, Notice, Splitter
+from converter.window.work import Work
 
 NAME = "Voice Audiobook Converter"
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
@@ -134,7 +139,9 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder = folder / "speech"
-        self.edits, self.made = EditStore(folder), MadeStore(folder)
+        self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
+        self.newly_read, self.known_books, self.library_lock = [], [], threading.Lock()
+        self.exporting = Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
         self.look_again, self.remark_check = QTimer(self, singleShot=True, interval=700), 0
@@ -257,6 +264,8 @@ class Window(QMainWindow):
         top.addWidget(self.as_table)
         top.addWidget(self.as_series)
 
+        self.known_before = Notice("Take over…")
+        self.known_before.clicked.connect(self._take_known)
         self.table = BookTable(self.model)
         if layout := settings.load_layout(self.store):
             self.table.restore_layout(layout)
@@ -437,6 +446,7 @@ class Window(QMainWindow):
         layout = QVBoxLayout(body)
         layout.addWidget(self.warning_bar)
         layout.addLayout(top)
+        layout.addWidget(self.known_before)
         layout.addWidget(self.books, 1)
         layout.addLayout(grid)
         layout.addLayout(said)
@@ -629,6 +639,7 @@ class Window(QMainWindow):
             return
         self.edits.apply(book)
         self.model.add(Row(book))
+        self.newly_read.append(book)
         self._refresh()
         if len(self.rows) == 1:
             self.table.selectRow(0)
@@ -656,6 +667,7 @@ class Window(QMainWindow):
         for book in books:
             self.edits.apply(book)
         rows = list(map(Row, books))
+        self._keep_in_library(books, new_only=True)
         self.restoring = False
         self.model.add(*rows)
         self.saving.start()
@@ -786,6 +798,8 @@ class Window(QMainWindow):
         self.reading -= 1
         self._refresh()
         self.check_files()      # one that was missing may be among them
+        if not self.reading:
+            self._look_in_library()
         if not found:
             self.left.setText("There were no audiobooks in what you added. Folders named Converted "
                               "are left out.")
@@ -808,6 +822,7 @@ class Window(QMainWindow):
     def _edited(self, rows):
         """Every edit of books ends up here, so this is also where it can be undone from."""
         self.history.edited(rows)
+        self._keep_in_library([row.book for row in rows])
         self.look_again.start()
         try:
             self.edits.remember([row.book for row in rows])
@@ -1151,6 +1166,99 @@ class Window(QMainWindow):
             row.book.swap_author_and_narrator()
         self._edited(rows)
 
+    # ---- metadata apart from the files
+
+    def _keep_in_library(self, books, new_only=False):
+        """Remembers books that were edited, and forgets those whose edits were undone. In the background, because of
+        their covers. A cover that was not changed is read from the file only once."""
+        # The tags can change again before the background gets to them.
+        kept = [(copy.copy(book), Record.of(book)) for book in books if book.is_edited()]
+        undone = [] if new_only else [str(book.originals[0]) for book in books if not book.is_edited()]
+        library, tools, lock = self.library, self.tools, self.library_lock
+
+        def work():
+            with lock:
+                try:
+                    for place in filter(library.knows, undone):
+                        library.forget([place])
+                    for book, record in kept:
+                        there = library.knows(record.place)
+                        if new_only and there or self.closing.is_set():
+                            continue
+                        if book.new_cover is not None or not there and tools:
+                            try:
+                                record.cover = engine.read_cover(book, tools) or b""
+                            except (engine.ConversionError, OSError):
+                                pass
+                        library.put([record])
+                except Exception as error:      # the edits themselves are kept elsewhere
+                    if not self.closing.is_set():
+                        self.signals.log.emit(f"The library of metadata could not be written: {error}")
+        if kept or undone:
+            threading.Thread(target=work, daemon=True).start()
+
+    def _look_in_library(self):
+        """Whether books that were just added were edited before in another place."""
+        books, self.newly_read = [book for book in self.newly_read if not book.is_edited()], []
+        try:
+            self.known_books = [book for book in books if self.library.like(book)]
+        except Exception as error:
+            self._log(f"The library of metadata could not be read: {error}")
+            return
+        if count := len(self.known_books):
+            self.known_before.tell("You edited this book before in another place." if count == len(books) == 1 else
+                                   f"You edited {count} of the new books before in another place.")
+
+    def _take_known(self):
+        self.known_before.hide()
+        rows = [row for row in self.rows if any(row.book is book for book in self.known_books)]
+        if rows and not self.running:
+            self.take_metadata(rows)
+
+    def take_metadata(self, rows=None):
+        """From books that were edited before, others in the list or a file, into the selected books."""
+        rows = rows or self._editable_rows()
+        if not rows:
+            return
+        try:
+            records = self.library.all()
+        except Exception as error:
+            self._log(f"The library of metadata could not be read: {error}")
+            records = []
+        places = {record.place for record in records}
+        records += [Record.of(row.book, row.book.new_cover) for row in self.rows
+                    if str(row.book.originals[0]) not in places]
+        dialog = MetadataDialog([row.book for row in rows], records, self.tools, self)
+        if dialog.exec():
+            chosen = dialog.chosen()
+            for book, record, kinds in chosen:
+                take(record, book, kinds)
+            self._edited([row for row in rows if any(row.book is book for book, *_ in chosen)])
+
+    def export_metadata(self):
+        books = [copy.copy(row.book) for row in self._editable_rows()]
+        if not books or self.exporting.busy:
+            return
+        name = (books[0].title or books[0].path.stem) if len(books) == 1 else f"{len(books)} books"
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+        path, _ = QFileDialog.getSaveFileName(self, "Export metadata", str(books[0].originals[0].parent / f"{name}.json"),
+                                              "Metadata (*.json)")
+        if not path:
+            return
+
+        def job(stopped, _):
+            tools = self.tools.until(stopped)
+            for book, record in zip(books, records):
+                record.cover = engine.read_cover(book, tools) or b""
+            write(path, records)
+
+        def then(_, problem):
+            self.left.setText(f"The metadata could not be exported. {problem}" if problem else
+                              f"The metadata is in {path}")
+        records = list(map(Record.of, books))
+        self.left.setText("Exporting the metadata…")
+        self.exporting.start(job, then)
+
     def discard_edits(self):
         rows = self._editable_rows()
         for row in rows:
@@ -1236,6 +1344,8 @@ class Window(QMainWindow):
         add("Edit book…" if one else "Edit books…", lambda: self.edit_tags(), there)
         add("Fill in from files…", self.fill_in, there)
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
+        add("Take over metadata…", self.take_metadata, there, free and bool(self.tools))
+        add("Export metadata…", self.export_metadata, there, free and bool(self.tools))
         add("Swap author and narrator", self.swap_author_and_narrator, any(row.book.can_swap() for row in there))
         add("Discard all edits", self.discard_edits, any(row.book.is_edited() for row in there))
         menu.addSeparator()
@@ -1907,7 +2017,7 @@ def color_boxes():
 
 
 def use_style(app, name="auto"):
-    app.setStyle("Fusion")
+    app.setStyle(Rounded())
     theme.use(name)
     color_boxes()
 

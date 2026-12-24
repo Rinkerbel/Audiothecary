@@ -110,6 +110,13 @@ the list, right-click it and choose **Remove missing books**.
 - **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
   selected (Ctrl+A selects all). If a book has a converted file, that one is updated, and the original is not touched. Use it once for
   books that an older version converted, so that they get the tags described below.
+- **Take over metadata…** in the menu of the right mouse button takes the title, names, series, chapters, cover and other
+  tags of one book to another file, for one or many books at once. It can take them from any book that you edited before,
+  from the others in the list, or with **From a file…** from another audiobook or exported metadata. You tick what each
+  book gets. For example, add the books on your player, take over their new chapters, and press **Update tags**.
+- The app remembers the metadata of every book that you edited, in `library.db` in the data folder, also after it is gone
+  from the list. If you add the same recording from another place, it offers to take that over.
+- **Export metadata…** writes everything about the selected books, with their covers, into one `.json` file.
 - If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
   `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. No copy of the
   old tags is kept, so only **Ctrl+Z** and then **Update tags** brings them back, until you close the app. Other kinds of files are skipped.
@@ -157,6 +164,8 @@ the list, right-click it and choose **Remove missing books**.
   probably from another reading of the book, and nothing is changed.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
   listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
+  It also writes the title that comes after the number, but only if at least half of the chapters have one. Otherwise it
+  is probably the first sentence of the chapter.
   Chapters that it is less sure of get a warning sign. Hover over the sign to see why. These remarks stay with the
   book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
   - **On this computer,** free and private. You download one of the [Whisper](https://github.com/openai/whisper) models
@@ -172,7 +181,10 @@ the list, right-click it and choose **Remove missing books**.
     text in `settings.ini`. Claude is not among them, because it does not take sound.
   - **At another address** that works like OpenAI (`/audio/transcriptions`), such as a server of your own.
 
-  **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
+  The window shows the time, memory, download, cost and privacy of what you chose. When a model is there for the first
+  time, the app tests for some seconds how quick it is on your computer, and it learns from every book after that.
+
+  Under **More options**, **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
   give it the names of the chapters, for example from an e-book. It then also finds chapters where the reader only
   says the name, and writes the names as they are in the list.
 
@@ -199,6 +211,10 @@ the list, right-click it and choose **Remove missing books**.
 
   **Get list** asks the service which models it has, and you can also type the name of a model. **Requests a minute** keeps
   the app under the limit of a free account.
+
+  Prices and limits often change. The window says from when its prices are and has links to the pages of the service.
+  Under **More options** you can fill in your own price and limits, which then count for that model.
+  The prices of OpenRouter are looked up when you choose it, and Groq tells the app how much your account can do in a day.
 - **Change names…** numbers with a pattern, finds and replaces, changes upper and lower case, removes characters or
   moves the names to other chapters. It changes the selected chapters if there are several, or all. Voice puts a number
   before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.

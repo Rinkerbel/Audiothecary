@@ -47,6 +47,8 @@ The text under a version becomes the text of its release on GitHub.
   converting and for updating tags are at the bottom of the window.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
 - The lines between the headings of the list are exactly above those between its columns.
+- **The whole app has rounded corners:** buttons, fields, lists, tabs, menus and tooltips, in the light and the dark
+  theme. Scroll bars are thinner and have no arrows.
 
 **Chapters**
 
@@ -55,7 +57,7 @@ The text under a version becomes the text of its release on GitHub.
   estimated times. It notices if they are from another reading and changes nothing then.
 - **Change names…** numbers, finds and replaces, and changes upper and lower case for many chapters at once, with
   a preview.
-- **Names from an e-book,** and chapters from cue sheets, CSV and JSON files.
+- **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
   computer with a Whisper model that you choose and download first, also on a graphics card with CUDA or Vulkan, or online with your own key at Groq, OpenAI, Google
   Gemini, DeepSeek, OpenRouter or any address that works like OpenAI. The window says how long it takes, what it costs
@@ -69,6 +71,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Old and new chapters side by side,** before the ones that were found replace those of the book. You can play both starts.
 - **What listening was not sure about stays with the book.** The list and Check books say which chapters, and the warning
   sign beside a chapter says why.
+- The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
+  seconds, so its times fit your computer, and learns from every book.
 - Undo and Redo for every step.
 - **Look for the printed book…** gets chapter names from Open Library, for the few books where it has them.
 
@@ -106,6 +110,9 @@ The text under a version becomes the text of its release on GitHub.
   clear, and otherwise with **Join into one book…**. The sound has no gaps. Chapters can be merged from the
   files, or every file becomes one.
 - **The chapters of a book can be edited:** their names, when they start, and how many there are.
+- **Take over metadata…** brings the title, names, series, chapters, cover or other tags of one book to another file, for one
+  or many books. The app remembers every book that you edited, and offers its metadata if you add the same recording from
+  another place. **Export metadata…** writes it into a file.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the

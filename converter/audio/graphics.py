@@ -49,23 +49,42 @@ def _library():
 @lru_cache(1)
 def vulkan_cards():
     """The cards whose driver has a new enough Vulkan, the separate ones first."""
+    return _with_devices(lambda library, devices: _sorted([_facts(library, device) for device in devices]), [])
+
+
+def _with_devices(use, usual):
+    """What use(library, devices) gives, or usual without Vulkan."""
     try:
         library = _library()
         about = _About(kind=0, api=_NEEDED)
         wanted, instance = _Wanted(kind=1, about=ctypes.pointer(about)), ctypes.c_void_p()
         if library.vkCreateInstance(ctypes.byref(wanted), None, ctypes.byref(instance)):
-            return []
+            return usual
     except (OSError, AttributeError):
-        return []
+        return usual
     try:
         count = ctypes.c_uint32()
         library.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), None)
         devices = (ctypes.c_void_p * count.value)()
         if not count.value or library.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), devices):
-            return []
-        return _sorted([_facts(library, device) for device in devices[:count.value]])
+            return usual
+        return use(library, devices[:count.value])
     finally:
         library.vkDestroyInstance(instance, None)
+
+
+@lru_cache(8)
+def vulkan_memory(place):
+    """Bytes of the memory of a card itself, or 0."""
+    def use(library, devices):
+        if place >= len(devices):
+            return 0
+        room = (ctypes.c_uint64 * 128)()        # VkPhysicalDeviceMemoryProperties needs 520 bytes
+        library.vkGetPhysicalDeviceMemoryProperties(ctypes.c_void_p(devices[place]), room)
+        data = bytes(room)
+        heaps = [struct.unpack_from("=QI", data, 264 + 16 * n) for n in range(min(16, struct.unpack_from("=I", data, 260)[0]))]
+        return max((size for size, flags in heaps if flags & 1), default=0)
+    return _with_devices(use, 0)
 
 
 def _facts(library, device):

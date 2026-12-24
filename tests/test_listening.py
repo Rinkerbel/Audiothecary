@@ -15,7 +15,7 @@ import zipfile
 import pytest
 from PySide6.QtCore import Qt
 
-from converter.audio import graphics, listening, speech
+from converter.audio import graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, compare, summary
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
@@ -663,6 +663,30 @@ def test_addresses(typed, base):
             speech.base_of(typed)
 
 
+def test_groq_tells_how_much_the_account_can_do(tmp_path, site):
+    book = recording(tmp_path / "a.wav", [30])
+    for service, a_day in ((site.service, 2000), (speech.replace(speech.SERVICES[1], base=site.service.base), 0)):
+        site.answers = [(200, {"x-ratelimit-limit-requests": "2000"}, {"text": "Yes."})]
+        cloud = speech.Cloud(service, "x")
+        cloud.with_language("nl").hear(book, [Spot(0, 0)], TOOLS)
+        assert cloud.pace.a_day == a_day
+
+
+def test_prices_of_today(site):
+    router = speech.replace(speech.SERVICES[4], base=site.service.base)
+    site.answers = [(200, {}, {"data": [
+        {"id": "second", "pricing": {"prompt": "0.0000075", "completion": "0"}},
+        {"id": "hour", "pricing": {"prompt": "0.1", "completion": "0"}},
+        {"id": "words", "pricing": {"prompt": "0.0000025", "completion": "0.00001"}},
+        {"id": "free", "pricing": {"prompt": "0"}}, {"id": "odd", "pricing": {"prompt": "?"}}, {"id": "none"}, 3]})]
+    prices = speech.Cloud(router, "").prices(TOOLS)
+    assert prices == {"second": pytest.approx(0.027), "hour": 0.1, "free": 0}
+    assert "Authorization" not in site.asked[0][0]
+    assert router.price("hour", 360 / 8.4 * 10, prices) == pytest.approx(0.1)
+    site.answers = [(200, {}, {"data": 5})]
+    assert speech.Cloud(router, "").prices(TOOLS) == {}
+
+
 def test_prices():
     groq, router = speech.SERVICES[0], speech.SERVICES[4]
     assert groq.price("whisper-large-v3-turbo", 360) == pytest.approx(0.04)
@@ -725,6 +749,7 @@ def listener(window, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
     monkeypatch.setattr(graphics, "cards", list)        # whatever this computer has
     monkeypatch.setattr(speech.Shelf, "speech_finder", lambda *_: None)     # on Windows it would be downloaded
+    monkeypatch.setattr(speech.Cloud, "prices", lambda *_: {})
     dialog = ListenDialog(book, TOOLS)
     dialog.said = said
     yield dialog
@@ -738,13 +763,13 @@ def choose(dialog, key):
 def test_window(listener):
     choose(listener, "groq")
     assert not listener.key_line.isHidden() and not listener.go.isEnabled()
-    assert "$0.0" in listener.about.text() and "are sent to Groq" in listener.about.text()
+    assert "$0.0" in listener.told() and "Sent to Groq" in listener.told()
     listener.key.setText(" made-up ")
     listener.start()
     assert listener.cancel.text() == "Stop"
     wait(lambda: not listener.work.busy, 20)
     assert listener.result() == ListenDialog.Accepted
-    assert [name for _, name in listener.result_.chapters] == ["Chapter 1", "Chapter 2: The Boy", "Chapter 3", "Chapter 4"]
+    assert [name for _, name in listener.result_.chapters] == ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
     assert listener.pauses and settings.store.value("Speech/groq_key") == "made-up"
 
 
@@ -771,16 +796,16 @@ def test_window_stops(listener, monkeypatch):
 
 def test_window_tells_what_the_computer_needs(listener, monkeypatch):
     listener.local_model.setCurrentIndex(4)
-    assert "1700 MB" in listener.about.text() and "a guess" in listener.about.text()
+    assert "Memory: 1.7" in listener.told() and "A first guess" in listener.told()
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
-    assert listener.go.text() == "Download 555 MB and start" and listener.go.isEnabled()
+    assert listener.go.text() == "Download 555 MB" and listener.go.isEnabled()
     listener.show_cards([graphics.CUDA])        # its program is a larger download
-    assert listener.go.text() == "Download 1218 MB and start" and listener.go.isEnabled()
+    assert listener.go.text() == "Download 1218 MB" and listener.go.isEnabled()
     listener.show_cards([])
     listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
     listener._refresh()
-    assert "going by the last time" in listener.about.text()
+    assert "Measured on this computer" in listener.told()
 
 
 def test_delete_a_download(listener, monkeypatch):
@@ -801,7 +826,7 @@ def test_an_own_model(listener):
     listener._fill_local("dutch")
     listener._refresh()
     assert "dutch" in listener.local_model.currentText() and listener.remove.isHidden()
-    assert listener.local_model.currentData() is not None and listener.about.text()
+    assert listener.local_model.currentData() is not None and listener.told()
 
 
 def test_window_with_the_graphics_card(listener, monkeypatch):
@@ -809,10 +834,10 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener.show_cards([graphics.CUDA])
     listener._refresh()
-    assert not listener.runs_on.isHidden() and "graphics card does the work" in listener.about.text()
-    assert listener.go.text() == "Download 852 MB and start"
+    assert not listener.runs_on.isHidden() and "Graphics memory" in listener.told()
+    assert listener.go.text() == "Download 852 MB"
     listener.runs_on.setCurrentIndex(1)
-    assert listener.go.text() == "Download 189 MB and start" and "processor is busy" in listener.about.text()
+    assert listener.go.text() == "Download 189 MB" and "The processor" in listener.told()
 
 
 def test_window_with_names(listener, tmp_path, monkeypatch):
@@ -864,7 +889,7 @@ def test_window_gets_the_models(listener, site):
     assert [listener.model.itemText(n) for n in range(listener.model.count())] == ["whisper-a", "whisper-b"]
     assert not listener.go.isEnabled()
     listener.model.setCurrentIndex(1)
-    assert listener.go.isEnabled() and "that address" in listener.about.text()
+    assert listener.go.isEnabled() and "that address" in listener.told()
     listener.start()
     wait(lambda: not listener.work.busy, 20)
     assert listener.result_.chapters
@@ -875,11 +900,11 @@ def test_window_gets_the_models(listener, site):
 
 def test_requests_a_minute(listener):
     choose(listener, "gemini")
-    assert listener.per_minute.value() == 25 and "With 25 requests a minute" in listener.about.text()
+    assert listener.per_minute.value() == 25 and "25 requests a minute" in listener.told()
     listener.per_minute.setValue(5)
     listener._keep()
     choose(listener, "openai")
-    assert listener.per_minute.value() == 0 and "few minutes" in listener.about.text()
+    assert listener.per_minute.value() == 0 and "a few minutes" in listener.told()
     choose(listener, "gemini")
     assert listener.per_minute.value() == 5
 
@@ -891,7 +916,47 @@ def test_every_service_has_what_it_needs(listener):
         assert listener.model_line.isHidden() == (service.key == "deepseek")
         assert listener.address_line.isHidden() == (service.key != "other")
     choose(listener, "openrouter")
-    assert "does not know what this model costs" in listener.about.text()
+    assert "does not know the price" in listener.told()
+
+
+def test_prices_and_limits_of_now(listener, monkeypatch):
+    choose(listener, "groq")
+    assert f"Price of {speech.CHECKED}" in listener.told() and "could do 100 a day" in listener.told()
+    listen_dialog._save(listen_dialog._name(listener.service, "a_day", listener.model.currentText()), "2000")
+    assert "Your account can do 2000 a day" in listener.told()
+    monkeypatch.setattr(speech.Cloud, "prices", lambda *_: {"openai/whisper-large-v3": 0.027, "x": 0})
+    choose(listener, "openrouter")
+    wait(lambda: not listener.pricing.busy, 20)
+    assert "Price of today" in listener.told()
+    listener.model.setEditText("x")
+    assert "Cost: Free" in listener.told()
+
+
+def test_own_price_and_limit(listener):
+    def write(edit, text):
+        edit.setText(text)
+        edit.textEdited.emit(text)
+    choose(listener, "groq")
+    assert listener.price.placeholderText() == "0.04" and "100 for a free account" in listener.a_day.placeholderText()
+    before = listener.told()
+    write(listener.price, "36,5")
+    write(listener.a_day, "7")
+    assert "With your own price" in listener.told() and "Your account can do 7 a day" in listener.told()
+    listener.model.setEditText("whisper-large-v3")
+    assert not listener.price.text() and "own price" not in listener.told()
+    listener.model.setEditText("whisper-large-v3-turbo")
+    assert listener.price.text() == "36.5" and listener.a_day.text() == "7"
+    write(listener.a_day, "0")
+    assert "Requests:" not in listener.told()
+    for edit in (listener.price, listener.a_day):
+        write(edit, "about 3")
+        assert listener.told() != "" and edit.text() == "about 3"
+        write(edit, "")
+    assert listener.told() == before
+    choose(listener, "other")
+    assert "Cost" not in listener.told()
+    write(listener.price, "0")
+    assert "Cost: Free" in listener.told()
 
 
 def test_the_first_chapter_is_locked(window, tmp_path):  # noqa: F811
@@ -975,6 +1040,105 @@ def test_compare_before_replacing(window, tmp_path, monkeypatch):  # noqa: F811
     assert editor.chapters == result.chapters
 
 
+def test_only_books_with_titles_get_them():
+    def names(*said):
+        return listening.titled([heading(f"Chapter {n}. {text}") for n, text in enumerate(said, 1)])
+    plain = "It was cold and he ran down the hill"
+    assert names("Darkness. Then a light", plain, plain, plain) == ([f"Chapter {n}" for n in range(1, 5)], 1)
+    assert names("The Hill. It was", "The Mill. He ran", "the old road. They went", "The Boy. She") == (
+        ["Chapter 1: The Hill", "Chapter 2: The Mill", "Chapter 3: the old road", "Chapter 4: The Boy"], 0)
+    found = result_of([(n * 100, heading(f"Chapter {n}. {text}")) for n, text in enumerate(
+        ("Darkness. Then a light", plain, plain, plain), 1)], 1000)
+    assert found.chapters[1] == (100, "Chapter 1") and "1 seemed to have a title" in found.note
+
+
+def test_a_title_that_did_not_end_within_the_clip():
+    titles = {100: "The Hill", 200: "The Mill", 300: "The Very Long Road", 400: "The Boy"}
+
+    def hear(spots, _):
+        return [f"Chapter {round(spot.mark) // 100}. {titles[round(spot.mark)]}." + (
+            " It was" if spot.length > listening.CLIP or round(spot.mark) != 300 else "") if round(spot.mark) in titles
+            else "and then" for spot in spots]
+    found = find([Pause(n - 2, n) for n in range(100, 900, 100)], 1000, hear)
+    assert [name for _, name in found.chapters[1:]] == [f"Chapter {n // 100}: {name}" for n, name in titles.items()]
+
+
+def test_more_options(listener):
+    assert listener.words.isHidden() and listener.more.text() == "More options"
+    listener.words.setText("Letter")
+    assert "also Letter" in listener.more.text()
+    listener.more.click()
+    assert not listener.words.isHidden() and not ListenDialog(listener.book, TOOLS).words.isHidden()
+
+
+@pytest.mark.parametrize("seconds, most, text", [
+    (20, False, "1 min"), (250, False, "4 min"), (250, True, "5 min"), (5400, True, "1.5 h"), (7200, False, "2 h")])
+def test_how_long(seconds, most, text):
+    assert listen_dialog.how_long(seconds, most) == text
+
+
+# ---------------------------------------------------------------- the speed
+
+def test_speed():
+    known = speed.Speed.of("2.000 0.5000")
+    assert known == speed.Speed(2, 0.5) and speed.Speed.of(str(known)) == known and speed.Speed.of("2.5") == speed.Speed(0, 2.5)
+    assert speed.Speed.of("") is speed.Speed.of("a b") is speed.Speed.of("1 0") is None
+    assert known.seconds(speech.TOGETHER + 1) == 4 + 41 * 0.5
+    assert known.after(40, 1, 2 + 40 * 0.3).each == pytest.approx(0.4)
+    assert speed.usual_places(100, 400, 0.5) == 200 and speed.usual_places(100, 400, 0.1) == 100
+
+
+def test_the_test_of_the_speed(tmp_path):
+    class Engine:
+        def hear(self, book, spots, tools):
+            assert all(0 <= spot.mark < book.duration for spot in spots)
+            time.sleep(0.1 + 0.02 * len(spots))
+    found = speed.test(Engine(), Book(tmp_path / "a.wav", duration=100), TOOLS)
+    assert found.start == pytest.approx(0.1, abs=0.05) and found.each == pytest.approx(0.02, abs=0.01)
+
+
+def test_the_window_tests_the_speed(listener, monkeypatch):
+    model = listener.local_model.currentData()
+    assert "A first guess" in listener.told()
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_: "whisper")
+    monkeypatch.setattr(speech.Local, "hear", lambda self, book, spots, tools: time.sleep(0.01 * len(spots)))
+    listener.shelf.folder.mkdir()
+    (listener.shelf.folder / model.file_name).write_text("model")
+    listener._refresh()
+    assert listener.testing and "Testing the speed" in listener.told() and listener.go.isEnabled()
+    wait(lambda: not listener.trying.busy)
+    assert "Measured on this computer" in listener.told() and speed.Speed.of(listen_dialog._saved("pace_small-q5_1"))
+    assert listen_dialog._number("pace_reading") > 0 and not listener.testing
+
+
+def test_after_a_download_it_waits(listener, monkeypatch):
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech.Shelf, "get", lambda *_: None)
+    listener._refresh()
+    listener.start()
+    wait(lambda: not listener.work.busy)
+    assert "complete" in listener.note.text() and not listener.result() and not listener.go.isHidden()
+
+
+def test_tiles(listener):
+    listener.rooms[None] = room.Room(16 << 30, 1 << 29)
+    listener._refresh()
+    names = [fact.name for fact in listener._facts()]
+    assert names[:2] == ["Time", "Memory"] and "Privacy" in names and listener.about.count == len(names)
+    assert "too little" in listener.told()
+    choose(listener, "gemini")
+    listener.book.duration = 36000
+    assert "300 a day" in listener.told() and [fact.name for fact in listener._facts()][:2] == ["Time", "Cost"]
+
+
+def test_memory_of_the_computer(tmp_path):
+    there = room.memory()
+    assert 0 < there.free < there.total and 0 < room.disk(tmp_path / "not" / "there").free
+    said = "NVIDIA GeForce RTX 4090, 24564, 22000\nOther, x, 1\n"
+    assert room.nvidia(said) == room.nvidia(said, "NVIDIA GeForce RTX 4090") == room.Room(24564 << 20, 22000 << 20)
+    assert room.nvidia(said, "Radeon") is None and room.nvidia("") is None
+
+
 # ---------------------------------------------------------------- several books
 
 @pytest.fixture
@@ -995,7 +1159,7 @@ def cells(dialog, column):
 
 
 def test_several_books(several):
-    assert several.use.isHidden() and several.names.isHidden() and "These 3 books" in several.about.text()
+    assert several.use.isHidden() and several.names.isHidden() and "Time" in several.told()
     several.start()
     wait(lambda: not several.work.busy, 20)
     assert cells(several, 3) == ["4", "", "4"] and cells(several, 4)[1]
@@ -1095,23 +1259,23 @@ def missing_ways(dialog):
 
 
 def test_ways_to_look_for_missing_chapters(listener):
-    assert listener.way == "same" and "every hour of it" in listener.about.text()
+    assert listener.way == "same" and "more per hour" in listener.told()
     assert len(missing_ways(listener)) == 3 and "to download" in missing_ways(listener)[2]
     listener.missing.setCurrentIndex(2)
     listener.missing.activated.emit(2)
     small, better = listener.local_model.currentData(), listener.better
     assert better.key == speech.BETTER
     sizes = sum(download.size for download, _ in listener.shelf.needed(small)) + better.file.size
-    assert listen_dialog._megabytes(sizes) in listener.go.text() and "the other model" in listener.about.text()
+    assert listen_dialog._megabytes(sizes) in listener.go.text()
     listener._keep()
     assert ListenDialog(listener.book, TOOLS).better.key == speech.BETTER
     listener.local_model.setCurrentIndex(listener.local_model.count() - 1)      # nothing is better than this one
     assert len(missing_ways(listener)) == 2 and not listener.better
     choose(listener, "groq")
-    assert len(missing_ways(listener)) == 2 and "150 requests" in listener.about.text()
+    assert len(missing_ways(listener)) == 2 and "150 requests more per hour" in listener.told()
     listener.missing.setCurrentIndex(0)
     listener._refresh()
-    assert not listener.way and "whole part" not in listener.about.text()
+    assert not listener.way and "If some" not in listener.told()
     listener._keep()
     assert ListenDialog(listener.book, TOOLS).way == ""
 
@@ -1127,7 +1291,7 @@ def test_check_in_the_editor(listener, monkeypatch):
         choose(dialog, "groq")
         dialog.key.setText("made-up")
         dialog.what.setCurrentIndex(1)
-        assert dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog.about.text()
+        assert dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
         dialog.start()
         wait(lambda: not dialog.work.busy, 20)
         return dialog.result()
@@ -1147,7 +1311,7 @@ def test_only_one_chapter_cannot_be_checked(listener):
 def test_check_several_books(several):
     several.books[2].chapters = [(0, "Chapter 1"), (24.5, "Chapter 2"), (65, "Chapter 3"), (87, "Chapter 4")]
     several.what.setCurrentIndex(1)
-    assert not several.missing.isHidden()       # for the books without chapters
+    assert several._if_missing()       # for the books without chapters
     several.start()
     wait(lambda: not several.work.busy, 20)
     assert "1 got a better start" in cells(several, 4)[2] and "nothing changed" in several.note.text()

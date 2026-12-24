@@ -10,7 +10,7 @@ from PySide6.QtGui import (
     QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QHeaderView, QLabel, QMenu,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
@@ -374,6 +374,31 @@ class OkCancel(QDialogButtonBox):
             self.restore = self.button(QDialogButtonBox.RestoreDefaults)
             self.restore.clicked.connect(lambda: restore())
         quiet(self)
+
+
+class Notice(QFrame):
+    """A line above the list with a button, which stays until it is used or closed."""
+
+    clicked = Signal()
+
+    def __init__(self, action):
+        super().__init__()
+        self.setFrameShape(QFrame.StyledPanel)
+        self.text, self.action, self.close_button = QLabel(wordWrap=True), QPushButton(action), QToolButton(text="✕")
+        self.close_button.setAutoRaise(True)
+        self.close_button.setAccessibleName("Close")
+        self.action.clicked.connect(self.clicked)
+        self.close_button.clicked.connect(self.hide)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 4, 4)
+        layout.addWidget(self.text, 1)
+        layout.addWidget(self.action)
+        layout.addWidget(self.close_button)
+        self.hide()
+
+    def tell(self, text):
+        self.text.setText(text)
+        self.show()
 
 
 class MessageBox(QMessageBox):

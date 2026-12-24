@@ -8,17 +8,19 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-    QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_import, graphics, listening, pauses, speech
+from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed
 from converter.audio.engine import audio_language, processors
 from converter.books import settings
 from converter.books.languages import LANGUAGES
 from converter.window.table import clock
+from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import MessageBox, wrap
 from converter.window.work import Work
 
+GB = 1 << 30
 folder = Path("speech")     # the app says where
 
 
@@ -31,6 +33,24 @@ def _save(name, value):
         settings.store.setValue(f"Speech/{name}", value) if value else settings.store.remove(f"Speech/{name}")
 
 
+def _name(service, kind, model):
+    """Under which name something is kept that is different for every model of a service."""
+    return f"{service.key}_{kind}_{model.replace('/', ' ')}"
+
+
+def _number(name):
+    return _read_number(_saved(name))
+
+
+def _read_number(text):
+    """Also with a comma. None if it is not a number that can be a price or a limit."""
+    try:
+        number = float(text.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return number if 0 <= number < 1e6 else None
+
+
 def _megabytes(size):
     return f"{size / (1 << 20):.0f} MB"
 
@@ -41,6 +61,16 @@ def minutes(low, high):
     if high >= 90:
         return f"{low / 60:.1f} to {high / 60:.1f} hours".replace(".0 ", " ")
     return f"{low} minute{'s' if low > 1 else ''}" if low == high else f"{low} to {high} minutes"
+
+
+def how_long(seconds, most=False):
+    """Such as "4 min" or "1.5 h". The most is rounded up."""
+    whole = max(1, math.ceil(seconds / 60) if most else round(seconds / 60))
+    return f"{whole} min" if whole < 90 else f"{whole / 60:.1f} h".replace(".0 ", " ")
+
+
+def _minutes(count):
+    return f"{count} minute{'' if count == 1 else 's'}"
 
 
 def time_left(spent, share, shown=False):
@@ -68,7 +98,9 @@ class _Task:
 
     def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
         self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
-        self.words, self.missing, self.pace_name, self.seconds, self.places = words, missing, pace_name, 0, 0
+        self.words, self.missing, self.pace_name = words, missing, pace_name
+        self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
+        self.read, self.reading = 0, 0          # seconds of books, and how long it took to find their pauses
 
     @property
     def better(self):
@@ -90,7 +122,9 @@ class _Task:
         if found is None:
             text = "Reading the book to find its pauses"
             tell(text, 0)
+            began = time.monotonic()
             found = pauses.everywhere(book, tools, lambda share: tell(text, share))
+            self.read, self.reading = self.read + book.duration, self.reading + time.monotonic() - began
 
         def hearing(engine):
             remembering = speech.Remembering(engine, memory)
@@ -101,6 +135,7 @@ class _Task:
                 if engine is usual and all(spot.length == listening.CLIP for spot in spots):
                     self.seconds += time.monotonic() - began
                     self.places += new
+                    self.starts += -(-new // speech.TOGETHER)
                 return said
             return hear
 
@@ -118,12 +153,22 @@ class _Task:
             return found, None, error
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
+        if not check and known is None and result.chapters:
+            # How many of the places it needed. What was remembered from before would count too little.
+            self.shares.append(len(result.heard) / listening.expected(book.duration)[1])
         return found, result, None
 
     def keep_pace(self):
-        """How long one place takes on this computer, for the next estimate."""
-        if not self.cloud and self.places >= 10:
-            _save(self.pace_name, f"{self.seconds / self.places:.3f}")
+        """What this run says about the next ones."""
+        if not self.cloud and self.places >= speed.ENOUGH:
+            known = speed.Speed.of(_saved(self.pace_name)) or speed.Speed(0, self.seconds / self.places)
+            _save(self.pace_name, str(known.after(self.places, self.starts, self.seconds)))
+        if self.cloud and self.cloud.pace.a_day:
+            _save(_name(self.cloud.service, "a_day", self.cloud.model), str(self.cloud.pace.a_day))
+        for share in self.shares:
+            _save("usual_share", f"{speed.learned(_number('usual_share'), min(1, share)):.3f}")
+        if self.read >= 600:
+            _save("pace_reading", f"{self.reading / self.read * 3600:.1f}")
 
 
 class ListenDialog(QDialog):
@@ -138,12 +183,15 @@ class ListenDialog(QDialog):
         self.book, self.tools, self.pauses = book, tools, known
         self.memory, self.result_ = {} if memory is None else memory, None
         self.shelf, self.work = speech.Shelf(folder), Work(self)
+        self.trying, self.testing, self.tested = Work(self), "", set()     # for the test of the speed
+        self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
+        self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
         self.asking = False         # whether the work is only the list of models
         self.stage.connect(self._show_stage)
-        intro = QLabel("The app listens to a few seconds after every long pause, and makes a chapter where the reader "
-                       "says something like “Chapter 5”. If the reader never does that, this finds nothing.",
-                       wordWrap=True)
+        intro = QLabel("Finds chapters that the reader announces, such as “Chapter 5”.", wordWrap=True)
+        intro.setToolTip(wrap("The app listens to a few seconds after every long pause. If the reader never announces a "
+                              "chapter, it finds nothing."))
         self.settings = QWidget()
         self.what = QComboBox()
         self.what.addItem("Find the chapters", False)
@@ -177,10 +225,13 @@ class ListenDialog(QDialog):
         self.local_line = self._line("Model:", self.local_model, self.remove)
         self.model_line = self._line("Model:", self.model, self.get_list)
         self.key_line = self._line("Your key:", self.key, self.get_key)
-        self.form.addRow("Requests a minute:", self.per_minute)
         self.runs_on = QComboBox()
         self.form.addRow("Runs on:", self.runs_on)
         self.show_cards(graphics.cards())
+        self.more = QToolButton(autoRaise=True, toolButtonStyle=Qt.ToolButtonTextBesideIcon)
+        self.shows_more = _saved("more") == "yes"
+        self.more.clicked.connect(self._switch_more)
+        self.form.addRow(self.more)
         self.form.addRow("Language of the book:", self.language)
         self.words = QLineEdit(_saved("words"), placeholderText="Such as: Letter, Canto, Author's note")
         self.form.addRow("Also listen for:", self.words)
@@ -193,7 +244,15 @@ class ListenDialog(QDialog):
         self.form.addRow("Chapter names:", self.names)
         self.missing = QComboBox()
         self.form.addRow("If some are missing:", self.missing)
-        self.about = QLabel(wordWrap=True)
+        self.form.addRow("Requests a minute:", self.per_minute)
+        self.a_day, self.price = QLineEdit(), QLineEdit()
+        self.a_day.setToolTip(wrap("Leave it empty for what the app knows. 0 is no limit."))
+        self.price.setToolTip(wrap("Dollars. Leave it empty for what the app knows."))
+        self.form.addRow("Requests a day:", self.a_day)
+        self.form.addRow("Price for an hour of sound:", self.price)
+        for edit, kind in ((self.a_day, "own_a_day"), (self.price, "own_price")):
+            edit.textEdited.connect(lambda text, kind=kind: self._changed_rate(kind, text))
+        self.about = Tiles()
         inside = QVBoxLayout(self.settings)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.addLayout(self.form)
@@ -226,6 +285,8 @@ class ListenDialog(QDialog):
         for change in (self.runs_on.currentIndexChanged, self.what.currentIndexChanged, self.missing.activated):
             change.connect(self._refresh)
         self.per_minute.valueChanged.connect(self._refresh)
+        self.language.currentIndexChanged.connect(self._refresh)
+        self.words.textChanged.connect(self._refresh)
         for change in (self.key.textChanged, self.model.editTextChanged, self.address.textChanged):
             change.connect(self._refresh)
         self._chose()
@@ -366,8 +427,18 @@ class ListenDialog(QDialog):
             except ValueError:
                 self.per_minute.setValue(service.per_minute)
             self._list_models(sorted(service.prices), _saved(service.key + "_model") or service.model)
+            self._ask_prices(service)
         self.note.setText("")
         self._refresh()
+
+    def _ask_prices(self, service):
+        """The prices of now, if the service tells them. That needs no key."""
+        if service.tells_prices and service.key not in self.prices:
+            def then(prices, _):
+                if prices:
+                    self.prices[service.key] = prices
+                    self._refresh()
+            self.pricing.start(lambda stopped, _: speech.Cloud(service, "").prices(self.tools.until(stopped)), then)
 
     def _list_models(self, names, chosen):
         self.model.blockSignals(True)
@@ -434,77 +505,254 @@ class ListenDialog(QDialog):
         kind = {"cuda": "gpu_", "vulkan": "vulkan_"}[self.card.kind] if self.card else ""
         return f"pace_{kind}{model.key}"
 
-    def pace(self, model):
-        """(low, high) seconds for one place, and whether that was measured on this computer."""
-        try:
-            measured = float(_saved(self._pace_name(model)))
-            return measured * 0.8, measured * 1.3, True
-        except ValueError:
-            if self.card:
-                return 0.1, 8 if self.card.built_in else 1.5 if self.card.kind == "cuda" else 3, False
-            usual = model.effort * 4 / min(8, processors())
-            return usual * 0.7, usual * 3, False
+    def speed(self, model):
+        """(usual Speed, the slowest one that is likely, whether that was measured on this computer)"""
+        if known := speed.Speed.of(_saved(self._pace_name(model))):
+            return known, speed.Speed(known.start * 1.2, known.each * 1.2), True
+        if self.card:
+            slow = 8 if self.card.built_in else 1.5 if self.card.kind == "cuda" else 3
+            return speed.Speed(2, math.sqrt(0.1 * slow)), speed.Speed(5, slow), False
+        usual = model.effort * 4 / min(8, processors())
+        return speed.Speed(1, usual * 1.4), speed.Speed(3, usual * 3), False
+
+    # ---- the test of the speed
+
+    def _test_speed(self):
+        """Measures how quick the chosen model is, if it is there and that is not known yet. The window stays usable."""
+        model, name = self.local_model.currentData(), self._pace_name(self.local_model.currentData())
+        known = speed.Speed.of(_saved(name))
+        possible = (self.is_local and self.tools and self.shelf.model(model) and not self._needed()
+                    and not _must_install(self.shelf) and self.book.duration > 30)
+        if self.testing and (self.testing != name or self.work.busy or not possible):
+            self.trying.stop()
+            self.testing = ""
+        if known or not possible or self.work.busy or self.testing or name in self.tested:
+            return
+        engine = speech.Local(self.shelf, model, "en", self.card)
+
+        def job(stopped, _):
+            tools = self.tools.until(stopped)
+            reading = None if _number("pace_reading") else speed.test_reading(self.book, tools)
+            return reading, speed.test(engine, self.book, tools)
+
+        def then(answer, problem):
+            self.testing = ""
+            if answer and not problem:
+                reading, found = answer
+                if engine.used_card is not False:       # otherwise it is the speed of the processor
+                    _save(name, str(found))
+                if reading:
+                    _save("pace_reading", f"{reading:.1f}")
+            self._refresh()
+        self.testing = name
+        self.tested.add(name)
+        self.trying.start(job, then)
 
     STOPPED = "Stopped. What was heard so far is kept until you close the tags."
-    READS = "Before that, the app reads the whole book once to find its pauses."
 
-    def _what(self):
-        return f"This book of {clock(self.book.duration)} has"
+    def _length(self):
+        return self.book.duration
+
+    def _to_read(self):
+        """Seconds of sound in which the pauses are not known yet."""
+        return 0 if self.pauses is not None else self.book.duration
 
     def _places(self):
         return (len(self.chapters), 5 * len(self.chapters)) if self.checks else listening.expected(self.book.duration)
 
-    def _describe_missing(self):
-        """How long the search takes for an hour of the book."""
-        if not (way := self.way):
-            return ""
-        pieces = 3600 / listening.STEP
-        if self.is_local:
-            model = self.better or self.local_model.currentData()
-            low, high, _ = self.pace(model)
-            twice = 1 if self.card else 2       # a long piece takes longer without a graphics card
-            how = f" That takes {minutes(pieces * low * twice, pieces * high * twice)} for every hour of it." \
-                if model.effort else ""
-        else:
-            how = f" That sends all of it to the service, so {pieces:.0f} requests for every hour."
-        return ("If chapters are missing, it searches the whole part where they should be"
-                + ("" if way == "same" else " with the other model") + f".{how} If it finds none at all, it looks for "
-                "music between the chapters. That may download up to 9 MB more.")
-
-    def _describe(self):
+    def _time(self):
+        """(usual seconds, most seconds, where that comes from), with 0 for what nobody knows."""
         few, most = self._places()
-        lines = [f"{self._what()} about {few} to {most} places to listen to."]
+        usual = few if self.checks else speed.usual_places(few, most, _number("usual_share") or speed.USUAL_SHARE)
+        known = _number("pace_reading")
+        reading = (known or 20) * self._to_read() / 3600
+        slowly = reading * (1.3 if known else 3)
         if self.is_local:
             model = self.local_model.currentData()
-            if model.effort:
-                low, high, measured = self.pace(model)
-                lines[0] += (f" With this model that takes {minutes(few * low, most * high)}"
-                             + (", going by the last time." if measured else ". That is a guess until you have done "
-                                                                             "it once."))
-            busy = ("The graphics card does the work" if self.card else "The processor is busy during that time")
-            memory = f" and about {model.memory} MB of memory is used" if model.memory else ""
-            lines.append("It runs Whisper, the open speech model of OpenAI, with the program whisper.cpp. Nothing leaves "
-                         f"this computer. {busy}{memory}.")
+            typical, slow, measured = self.speed(model)
+            if not model.effort and not measured:
+                return 0, 0, "Not known yet for your own model"
+            return reading + typical.seconds(usual), slowly + slow.seconds(most), (
+                "Testing the speed…" if self.testing else "Measured on this computer" if measured else "A first guess")
+        if pace := self.per_minute.value():
+            return reading + usual / pace * 60, slowly + most / pace * 60, f"{pace} requests a minute"
+        return 0, 0, "Usually a few minutes" if self.service.base else "Not known for this address"
+
+    def _if_missing(self):
+        """(value, more) about how long the search takes for an hour of the book, or None."""
+        if not self.way:
+            return None
+        pieces = 3600 / listening.STEP
+        if not self.is_local:
+            return f"{pieces:.0f} requests", "more per hour"
+        model = self.better or self.local_model.currentData()
+        usual, slow, measured = self.speed(model)
+        if not model.effort and not measured:
+            return None
+        twice = 1 if self.card else 2       # a long piece takes longer without a graphics card
+        low, high = usual.seconds(pieces) * twice, slow.seconds(pieces) * twice
+        return minutes(low, high), "more per hour"
+
+    def _time_fact(self):
+        usual, most, about = self._time()
+        few, places = self._places()
+        tip = (f"It listens to {few} to {places} places of {listening.CLIP} seconds."
+               + (" Before that it reads all of the sound once to find the pauses." if self._to_read() else ""))
+        if not most:
+            return Fact("waiting", "Time", about, tip=tip)
+        low, high = how_long(usual), how_long(most, True)
+        return Fact("waiting", "Time", f"About {low}", f"at most {high}" if high != low else "", about,
+                    ((SOFT, 0, 1), (FULL, 0, usual / most)), tip)
+
+    def _memory_fact(self):
+        """What it uses of the memory of the card, or of the computer."""
+        needs = max((model.memory for model in (self.local_model.currentData(), self.better) if model), default=0) << 20
+        there, name = self.rooms.get(self.card), "Graphics memory" if self.card and not self.card.built_in else "Memory"
+        where = self.card.name if self.card else "The processor is busy during that time"
+        if not needs:
+            return Fact("memory", name, "Not known", detail=where)
+        value = f"{needs / GB:.1f} GB"
+        if not there:
+            return Fact("memory", name, value, detail=where)
+        value = f"{needs / GB:.1f} of {there.total / GB:.0f} GB"
+        if there.free is None:
+            return Fact("memory", name, value, "", where, ((FULL, 0, needs / there.total),))
+        used = 1 - there.free / there.total
+        short = needs > there.free
+        return Fact("memory", name, value, f"{there.free / GB:.1f} GB free now",
+                    "That is too little now. Close other programs first." if short else where,
+                    ((GREY, 0, used), (ODD if short else FULL, used, used + needs / there.total)))
+
+    def _facts(self):
+        """Everything that is good to know before it starts."""
+        yield self._time_fact()
+        missing = self._if_missing()
+        searching = missing and Fact(
+            "search", "If chapters are missing", missing[0], missing[1], "Only for the hours where they should be",
+            tip="If it finds no chapters at all, it looks for music between them, which may download up to 9 MB.")
+        if self.is_local:
+            yield self._memory_fact()
+            if needed := sum(download.size for download in self._needed()):
+                there = room.disk(self.shelf.folder)
+                short = there and needed > there.free
+                yield Fact("download", "Download", _megabytes(needed), "once",
+                           "There is too little room on the disk." if short else
+                           f"{there.free / GB:.0f} GB free on the disk" if there else "",
+                           ((ODD if short else FULL, 0, needed / max(1, there.free)),) if there else ())
+            if searching:
+                yield searching
+            yield Fact("private", "Privacy", "Stays here", "", "Nothing leaves this computer")
             if _must_install(self.shelf):
-                lines.append("On Linux, install whisper.cpp yourself first, so that the command "
-                             f"{speech.WHISPER} exists.")
-        else:
-            service, sent = self.service, most * listening.CLIP / 60
-            name = service.name if service.base else "that address"
-            price = service.price(self.model.currentText().strip(), most)
-            if pace := self.per_minute.value():
-                lines[0] += f" With {pace} requests a minute that takes {minutes(few / pace * 60, most / pace * 60)}."
-            elif service.base:
-                lines[0] += " That usually takes a few minutes, also on a slow computer."
-            cost = (f"It costs at most about ${max(0.01, price):.2f}." if price is not None else
-                    "The app does not know what this model costs." if service.base else "")
-            lines.append(f"{cost} {service.remark}".strip())
-            lines.append(f"Up to {sent:.0f} minutes of sound in short pieces are sent to {name}, without "
-                         "the title. The key is kept as plain text in settings.ini, and given to nobody else.")
-        lines.append(self._describe_missing())
-        if self.pauses is None:
-            lines.append(self.READS)
-        return "\n\n".join(line for line in lines if line)
+                yield Fact("attention", "Before you start", "Install whisper.cpp", "",
+                           f"The command {speech.WHISPER} has to exist.")
+            return
+        service, model = self.service, self.model.currentText().strip()
+        few, most = self._places()
+        usual = few if self.checks else speed.usual_places(few, most, _number("usual_share") or speed.USUAL_SHARE)
+        if service.base or _number(_name(service, "own_price", model)) is not None:
+            yield self._cost_fact(service, model, usual, most)
+        sound, length = most * listening.CLIP, self._length()
+        yield Fact("sent", "Privacy", f"{_minutes(math.ceil(sound / 60))} of sound", "at most",
+                   f"Sent to {service.name if service.base else 'that address'}, without the title",
+                   ((FULL, 0, sound / max(1, length)),),
+                   "The key is kept as plain text in settings.ini, and given to nobody else.")
+        limit, whose = self._limit(service, model)
+        if limit:
+            whole = max(most, limit)
+            yield Fact("check", "Requests", f"{usual} to {most}" if most > usual else str(most), "",
+                       f"A free account could do {limit} a day in {speech.CHECKED}" if whose == "free" else
+                       f"Your account can do {limit} a day",
+                       ((SOFT, 0, min(limit, most) / whole), (FULL, 0, min(limit, usual) / whole),
+                        *([(ODD, limit / whole, 1)] if most > limit else [])),
+                       "If a book needs more, go on the next day. What was heard is kept as long as the window with its "
+                       "tags is open." if most > limit else "", ("Your limits", service.limits))
+        if searching:
+            yield searching
+        if service.remark:
+            yield Fact("about", "Good to know", service.name, "", service.remark)
+
+    @staticmethod
+    def _limit(service, model, own=True):
+        """(requests a day or 0, who says so: own, told or free). own is what the user typed."""
+        for whose, limit in (("own", _number(_name(service, "own_a_day", model)) if own else None),
+                             ("told", _number(_name(service, "a_day", model)) or None)):
+            if limit is not None:
+                return int(limit), whose
+        return service.a_day.get(model, 0), "free"
+
+    def _changed_rate(self, kind, text):
+        """What the user typed counts at once, and also the next time. Something odd counts as nothing."""
+        number = _read_number(text)
+        _save(_name(self.service, kind, self.model.currentText().strip()), "" if number is None else f"{number:g}")
+        self._show_facts()
+
+    def _show_rates(self):
+        """The own numbers for this model, and behind them those that count without."""
+        if not (service := self.service):
+            return
+        model = self.model.currentText().strip()
+        limit, whose = self._limit(service, model, own=False)
+        per_hour = self.prices.get(service.key, service.prices).get(model)
+        for edit, kind, known in (
+                (self.a_day, "own_a_day", (f"{limit}, says {service.name}" if whose == "told" else
+                                           f"{limit} for a free account") if limit else "No limit known"),
+                (self.price, "own_price", "Not known" if per_hour is None else f"{per_hour:.3g}")):
+            edit.setPlaceholderText(known)
+            if not edit.hasFocus():
+                edit.setText(_saved(_name(service, kind, model)))
+
+    def _cost_fact(self, service, model, usual, most):
+        now = self.prices.get(service.key)
+        when, link = "Price of today" if now else f"Price of {speech.CHECKED}", ("See prices", service.page)
+        own = _number(_name(service, "own_price", model))
+        if own is not None:
+            now, when = {model: own}, "With your own price"
+        low, high = (service.price(model, places, now) for places in (usual, most))
+        if high is None:
+            return Fact("cost", "Cost", "Not known", "", "The app does not know the price of this model", link=link)
+        if not high:
+            return Fact("cost", "Cost", "Free", "", when, link=link)
+        low, high = max(0.01, low), max(0.01, high)
+        return Fact("cost", "Cost", f"Up to ${high:.2f}", "" if high == low else f"usually about ${low:.2f}",
+                    when + (". Nothing with a free account" if service.a_day.get(model) and own is None else ""),
+                    ((SOFT, 0, 1), (FULL, 0, low / high)), link=link)
+
+    def _show_facts(self):
+        self.about.show_facts(list(self._facts()))
+        if self.is_local and self.card not in self.rooms and not self.looking.busy:
+            card = self.card
+
+            def then(found, _):
+                self.rooms[card] = found
+                self._show_facts()
+            self.looking.start(lambda *_: room.card_memory(card) if card else room.memory(), then)
+
+    def told(self):
+        """The facts as one text."""
+        return "\n".join(map(str, self._facts()))
+
+    def _switch_more(self):
+        self.shows_more = not self.shows_more
+        _save("more", "yes" if self.shows_more else "")
+        self._show_more()
+
+    def _show_more(self):
+        """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
+        shown = self.shows_more
+        local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
+        for part, wanted in ((self.language, local or not deepseek), (self.words, True), (self.names, self.finds),
+                             (self.missing, self.finds), (self.per_minute, not local), (self.a_day, not local),
+                             (self.price, not local)):
+            self.form.setRowVisible(part, shown and wanted)
+        changed = [self.language.currentText()] if self.language.currentData() else []
+        if words := self.words.text().strip():
+            changed.append(f"also {words}")
+        if self.names.currentIndex() and self.finds:
+            changed.append("names from a list")
+        if self.better:
+            changed.append(f"missing ones with {self.better.key}")
+        self.more.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+        self.more.setText("More options" + (f"  ({', '.join(changed)})" if changed and not shown else ""))
 
     def _refresh(self):
         busy, service, local = self.work.busy, self.service, self.is_local
@@ -512,8 +760,6 @@ class ListenDialog(QDialog):
         model = self.local_model.currentData()
         self._fill_missing()
         self.form.setRowVisible(self.what, self.what.count() > 1 and self.can_check)
-        self.form.setRowVisible(self.names, self.finds)
-        self.form.setRowVisible(self.missing, self.finds)
         self.remove.setVisible(bool(model.file and self.shelf.model(model)))
         self.settings.setVisible(not listening_now)
         self.settings.setEnabled(not busy)
@@ -521,16 +767,16 @@ class ListenDialog(QDialog):
         self.form.setRowVisible(self.model_line, not local and service.kind != "deepseek")
         self.form.setRowVisible(self.address_line, not local and not service.base)
         self.form.setRowVisible(self.key_line, not local)
-        self.form.setRowVisible(self.per_minute, not local)
         self.form.setRowVisible(self.runs_on, local and self.runs_on.count() > 1)
-        self.form.setRowVisible(self.language, local or service.kind != "deepseek")
-        self.about.setText(self._describe())
+        self._show_more()
+        self._show_rates()
+        self._show_facts()
         self.bar.setVisible(listening_now)
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
         needed = self._needed()
-        self.go.setText(f"Download {_megabytes(sum(d.size for d in needed))} and start" if needed else "Start")
+        self.go.setText(f"Download {_megabytes(sum(d.size for d in needed))}" if needed else "Start")
         if local:
             ready = not _must_install(self.shelf)
         else:
@@ -540,6 +786,7 @@ class ListenDialog(QDialog):
             self.get_list.setEnabled(has_key if service.base else bool(self.address.text().strip()))
             ready = self.get_list.isEnabled() and bool(self.model.currentText().strip() or service.kind == "deepseek")
         self.go.setEnabled(ready and not busy)
+        self._test_speed()
 
     def _remove(self):
         model = self.local_model.currentData()
@@ -553,8 +800,19 @@ class ListenDialog(QDialog):
 
     # ---- listening
 
+    def download(self, task):
+        """What is not there yet. After that, the speed is tested, so that the time is known before it starts."""
+        def then(_, problem):
+            self._fill_local(self.local_model.currentData().key)
+            self._refresh()
+            self._tell(str(problem) if problem else "The download is complete.")
+        self._begin(lambda stopped, _: task.prepare(stopped.is_set, self._teller(stopped)), then)
+
     def start(self):
         if not (task := self._task()):
+            return
+        if self._needed():
+            self.download(task)
             return
         known, book, memory, names = self.pauses, self.book, self.memory, self.names.currentData() or []
         check = self.chapters if self.checks else ()
@@ -602,6 +860,9 @@ class ListenDialog(QDialog):
 
     def _begin(self, job, then):
         self.asking = False
+        self.trying.stop()
+        self.tested.discard(self.testing)
+        self.testing = ""
         self.note.setText("")
         self.stage_name, self.stage_began, self.shows_left = "", 0, False
         self.work.start(job, then)
@@ -628,6 +889,12 @@ class ListenDialog(QDialog):
             self._refresh()
         else:
             super().reject()
+
+    def done(self, result):
+        self.trying.stop()
+        self.looking.stop()
+        self.pricing.stop()
+        super().done(result)
 
 
 def _must_install(shelf):

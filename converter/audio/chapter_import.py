@@ -11,6 +11,7 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.etree import ElementTree
 
+# Another copy of the book is also a file with chapters, but ffprobe reads those.
 KINDS = (".epub", ".cue", ".csv", ".tsv", ".txt", ".json")
 MOST_BYTES, MOST = 20_000_000, 5_000
 # What an e-book lists that is hardly ever read aloud.

@@ -104,6 +104,37 @@ def _paint(painter, name, color):
             _line(painter, 6, 9, 12, 15, 18, 9)
         case "closed":
             _line(painter, 9, 6, 15, 12, 9, 18)
+        case "memory":
+            painter.drawRoundedRect(QRectF(5, 5, 14, 14), 1.5, 1.5)
+            painter.drawRect(QRectF(9.5, 9.5, 5, 5))
+            for at in (9, 15):
+                for line in ((at, 2.5, at, 5), (at, 19, at, 21.5), (2.5, at, 5, at), (19, at, 21.5, at)):
+                    _line(painter, *line)
+        case "download":
+            _line(painter, 12, 4, 12, 15)
+            _line(painter, 7.5, 10.8, 12, 15.3, 16.5, 10.8)
+            _line(painter, 4, 20, 20, 20)
+        case "private":
+            painter.drawRoundedRect(QRectF(5, 11, 14, 9.5), 1.5, 1.5)
+            painter.drawArc(QRectF(8, 4, 8, 8), 0, 180 * 16)
+            _line(painter, 8, 8, 8, 11)
+            _line(painter, 16, 8, 16, 11)
+        case "sent":
+            _line(painter, 12, 15, 12, 4)
+            _line(painter, 7.5, 8.2, 12, 3.7, 16.5, 8.2)
+            _line(painter, 4, 14, 4, 20, 20, 20, 20, 14)
+        case "cost":
+            _circle(painter, 12, 12, 9)
+            painter.drawArc(QRectF(9, 7.5, 6, 4.5), 30 * 16, 240 * 16)
+            painter.drawArc(QRectF(9, 12, 6, 4.5), 90 * 16, -240 * 16)
+            _line(painter, 12, 5.8, 12, 18.2)
+        case "search":
+            _circle(painter, 10.5, 10.5, 6.5)
+            _line(painter, 15.3, 15.3, 20.5, 20.5)
+        case "about":
+            _circle(painter, 12, 12, 9)
+            _line(painter, 12, 11, 12, 16.5)
+            painter.drawPoint(QPointF(12, 7.6))
         case "table":
             for y in (5.5, 12, 18.5):
                 _line(painter, 3.5, y, 20.5, y)

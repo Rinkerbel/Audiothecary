@@ -23,7 +23,7 @@ import uuid
 import wave
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from converter.audio import pauses
@@ -121,31 +121,43 @@ class Service:
     at_once: int = 3        # requests
     per_minute: int = 0     # requests that also a free account may do. 0 without a limit
     patience: int = 60      # seconds
+    a_day: dict = field(default_factory=dict)       # model: requests that a free account may do
+    page: str = ""          # where the prices are
+    limits: str = ""        # and the limits of the account
+    tells_prices: bool = False      # whether Cloud.prices works, also without a key
 
-    def price(self, model, pieces):
-        """Dollars, or None if that is not known."""
-        per_hour = self.prices.get(model)
+    def price(self, model, pieces, prices=None):
+        """Dollars, or None if that is not known. prices are newer ones than those above."""
+        per_hour = (self.prices if prices is None else prices).get(model)
         return None if per_hour is None else pieces * max(self.least, CLIP + 0.4) / 3600 * per_hour
 
+
+CHECKED = "December 2026"       # when somebody last looked up what is in this list. Prices and limits often change
 
 SERVICES = [
     Service("groq", "Groq", "https://api.groq.com/openai/v1", "whisper-large-v3-turbo",
             {"whisper-large-v3-turbo": 0.04, "whisper-large-v3": 0.111}, "https://console.groq.com/keys", least=10,
-            per_minute=20,
-            remark="Free accounts have a limit for each minute, hour and day."),
-    Service("openai", "OpenAI", "https://api.openai.com/v1", "gpt-transcribe", {"gpt-transcribe": 0.27},
-            "https://platform.openai.com/api-keys"),
+            per_minute=10, a_day={"whisper-large-v3-turbo": 100, "whisper-large-v3": 100},
+            page="https://console.groq.com/docs/speech-to-text", limits="https://console.groq.com/docs/rate-limits",
+            remark="It does not keep the sound, except for up to 30 days to look into errors or abuse."),
+    Service("openai", "OpenAI", "https://api.openai.com/v1", "gpt-transcribe",
+            {"gpt-transcribe": 0.27, "gpt-4o-transcribe": 0.36, "gpt-4o-mini-transcribe": 0.18, "whisper-1": 0.36},
+            "https://platform.openai.com/api-keys", page="https://developers.openai.com/api/docs/pricing",
+            remark="It does not keep the sound or learn from it. Your account needs credit, there is no free one."),
     Service("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-transcribe-1",
-            {"gemini-transcribe-1": 0.2, "gemini-3.5-transcribe": 0.3}, "https://aistudio.google.com/apikey", "gemini",
-            listed="models?pageSize=1000", per_minute=25,
-            remark="Free accounts can do 30 requests a minute and 300 a day with gemini-transcribe-1, and Google may use "
-                   "what they send to improve its products."),
+            {"gemini-transcribe-1": 0.192, "gemini-3.5-transcribe": 0.3}, "https://aistudio.google.com/apikey", "gemini",
+            listed="models?pageSize=1000", per_minute=25, a_day={"gemini-transcribe-1": 300},
+            page="https://aistudio.google.com/docs/pricing", limits="https://aistudio.google.com/rate-limit",
+            remark="A free account costs nothing, but Google may use what it sends to improve its products."),
     Service("deepseek", "DeepSeek", "https://api.deepseek.com", "", {"": 0.116},
             "https://platform.deepseek.com/api_keys", "deepseek", listed="",
-            remark="It has one model and finds out the language by itself. Dutch is not among those it names."),
+            page="https://api-docs.deepseek.com/quick_start/pricing/",
+            remark="It keeps data in China and may learn from it. It finds out the language by itself, but does not "
+                   "name Dutch as one that it knows."),
     Service("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/whisper-large-v3", {},
-            "https://openrouter.ai/settings/keys", listed="models?output_modalities=transcription",
-            remark="It passes the sound on to the company that runs the model."),
+            "https://openrouter.ai/settings/keys", listed="models?output_modalities=transcription", tells_prices=True,
+            page="https://openrouter.ai/collections/speech-to-text-models",
+            remark="It passes the sound on to the company that runs the model, which has its own rules."),
     Service("other", "Another address", "", "", {}, at_once=1, patience=300)]
 
 
@@ -456,7 +468,7 @@ class _Pace:
     """Spreads requests evenly, and lets all of them wait if the service says so."""
 
     def __init__(self, per_minute):
-        self.lock, self.next = threading.Lock(), 0
+        self.lock, self.next, self.a_day = threading.Lock(), 0, 0       # a_day is what the service says, or 0
         self.limit(per_minute)
 
     def limit(self, per_minute):
@@ -548,6 +560,23 @@ class Cloud:
         names = sorted(set(fitting or names), key=str.lower)
         return names, len(found) - len(names)
 
+    def prices(self, tools):
+        """What the service itself says now, as {model: dollars for an hour of sound}. Only OpenRouter does that."""
+        found = self._send(f"{self.base}/{self.service.listed}", None, "", tools)
+        entries = found.get("data") if isinstance(found, dict) else None
+        prices = {}
+        for entry in entries if isinstance(entries, list) else ():
+            try:
+                price, text = (float(entry["pricing"].get(name) or 0) for name in ("prompt", "completion"))
+                name = str(entry["id"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            # The unit is not in the list. If the text has a price too, both are for a piece of a word, which says
+            # nothing about time. Most others are for a second. Those of half a cent and more can only be for an hour.
+            if text == 0 and 0 <= price < 100:
+                prices[name] = price if price >= 0.005 else price * 3600
+        return prices
+
     def _question(self, sound):
         """(address, body, kind) that asks for the text of a .wav file."""
         if self.service.kind == "deepseek":
@@ -596,6 +625,9 @@ class Cloud:
             wait = 2 ** attempt
             try:
                 with opener.open(urllib.request.Request(address, body, headers), timeout=self.service.patience) as answer:
+                    if self.service.key == "groq":      # for others this is not the number for a day
+                        limit = answer.headers.get("x-ratelimit-limit-requests") or ""
+                        self.pace.a_day = int(limit) if limit.isdecimal() else self.pace.a_day
                     return json.loads(answer.read(20_000_000))
             except urllib.error.HTTPError as error:
                 try:

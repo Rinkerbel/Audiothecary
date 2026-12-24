@@ -1,9 +1,14 @@
 """Tests that everything follows the theme, by comparing it with windows that were made in it."""
 
+import gc
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication, QCheckBox
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QWidget,
+)
 
 from test_app import wait, window  # noqa: F401
 from test_lookup import HOBBIT, make_book, server  # noqa: F401
@@ -119,3 +124,105 @@ def test_the_button(window, monkeypatch):  # noqa: F811
     assert theme.ThemeButton(window.store).name == "auto"
     theme.use("pink")
     assert DateButton(app.QLineEdit()).icon().isNull() is False
+
+
+# ---------------------------------------------------------------- the rounded style
+
+@pytest.fixture
+def rounded(window):  # noqa: F811
+    qt = QApplication.instance()
+    before = qt.style().name()
+
+    def use(style):
+        # A new style goes through all widgets. Python must not clean up those of other tests during that.
+        gc.collect()
+        gc.disable()
+        try:
+            style()
+        finally:
+            gc.enable()
+    use(lambda: app.use_style(qt))
+    yield window
+    use(lambda: qt.setStyle(before))
+
+
+@pytest.mark.parametrize("make", [
+    lambda: EncoderDialog(OpusSettings()), lambda: TagEditor([make_book(title="x", DATE="2020-01-01")]),
+    lambda: QCheckBox("x")], ids="opus tags box".split())
+def test_rounded_windows_follow_the_theme(rounded, switch, make):
+    same_after_a_switch(switch, make)
+
+
+def corner_and_edge(widget):
+    """The colours in the corner and in the middle of the left edge."""
+    picture = widget.grab().toImage()
+    return picture.pixelColor(0, 0).name(), picture.pixelColor(0, picture.height() // 2).name()
+
+
+def test_corners_are_round(rounded, switch):
+    switch(LIGHT)
+    for part in (QPushButton("x"), QLineEdit("x"), QComboBox(), QSpinBox(), QPlainTextEdit("x"), QTableWidget(3, 3)):
+        holder = QWidget()
+        part.setParent(holder)
+        part.resize(120, 30 if part.sizeHint().height() < 60 else 90)
+        holder.show()
+        corner, edge = corner_and_edge(holder)
+        assert corner == LIGHT.color(QPalette.Window).name() != edge, part
+        holder.close()
+
+
+def test_menus_and_lists_open(rounded, switch):
+    switch(DARK)
+    menu, box = QMenu(rounded), QComboBox(rounded)
+    box.addItems(["one", "two"])
+    menu.addAction("Edit").setCheckable(True)
+    menu.addSeparator()
+    menu.addMenu("More").addAction("x")
+    menu.popup(rounded.pos())
+    menu.setActiveAction(menu.actions()[0])
+    assert menu.testAttribute(Qt.WA_TranslucentBackground) and menu.isVisible()
+    assert menu.grab().toImage().pixelColor(0, 0).alpha() < 60
+    menu.close()
+    box.show()
+    box.showPopup()
+    assert box.view().window().grab().toImage().pixelColor(0, 0).alpha() < 60
+    box.hidePopup()
+
+
+def test_scroll_bars_work(rounded):
+    text = QPlainTextEdit("\n".join("line" for _ in range(200)))
+    text.resize(200, 200)
+    text.show()
+    QApplication.processEvents()
+    bar = text.verticalScrollBar()
+    QTest.mousePress(bar, Qt.LeftButton, pos=bar.rect().center())
+    QTest.mouseRelease(bar, Qt.LeftButton, pos=bar.rect().center())
+    assert 0 < bar.value() < bar.maximum()
+    before = bar.value()
+    QTest.mouseClick(bar, Qt.LeftButton, pos=bar.rect().bottomLeft() - bar.rect().topLeft())
+    assert bar.value() > before
+    text.close()
+
+
+def test_lists_touch_their_line(rounded, switch):
+    switch(LIGHT)
+    holder, table = QWidget(), QTableWidget(30, 1)
+    table.setParent(holder)
+    table.resize(300, 200)
+    holder.show()
+    QApplication.processEvents()
+    heads, rows = table.horizontalHeader(), table.viewport()
+    assert table.frameWidth() == 1 and table.verticalHeader().geometry().left() == 1
+    assert not table.verticalHeader().mask().isEmpty() and rows.mask().isEmpty()
+    table.verticalHeader().hide()
+    QApplication.processEvents()
+    assert not heads.mask().contains(heads.rect().topLeft()) and not rows.mask().contains(rows.rect().bottomLeft())
+    table.verticalHeader().show()
+    table.resize(400, 300)          # the corners go along
+    QApplication.processEvents()
+    assert table.verticalHeader().mask().boundingRect().bottom() == table.verticalHeader().height() - 1
+    table.setFrameShape(QTableWidget.NoFrame)
+    table.resize(300, 200)
+    QApplication.processEvents()
+    assert rows.mask().isEmpty() and heads.mask().isEmpty()
+    holder.close()

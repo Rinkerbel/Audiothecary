@@ -1,7 +1,7 @@
 """A progress bar that can have a section for every part of a book that is encoded by itself."""
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtGui import QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QWidget
 
 GAP = 2
@@ -45,6 +45,10 @@ class ProgressBar(QWidget):
         empty = colors.color(QPalette.Text)
         empty.setAlpha(38)
         area, filled = QRectF(self.rect()).adjusted(0, 2, 0, -2), []
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 6, 6)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setClipPath(shape)
         for left, width, share in self.sections(area.width()):
             section = QRectF(left, area.top(), width, area.height())
             painter.fillRect(section, empty)
@@ -52,6 +56,7 @@ class ProgressBar(QWidget):
                 section.setWidth(width * share)
                 painter.fillRect(section, colors.color(QPalette.Active, QPalette.Highlight))
                 filled.append(section.toAlignedRect())
+        painter.setClipping(False)
         # The text keeps its contrast where the bar runs underneath it.
         place = self.rect().adjusted(8, 0, -8, 0)
         text = painter.fontMetrics().elidedText(self.text, Qt.ElideRight, place.width())

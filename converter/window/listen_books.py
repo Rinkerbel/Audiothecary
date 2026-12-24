@@ -7,7 +7,6 @@ from converter.audio import listening, speech
 from converter.books import settings
 from converter.window.compare_dialog import CompareDialog
 from converter.window.listen_dialog import ListenDialog
-from converter.window.table import clock
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
 
 TICK, BOOK, NOW, FOUND, REMARK = range(5)
@@ -22,7 +21,6 @@ class ListenToBooks(ListenDialog):
 
     listened = Signal(int, object)
     STOPPED = "Stopped. The books that were done are kept until you close this window."
-    READS = "Before that, the app reads every book once to find its pauses."
 
     def __init__(self, books, tools, parent=None):
         self.books, self.results, self.known, self.heard_of = books, {}, {}, {}
@@ -81,8 +79,11 @@ class ListenToBooks(ListenDialog):
 
     # ---- what it takes
 
-    def _what(self):
-        return f"These {len(self.books)} books of {clock(sum(book.duration for book in self.books))} together have"
+    def _length(self):
+        return sum(book.duration for book in self.books)
+
+    def _to_read(self):
+        return sum(book.duration for row, book in enumerate(self.books) if self.known.get(row) is None)
 
     @property
     def can_check(self):
@@ -91,6 +92,10 @@ class ListenToBooks(ListenDialog):
     @property
     def finds(self):
         return not self.checks or not all(map(_has_chapters, self.books))
+
+    def _show_more(self):
+        super()._show_more()
+        self.form.setRowVisible(self.names, False)      # every book has its own
 
     def _places(self):
         few, most = zip(*((len(book.chapters), 5 * len(book.chapters)) if self.checks and _has_chapters(book)
@@ -101,7 +106,6 @@ class ListenToBooks(ListenDialog):
         super()._refresh()
         if not hasattr(self, "use"):        # while the window is made
             return
-        self.form.setRowVisible(self.names, False)
         self.about.setVisible(not self.results)
         self.use.setVisible(bool(self.results) and not self.work.busy)
         self.use.setEnabled(bool(self.taken()))
@@ -115,6 +119,9 @@ class ListenToBooks(ListenDialog):
 
     def start(self):
         if not (task := self._task()):
+            return
+        if self._needed():
+            self.download(task)
             return
         checks = self.checks
         to_do = [(row, book) for row, book in enumerate(self.books) if row not in self.results]

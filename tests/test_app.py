@@ -37,6 +37,7 @@ def window(tmp_path):
     qt = QApplication.instance() or QApplication([])
     window = app.Window(QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     window.show()
+    QTest.keyClick(window, Qt.Key_F24)      # an earlier test can leave Ctrl pressed, and a click then does something else
     yield window
     window.closing.set()
     window.stop.set()
@@ -1209,7 +1210,8 @@ def test_the_menu_only_has_what_applies(window, m4b, tmp_path):
         row.book.set("author", "")
         row.book.set("narrator", "")
     window.table.selectRow(0)
-    editing = ["Fill in from files…", "Find chapters by listening…", "Discard all edits"]
+    editing = ["Fill in from files…", "Find chapters by listening…", "Take over metadata…", "Export metadata…",
+               "Discard all edits"]
     assert menu() == [["Edit book…", *editing], [], [show], remove]
     window.table.selectAll()
     assert menu() == [["Edit books…", *editing], ["Join into one book…"], [], remove]
@@ -1219,7 +1221,7 @@ def test_the_menu_only_has_what_applies(window, m4b, tmp_path):
     window._edited(window.rows)
     next(a for a in window._book_menu().actions() if a.text() == "Discard all edits").trigger()
     assert not any(row.book.is_edited() for row in window.rows) 
-    assert menu()[:2] == [["Undo author and narrator of 2 books\tCtrl+Z"], ["Edit books…", *editing[:2], "Swap author and narrator"]]
+    assert menu()[:2] == [["Undo author and narrator of 2 books\tCtrl+Z"], ["Edit books…", *editing[:-1], "Swap author and narrator"]]
     # Several books can get one cover with a click on it.
     assert next(a for a in window._cover_menu().actions() if a.text() == "Choose another cover…").isEnabled()
     window.table.clearSelection()

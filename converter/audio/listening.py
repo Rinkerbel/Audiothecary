@@ -24,6 +24,9 @@ END_SPOTS = 25
 OPENING = 3             # seconds before the first chapter that are no chapter of their own
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
 LONG, STEP = 28, 24     # seconds of a piece when a whole stretch is searched, and from one to the next. They overlap
+TITLED = 0.5            # of the chapters with a number must seem to have a title, otherwise these are first sentences
+SURELY_TITLED = 0.65     # from here on, a short sentence without capitals after the number is a title too
+WITH_TITLE = 15         # seconds of a clip in which a longer title ends
 GRID = 2                # seconds between the places where such a piece is then looked at closely
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
@@ -126,6 +129,8 @@ class Heading:
     name: str               # how it is written
     number: int = 0         # 0 for one without a number, such as the epilogue
     sure: bool = True       # False if only a number was heard
+    bare: str = field(default="", compare=False)    # the name without the title, if it has a number and a title
+    short: str = field(default="", compare=False)   # what follows the number, if it could be a title without capitals
 
 
 @dataclass(frozen=True)
@@ -160,17 +165,20 @@ def _value(digits, letters):
     return int(digits) if digits.isdecimal() else NUMBERS[digits.lower()]
 
 
-def _title(text):
+def _title(text, strict=True):
     """The name of a chapter that comes right after its number, or an empty text.
 
-    Speech recognition writes a title with capitals, so an ordinary first sentence is not taken for one.
+    Speech recognition writes a title with capitals, so an ordinary first sentence is not taken for one. A very short
+    one still can be, such as "Darkness.", so titled looks at all chapters together. Without strict, capitals do not
+    matter.
     """
     sentence = re.match(r"[\s.:,!–—-]*([^.!?]{2,70})([.!?]|$)", text)
     if not sentence or not sentence[2] or not text[sentence.end():].strip():
         return ""       # the clip ends here, so nobody knows whether it goes on
     title = sentence[1].strip(" ,:;-–—\"“”")
     important = [word for word in re.findall(r"[^\W\d_][\w'’]*", title) if word.lower() not in _SMALL]
-    if not important or len(title.split()) > 9 or sum(word[0].isupper() for word in important) < len(important):
+    if not important or len(title.split()) > 9 or (
+            strict and sum(word[0].isupper() for word in important) < len(important)):
         return ""
     # "He ran." has capitals too, but it is a sentence.
     if re.match(r"(?:I|he|she|it|they|we|you|there|this|that)\b", title, re.IGNORECASE):
@@ -209,8 +217,7 @@ class Words:
             name = f"{chapter[1].capitalize()} {number}"
             if part and part.end() <= chapter.start():
                 name = f"{part[1].capitalize()} {_value(part[2], part[3])}, {name}"
-            title = _title(text[chapter.end():])
-            return Heading(f"{name}: {title}" if title else name, number)
+            return self._with_title(name, number, True, text[chapter.end():])
         if named := self.alone.match(start):
             return Heading(named[1].capitalize())
         if part and re.match(r"\s*(?:[.:!,]|$)", start[part.end():]):
@@ -219,9 +226,14 @@ class Words:
             return Heading(f"{name}: {title}" if title else name)
         if alone := _ALONE.match(start):
             number = _value(alone[1], None)
-            title = _title(text[alone.end():])
-            return Heading(f"Chapter {number}: {title}" if title else f"Chapter {number}", number, False)
+            return self._with_title(f"Chapter {number}", number, False, text[alone.end():])
         return None
+
+    @staticmethod
+    def _with_title(name, number, sure, rest):
+        title = _title(rest)
+        return Heading(f"{name}: {title}" if title else name, number, sure, name if title else "",
+                       "" if title else _title(rest, strict=False))
 
 
 heading = Words().heading
@@ -403,6 +415,21 @@ def inside(text, by, only_sure=True, words=None):
     return found
 
 
+def share_of_titles(heads):
+    """How many of the chapters with a number seem to have a title, from 0 to 1."""
+    heads = [head for head in heads if head.number]
+    return sum(bool(head.bare) for head in heads) / len(heads) if heads else 0
+
+
+def titled(heads):
+    """(names, how many titles were left out). A reader says the titles of all chapters or of none, so if only a few
+    chapters seem to have one, those are first sentences. If nearly all have one, a short sentence is one too."""
+    share = share_of_titles(heads)
+    if share < TITLED:
+        return [head.bare or head.name for head in heads], sum(bool(head.bare) for head in heads)
+    return [f"{head.name}: {head.short}" if head.short and share >= SURELY_TITLED else head.name for head in heads], 0
+
+
 def _why(head, lost, names=()):
     """Why a chapter is not sure. lost has the numbers that are missing before it, if there are any."""
     why = [] if head.sure else ["Only a number was heard here, without a word such as “chapter”."]
@@ -422,7 +449,8 @@ def result_of(hits, duration, names=()):
     after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
     doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
                 if not head.sure or start in after_gap}
-    chapters = [(start, head.name) for start, head in found]
+    given, dropped = titled([head for _, head in found])
+    chapters = [(start, name) for (start, _), name in zip(found, given)]
     if chapters[0][0] <= OPENING:
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
         chapters[0] = (0, chapters[0][1])
@@ -432,6 +460,9 @@ def result_of(hits, duration, names=()):
     if names:
         missing += range(chain[-1][1].number + 1, len(names) + 1)
     note = f"{len(chapters)} chapters were found."
+    if dropped:
+        note += (f" {dropped} seemed to have a title, but the others have none, so "
+                 f"{'that is' if dropped == 1 else 'those are'} probably the first sentence.")
     if missing:
         told = [names[number - 1] if names else str(number) for number in missing]
         note += f" Not heard: {', '.join(told[:12])}" + (" and more." if len(told) > 12 else ".")
@@ -524,6 +555,21 @@ class _Search:
             if FEWEST <= before >= len(self.links):
                 break
 
+    def titles(self):
+        """If the chapters have titles, listens longer where one did not end within the clip."""
+        if self.with_list or share_of_titles([head for _, head in self.links]) < TITLED:
+            return
+        ends = {pause.mark: pause.end for pause in self.pauses}
+        places = [Spot(max(0, ends.get(mark, mark) - BEFORE), mark, WITH_TITLE) for mark, head in self.links
+                  if head.number and not head.bare and not head.short]
+        said = {spot.mark: text for spot, text in self.ask(places, "Listening longer for the titles")}
+
+        def better(mark, text):
+            old, new = self.by(text), self.by(said.get(mark, ""))
+            return said[mark] if old and new and new.number == old.number and (new.bare or new.short) else text
+        self.texts = [(mark, better(mark, text)) for mark, text in self.texts]
+        self.look()
+
     def missing(self):
         return stretches(self.links, self.duration, self.count) if len(self.links) >= FEWEST else []
 
@@ -608,6 +654,7 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if thorough.hear:
             search.again(thorough.hear)
         search.through(thorough.hear)
+    search.titles()
     result = result_of(search.hits(search.by), duration, search.listed.names if search.with_list else ())
     result.doubtful |= {start: f"{result.doubtful.get(start, '')} {ESTIMATED}".strip()
                         for start, _ in result.chapters if start in search.unsure}

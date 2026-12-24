@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from converter.audio import chapter_fit, chapter_import, pauses
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.chapter_names import in_voice
-from converter.audio.engine import chapter_problem
+from converter.audio.engine import EXTENSIONS, chapter_problem, read_book
 from converter.audio.listening import ESTIMATED
 from converter.audio.player import Player
 from converter.window import widgets
@@ -112,7 +112,7 @@ class ChapterEditor(QWidget):
         self.names_button = self._button("Paste names…", self.ask_names)
         self.file_button = self._button("From a file…", self.ask_file)
         self.file_button.setToolTip(wrap("Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
-                                         "CSV or JSON"))
+                                         "CSV, JSON or another copy of this book"))
         self.fit_button = self._button("Fit to recording", self.fit)
         self.listen_button = self._button("Find by listening…", self.find_by_listening,
                                           "Finds chapters that the reader announces")
@@ -400,13 +400,32 @@ class ChapterEditor(QWidget):
         widgets.open_menu(menu, self.file_button.mapToGlobal(self.file_button.rect().bottomLeft()))
 
     def choose_file(self):
-        kinds = " ".join("*" + kind for kind in chapter_import.KINDS)
+        kinds = " ".join("*" + kind for kind in [*chapter_import.KINDS, *sorted(EXTENSIONS)])
         path, _ = QFileDialog.getOpenFileName(self, "Chapters from a file", str(self.book.originals[0].parent),
                                               f"Files with chapters ({kinds})")
         if path:
             self.read_file(Path(path))
 
+    def _from_audio(self, path):
+        """The chapters of another copy of this book."""
+        def then(other):
+            if len(other.chapters) < 2:
+                self._draw(say=f"{path.name} has no chapters.")
+            elif problem := chapter_problem(other.chapters, self.duration):
+                self._draw(say=f"The chapters in {path.name} do not fit this book. {problem}")
+            else:
+                say = f"{len(other.chapters)} chapters from {path.name}."
+                if self.duration and abs(other.duration - self.duration) > 2:
+                    say += (f" That file is {clock(abs(other.duration - self.duration))} "
+                            f"{'longer' if other.duration > self.duration else 'shorter'}, so listen to a few, or use "
+                            "Fit to recording.")
+                self.show_chapters(other.chapters, locked=(), doubtful={}, say=say)
+        self._begin(lambda tools, _: read_book(path, tools), then)
+
     def read_file(self, path):
+        if path.suffix.lower() in EXTENSIONS:
+            self._from_audio(path)
+            return
         try:
             found = chapter_import.read(path)
         except chapter_import.CannotRead as error:
@@ -445,7 +464,7 @@ class ChapterEditor(QWidget):
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        return paths[0] if len(paths) == 1 and paths[0].suffix.lower() in chapter_import.KINDS else None
+        return paths[0] if len(paths) == 1 and paths[0].suffix.lower() in {*chapter_import.KINDS, *EXTENSIONS} else None
 
     def dragEnterEvent(self, event):
         if self._dropped(event) and not self.work.busy:
