@@ -305,6 +305,7 @@ class BookInfo(QGroupBox):
         follow(self.joined, lambda: self.joined.setPixmap(sheets_icon(
             self.palette().color(QPalette.PlaceholderText)).pixmap(18, 18)))
 
+    about_copy = staticmethod(lambda book: None)     # (text, tooltip) for a copy of a file from elsewhere
     NOT_STANDING = ("Sound", "Cover", "File")       # there is less room, and these are looked at least
 
     def stand(self, on):
@@ -516,6 +517,9 @@ class BookInfo(QGroupBox):
         if book.files:
             file = f"Joined from {len(book.files)} files in {book.path.parent}"
             tooltips = {**tooltips, "File": "\n".join(str(path) for path in book.originals)}
+        if about := self.about_copy(book):
+            tooltips = {**tooltips, "File": f"{about[1]}\n\n{tooltips.get('File', file)}"}
+            file = f"{about[0]}: {file}"
         self._show(book.title or book.path.stem, book.author or "unknown author",
                    book.narrator or "unknown narrator", description, notes + warnings, tooltips,
                    **values,

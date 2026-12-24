@@ -4,6 +4,7 @@ import copy
 import ctypes.wintypes
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -64,7 +65,8 @@ NAME = "Voice Audiobook Converter"
 TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
-ONLY_A_COPY = "Changes do not reach the phone until you copy the {} back."
+# Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
+PHONE = {True: "phone or media device", False: "phone, media device or another program"}
 TAGS_UPDATED = "Tags updated"       # in the file of the book itself
 ICON = ROOT / "converter" / "icon.ico"
 
@@ -140,7 +142,7 @@ class Adding:
     def text(self):
         if self.copying:
             number, count, name, done, size = self.copying
-            return (f"Copying {number} of {count} from the phone: {name}, "
+            return (f"Copying {number} of {count} to this computer: {name}, "
                     + (f"{done / size:.0%}" if size else size_text(done)))
         if self.searching and self.done == self.found or not self.found:
             return f"Looking for audiobooks… {self.found} found"
@@ -178,7 +180,7 @@ class Window(QMainWindow):
         self.places = {}            # row: engine.Place, as of the last look
         self.adding = None          # see Adding
         self.phone_jobs, self.phone_asking, self.phone_threads = [], False, []      # see _bring_over
-        self.phone_turn, self.copied_to = threading.Lock(), ""
+        self.phone_turn, self.copied_to = threading.Lock(), None
         self.no_direct = False      # whether Windows has to copy files from the phone
         self.refreshing = False     # whether the answer about the targets came at once
         self.adding_soon = QTimer(self, singleShot=True, interval=500)      # shorter work is not shown at all
@@ -343,6 +345,7 @@ class Window(QMainWindow):
         self.lists.addWidget(self.series)
 
         self.info = BookInfo()
+        self.info.about_copy = self._about_copy
         self.cover = self.info.cover
         self.cover_menu_closed = 0
         self.cover.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -679,15 +682,16 @@ class Window(QMainWindow):
                 self.no_direct = True
                 problem += "\n\nYou can drop it again. Windows then copies it first, and the app uses that copy."
             return paths, problem
-        self._bring_over(copied)
+        self._bring_over(copied, direct=True)
 
-    def _bring_over(self, copied, done=None, refused=lambda: None):
+    def _bring_over(self, copied, done=None, refused=lambda: None, direct=False):
         """Copies books to the folder for that, which is asked for once, and then adds them.
 
         copied(folder, tell, go_on) runs in a thread and gives (paths, problem). done(paths) can do something else with them.
+        direct says that they come from a phone or media device for sure.
         """
         self._begin_adding()
-        self.phone_jobs.append((copied, done, refused))
+        self.phone_jobs.append((copied, done, refused, direct))
         saved, say = self.store.value("Adding/phone_folder", "", str), self.signals.adding.emit
         threading.Thread(target=lambda: say("phone_folder", saved if saved and Path(saved).is_dir() else ""),
                          daemon=True).start()
@@ -701,7 +705,7 @@ class Window(QMainWindow):
                      else Path(QStandardPaths.writableLocation(QStandardPaths.MusicLocation)))
             self.phone_asking = True
             try:
-                folder = self._ask_phone_folder(str(usual / "From phone"))
+                folder = self._ask_phone_folder(str(usual / "From phone"), all(job[3] for job in self.phone_jobs))
             finally:
                 self.phone_asking = False
             if folder and phone.looks_temporary(folder):
@@ -710,28 +714,34 @@ class Window(QMainWindow):
                 folder = ""
             if folder:
                 self.store.setValue("Adding/phone_folder", folder)
+                self._note("Adding/phone_folders", folder)
         jobs, self.phone_jobs = self.phone_jobs, []
-        for copied, done, refused in jobs:
+        for copied, done, refused, direct in jobs:
             if folder:
-                self._copy_to(folder, copied, done)
+                self._copy_to(str(Path(folder)), copied, done, direct)
                 continue
             refused()
             journal.say("The files were not copied to this computer, because no folder was chosen")
             self.left.setText("Nothing was copied to this computer.")
             self._reading_done(1)
 
-    def _ask_phone_folder(self, usual):
-        box = MessageBox(MessageBox.Question, NAME, "What comes from a phone has to be copied to this computer first, because "
-                         "Windows only keeps it for a short time. The phone is only read.\n\n"
-                         f"Copy it to {usual}?\n\nLater ones go to the same folder, without asking.", MessageBox.Cancel, self)
+    def _note(self, name, *paths):
+        """Adds paths to a list in the settings."""
+        there = self.store.value(name, "", str).split("|")
+        self.store.setValue(name, "|".join(dict.fromkeys(filter(None, [*there, *map(str, paths)]))))
+
+    def _ask_phone_folder(self, usual, direct):
+        box = MessageBox(MessageBox.Question, NAME, ("The app cannot change files on a phone or media device. " if direct else
+                         f"These files come from a {PHONE[False]}, and the app cannot change them there. ")
+                         + f"It works on a copy on this computer.\n\nCopy them to {usual}?\n\nLater ones go to the same folder, without asking.", MessageBox.Cancel, self)
         here, other = box.addButton("Copy", MessageBox.AcceptRole), box.addButton("Another folder…", MessageBox.ActionRole)
         box.setDefaultButton(here)
         box.exec()
         if box.clickedButton() is other:
-            return QFileDialog.getExistingDirectory(self, "Where to copy the files from the phone")
+            return QFileDialog.getExistingDirectory(self, "Where to copy the files to")
         return usual if box.clickedButton() is here else ""
 
-    def _copy_to(self, folder, copied, done):
+    def _copy_to(self, folder, copied, done, direct):
         journal.say(f"Copying to {folder}")
         stop, say, last = self.adding.stop, self.signals.adding.emit, 0
 
@@ -752,17 +762,19 @@ class Window(QMainWindow):
                 except Exception as error:      # Windows can answer anything
                     journal.say(traceback.format_exc(), True)
                     paths, problem = [], str(error) or type(error).__name__
-            say("copied", (folder, done, paths, problem))
+            say("copied", (folder, done, direct, paths, problem))
         self.phone_threads = [thread for thread in self.phone_threads if thread.is_alive()]
         self.phone_threads.append(threading.Thread(target=work, daemon=True))
         self.phone_threads[-1].start()
 
-    def _phone_copied(self, folder, done, paths, problem):
+    def _phone_copied(self, folder, done, direct, paths, problem):
         self.adding.copying = ()
         journal.say(f"Copied {len(paths)} file{'' if len(paths) == 1 else 's'} to {folder}")
         stopped = self.adding.stop.is_set()
         if paths:
-            self.copied_to = folder
+            self.copied_to = folder, direct and (not self.copied_to or self.copied_to[1])
+            if direct:
+                self._note("Adding/direct_copies", *paths)
             output = self.output.text().strip()
             if not output or phone.looks_temporary(output):
                 if output:
@@ -827,9 +839,25 @@ class Window(QMainWindow):
         self._refresh()
         self._show_details()
 
-    def _is_copy(self, book):
-        folder = self.store.value("Adding/phone_folder", "", str)
-        return bool(folder) and book.path.is_relative_to(folder)
+    @staticmethod
+    def _only_copies(folder, direct):
+        return (("The app cannot change files on the phone or media device." if direct else
+                 f"These files came from a {PHONE[False]}, and the app cannot change them there.")
+                + f" You work on copies in {folder}. Copy them back when you are done.")
+
+    def _copy_of(self, book):
+        """(folder, whether it is from a phone or media device for sure) of a book that was copied from there, or nothing."""
+        def noted(name):
+            return filter(None, self.store.value(name, "", str).split("|"))
+        folders = [self.store.value("Adding/phone_folder", "", str), *noted("Adding/phone_folders")]
+        folder = next((folder for folder in filter(None, folders) if phone.is_in(book.path, folder)), None)
+        path = os.path.normcase(book.originals[0])
+        return folder and (str(Path(folder)), any(os.path.normcase(one) == path for one in noted("Adding/direct_copies")))
+
+    def _about_copy(self, book):
+        """What the details say at File, and its tooltip."""
+        found = self._copy_of(book)
+        return found and (f"Copy from a {PHONE[found[1]]}", self._only_copies(*found))
 
     def _choose_files(self):
         pattern = " ".join("*" + e for e in sorted(engine.EXTENSIONS))
@@ -1209,8 +1237,9 @@ class Window(QMainWindow):
         self._remember_seen(seen)
         self._look_in_library()
         if self.copied_to:
-            self.only_copies.tell(f"These are copies on this computer, in {self.copied_to}. " + ONLY_A_COPY.format("files"))
-            self.only_copies.folder, self.copied_to = self.copied_to, ""
+            self.only_copies.folder, direct = self.copied_to
+            self.only_copies.tell(self._only_copies(*self.copied_to))
+            self.copied_to = None
 
     def _remove_selected(self):
         if not self.running:
@@ -2528,6 +2557,8 @@ class Window(QMainWindow):
 
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
+        if (copy_of := self._copy_of(row.book)) and copy_of[1]:
+            self._note("Adding/direct_copies", book.path)       # it can have another name now
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
@@ -2541,8 +2572,10 @@ class Window(QMainWindow):
         self.saving.start()
 
     def _finished(self, row, status, detail):
-        if self.updating and status == "Done" and self._is_copy(row.book):
-            detail += " " + ONLY_A_COPY.format("file")
+        if status == "Done" and (self.updating or self._where() == engine.REPLACE) and (copy_of := self._copy_of(row.book)):
+            detail += (" The app cannot change files on the phone or media device." if copy_of[1] else
+                       f" The app cannot change the file where it came from, a {PHONE[False]}.")
+            detail += " Copy this one back when you are done."
         row.status, row.detail = status, detail
         if status in ("Done", "Failed", MISSING) or self.updating:
             row.seconds, row.parts = self._work(row), None

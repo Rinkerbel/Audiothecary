@@ -304,18 +304,18 @@ def temporary_folders():
                               local and os.path.join(local, "Temp")]))
 
 
-def _is_in(path, folder):
+def is_in(path, folder):
     return (os.path.normcase(path) + os.sep).startswith(os.path.normcase(folder).rstrip(os.sep) + os.sep)
 
 
 def looks_temporary(path):
     """Without asking the disk, so not for the short names of Windows, such as PROGRA~1."""
-    return any(_is_in(os.path.normpath(path), folder) for folder in temporary_folders())
+    return any(is_in(os.path.normpath(path), folder) for folder in temporary_folders())
 
 
 def _temporary(path):
     """The temporary folder that this file is in."""
-    return next((folder for folder in map(real, temporary_folders()) if _is_in(real(path), folder)), None)
+    return next((folder for folder in map(real, temporary_folders()) if is_in(real(path), folder)), None)
 
 
 def hold(paths):

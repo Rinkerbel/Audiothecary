@@ -153,13 +153,18 @@ def test_a_drop_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     before, asked, data = digest(m4b), [], QMimeData()
     data.setData(phone.FORMAT, ids(m4b))
     monkeypatch.setattr(phone, "is_away", lambda _: True)       # as if it had no path
-    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda _, usual: asked.append(usual) or str(tmp_path / "From phone"))
+    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda _, usual, direct: asked.append(usual) or str(tmp_path / "From phone"))
     window.output.setText(str(tmp_path / "Converted"))
     dropped(window, data)
     wait(lambda: window.rows and not window.reading)
     assert window.rows[0].book.path == tmp_path / "From phone" / m4b.name and asked == [str(tmp_path / "From phone")]
     assert digest(m4b) == before == digest(window.rows[0].book.path)
-    assert "Changes do not reach the phone" in window.only_copies.text.text() and not window.only_copies.isHidden()
+    assert window.only_copies.text.text() == (
+        f"The app cannot change files on the phone or media device. You work on copies in {tmp_path / 'From phone'}. "
+        "Copy them back when you are done.") and not window.only_copies.isHidden()
+    window._show_details()
+    shown = window.info.values["File"]
+    assert "Copy from a phone or media device: " in shown.tip[1] and "You work on copies in" in shown.tip[0]
     window._clear()
     dropped(window, data)               # it is not asked twice
     wait(lambda: window.rows and not window.reading)
@@ -178,7 +183,7 @@ def test_cancel_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(phone._Com, "read", slow)
     window.adding_soon.setInterval(0)
     window._from_phone(ids(m4b))
-    wait(lambda: window.left.text().startswith("Copying 1 of 1 from the phone: " + m4b.name))
+    wait(lambda: window.left.text().startswith("Copying 1 of 1 to this computer: " + m4b.name))
     window.cancel_adding.click()
     waiting.set()
     wait(lambda: not window.reading)
@@ -377,10 +382,35 @@ def test_edits_of_a_book_whose_file_is_gone_stay_known(window, m4b, from_before,
     close(last)
 
 
-def test_the_status_says_that_it_is_only_a_copy(window, m4b, temp):  # noqa: F811
+def test_what_is_said_about_copies(window, m4b, temp, tmp_path, monkeypatch):  # noqa: F811
     shutil.copyfile(m4b, temp / "a.m4b")
     drop(window, temp / "a.m4b")
-    row, window.updating, window.job = window.rows[0], True, [(window.rows[0], None, True)]
+    row, window.job = window.rows[0], [(window.rows[0], None, True)]
+    assert window._about_copy(row.book)[0] == "Copy from a phone, media device or another program"
+    window.updating = True
     window._finished(row, "Done", "Saved.")
     window.updating = False
-    assert row.detail == "Saved. Changes do not reach the phone until you copy the file back."
+    assert row.detail == ("Saved. The app cannot change the file where it came from, a phone, media device or another program. "
+                          "Copy this one back when you are done.")
+    window._finished(row, "Done", "Saved.")
+    assert row.detail == "Saved."               # the converted file is another one
+    window.save_to(app.engine.REPLACE)
+    window._note("Adding/direct_copies", row.book.path)
+    window._finished(row, "Done", "Saved.")
+    assert row.detail == ("Saved. The app cannot change files on the phone or media device. "
+                          "Copy this one back when you are done.")
+    window.store.setValue("Adding/phone_folder", str(tmp_path / "another"))     # and after another folder was chosen
+    again = app.Window(window.store)
+    assert again._about_copy(row.book)[0] == "Copy from a phone or media device"
+    close(again)
+    drop(window, m4b)
+    assert window._about_copy(window.rows[1].book) is None
+
+
+@pytest.mark.parametrize("direct, begins", [
+    (True, "The app cannot change files on a phone or media device. It works on a copy on this computer.\n\nCopy them to X"),
+    (False, "These files come from a phone, media device or another program, and the app cannot change them there. It works")])
+def test_the_question(window, monkeypatch, direct, begins):  # noqa: F811
+    asked = []
+    monkeypatch.setattr(MessageBox, "exec", lambda box: asked.append(box.text()))
+    assert window._ask_phone_folder("X", direct) == "" and asked[0].startswith(begins)
