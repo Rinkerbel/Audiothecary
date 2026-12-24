@@ -590,7 +590,17 @@ class TagEditor(QDialog):
 
     def _steps(self, redo):
         """What can be undone or redone, the newest first."""
-        return [step.what for step in reversed((self.undone_steps if redo else self.done_steps)[-15:])]
+        return [self._called_step(step) for step in reversed((self.undone_steps if redo else self.done_steps)[-15:])]
+
+    def _called_step(self, step):
+        """With what was typed, such as "title: The Long Winter"."""
+        if not step.key:
+            return step.what
+        name = step.key[0]
+        text, typed = step.after.changed.get(name) or (self.start.get(name, self.before.get(name, "")), False)
+        if not text and not typed and name in self.differing:
+            return step.what        # every book has its own again
+        return f"{step.what}: {journal.short(text, 40)}" if text.strip() else f"{step.what} removed"
 
     def _form(self):
         changed, there, added = {}, set(), []
@@ -660,7 +670,10 @@ class TagEditor(QDialog):
     def _row_changed(self, item):
         if not self.busy:
             name = self.others.item(item.row(), 0).text().strip().upper()
-            self._add_step(Done(f"tag {name}" if name else "new tag", self.now, self._form()))
+            text = self.others.item(item.row(), 1)
+            text = journal.short(text.text() if text else "", 40)
+            self._add_step(Done((f"tag {name}" if name else "new tag") + (f": {text}" if text else ""),
+                                self.now, self._form()))
 
     def _finish_cell(self):
         """What is still being typed in a cell counts too, so it is what is undone first."""
@@ -686,7 +699,7 @@ class TagEditor(QDialog):
             self.now = step.after if redo else step.before
             if step.before != step.after:
                 self._go_to_form(self.now)
-            said.append(step.what)
+            said.append(self._called_step(step))
         self.typed_at = 0
         self.now = self._form()
         self.looking.start()
@@ -803,7 +816,7 @@ class TagEditor(QDialog):
         if not found:
             self.arrows.tell("No field is empty")
             return
-        with self._as_one("fill from previous"):
+        with self._as_one("filled from the previous volume"):
             self._set_values(found)
 
     # ---- one book after the other
@@ -947,7 +960,7 @@ class TagEditor(QDialog):
             self.use_found(dialog.chosen)
 
     def use_found(self, chosen):
-        with self._as_one("online lookup"):
+        with self._as_one("values from the online lookup"):
             self._use_found(chosen)
 
     def _use_found(self, chosen):
@@ -1002,13 +1015,14 @@ class TagEditor(QDialog):
         if any(self.fields.get(name) is edit for name in self.differing):
             edit.setPlaceholderText("(will be removed)" if typed and not text else DIFFERENT)
 
-    def _type(self, edit, text, what="{}"):
+    def _type(self, edit, text):
         name = next(name for name, one in self.fields.items() if one is edit)
-        with self._as_one(what.format(_called(next(field.label for field in self.shown if field.name == name)))):
+        label = _called(next(field.label for field in self.shown if field.name == name))
+        with self._as_one(f"{label}: {journal.short(text, 40)}" if text else f"{label} removed"):
             self._put(edit, text, True)
 
     def _clear(self, edit):
-        self._type(edit, "", "clearing {}")
+        self._type(edit, "")
 
     def _set_values(self, values):
         """New texts for tags and fields, as if they were typed."""
@@ -1040,7 +1054,7 @@ class TagEditor(QDialog):
         return item
 
     def _add_row(self, name, value):
-        with self._as_one(f"adding tag {name.upper()}" if name else "adding a tag"):
+        with self._as_one(f"added tag {name.upper()}" if name else "added a tag"):
             return self._put_row(name, value, fixed=bool(name))
 
     def add_tag(self):
@@ -1053,7 +1067,7 @@ class TagEditor(QDialog):
         self._finish_cell()
         rows = sorted({i.row() for i in self.others.selectedIndexes()}, reverse=True)
         names = [self.others.item(row, 0).text() for row in rows]
-        with self._as_one(f"removing tag {names[0]}" if len(rows) == 1 else f"removing {len(rows)} tags"):
+        with self._as_one(f"removed tag {names[0]}" if len(rows) == 1 else f"removed {len(rows)} tags"):
             for row in rows:
                 self.others.removeRow(row)
 

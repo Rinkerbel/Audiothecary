@@ -3,8 +3,8 @@
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QMenu, QSizePolicy, QToolButton, QVBoxLayout,
-    QWidget, QWidgetAction,
+    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QMenu, QSizePolicy, QStyledItemDelegate,
+    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from converter.window.look import paint_icon
@@ -66,11 +66,22 @@ class Fading(QLabel):
                                   self.foregroundRole())
 
 
+class _OnlyText(QStyledItemDelegate):
+    """What is behind the marked steps is one block, which the list draws."""
+
+    def paint(self, painter, option, index):
+        list_ = self.parent()
+        painter.setPen(list_.palette().color(
+            QPalette.HighlightedText if index.row() < list_.count_marked else QPalette.Text))
+        room = option.rect.adjusted(10, 0, -10, 0)
+        painter.drawText(room, Qt.AlignVCenter | Qt.TextSingleLine,
+                         list_.fontMetrics().elidedText(index.data(), Qt.ElideRight, room.width()))
+
+
 class Steps(QListWidget):
     """The last steps. Those from the top down to the pointer are marked, because all of them would be undone."""
 
     picked = Signal(int)        # how many
-    marked = Signal(int)
 
     def __init__(self, texts):
         super().__init__()
@@ -78,7 +89,7 @@ class Steps(QListWidget):
         self.setSelectionMode(QAbstractItemView.MultiSelection)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setTextElideMode(Qt.ElideRight)
+        self.setItemDelegate(_OnlyText(self))
         self.setMouseTracking(True)
         self.viewport().setAutoFillBackground(False)
         self.addItems([capital(text) for text in texts])
@@ -87,13 +98,24 @@ class Steps(QListWidget):
         for row in range(self.count()):
             self.item(row).setSizeHint(QSize(0, height))
         widest = max((self.fontMetrics().horizontalAdvance(self.item(row).text()) for row in range(self.count())), default=0)
-        self.setFixedSize(min(WIDEST, max(220, widest + 24)), height * self.count())
+        self.setFixedSize(min(WIDEST, max(220, widest + 28)), height * self.count())
 
     def mark(self, count):
         self.count_marked = count = min(max(1, count), self.count())
         for row in range(self.count()):
             self.item(row).setSelected(row < count)
-        self.marked.emit(count)
+        self.viewport().update()
+
+    def paintEvent(self, event):
+        if self.count():
+            block = self.visualItemRect(self.item(0)).united(self.visualItemRect(self.item(self.count_marked - 1)))
+            painter = QPainter(self.viewport())
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(self.palette().color(QPalette.Active, QPalette.Highlight))
+            painter.drawRoundedRect(block, 4, 4)
+            painter.end()
+        super().paintEvent(event)
 
     def mouseMoveEvent(self, event):
         if (row := self.indexAt(event.position().toPoint()).row()) >= 0:
@@ -193,19 +215,14 @@ class UndoButtons(QWidget):
         if not (texts := self.steps(redo)):
             return
         self.menu = menu = QMenu(self)
-        inside, self.list, about = QWidget(), Steps(texts), QLabel()
-        about.setForegroundRole(QPalette.PlaceholderText)
-        about.setContentsMargins(4, 5, 4, 2)
+        inside, self.list = QWidget(), Steps(texts)
         layout = QVBoxLayout(inside)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.list)
-        layout.addWidget(about)
         action = QWidgetAction(menu)
         action.setDefaultWidget(inside)
         menu.addAction(action)
-        name = self.arrows[redo].accessibleName()
-        self.list.marked.connect(lambda count: about.setText(f"{name} {count} action{'' if count == 1 else 's'}"))
 
         def pick(count):
             menu.close()

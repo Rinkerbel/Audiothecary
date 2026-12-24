@@ -82,9 +82,31 @@ class Step:
         return [row.book.title or row.book.path.stem for row in self.rows]
 
     def about(self):
-        """The same with the names of the books, for a list of steps."""
-        names = self.names()
-        return f"{self}: {short(names[0], 60)}{f' and {len(names) - 1} more' if len(names) > 1 else ''}"
+        """For the list of steps, so that the place to go back to is easy to find: what became what, in which book."""
+        count, name = len(self.rows), short(self.names()[0], 40)
+        if self.text.startswith("joining"):
+            return f"{self.text.replace('joining', 'joined')}: {name}"
+        if self.text.startswith("separating"):
+            return f"separated: {name}" if count == 1 else self.text.replace("separating", "separated")
+        if self.text:
+            return f"{self.text} of {name}"
+        if not self.changed:
+            how = "removed" if self.removed else "added"
+            return f"{how}: {name}" if count == 1 else f"{how} {books(count)}"
+        found = self.fields()
+        what = " and ".join(found) if len(found) < 3 else f"{found[0]}, {found[1]} and more"
+        if count > 1:
+            return f"{what} of {books(count)}"
+        row, old, new = self.changed[0]
+        # As it was called then, and not what later steps made of it.
+        name = short(next((state.tags[tag][0] for state in (old, new) for tag in ("ALBUM", "TITLE")
+                           if any(state.tags.get(tag, ()))), row.book.path.stem), 40)
+        if found == ["cover"]:
+            return f"cover removed ({name})" if new.cover == b"" else f"cover of {name}"
+        if len(found) > 1 or found == ["chapters"]:
+            return f"{what} of {name}"
+        value = next((values for tag, values in new.tags.items() if old.tags.get(tag) != values and any(values)), None)
+        return f"{what}: {short('; '.join(value), 40)} ({name})" if value else f"{what} removed ({name})"
 
     def details(self, back=False):
         """A line for everything that is different, for the debug log. With back, it was undone."""

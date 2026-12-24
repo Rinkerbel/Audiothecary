@@ -8,18 +8,21 @@ import pytest
 from PySide6.QtCore import QBuffer, QObject, Qt, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from test_app import cell, drop, finish, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 from converter.audio import engine
-from converter.audio.engine import read_book, read_cover
+from converter.audio.engine import Book, read_book, read_cover
 from converter.audio.listening import Result
 from converter.books import history
 from converter.window import app
 from converter.window.dialogs import TagEditor
 from converter.window.join_dialog import JoinDialog
 from converter.window.lookup_dialog import Choice
+from converter.window.table import Row
+from converter.window.undo_buttons import Steps
+from converter.window.widgets import wrap
 
 
 def said(window):  # noqa: F811
@@ -58,16 +61,16 @@ def test_a_cell_and_back(window, three):  # noqa: F811
     assert window.rows[place].book.author == "Ann" and three[0].book.is_edited()
     press(window, "Z")
     assert three[0].book.author == old and not three[0].book.is_edited()
-    assert said(window).startswith("Undone: author of 1 book: ") and window.table.selected_rows() == [three[0]]
+    assert said(window) == "Undone: author: Ann (Spice and Wolf, Vol. 1)" and window.table.selected_rows() == [three[0]]
     assert not window.edits.edits       # also for the next start
     press(window, "Y")
-    assert three[0].book.author == "Ann" and said(window).startswith("Redone: author of 1 book: ")
+    assert three[0].book.author == "Ann" and said(window) == "Redone: author: Ann (Spice and Wolf, Vol. 1)"
     press(window, "Z")
     press(window, "Shift+Z")
     assert three[0].book.author == "Ann" and window.edits.edits
     press(window, "Z")
     press(window, "Z")
-    assert not window.rows and said(window) == "Undone: adding 3 books: Spice and Wolf, Vol. 1 and 2 more"
+    assert not window.rows and said(window) == "Undone: added 3 books"
     press(window, "Z")
     assert said(window) == "Nothing to undo"
     press(window, "Y")
@@ -96,7 +99,7 @@ def test_many_books_are_one_step(window, three, cover, monkeypatch):  # noqa: F8
         texts.append(said(window).split(": ")[1])
     assert texts[1:] == ["chapters of 3 books", "author and narrator of 3 books", "narrator and genre of 3 books",
                          "cover of 3 books"]
-    assert [history.State.of(row.book) for row in three] == before and texts[0] == "changes of 3 books"
+    assert [history.State.of(row.book) for row in three] == before and texts[0] == "author, narrator and more of 3 books"
     assert [read_cover(row.book, TOOLS) for row in three] == covers and all(row.book.has_cover for row in three)
     for _ in range(4):
         window.undo(redo=True)
@@ -116,9 +119,9 @@ def test_removed_books_come_back(window, three):  # noqa: F811
     window.clear.click()
     assert not window.rows
     undo = window.arrows.arrows[False]
-    assert "Undo removing 2 books: " in undo.toolTip() and "(Ctrl+Z)" in undo.toolTip()
+    assert undo.toolTip() == wrap("Undo removed 2 books (Ctrl+Z)")
     undo.click()
-    assert window.rows == [order[0], order[2]] and said(window).startswith("Undone: removing 2 books")
+    assert window.rows == [order[0], order[2]] and said(window) == "Undone: removed 2 books"
     window.undo()
     assert window.rows == order and window.table.selected_rows() == [order[1]]
     window.undo(redo=True)
@@ -140,7 +143,9 @@ def test_the_arrows(window, three):  # noqa: F811
     width = arrows.width(), window.start_button.x()
     arrows.open(False)
     steps = arrows.list
-    assert [steps.item(n).text()[:19] for n in range(steps.count())] == ["Series of 1 book: S"] * 3 + ["Adding 3 books: Spi"]
+    assert not steps.parentWidget().findChildren(QLabel)       # the marked steps say enough
+    assert [steps.item(n).text() for n in range(steps.count())] == [
+        *(f"Series: {text} (Spice and Wolf, Vol. 1)" for text in ("Three", "Two", "One")), "Added 3 books"]
     assert [steps.item(n).isSelected() for n in range(4)] == [True, False, False, False]
     QTest.mouseMove(steps.viewport(), steps.visualItemRect(steps.item(2)).center())
     steps.mark(2)
@@ -160,6 +165,42 @@ def test_the_arrows(window, three):  # noqa: F811
     window.running = False
     window._refresh()
     assert undo.isEnabled()
+
+
+def test_what_a_step_is_called():
+    book = Book(Path("x/file 1.m4b"), tags={"ALBUM": ["Harbour 2"]}, chapters=[(0, "a")])
+    row = Row(book)
+    steps = history.History([row])
+    row.known = history.State.of(book)
+
+    def said(name, value):
+        book.set_cover(value) if name == "cover" else book.set(name, value)
+        steps.edited([row])
+        return steps.list()[0]
+    assert said("title", "The Long Winter") == "title: The Long Winter (Harbour 2)"
+    assert said("author", "A" * 50) == f"author: {'A' * 39}… (The Long Winter)"
+    assert said("author", "") == "author removed (The Long Winter)"
+    assert said("cover", b"x") == "cover of The Long Winter" and said("cover", b"") == "cover removed (The Long Winter)"
+    assert said("title", "") == "title removed (The Long Winter)" and said("genre", "Sea") == "genre: Sea (file 1)"
+    for name, text in (("author", "B"), ("narrator", "C"), ("genre", "D"), ("series", "E")):
+        book.set(name, text)
+    steps.edited([row])
+    assert steps.list()[0] == "author, narrator and more of file 1"
+    assert steps.list()[-1] == "title: The Long Winter (Harbour 2)"        # later steps do not change it
+
+
+def test_the_marked_steps_are_one_block(window):  # noqa: F811
+    steps = Steps(["title: One"] * 4)
+    steps.show()
+    steps.mark(3)
+    QApplication.processEvents()
+    picture = steps.grab().toImage()
+    x = steps.width() - 6       # beside the text
+    colors = [picture.pixelColor(x, y).rgb() for y in range(steps.height())]
+    end = steps.visualItemRect(steps.item(2)).bottom()
+    assert len(set(colors[5:end - 4])) == 1 and colors[5] not in colors[end + 1:]
+    QTest.keyClick(steps, Qt.Key_Down)
+    assert steps.count_marked == 4
 
 
 def test_the_text_goes_away(window, three):  # noqa: F811
@@ -195,12 +236,13 @@ def test_joining_and_separating(window, three, monkeypatch):  # noqa: F811
     window.table.select_rows([a, b])
     window.join_books()
     [book] = [row for row in window.rows if row.book.files]
+    name = book.book.title
     book.book.set("title", "Both")
     window._edited([book])
     assert joined(window) == {"joined": [["a.m4b", "b.m4b"]], "apart": []}
     window.undo()
     window.undo()
-    assert window.rows == order and said(window).startswith("Undone: joining 2 files: ")
+    assert window.rows == order and said(window) == f"Undone: joined 2 files: {name}"
     assert a.book.title == "Better" and not a.book.files and joined(window) == {"joined": [], "apart": []}
     window.undo()
     assert not a.book.is_edited()
@@ -214,7 +256,7 @@ def test_joining_and_separating(window, three, monkeypatch):  # noqa: F811
     apart = {row.book.path.stem: row for row in window.rows}
     assert apart["a"].book.title == "Better"        # its own edits are there again
     window.undo()
-    assert book in window.rows and book.book.title == "Both" and said(window).startswith("Undone: separating 1 book")
+    assert book in window.rows and book.book.title == "Both" and said(window) == "Undone: separated: Both"
     assert joined(window) == {"joined": [["a.m4b", "b.m4b"]], "apart": []}
     window.undo(redo=True)
     assert set(window.rows) == {*apart.values()} and joined(window) == {"joined": [], "apart": [["a.m4b", "b.m4b"]]}
@@ -237,7 +279,7 @@ def test_a_joined_book_whose_files_are_gone(window, three):  # noqa: F811
     window._edited([row])
     window.history.settled(row)         # as after replacing the originals
     window.undo()
-    assert said(window).startswith("Undone: title of 1 book: ") and row in window.rows
+    assert said(window).startswith("Undone: title: Both (") and row in window.rows
     window.undo()
     assert not c.book.is_edited() and a not in window.rows and row in window.rows
 

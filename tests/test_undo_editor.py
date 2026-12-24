@@ -78,7 +78,7 @@ def test_typing(editor):
     form = editor.scroll.widget()
     editor.fields["ISBN"].setFocus()
     back(editor)            # the key arrives in another field
-    assert title.text() == "Better" and title.hasFocus() and editor.arrows.said.text() == "Undone: title"
+    assert title.text() == "Better" and title.hasFocus() and editor.arrows.said.text() == "Undone: title: Best"
     back(editor)
     assert author.text() == "A B" and author.hasFocus()
     back(editor)
@@ -137,6 +137,7 @@ def test_clear_for_several_books(several):
     title, author = several.fields["title"], several.fields["author"]
     assert title.placeholderText() == DIFFERENT
     several._clear(title)
+    assert several._steps(False) == ["title removed"]
     assert title.placeholderText() == "(will be removed)" and dict(several.changes())["title"] == ""
     several._clear(author)
     back(several)
@@ -160,7 +161,7 @@ def test_other_tags(editor):
     editor.others.selectRow([name for name, _, _ in editor._rows()].index("MOOD"))
     editor.remove_tags()
     assert "MOOD" not in others(editor) and ("MOOD", "") in editor.changes()
-    assert [step.what for step in editor.done_steps] == ["adding a tag", "new tag", "tag GENRE2", "removing tag MOOD"]
+    assert [step.what for step in editor.done_steps] == ["added a tag", "new tag: fast", "tag GENRE2: fast", "removed tag MOOD"]
     back(editor)
     assert others(editor)["MOOD"] == "calm" and others(editor)["genre2"] == "fast"
     for _ in range(3):

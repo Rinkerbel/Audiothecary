@@ -42,8 +42,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Ctrl+Z undoes the last step, and Ctrl+Y brings it back.** That goes for everything that you change in one or many
   books, such as tags, covers and chapters, and for adding, removing, joining and separating books. It never changes a
   file, so press **Update tags** again if the old tags should be in there.
-- **Two arrows for undo and redo** are at the bottom of the window. The small arrow beside each lists the last steps, and
-  a click on one goes back to there at once.
+- **Two arrows for undo and redo** are at the bottom of the window. The small arrow beside each lists the last steps
+  with what was changed, and a click on one goes back to there at once.
 - **The tag editor has the same arrows, for everything that you do in it** before you save: typing, clearing, dates, the
   online lookup, other tags and chapters. Ctrl+Z goes to the field or chapter where it happened.
 - **The log says what you did:** books that come and go, every edit, what was undone, lookups, listening and settings, and
