@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog
 
 from converter.audio.engine import Book, read_book, read_cover
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Library, Record
+from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Known, Library, Record
 from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
 from converter.window.widgets import wrap
 from test_app import drop, wait, window  # noqa: F401  (fixture)
@@ -90,6 +90,7 @@ def test_the_library_remembers(edited, tmp_path):
     known.put([Record.of(edited)])          # without a look at the cover
     [found] = Library(tmp_path / "data").all()
     assert like(known, copy) and found.cover == JPEG and found.as_book().chapters == edited.chapters
+    edited.has_cover = True
     assert not like(known, edited)           # that is the book itself
     library.take(found, copy, library.KINDS)
     assert not like(known, copy)             # nothing would change
@@ -103,7 +104,7 @@ def ticks(dialog, row=0):
 
 def test_window_ticks(window, edited, tmp_path):  # noqa: F811
     books = [book(tmp_path / f"{n}.m4b", duration=length) for n, length in ((1, 1000), (2, 1000), (3, 1200))]
-    dialog = MetadataDialog(books, [Record.of(edited)], TOOLS)
+    dialog = MetadataDialog(books, [Known.of(Record.of(edited), library.EDITED)], TOOLS)
     assert ticks(dialog) == ticks(dialog, 1) == [PEOPLE, SERIES, CHAPTERS, OTHER]
     assert ticks(dialog, 2) == [SERIES, OTHER]      # another recording has other times, and maybe another narrator
     dialog.table.horizontalHeader().sectionClicked.emit(FIRST + KINDS.index(SERIES))
@@ -184,7 +185,7 @@ def test_what_is_offered(edited, tmp_path):
     whole.chapters = [(0, "One"), (900, "Two")]
     bare = named(tmp_path / "bare.m4b", title="Tale", author="Ann")
     [offer] = library.offers([bare], [whole, bare], known)
-    assert (offer.book, offer.title, offer.sure, offer.edited) == (bare, "Tale", True, False)
+    assert (offer.book, offer.title, offer.how, offer.known.how) == (bare, "Tale", library.SAME, library.LISTED)
     # Nothing that it lacks, although some of it is different.
     same = named(tmp_path / "same.m4b", title="Tale", author="Someone", narrator="Else", series="Other")
     same.chapters = [(0, "1"), (800, "2")]
@@ -192,11 +193,11 @@ def test_what_is_offered(edited, tmp_path):
     assert not library.offers([whole], [bare, whole], known)
     longer = named(tmp_path / "longer.m4b", length=2003, title="Tale")
     [offer] = library.offers([longer], [whole], known)
-    assert offer.missing and not offer.sure         # maybe another reading of it
+    assert offer.gets and offer.how == library.VERSION         # maybe another reading of it
     # Without a title and an author, only the length can say it, and it has to be the same.
     unknown = named(tmp_path / "x1.m4b", length=2000.4)
     [offer] = library.offers([unknown], [whole], known)
-    assert not offer.sure and offer.title == "Tale"
+    assert offer.how == library.MAYBE and offer.title == "Tale"
     for other in (named(tmp_path / "x2.m4b", length=2000.7), named(tmp_path / "x3.m4b", length=2000.4, title="Else"),
                   named(tmp_path / "x4.m4b", length=2000.4, author="Eve")):
         assert not library.offers([other], [whole], known)
@@ -204,7 +205,7 @@ def test_what_is_offered(edited, tmp_path):
     assert not library.offers([named(tmp_path / "x5.m4b", length=1700)], [short], known)
     known.put([Record.of(whole)])
     [offer] = library.offers([unknown], [], known)
-    assert not offer.sure and offer.edited
+    assert offer.how == library.MAYBE and offer.known.how == library.EDITED
 
 
 def test_hundreds_of_books(tmp_path):
@@ -259,7 +260,7 @@ def test_the_notice(window, m4b, tmp_path, monkeypatch):  # noqa: F811
 def test_why_there_is_nothing_to_tick(window, tmp_path):  # noqa: F811
     source = named(tmp_path / "a.m4b", title="Tale", author="Ann")
     target = named(tmp_path / "b.m4b", title="Tale")
-    dialog = MetadataDialog([target], [Record.of(source, b"")], TOOLS)
+    dialog = MetadataDialog([target], [Known.of(Record.of(source, b""))], TOOLS)
     tips = [dialog.table.item(0, FIRST + n).toolTip() for n in range(len(KINDS))]
     assert dialog.windowTitle() == "Copy metadata" and wrap("Already the same") == tips[KINDS.index(TITLE)]
     assert tips[KINDS.index(SERIES)] == wrap("The source has no series")

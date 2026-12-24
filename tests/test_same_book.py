@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 
 from converter.audio.engine import Book
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Library, Record
+from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Known, Library, Record
 from converter.books.same_book import Facts, difference
 from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
 from converter.window.table import Row
@@ -84,15 +84,15 @@ def test_the_offer(tmp_path, nothing):
     full.has_cover = True
     new = make(tmp_path, "Sword of Truth 01 - Wizard's First Rule (Unabridged)", length=36400, chapters=1)
     [offer] = library.offers([new], [new, full], nothing)
-    assert (offer.title, offer.sure, offer.missing) == (RULE, False, ("chapters", "cover", "title", "series", "author"))
+    assert (offer.title, offer.how, offer.gets) == (RULE, library.VERSION, ["chapters", "cover", "title", "series", "author"])
     # The same recording goes before another version, and then the closest length.
     close = replace(make(tmp_path, "close", length=36300, chapters=5, **FULL | {"title": "Wizards First Rule"}))
     assert library.offers([new], [new, full, close], nothing)[0].title == "Wizards First Rule"
     same = make(tmp_path / "other", new.path.stem, length=36401, author="Ann")
     [offer] = library.offers([new], [new, full, close, same], nothing)
-    assert offer.sure and not offer.missing
+    assert offer.how == library.SAME and offer.gets == ["author"]
     # Nothing is lacking, or only a narrator of another length.
-    whole = make(tmp_path, "whole", length=30000, chapters=3, **FULL)
+    whole = make(tmp_path, "whole", length=30000, chapters=25, **FULL)
     whole.has_cover = True
     assert not library.offers([whole], [full], nothing)
     whole.set("narrator", "")
@@ -100,16 +100,18 @@ def test_the_offer(tmp_path, nothing):
     # One that was edited before.
     nothing.put([Record.of(full, b"\xff\xd8\xff")])
     [offer] = library.offers([new], [new], nothing)
-    assert offer.edited and "cover" in offer.missing
+    assert offer.known.how == library.EDITED and "cover" in offer.gets
 
 
 def test_one_chapter_is_like_none(tmp_path, nothing):
     full = make(tmp_path, "full", chapters=30, title=RULE)
     new = make(tmp_path, "new", chapters=1, title=RULE)
     [offer] = library.offers([new], [full, new], nothing)
-    assert offer.sure
-    new.chapters.append((5, "Two"))
+    assert offer.how == library.SAME
+    new.chapters = [(n * 1300, f"Name {n}") for n in range(25)]
     assert not library.offers([new], [full, new], nothing)
+    new.chapters = new.chapters[:3]           # clearly fewer
+    assert library.offers([new], [full, new], nothing)
 
 
 def test_why_there_is_no_offer(tmp_path, nothing):
@@ -145,8 +147,8 @@ def ticked(dialog, row=0):
 def test_what_is_ticked(window, tmp_path, length, narrator, chapters):  # noqa: F811
     full = make(tmp_path, "full", chapters=30, **FULL, SUBTITLE="A tale", GENRE="Fantasy", PUBLISHER="House")
     new = make(tmp_path, "new", length=length, title="Wizards First Rule", PUBLISHER="Mine")
-    dialog = MetadataDialog([new], [Record.of(make(tmp_path, "b", title="Else")), Record.of(full, b"\xff\xd8\xff")], TOOLS)
-    assert dialog.sources[0].currentData().title == RULE
+    dialog = MetadataDialog([new], [Known.of(Record.of(make(tmp_path, "b", title="Else"))), Known.of(Record.of(full, b"\xff\xd8\xff"))], TOOLS)
+    assert dialog.sources[0].currentData().record.title == RULE
     assert ticked(dialog) == {TITLE, PEOPLE, SERIES, COVER, OTHER} | ({CHAPTERS} if chapters else set())
     warning, item = dialog.warning.text(), dialog.table.item(0, FIRST + KINDS.index(CHAPTERS))
     if length == 36001:

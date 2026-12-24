@@ -26,6 +26,7 @@ import base64, csv, datetime, html.parser, unicodedata, xml.etree.ElementTree  #
 from converter import ROOT
 from converter.online import lookup, sites
 
+NOT_PUBLIC = "Newer lookup sources cannot be looked for, because their address is not public"
 PLACE = "https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/sources/"
 INDEX = "index.json"            # the names of the files there
 SCHEMES = ("https",)
@@ -278,7 +279,7 @@ def check(folder, known, problems, online=True, debug=lambda text: None, newer=N
     and the new known. If something does not work, that is in the state, and debug hears about it.
     Nothing is changed.
     """
-    states, texts, known, remark = [], {}, dict(known), ""
+    states, texts, known, remark, hidden = [], {}, dict(known), "", set()
     for name, path in sorted((newer or {}).items()):
         found = about(path.read_bytes())
         states.append(State(name, found.name, found.version, status="Came with this version of the app"))
@@ -304,13 +305,24 @@ def check(folder, known, problems, online=True, debug=lambda text: None, newer=N
                     isinstance(name, str) and NAME.fullmatch(name) for name in names):
                 raise ValueError(f"{INDEX} is not a list of files")
             states += [State(name, "", None, PLACE + name) for name in names if name not in there]
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                debug(f"Did not look for new lookup sources: {type(error).__name__}: {error}")
+                remark = f"The list of default sources could not be read (error {error.code})."
+            else:
+                remark = NOT_PUBLIC + "."
+                debug(NOT_PUBLIC)
+                for state in states:        # none of them would be there
+                    if (state.address or "").startswith(PLACE):
+                        state.status = state.status or "Not checked"
+                        hidden.add(state.file)
         except Exception as error:
             debug(f"Did not look for new lookup sources: {type(error).__name__}: {error}")
             why = _problem(error).partition("(")[2] if isinstance(error, OSError) else "wrong answer)"
             remark = f"The list of default sources could not be read ({why}."
 
     def complete(state):
-        if state.address and online and not state.status.startswith("Cannot be read"):
+        if state.address and online and state.file not in hidden and not state.status.startswith("Cannot be read"):
             state.status = _look(state, texts.get(state.file), known,
                                  state.version is None and state.file in known, debug)
         elif not state.status:

@@ -4,8 +4,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from converter.audio import engine
@@ -16,7 +16,8 @@ from converter.window.work import Work
 
 BOOK, SOURCE, FIRST = range(3)
 KINDS = list(library.KINDS)
-NOTHING = "Nothing"
+NOTHING, OTHERS = "Nothing", "Another book…"
+MOST = 15           # other books in the list of a row
 MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library.SERIES: "series",
            library.CHAPTERS: "chapters", library.COVER: "cover", library.OTHER: "other tags"}
 
@@ -24,7 +25,7 @@ MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library
 def _why_not(record, book, kind, looking=False):
     """Why there is nothing to tick."""
     if kind == library.COVER and record.cover is None:
-        return "Looking for the cover…" if looking else "No cover is known"
+        return "Looking for the cover…" if looking else "The cover is not known"
     if not library.has(record, kind):
         return f"The source has no {MISSING[kind]}"
     if kind == library.CHAPTERS and library.chapters_do_not_fit(record, book):
@@ -46,21 +47,65 @@ def _shown(text, most=150):
     return text if len(text) <= most else text[:most] + "…"
 
 
-def _name(record):
-    return " · ".join(filter(None, (record.title, clock(record.duration), str(Path(record.place).parent.name))))
+def _name(known):
+    record = known.record
+    return " · ".join(filter(None, (record.title, clock(record.duration), f"{known.count} chapters" * (known.count > 1),
+                                    str(Path(record.place).parent.name))))
+
+
+class BookPicker(QDialog):
+    """One of very many books, with a field to search in. chosen() has the Known."""
+
+    def __init__(self, known, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Another book")
+        self.search = QLineEdit(placeholderText="Search for a title, an author or a folder", clearButtonEnabled=True)
+        self.list = QListWidget(uniformItemSizes=True)
+        for one in known:
+            item = QListWidgetItem(_name(one), self.list)
+            item.setData(Qt.UserRole, one)
+            item.setToolTip(wrap(one.record.place))
+        self.texts = [" ".join((one.record.title, one.record.author, one.record.place)).casefold() for one in known]
+        self.box = OkCancel(self)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.search)
+        layout.addWidget(self.list, 1)
+        layout.addWidget(self.box)
+        self.search.textChanged.connect(self._find)
+        self.list.itemDoubleClicked.connect(self.accept)
+        self.list.currentRowChanged.connect(self._refresh)
+        self.resize(640, 480)
+        settings.keep_size(self, "another_book")
+        self._refresh()
+
+    def _find(self, text):
+        words = text.casefold().split()
+        for row, of in enumerate(self.texts):
+            self.list.item(row).setHidden(not all(word in of for word in words))
+        self._refresh()
+
+    def _refresh(self, _=None):
+        self.box.button(self.box.StandardButton.Ok).setEnabled(bool(self.chosen()))
+
+    def chosen(self):
+        item = self.list.currentItem()
+        return item.data(Qt.UserRole) if item and not item.isHidden() else None
 
 
 class MetadataDialog(QDialog):
-    """records are the books that something can be copied from. chosen() has (book, Record, kinds) after exec().
+    """known are the books that something can be copied from, as Known. chosen() has (book, Record, kinds) after exec().
 
-    covers has {place: book} of those whose cover nobody read yet. That happens when one of them is chosen.
+    covers has {place: book} of those whose cover nobody read yet. That happens when one of them is chosen. of is the
+    Library that they are from.
     """
 
-    def __init__(self, books, records, tools, parent=None, covers=None):
+    def __init__(self, books, known, tools, parent=None, covers=None, of=None):
         super().__init__(parent)
         self.setWindowTitle("Copy metadata")
-        self.books, self.records, self.tools = books, list(records), tools
-        self.work, self.sources, self.from_file = Work(self), [], []
+        self.books, self.known, self.tools, self.of = books, list(known), tools, of
+        self.whole, self.looked, self.before, self.filling = {}, set(), {}, True
+        self._sort()
+        self.work, self.sources = Work(self), []
         self.covers, self.looking = covers or {}, Work(self)
         about = QLabel("Choose for every book which one to copy from, and tick what it should get. A click on a "
                        "heading ticks the whole column. With several rows selected, a tick counts for all of them.",
@@ -105,44 +150,78 @@ class MetadataDialog(QDialog):
             self.table.setItem(row, BOOK, item)
             source = QComboBox()
             source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            source.activated.connect(lambda _, row=row: self._show(row))
+            source.activated.connect(lambda _, row=row: self._activated(row))
             self.sources.append(source)
             self.table.setCellWidget(row, SOURCE, source)
             self._fill(row)
+        self.filling = False
         self.table.itemChanged.connect(self._ticked)
         self.resize(1000, 460)
         settings.keep_size(self, "metadata")
         self._count()
 
+    def _sort(self):
+        first = (library.LISTED, library.FILE)
+        self.shelf = library.Shelf(self.known)
+        self.others = [library.Shelf([one for one in self.known if (one.how in first) == wanted]) for wanted in (True, False)]
+
     def _fill(self, row, chosen=None):
         """The sources of one book, those that seem to be the same recording first, or else other versions of the book."""
         book, source = self.books[row], self.sources[row]
         own = {str(path) for path in book.originals}
-        others = [record for record in self.records if record.place not in own or record in self.from_file]
-        like = ([record for record in others if record.fits(book)]
-                or [record for record in others if record.may_fit(book)] or library.versions(book, others))
-        ones = {id(record) for record in like}
-        rest = sorted((record for record in others if id(record) not in ones),
-                      key=lambda record: (abs(record.duration - book.duration), record.title))
+        like = [one for one, _ in self.shelf.like(book)[1]]
+        rest = [one for shelf in self.others for one in shelf.near(book.duration, MOST + len(like) + 2)
+                if one not in like and one is not chosen and (one.record.place not in own or one.how == library.FILE)]
+        if chosen and chosen not in like:
+            rest = [chosen, *rest]
         source.clear()
         source.addItem(NOTHING, None)
-        for record in like:
-            source.addItem(_name(record), record)
+        for one in like:
+            source.addItem(_name(one), one)
         if like and rest:
             source.insertSeparator(source.count())
-        for record in rest:
-            source.addItem(_name(record), record)
-        useful = next((record for record in like if library.differences(record, book)
-                       or record.place in self.covers and not book.has_cover), None)
-        chosen = chosen if chosen is not None else useful
-        place = next((n for n in range(source.count()) if source.itemData(n) is chosen), 0) if chosen else 0
-        source.setCurrentIndex(place)
+        for one in rest[:MOST]:
+            source.addItem(_name(one), one)
+        if len(rest) > MOST:
+            source.insertSeparator(source.count())
+            source.addItem(OTHERS, OTHERS)
+        useful = next((one for one in like if one.gives(book) or library.differences(self._whole(one).record, book)), None)
+        chosen = chosen or useful
+        source.setCurrentIndex(next((n for n in range(source.count()) if chosen and source.itemData(n) is chosen), 0))
         self._show(row)
 
+    def _activated(self, row):
+        source = self.sources[row]
+        if source.currentData() != OTHERS:
+            self._show(row)
+            return
+        picker = BookPicker(sorted((one for one in self.known if one.record.place != str(self.books[row].originals[0])),
+                                   key=lambda one: (one.how != library.LISTED, one.record.title.casefold())), self)
+        picked = picker.chosen() if picker.exec() else None
+        self._fill(row, picked or self.before.get(row))
+
+    def _whole(self, one):
+        """With everything that is known about it, which is only read for those that are looked at."""
+        if id(one) not in self.whole:
+            self.whole[id(one)] = self.of.complete(one) if self.of else one
+        return self.whole[id(one)]
+
+    def _record(self, row):
+        """What is chosen for a book, or None."""
+        one = self.sources[row].currentData()
+        return self._whole(one).record if isinstance(one, library.Known) else None
+
+    def _can_look(self, row):
+        """Whether the cover of what is chosen there still has to be read."""
+        one = self.sources[row].currentData()
+        return (isinstance(one, library.Known) and id(one) not in self.looked and self._whole(one).record.cover is None
+                and (one.record.place in self.covers or one.how == library.SEEN and one.cover))
+
     def _show(self, row):
-        book, record = self.books[row], self.sources[row].currentData()
+        book, record = self.books[row], self._record(row)
+        self.before[row] = self.sources[row].currentData() if record else None
         changes, good = library.advised(record, book) if record else ({}, ())
-        if record and record.cover is None and record.place in self.covers:
+        if looking := self._can_look(row):
             self._look_for_covers()
         self.table.blockSignals(True)
         for column, kind in enumerate(KINDS, FIRST):
@@ -157,7 +236,7 @@ class MetadataDialog(QDialog):
                     tip += f"\nThe lengths differ by {_apart(record, book)}, so the times are probably wrong."
                 item.setToolTip(wrap(tip))
             elif record:
-                item.setToolTip(wrap(_why_not(record, book, kind, record.place in self.covers)))
+                item.setToolTip(wrap(_why_not(record, book, kind, looking)))
             self.table.setItem(row, column, item)
         self.table.blockSignals(False)
         self._count()
@@ -166,28 +245,34 @@ class MetadataDialog(QDialog):
         """In the background, those of the books that are chosen now."""
         if self.looking.busy:
             return
-        wanted = [record for source in self.sources if (record := source.currentData()) and record.cover is None
-                  and record.place in self.covers]
+        wanted = {id(one): one for row, source in enumerate(self.sources) if self._can_look(row)
+                  and (one := source.currentData())}
         if not wanted:
             return
-        books = [(record.place, self.covers[record.place]) for record in wanted]
+        self.looked |= set(wanted)
+
+        def read(one, tools):
+            if book := self.covers.get(one.record.place):
+                return engine.read_cover(book, tools)
+            path = Path(one.record.place)       # only read before, so it can be gone or another file by now
+            if not path.is_file() or path.stat().st_size != one.size:
+                return None
+            return engine.read_cover(engine.read_book(path, tools), tools)
 
         def job(stopped, _):
             tools, found = self.tools.until(stopped), {}
-            for place, book in books:
+            for number, one in wanted.items():
                 try:
-                    found[place] = engine.read_cover(book, tools) or b""
-                except (engine.ConversionError, OSError):
-                    found[place] = None
+                    found[number] = read(one, tools)
+                except Exception:       # the file can be anything by now
+                    found[number] = None
             return found
 
         def then(found, _):
-            for place in dict(books):
-                del self.covers[place]
-            for record in wanted:
-                record.cover = (found or {}).get(record.place)
+            for number, one in wanted.items():
+                self._whole(one).record.cover = (found or {}).get(number)
             for row, source in enumerate(self.sources):
-                if any(source.currentData() is record for record in wanted):
+                if id(source.currentData()) in wanted:
                     ticks = {column: self.table.item(row, column).checkState() for column in range(FIRST, FIRST + len(KINDS))
                              if self.table.item(row, column).flags() & Qt.ItemIsUserCheckable}
                     self._show(row)
@@ -226,14 +311,14 @@ class MetadataDialog(QDialog):
                      if (item := self.table.item(row, column)) and item.flags() & Qt.ItemIsUserCheckable
                      and item.checkState() == Qt.Checked]
             if kinds:
-                found.append((book, self.sources[row].currentData(), kinds))
+                found.append((book, self._record(row), kinds))
         return found
 
     def _warn(self):
         """What to know about chapters of a recording that is a little longer or shorter."""
         lines, column = [], FIRST + KINDS.index(library.CHAPTERS)
-        for row, (book, source) in enumerate(zip(self.books, self.sources)):
-            record, item = source.currentData(), self.table.item(row, column)
+        for row, book in enumerate(self.books[:len(self.sources)]):
+            record, item = self._record(row), self.table.item(row, column)
             if not record or not item or len(record.chapters) < 2:
                 continue
             name = f"{book.title or book.path.stem}: " if len(self.books) > 1 else ""
@@ -249,6 +334,8 @@ class MetadataDialog(QDialog):
         self.warning.setVisible(bool(lines))
 
     def _count(self):
+        if self.filling:
+            return          # once is enough, when all of them are there
         self._warn()
         count = len(self.chosen())
         self.box.button(self.box.StandardButton.Ok).setEnabled(bool(count))
@@ -277,12 +364,15 @@ class MetadataDialog(QDialog):
                 self._count()
                 MessageBox.warning(self, "Metadata", str(problem))
                 return
-            self.from_file += records       # also one of the same file, because it can have other tags now
-            self.records = records + self.records
-            alone = records[0] if len(records) == len(self.books) == 1 else None
+            new = [library.Known.of(record, library.FILE) for record in records]
+            self.known = new + self.known       # also one of the same file, because it can have other tags now
+            self._sort()
+            alone = new[0] if len(new) == len(self.books) == 1 else None
+            self.filling = True
             for row, book in enumerate(self.books):
-                new = next((record for record in records if record.fits(book)), alone)
-                self._fill(row, new or self.sources[row].currentData())
+                self._fill(row, next((one for one in new if one.record.fits(book)), alone) or self.before.get(row))
+            self.filling = False
+            self._count()
         self.add.setEnabled(False)
         self.note.setText(f"Reading {path.name}…")
         self.work.start(job, then)

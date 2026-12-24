@@ -210,13 +210,24 @@ def test_default_sources_that_are_not_there(folder, github, check):
     assert check().status == "No update address"
     (folder / YEN).unlink()
     assert check().offer.deleted
-    for index in (b"{", b"{}", b"[1]", b'["../evil.py"]', b'["a/b.py"]', b'["x.exe"]', b"\xff", None,
+    for index in (b"{", b"{}", b"[1]", b'["../evil.py"]', b'["a/b.py"]', b'["x.exe"]', b"\xff",
                   b'["https://x.test/a.py"]', b'["__init__.py"]'):
         github.files[INDEX] = index
         github.asked.clear()
         assert check(every=True) == [] and len(github.asked) == 1
         assert "default sources could not be read" in check.remark and len(check.debug) == 1
-    assert "(error 404)" in f"{(github.files.update({INDEX: None}), check(True), check.remark)}"
+
+
+def test_an_address_that_is_not_public(folder, github, check):
+    """As for a repository that only its owner can see: one line, and nothing else is asked there."""
+    del github.files[INDEX]
+    for name in (YEN, "other.py"):
+        (folder / name).write_bytes(made(1, address=github.address + name))
+    (folder / "away.py").write_bytes(made(1, address=github.address.replace("127.0.0.1", "localhost") + "away.py"))
+    states = {state.file: state.status for state in check(every=True)}
+    assert states[YEN] == states["other.py"] == "Not checked" and "404" in states["away.py"]
+    assert len(github.asked) == 2 and check.debug[0] == source_files.NOT_PUBLIC and len(check.debug) == 2
+    assert check.remark == source_files.NOT_PUBLIC + "."
 
 
 def test_the_sources_of_this_repository():

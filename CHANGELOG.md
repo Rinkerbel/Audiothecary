@@ -131,8 +131,8 @@ The text under a version becomes the text of its release on GitHub.
   files, or every file becomes one.
 - **The chapters of a book can be edited:** their names, when they start, and how many there are.
 - **Copy metadata from…** brings the title, names, series, chapters, cover or other tags of one book to another file, for one
-  or many books. The app remembers every book that you edited, and offers its metadata if you add the same recording from
-  another place. It also offers what a book in the list has and a new file lacks. If a long file does not say what it is,
+  or many books. The app remembers every book that it read or that you edited, and offers its metadata if you add the same
+  recording from another place. It also offers what a book in the list has and a new file lacks. If a long file does not say what it is,
   the app finds it by its length, and says that it only may be the same. It also finds another version of the same book, with
   another name or length, and then only fills what is empty. **Export metadata…** writes it into a file.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted

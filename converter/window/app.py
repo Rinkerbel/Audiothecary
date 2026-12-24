@@ -33,7 +33,8 @@ from converter.books import book_list, checks, data_folder, fill, settings, sugg
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
-from converter.books.library import Library, Record, offers, take, write
+from converter.books import library
+from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
 from converter.online import lookup, source_files
@@ -146,7 +147,8 @@ class Window(QMainWindow):
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
-        self.newly_read, self.library_lock = [], threading.Lock()
+        self.newly_read, self.just_seen = [], []
+        self.library_work = ThreadPoolExecutor(1)
         self.exporting = Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
@@ -658,7 +660,7 @@ class Window(QMainWindow):
         # Two quick drops of the same folder are read at the same time.
         if self._originals() & {engine.real(path) for path in book.originals}:
             return
-        self.edits.apply(book)
+        self.just_seen += self._saw([book])
         row = Row(book)
         self.model.add(row)
         self.history.added(row, self.batch)
@@ -689,8 +691,7 @@ class Window(QMainWindow):
     def _list_loaded(self, books, bad):
         known = self._originals()
         books = [book for book in books if not known & {engine.real(path) for path in book.originals}]
-        for book in books:
-            self.edits.apply(book)
+        self._remember_seen(self._saw(books))
         rows = list(map(Row, books))
         self._keep_in_library(books, new_only=True)
         self.restoring = False
@@ -831,6 +832,8 @@ class Window(QMainWindow):
                             + journal.listed([book.title or book.path.stem for book in self.just_added]))
                 self.just_added = []
             self.arrows.refresh()
+            seen, self.just_seen = self.just_seen, []
+            self._remember_seen(seen)
             self._look_in_library()
         if not found:
             self.left.setText("There were no audiobooks in what you added. Folders named Converted "
@@ -1241,33 +1244,65 @@ class Window(QMainWindow):
         their covers. A cover that was not changed is read from the file only once."""
         # The tags can change again before the background gets to them.
         kept = [(copy.copy(book), Record.of(book)) for book in books if book.is_edited()]
-        undone = [] if new_only else [str(book.originals[0]) for book in books if not book.is_edited()]
-        library, tools, lock = self.library, self.tools, self.library_lock
+        # Others are only on the list again, or their edits were written into the file, and stay known.
+        undone = [] if new_only else [str(book.originals[0]) for book in books
+                                      if not book.is_edited() and self.edits.knows(book)]
+        library, tools = self.library, self.tools
+        if not new_only:
+            library.expect([record for _, record in kept], undone)
 
         def work():
-            with lock:
-                try:
-                    for place in filter(library.knows, undone):
-                        library.forget([place])
-                    for book, record in kept:
-                        there = library.knows(record.place)
-                        if new_only and there or self.closing.is_set():
-                            continue
-                        if book.new_cover is not None or not there and tools:
-                            try:
-                                record.cover = engine.read_cover(book, tools) or b""
-                            except (engine.ConversionError, OSError):
-                                pass
-                        library.put([record])
-                except Exception as error:      # the edits themselves are kept elsewhere
-                    if not self.closing.is_set():
-                        self.signals.log.emit(f"The library of metadata could not be written: {error}")
+            library.flush()
+            for place in filter(library.knows, undone):
+                library.forget([place])
+            for book, record in kept:
+                there = library.knows(record.place)
+                if new_only and there or self.closing.is_set():
+                    continue
+                if book.new_cover is not None or not there and tools:
+                    try:
+                        record.cover = engine.read_cover(book, tools) or b""
+                    except (engine.ConversionError, OSError):
+                        pass
+                library.put([record])
         if kept or undone:
-            threading.Thread(target=work, daemon=True).start()
+            self._in_library(work)
+
+    def _in_library(self, work):
+        """One after the other, so that an older state never replaces a newer one."""
+        def safely():
+            try:
+                work()
+            except Exception as error:      # the edits themselves are kept elsewhere
+                if not self.closing.is_set():
+                    self.signals.log.emit(f"The library of metadata could not be written: {error}")
+        self.library_work.submit(safely)
+
+    def _saw(self, books):
+        """(Record, …) for Library.see(), of books that were just read. Brings back their edits too."""
+        seen = []
+        for book in books:
+            record = Record.of(book)
+            self.edits.apply(book)
+            seen.append((record, book.file_has_cover, book.size, book.is_edited()))
+        return seen
+
+    def _remember_seen(self, seen):
+        self.library.see(seen)
+        self._in_library(self.library.flush)
+
+    def _note_taken_out(self, book, size):
+        """This book was written into a file of this size. What the user took out on purpose is not offered for it."""
+        try:
+            before = self.library.taken_out().get(book.size, ())
+            if names := was_taken_out(book) | still_out(before, book):
+                self.library.take_out(size, names)
+        except Exception as error:
+            self._log(f"The library of metadata could not be written: {error}")
 
     def _look_in_library(self):
-        """Whether books that were just added are known already: edited before in another place, or also in the list
-        with more metadata, maybe as another version. This only offers it."""
+        """Whether books that were just added are known already: edited or read before, or also in the list with more
+        metadata, maybe as another version. This only offers it."""
         books, self.newly_read = [book for book in self.newly_read if not book.is_edited()
                                   and str(book.originals[0]) not in self.refused], []
         try:
@@ -1282,25 +1317,39 @@ class Window(QMainWindow):
         if not self.known_before.isHidden():
             found = [offer for offer in self.offered if id(offer.book) in there and not offer.book.is_edited()
                      and all(offer.book is not new.book for new in found)] + found
-        self.offered, count, one = found, len(found), found[0]
-        if versions := [offer for offer in found if offer.missing]:
-            has = [name for name in ("chapters", "cover", "title", "series", "author", "narrator")
-                   if any(name in offer.missing for offer in versions)]
-            has = " and ".join(filter(None, [", ".join(has[:-1]), has[-1]]))
-            text = (f"You have another version of {one.title} with {has}." if count == 1 else
-                    f"You have other versions of {count} of the new books, with {has}." if len(versions) == count else
-                    f"{count} of the new books are known already, {len(versions)} of them as another version.")
-        elif not all(offer.sure for offer in found):
-            text = (f"This may be the same recording as {one.title}." if count == 1 else
-                    f"{count} of the new books may be the same recordings as others that the app knows.")
-        elif not all(offer.edited for offer in found):
-            text = (f"{one.title} is known already, with more metadata than the new file has." if count == 1 else
-                    f"{count} of the new books are known already, with more metadata than their files have.")
-        else:
-            text = ("You edited this book before in another place." if count == len(books) == 1 else
-                    f"You edited {count} of the new books before in another place.")
+        self.offered = found
+        text = self._about_offers(found, len(books))
         journal.say(text)
         self.known_before.tell(text)
+
+    @staticmethod
+    def _about_offers(found, new):
+        count, one = len(found), found[0]
+        versions = [offer for offer in found if offer.how == library.VERSION]
+
+        def what(some, number=0):
+            has = [f"{number} chapters" if number and name == "chapters" else name
+                   for name in ("chapters", "cover", "title", "series", "author", "narrator")
+                   if any(name in offer.gets for offer in some)]
+            return " and ".join(filter(None, [", ".join(has[:-1]), *has[-1:]]))
+        if versions:
+            if count == 1:
+                return (f"{'The app knows' if one.known.how == library.SEEN else 'You have'} another version of "
+                        f"{one.title} with {what(versions)}.")
+            return (f"You have other versions of {count} of the new books, with {what(versions)}." if len(versions) == count
+                    else f"{count} of the new books are known already, {len(versions)} of them as another version.")
+        if any(offer.how == library.MAYBE for offer in found):
+            return (f"This may be the same recording as {one.title}." if count == 1 else
+                    f"{count} of the new books may be the same recordings as others that the app knows.")
+        if count == 1 and one.known.record.place == str(one.book.originals[0]):
+            return f"The file of {one.title} had more before: {what(found, one.known.count)}."
+        if count == 1 and one.known.how == library.SEEN:
+            return f"The app knows this recording of {one.title} with {what(found, one.known.count)}."
+        if not all(offer.known.how == library.EDITED for offer in found):
+            return (f"{one.title} is known already, with more metadata than the new file has." if count == 1 else
+                    f"{count} of the new books are known already, with more metadata than their files have.")
+        return ("You edited this book before in another place." if count == new == 1 else
+                f"You edited {count} of the new books before in another place.")
 
     def _refuse_known(self):
         """Closed, so these books are not offered again until the next start."""
@@ -1320,17 +1369,16 @@ class Window(QMainWindow):
         if not rows:
             return
         try:
-            records = self.library.all()
+            known = self.library.known()
         except Exception as error:
             self._log(f"The library of metadata could not be read: {error}")
-            records = []
-        places = {record.place for record in records}
-        records += [Record.of(row.book, row.book.new_cover) for row in self.rows
-                    if str(row.book.originals[0]) not in places]
+            known = []
+        known = library.sources([Known.of(Record.of(row.book, row.book.new_cover), library.LISTED, row.book.has_cover)
+                                 for row in self.rows], known)
         # What the library knows of a book of the list may not have its cover.
         covers = {str(row.book.originals[0]): row.book for row in self.rows
                   if row.book.has_cover and row.book.new_cover is None and row.status != MISSING}
-        dialog = MetadataDialog([row.book for row in rows], records, self.tools, self, covers)
+        dialog = MetadataDialog([row.book for row in rows], known, self.tools, self, covers, self.library)
         if dialog.exec():
             chosen = dialog.chosen()
             for book, record, kinds in chosen:
@@ -2017,6 +2065,8 @@ class Window(QMainWindow):
 
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
+        self._note_taken_out(row.book, book.size)
+        self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
         self.covers.forget()
         if row.book.files:
@@ -2037,6 +2087,7 @@ class Window(QMainWindow):
             target = next(target for r, target, _ in self.job if r is row)
             if target and target != row.book.path:
                 self._remember_made(row, target)
+                self._note_taken_out(row.book, row.new_size)
         self.model.refresh(row)
         if row in self.table.selected_rows():
             self._show_details()
@@ -2107,6 +2158,10 @@ class Window(QMainWindow):
         QApplication.sendPostedEvents(self.signals)
         self.log_file.flush()
         self.closing.set()
+        try:
+            self.library.finish()
+        except Exception as error:
+            journal.say(f"The library of metadata could not be written: {error}")
         self._save_columns()
         settings.save_place(self)
         standing = self.info.standing

@@ -1,16 +1,21 @@
 """Metadata of books apart from their files: taking it from one book to another, a file with it, and what the app
-remembers of every book that was edited. No window code in here.
+remembers of every book that it read or that was edited. No window code in here.
 
 What is remembered is in a small database, because every edit then only writes the book that it is about.
 """
 
 import base64
+import copy
+import hashlib
 import json
+import re
 import sqlite3
+import threading
 import time
 from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from contextlib import closing
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -28,10 +33,18 @@ CLOSE = 0.01                # as part of the length: times that can be moved to 
 SAME_ALONE, LONG = 0.5, 30 * 60     # seconds, for a book that nothing but its length is known of
 FILE_KIND, FILE_VERSION = "audiobook metadata", 1
 MOST_BYTES = 500_000_000
+MOST_SEEN, MOST_OF_ONE = 5000, 3        # books that were only read, and how many states of one file
+EDITED, LISTED, SEEN, FILE = "edited", "listed", "seen", "file"         # where something is known from
+_AUTOMATIC = re.compile(r"\W*(?:(?:chapter|track|part|kapitel|hoofdstuk|teil|deel|disc|cd|file)\W*)?\d*\W*", re.IGNORECASE)
 # The tags that the other kinds are about, and what a program writes about itself.
 _NOT_OTHER = {"TITLE", "ALBUM", "SUBTITLE", "ARTIST", "AUTHOR", "COMPOSER", "NARRATOR", "GROUPING", "ENCODER",
               "ENCODED_BY", "TRACK", "DISC", *engine.LONE_PARTS, *engine.OTHER_SERIES, *engine.OTHER_PARTS,
               *(tag for pair in engine.SERIES_TAGS for tag in pair)}
+
+
+# What says which book it is.
+_FOR_NAMES = {"ALBUM", "TITLE", "ARTIST", "COMPOSER", "NARRATOR", "ASIN", "GROUPING", *engine.LONE_PARTS,
+              *engine.OTHER_SERIES, *engine.OTHER_PARTS, *(tag for pair in engine.SERIES_TAGS for tag in pair)}
 
 
 class CannotRead(Exception):
@@ -52,6 +65,7 @@ class Record:
     lost: tuple = ("", 0)
     cover: bytes | None = None
     when: float = 0
+    how = "edited"      # where it is known from, see Known. This is not a field, so it is not written into files.
 
     @classmethod
     def of(cls, book, cover=None):
@@ -130,37 +144,63 @@ def apart(record, book):
 
 def advised(record, book):
     """({kind: changes}, the kinds that make sense). As differences(), but another recording only fills what is empty,
-    where something is. Its narrator and its chapters are for about the same length."""
-    changes = differences(record, book)
-    if abs(record.duration - book.duration) <= SAME_LENGTH:
-        return changes, set(changes)
+    where something is, and so does one that was only read. Its narrator and chapters are for about the same length."""
+    changes, more = differences(record, book), len(record.chapters) > len(book.chapters)
+    if abs(record.duration - book.duration) <= SAME_LENGTH and record.how != SEEN:
+        return changes, {kind for kind in changes if kind != CHAPTERS or more or record.how != LISTED or len(book.chapters) < 2}
     close, good = apart(record, book) <= CLOSE, set()
     for kind, some in changes.items():
         if kind == CHAPTERS:
-            good |= {kind} if close else set()
+            good |= {kind} if close and (more or record.how != SEEN) else set()
         elif empty := [change for change in some if not change[1] and (close or change[0] != "narrator")]:
             changes[kind] = empty
             good.add(kind)
     return changes, good
 
 
-@dataclass
+def are_automatic(names):
+    """Whether they only count, such as "Track 01". Then they say nothing about the book."""
+    return all(_AUTOMATIC.fullmatch(name) for name in names)
+
+
+@dataclass(eq=False)
 class Known:
-    """A book that another one could get something from. cover says whether it has one."""
+    """A book that another one could get something from. The record of one that was only read is not complete here, see
+    Library.complete()."""
     record: Record
-    edited: bool        # it is one that was edited before, and not one of the list
-    cover: bool
+    how: str                # EDITED, LISTED, SEEN or FILE
+    cover: bool             # whether it has one
+    count: int = 0          # of its chapters
+    named: bool = False     # whether those have names of their own
+    size: int = 0           # of the file, for one that was only read
+    digest: str = ""        # empty if the record is complete
+    mark: str = ""          # which chapters
+    has: tuple = ()         # what it has, in the order in which it is told to the user
+
+    @classmethod
+    def of(cls, record, how=LISTED, cover=None, size=0, digest=""):
+        known, record.how = record.as_book(), how
+        cover = bool(record.cover) if cover is None else bool(cover)
+        return cls(record, how, cover, len(record.chapters), not are_automatic(name for _, name in record.chapters), size,
+                   digest, _mark(record.chapters), (*["chapters"] * (len(record.chapters) > 1), *["cover"] * cover,
+                            *(name for name in ("title", "series", "author", "narrator") if known.get(name))))
 
     @cached_property
     def facts(self):
         return Facts(self.record.as_book())
 
-    @cached_property
-    def has(self):
-        """What it has, in the order in which it is told to the user."""
-        known = self.record.as_book()
-        return [*["chapters"] * (len(known.chapters) > 1), *["cover"] * bool(self.cover),
-                *(name for name in ("title", "series", "author", "narrator") if known.get(name))]
+    def gives(self, book, without=()):
+        """What the book lacks and this one has. without has what somebody took out of it on purpose, see was_taken_out."""
+        def lacks(name):
+            if name == "cover":
+                return not book.has_cover
+            if name != "chapters":
+                return not book.get(name)
+            count = len(book.chapters)
+            return count < 2 or self.count > count and (
+                self.count >= 1.5 * count + 2 or self.named and are_automatic(book.chapter_names))
+        return [name for name in self.has if lacks(name)
+                and (self.mark if name == "chapters" else name) not in without]
 
 
 def lacking(book):
@@ -169,76 +209,133 @@ def lacking(book):
             *(name for name in ("title", "series", "author", "narrator") if not book.get(name))]
 
 
-def _versions(book, known):
-    """[(Known, what the book would get)] of other versions of the same book, the closest length first."""
-    facts, missing, own, found = Facts(book, book.originals[0].stem), lacking(book), {str(p) for p in book.originals}, []
-    for other in known if missing else ():
-        gets = [name for name in other.has if name in missing
-                and (name != "narrator" or apart(other.record, book) <= CLOSE)]
-        if gets and other.record.place not in own and not difference(facts, other.facts):
-            found.append((other, gets))
-    return sorted(found, key=lambda one: (abs(one[0].record.duration - book.duration), -len(one[0].has)))
+SAME, MAYBE, VERSION = "same", "maybe", "version"
 
 
-def versions(book, records):
-    """Those records that are of another version of this book and have something that it lacks, the best one first."""
-    return [other.record for other, _ in _versions(book, [Known(record, False, record.cover) for record in records])]
+class Shelf:
+    """Finds what is known about a book, also among thousands."""
+
+    def __init__(self, known):
+        self.known = sorted(known, key=lambda one: one.record.duration)
+        self.lengths = [one.record.duration for one in self.known]
+
+    @cached_property
+    def _index(self):
+        """Words, names and volumes: the books with them."""
+        words, names, volumes = defaultdict(list), defaultdict(list), defaultdict(list)
+        for one in self.known:
+            for word in one.facts.words:
+                words[word].append(one)
+            for name in one.facts.own[0]:
+                names[name].append(one)
+            volumes[one.facts.own[1:]].append(one)
+        return words, names, volumes
+
+    def near(self, length, most):
+        """Those with the closest lengths."""
+        place = bisect_left(self.lengths, length)
+        some = self.known[max(0, place - most):place + most]
+        return sorted(some, key=lambda one: (abs(one.record.duration - length), one.record.title))[:most]
+
+    def candidates(self, facts):
+        """Those that could be another version. A word that very many have says nothing."""
+        words, names, volumes = self._index
+        most, found = max(50, len(self.known) // 50), {}
+        groups = [group for word in facts.words if len(group := words.get(word, ())) <= most]
+        groups += [names.get(name, ()) for name in facts.own[0]]
+        if all(facts.own[1:]):
+            groups.append(volumes.get(facts.own[1:], ()))
+        for group in groups:
+            found |= dict.fromkeys(group)
+        return list(found)
+
+    def like(self, book, without=()):
+        """(SAME, MAYBE, VERSION or nothing, [(Known, what the book would get)]), the best one first.
+
+        SAME is the same recording, MAYBE only has the same length, and VERSION is of the same book. What is known about
+        the file itself only counts if it had more before.
+        """
+        own = {str(path) for path in book.originals}
+
+        def useful(one):
+            return one.how == FILE or one.record.place not in own or one.how != LISTED and one.gives(book, without)
+
+        def order(entry):
+            one, gets = entry
+            return (one.how != FILE, not gets, "chapters" not in gets, (EDITED, LISTED, SEEN, FILE).index(one.how),
+                    -one.named, -one.count, -len(one.has), -one.record.when)
+        near = [one for one in self.known[bisect_left(self.lengths, book.duration - SAME_LENGTH):
+                                          bisect_right(self.lengths, book.duration + SAME_LENGTH)] if useful(one)]
+        for fits, how in ((Record.fits, SAME), (Record.may_fit, MAYBE)):
+            if found := [(one, one.gives(book, without)) for one in near if fits(one.record, book)]:
+                return how, sorted(found, key=order)
+        found = self.versions(book, without)
+        return VERSION if found else "", found
+
+    def versions(self, book, without=()):
+        """As like(), for other versions of the same book that have something it lacks: the closest length first."""
+        own, found = {str(path) for path in book.originals}, []
+        facts = Facts(book, book.originals[0].stem)
+        for one in self.candidates(facts):
+            gets = [name for name in one.gives(book, without)
+                    if name != "narrator" or apart(one.record, book) <= CLOSE]
+            if gets and one.record.place not in own and not difference(facts, one.facts):
+                found.append((one, gets))
+        return sorted(found, key=lambda entry: (abs(entry[0].record.duration - book.duration), -len(entry[0].has),
+                                                -entry[0].count))
 
 
 @dataclass
 class Offer:
     """Where a book that was just added could get its metadata from."""
     book: engine.Book
-    title: str              # of the other one
-    sure: bool              # otherwise only the length says that it is the same recording
-    edited: bool            # see Known
-    missing: tuple = ()     # for another version of the book: what the new one lacks
+    known: Known
+    how: str        # SAME, MAYBE or VERSION
+    gets: list      # what the book lacks and would get
+
+    @property
+    def title(self):
+        return self.known.record.title
 
 
 def offers(books, listed, library, say=None):
-    """An Offer for every one of these books that is known already: edited before, or in the list with more metadata.
+    """An Offer for every one of these books that is known already, with something that it does not have.
 
     First the same recording, then one of the same length if nothing says what the book is, and then another version of
     the book. say(text) hears why there is none for a book that lacks something.
     """
-    ours = [Known(Record.of(other), False, other.has_cover) for other in listed]
-    listed_places = {known.record.place for known in ours}
-    before, found = library.known(), []
-    every = [*ours, *(known for known in before if known.record.place not in listed_places)]
-    # By their length, because there can be many. The newest of those that were edited comes first.
-    sides = [(some, [known.record.duration for known in some]) for some in
-             (sorted(side, key=lambda known: known.record.duration) for side in (before, ours))]
+    shelf = Shelf([*(Known.of(Record.of(other), LISTED, other.has_cover) for other in listed), *library.known()])
+    taken_out, found = library.taken_out() if books else {}, []
     for book in books:
-        own, missing, ways = {str(path) for path in book.originals}, set(lacking(book)), []
-        for some, lengths in sides:
-            near = some[bisect_left(lengths, book.duration - SAME_LENGTH):
-                        bisect_right(lengths, book.duration + SAME_LENGTH)]
-            ways += sorted((known for known in near if known.record.place not in own and (
-                differences(known.record, book) if known.edited else missing.intersection(known.has))),
-                key=lambda known: -known.record.when if known.edited else 0)
-        for fits, sure in ((Record.fits, True), (Record.may_fit, False)):
-            if good := next((known for known in ways if fits(known.record, book)), None):
-                found.append(Offer(book, good.record.title, sure, good.edited))
-                break
-        else:
-            if others := _versions(book, every):
-                good, gets = others[0]
-                found.append(Offer(book, good.record.title, False, good.edited, tuple(gets)))
-            elif say and missing:
-                say(_why_none(book, [known for known in every if known.record.place not in own]))
+        without = taken_out.get(book.size, ())
+        how, ways = shelf.like(book, without)
+        own = {str(path) for path in book.originals}
+        good = next(((one, gets) for one, gets in ways if gets or one.how == EDITED and one.record.place not in own
+                     and set(differences(one.record, book)) - {_KIND_OF[name] for name in map(_plain, without)}), None)
+        if not good and how != VERSION and (ways := shelf.versions(book, without)):
+            how, good = VERSION, ways[0]
+        if good:
+            found.append(Offer(book, good[0], how, good[1]))
+        elif say and set(lacking(book)) - set(map(_plain, without)):
+            say(_why_none(book, shelf, own))
     return found
 
 
-def _why_none(book, every):
+_KIND_OF = {"chapters": CHAPTERS, "cover": COVER, "title": TITLE, "series": SERIES, "author": PEOPLE, "narrator": PEOPLE}
+
+
+def _why_none(book, shelf, own):
     """For the debug log: what is most like this book, and why it is not offered."""
     name = f"No metadata to offer for “{short(book.title or book.path.stem, 60)}”"
+    facts, place = Facts(book, book.originals[0].stem), bisect_left(shelf.lengths, book.duration)
+    every = [one for one in [*shelf.candidates(facts), *shelf.known[max(0, place - 10):place + 10]]
+             if one.record.place not in own]
     if not every:
         return f"{name}: no other book is known"
-    facts = Facts(book, book.originals[0].stem)
 
-    def alike(known):
-        words = facts.words | known.facts.words
-        return len(facts.words & known.facts.words) / max(1, len(words)), -abs(known.record.duration - book.duration)
+    def alike(one):
+        words = facts.words | one.facts.words
+        return len(facts.words & one.facts.words) / max(1, len(words)), -abs(one.record.duration - book.duration)
     other = max(every, key=alike)
     why = difference(facts, other.facts) or "it has nothing that is missing here"
     seconds = other.record.duration - book.duration
@@ -316,17 +413,84 @@ def read(path):
 
 # ---------------------------------------------------------------- what the app remembers
 
+def _digest(record, cover):
+    text = json.dumps([sorted(record.tags.items()), record.chapters, round(record.duration, 1), bool(cover)])
+    return hashlib.sha256(text.encode()).hexdigest()[:20]
+
+
+def was_taken_out(book):
+    """What the file of a book has, and the edited book no longer, so that nobody is asked whether it is missing. For
+    chapters with which ones, because others can be found for the book later."""
+    before = copy.copy(book)
+    before.undo_edits()
+    fewer = {_mark(before.chapters)} if len(book.chapters) < len(before.chapters) else set()
+    return set(lacking(book)) - set(lacking(before)) - {"chapters"} | fewer
+
+
+def still_out(names, book):
+    """Which of these from an earlier time this book still does not have."""
+    return {name for name in names if name != _plain(name) or name in lacking(book)}
+
+
+def _mark(chapters):
+    """Tells these chapters from others."""
+    text = json.dumps([[round(start, 1), name] for start, name in chapters])
+    return f"chapters:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
+
+
+def _plain(name):
+    return name.partition(":")[0]
+
+
+def sources(listed, known):
+    """What somebody can choose from: all of these Known, but only once for every file, unless it had more before."""
+    best = {}
+    for one in sorted([*known, *listed], key=lambda one: ((EDITED, LISTED, SEEN).index(one.how), -one.record.when)):
+        there = best.setdefault(one.record.place, [])
+        if not any(other.count >= one.count and set(other.has) >= set(one.has) for other in there):
+            there.append(one)
+    return [one for some in best.values() for one in some]
+
+
 class Library:
-    """The metadata of every book that was edited, also after it is gone from the list."""
+    """The metadata of every book that was edited, and what was in the files of all others that were read, also after they
+    are gone from the list.
+
+    What see() and expect() get is known at once, and flush() and put() write it, which can be in the background.
+    """
 
     def __init__(self, folder):
         self.file = Path(folder) / "library.db"
+        self.lock = threading.RLock()       # for what is in memory
+        self.writing = threading.Lock()
+        self.waiting, self.expected = [], {}
+        self.loaded = {}                    # (place, digest): Known, so that thousands are only read once
 
     def _open(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         base = sqlite3.connect(self.file, timeout=10)
         base.execute("create table if not exists books (place text primary key, duration real, data text, cover blob)")
+        base.execute("create table if not exists seen (place text, digest text, data text, cover int, count int, size int, "
+                     "seen real, primary key (place, digest))")
+        base.execute("create table if not exists taken_out (size int primary key, names text)")
         return base
+
+    # ---- those that were edited
+
+    def expect(self, records, undone=()):
+        """They will be written, but maybe after their covers are read. Those that were undone are forgotten."""
+        with self.lock:
+            self.expected |= {record.place: record for record in records}
+            for place in undone:
+                self.expected.pop(place, None)
+
+    def finish(self):
+        """Before the app closes: what is still to be written, without a look at the covers."""
+        self.flush()
+        with self.lock:
+            left = list(self.expected.values())
+        if left:
+            self.put(left)
 
     def put(self, records):
         """Replaces what was known. A record without a look at the cover keeps the one from before."""
@@ -337,29 +501,132 @@ class Library:
                     "data = excluded.data, cover = coalesce(excluded.cover, cover)",
                     (record.place, record.duration, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False),
                      record.cover))
+        with self.lock:
+            for record in records:
+                if self.expected.get(record.place) is record:
+                    del self.expected[record.place]
 
-    def _read(self, where="", values=()):
+    def all(self):
+        """The edited ones with their covers, the newest first."""
         if not self.file.exists():
             return []
         with closing(self._open()) as base:
-            found = base.execute(f"select data, cover from books {where}", values).fetchall()
+            found = base.execute("select data, cover from books").fetchall()
         records = [Record(**json.loads(data) | {"cover": cover}) for data, cover in found]
         return sorted(records, key=lambda record: -record.when)
 
-    def all(self):
-        return self._read()
-
     def knows(self, place):
-        return bool(self._read("where place = ?", (str(place),)))
-
-    def known(self):
-        """All of them as Known, without reading the covers."""
         if not self.file.exists():
-            return []
+            return False
         with closing(self._open()) as base:
-            found = base.execute("select data, coalesce(length(cover), 0) from books").fetchall()
-        return [Known(Record(**json.loads(data)), True, bool(cover)) for data, cover in found]
+            return bool(base.execute("select 1 from books where place = ?", (str(place),)).fetchone())
 
     def forget(self, places):
+        with self.lock:
+            for place in places:
+                self.expected.pop(place, None)
         with closing(self._open()) as base, base:
             base.executemany("delete from books where place = ?", [(place,) for place in places])
+
+    # ---- those that were read
+
+    def see(self, records):
+        """[(Record, whether it has a cover, size of the file, whether what was edited is still about this file)] of what
+        is in files."""
+        with self.lock:
+            self.waiting += [(record, bool(cover), size, mine, _digest(record, cover))
+                             for record, cover, size, mine in records]
+
+    def take_out(self, size, names):
+        """The file of this size was written without them on purpose."""
+        with closing(self._open()) as base, base:
+            base.execute("insert or replace into taken_out values (?, ?)", (size, json.dumps(sorted(names))))
+
+    def taken_out(self):
+        """{size of a file: what somebody took out of it}"""
+        if not self.file.exists():
+            return {}
+        with closing(self._open()) as base:
+            return {size: json.loads(names) for size, names in base.execute("select size, names from taken_out")}
+
+    def flush(self):
+        with self.writing:
+            self._flush()
+
+    def _flush(self):
+        with self.lock:
+            now = list(self.waiting)
+        if not now:
+            return
+        with closing(self._open()) as base, base:
+            edited = {}
+            for place in {record.place for record, _, _, mine, _ in now if not mine}:
+                if row := base.execute("select data, coalesce(length(cover), 0) from books where place = ?",
+                                       (place,)).fetchone():
+                    edited[place] = Record(**json.loads(row[0])), bool(row[1]), 0
+            # The edits were written into the file, or this is another file by now. Later edits would replace what is
+            # known from before, so that stays here.
+            old = [(record, cover, size, _digest(record, cover)) for record, cover, size in edited.values()]
+            base.executemany(
+                "insert into seen values (?, ?, ?, ?, ?, ?, ?) on conflict (place, digest) do update set "
+                "seen = excluded.seen, size = max(size, excluded.size)",
+                [(record.place, digest, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False), cover,
+                  len(record.chapters), size, record.when) for record, cover, size, digest in
+                 [*old, *((record, cover, size, digest) for record, cover, size, _, digest in now)]])
+            for place in {record.place for record, *_ in now}:
+                states = base.execute("select digest from seen where place = ? order by seen desc", (place,)).fetchall()
+                if len(states) > MOST_OF_ONE:       # the newest ones, and the one with the most chapters
+                    base.execute("delete from seen where place = ?1 and digest not in (select digest from seen where "
+                                 "place = ?1 order by seen desc limit ?2) and digest not in (select digest from seen "
+                                 "where place = ?1 order by count desc, seen desc limit 1)", (place, MOST_OF_ONE))
+            base.execute("delete from seen where rowid not in (select rowid from seen order by seen desc limit ?)",
+                         (MOST_SEEN,))
+        with self.lock:
+            del self.waiting[:len(now)]
+
+    def known(self):
+        """All of them as Known, without the covers. Of those that were only read there is just enough to compare them,
+        because there can be thousands."""
+        with self.lock:
+            found = {place: Known.of(record, EDITED) for place, record in self.expected.items()}
+            seen = {(record.place, digest): Known.of(record, SEEN, cover, size, "")
+                    for record, cover, size, _, digest in self.waiting}
+            if self.file.exists():
+                with closing(self._open()) as base:
+                    for data, cover in base.execute("select data, coalesce(length(cover), 0) from books"):
+                        record = Record(**json.loads(data))
+                        if record.place in found:       # its cover may be known, although the rest is newer
+                            found[record.place] = Known.of(self.expected[record.place], EDITED, cover)
+                        else:
+                            found[record.place] = Known.of(record, EDITED, cover)
+                    there = dict.fromkeys(base.execute("select place, digest from seen").fetchall())
+                    new = [key for key in there if key not in self.loaded]
+                    everything = len(new) > 100
+                    rows = base.execute("select place, digest, data, cover, size from seen") if everything else (
+                        row for key in new for row in base.execute(
+                            "select place, digest, data, cover, size from seen where place = ? and digest = ?", key))
+                    for place, digest, data, cover, size in rows:
+                        one = Known.of(Record(**json.loads(data)), SEEN, cover, size, digest)
+                        one.record.chapters = []
+                        one.record.tags = {name: one.record.tags[name] for name in _FOR_NAMES if name in one.record.tags}
+                        self.loaded[place, digest] = one
+                self.loaded = {key: self.loaded[key] for key in there}
+                seen = {**self.loaded, **seen}
+            return [*found.values(), *seen.values()]
+
+    def complete(self, one):
+        """A copy of a Known with all that is known about it. The cover of one that was only read is not."""
+        one = copy.copy(one)
+        if one.how == EDITED and one.cover and one.record.cover is None and self.file.exists():
+            with closing(self._open()) as base:
+                row = base.execute("select cover from books where place = ?", (one.record.place,)).fetchone()
+            one.record = replace(one.record, cover=row and row[0])
+        if one.digest and self.file.exists():
+            with closing(self._open()) as base:
+                row = base.execute("select data from seen where place = ? and digest = ?",
+                                   (one.record.place, one.digest)).fetchone()
+            if row:
+                one.record, one.digest = Record(**json.loads(row[0])), ""
+        one.record = replace(one.record)
+        one.record.how = one.how
+        return one

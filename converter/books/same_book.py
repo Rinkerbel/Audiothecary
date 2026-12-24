@@ -5,6 +5,7 @@
 
 import re
 import unicodedata
+from functools import cached_property
 
 from converter.books.name_parser import take_marks
 
@@ -66,6 +67,11 @@ class Facts:
         self.phrases = frozenset(filter(None, [self.series, *people]))
         self.words = frozenset(word for pieces in self.names for piece, _ in pieces for word in piece)
         self.read = {}
+
+    @cached_property
+    def own(self):
+        """(names, series, part) from what this book says itself."""
+        return self.reading(self.phrases, frozenset([self.series] if self.series else ()))
 
     def reading(self, phrases, series):
         """(names, series, part) once the names of the series and the people are left out."""

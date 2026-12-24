@@ -81,6 +81,9 @@ class EditStore:
             except OSError:
                 pass    # the picture is gone, so keep the one in the file
 
+    def knows(self, book):
+        return self.key(book) in self.edits
+
     def forget(self, book):
         """For an original that was replaced by the converted book, which has the edits."""
         if self.edits.pop(self.key(book), None) is not None:
