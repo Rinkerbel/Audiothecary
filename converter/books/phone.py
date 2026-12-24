@@ -203,6 +203,18 @@ def why_not(folder):
         return f"The app cannot write to {folder}. {error.strerror or error}"
 
 
+def proposal(places):
+    """The first of these folders where copies can be kept, or else the last one."""
+    good = (place for place in places if place and os.path.isdir(place) and not why_not(place))
+    return next(good, places[-1] if places else "")
+
+
+def is_synchronized(folder):
+    """Whether OneDrive uploads what is in this folder."""
+    places = filter(None, map(os.environ.get, ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")))
+    return any(is_in(folder, place) for place in places)
+
+
 def _give_name(source, folder, name, only_link):
     """The file gets a name in the folder, but never that of another file. The same file is not kept twice. Gives the path,
     or nothing if only_link and there can be no link."""

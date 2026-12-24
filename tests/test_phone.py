@@ -154,7 +154,7 @@ def test_a_drop_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     data.setData(phone.FORMAT, ids(m4b))
     monkeypatch.setattr(phone, "is_away", lambda _: True)       # as if it had no path
     monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda _, usual, direct: asked.append(usual) or str(tmp_path / "From phone"))
-    window.output.setText(str(tmp_path / "Converted"))
+    monkeypatch.setattr(window, "_usual_places", lambda: [str(tmp_path / "Desktop"), str(tmp_path)])      # there is no desktop
     dropped(window, data)
     wait(lambda: window.rows and not window.reading)
     assert window.rows[0].book.path == tmp_path / "From phone" / m4b.name and asked == [str(tmp_path / "Copied books")]
@@ -469,3 +469,40 @@ def test_a_folder_that_was_chosen_before_stays(window, m4b, tmp_path):  # noqa: 
     drop(again, folder / "a.m4b")
     assert again.copies.text() == str(folder) and again._copy_of(again.rows[0].book)[0] == str(folder)
     close(again)
+
+
+def test_where_the_folder_is_proposed(tmp_path, monkeypatch):
+    desktop, documents, home = places = [tmp_path / name for name in ("Desktop", "Documents", "Home")]
+    for place in places:
+        place.mkdir()
+    texts = list(map(str, places))
+    assert phone.proposal(texts) == str(desktop) and not files(tmp_path)
+    monkeypatch.setattr(phone, "temporary_folders", lambda: [str(desktop)])
+    assert phone.proposal(texts) == str(documents)
+    documents.rmdir()
+    assert phone.proposal(texts) == phone.proposal(["", *texts]) == str(home)
+    home.rmdir()
+    assert phone.proposal(texts) == str(home)       # and choosing it says what is wrong
+
+
+def test_a_folder_in_onedrive(window, tmp_path, monkeypatch):  # noqa: F811
+    cloud = tmp_path / "OneDrive"
+    (cloud / "Books").mkdir(parents=True)
+    monkeypatch.setenv("OneDrive", str(cloud))
+    asked, clicks = [], iter(["Another folder…", "Copy"])
+
+    def answer(box):
+        asked.append(box.text())
+        click = next(clicks)
+        monkeypatch.setattr(MessageBox, "clickedButton",
+                            lambda box: next(button for button in box.buttons() if button.text().replace("&", "") == click))
+    monkeypatch.setattr(MessageBox, "exec", answer)
+    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(cloud / "Books"))
+    assert window._ask_phone_folder(str(tmp_path / "Copied books"), True) == str(cloud / "Books")
+    assert app.UPLOADED not in asked[0] and app.UPLOADED in asked[1] and len(asked) == 2
+    answers = iter([MessageBox.No, MessageBox.Yes])
+    monkeypatch.setattr(MessageBox, "question", lambda *_: next(answers))
+    window._change_copies()
+    assert not window.copies.text()
+    window._change_copies()
+    wait(lambda: window.copies.text() == str(cloud / "Books"))

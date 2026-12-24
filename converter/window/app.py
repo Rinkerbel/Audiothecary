@@ -65,6 +65,7 @@ NAME = "Voice Audiobook Converter"
 TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
+UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
 # Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
 PHONE = {True: "phone or media device", False: "phone, media device or another program"}
 TAGS_UPDATED = "Tags updated"       # in the file of the book itself
@@ -711,19 +712,25 @@ class Window(QMainWindow):
         """
         self._begin_adding()
         self.phone_jobs.append((copied, done, refused, direct))
-        saved, say = self.store.value("Adding/phone_folder", "", str), self.signals.adding.emit
-        threading.Thread(target=lambda: say("phone_folder", saved if saved and Path(saved).is_dir() else ""),
-                         daemon=True).start()
+        saved, say, places = self.store.value("Adding/phone_folder", "", str), self.signals.adding.emit, self._usual_places()
 
-    def _phone_folder_known(self, folder):
+        def work():
+            there = bool(saved) and Path(saved).is_dir()
+            say("phone_folder", (saved if there else "", "" if there else phone.proposal(places)))
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _usual_places():
+        """Where the folder for copied books can be, the best one first."""
+        return [QStandardPaths.writableLocation(place) for place in (
+            QStandardPaths.DesktopLocation, QStandardPaths.DocumentsLocation, QStandardPaths.HomeLocation)]
+
+    def _phone_folder_known(self, folder, place):
         if self.phone_asking:
             return              # the answer counts for this one too
         if not folder and self.phone_jobs:
-            output = self.output.text().strip()
-            usual = (Path(output).parent if output and not phone.looks_temporary(output)
-                     else Path(QStandardPaths.writableLocation(QStandardPaths.MusicLocation)))
             self.phone_asking = True
-            folder = self._ask_phone_folder(str(usual / "Copied books"), all(job[3] for job in self.phone_jobs))
+            folder = self._ask_phone_folder(str(Path(place) / "Copied books"), all(job[3] for job in self.phone_jobs))
             if folder:
                 self._use_for_copies(folder)
                 return
@@ -755,8 +762,12 @@ class Window(QMainWindow):
 
     def _change_copies(self):
         folder = QFileDialog.getExistingDirectory(self, "Where should copied books go?", self.copies.text())
-        if folder and str(Path(folder)) != self.copies.text():
-            self._use_for_copies(folder)
+        if not folder or str(Path(folder)) == self.copies.text():
+            return
+        if phone.is_synchronized(folder) and MessageBox.question(
+                self, NAME, f"{UPLOADED} Use it anyway?", MessageBox.Yes | MessageBox.No, MessageBox.No) != MessageBox.Yes:
+            return
+        self._use_for_copies(folder)
 
     def _open_copies(self):
         folder = self.copies.text()
@@ -785,13 +796,16 @@ class Window(QMainWindow):
         box = MessageBox(MessageBox.Question, NAME, ("The app cannot change files on a phone or media device. " if direct else
                          f"These files come from a {PHONE[False]}, and the app cannot change them there. ")
                          + "It works on a copy on this computer.\n\n"
-                         f"Copy them to {usual}?\n\nLater ones go to the same folder. You can change this later at Save to.",
+                         f"Copy them to {usual}?" + (f" {UPLOADED}" if phone.is_synchronized(usual) else "")
+                         + "\n\nLater ones go to the same folder. You can change this later at Save to.",
                          MessageBox.Cancel, self)
         here, other = box.addButton("Copy", MessageBox.AcceptRole), box.addButton("Another folder…", MessageBox.ActionRole)
         box.setDefaultButton(here)
         box.exec()
         if box.clickedButton() is other:
-            return QFileDialog.getExistingDirectory(self, "Where to copy the files to")
+            folder = QFileDialog.getExistingDirectory(self, "Where to copy the files to")
+            # It asks again, because the question also says what that means.
+            return self._ask_phone_folder(str(Path(folder)), direct) if folder and phone.is_synchronized(folder) else folder
         return usual if box.clickedButton() is here else ""
 
     def _copy_to(self, folder, copied, done, direct):
@@ -980,7 +994,7 @@ class Window(QMainWindow):
         if kind == "copying":
             adding.copying = value
         elif kind == "phone_folder":
-            self._phone_folder_known(value)
+            self._phone_folder_known(*value)
         elif kind == "held":
             self._held(*value)
         elif kind == "copied":

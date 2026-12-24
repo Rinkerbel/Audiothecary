@@ -88,7 +88,7 @@ what was read already.
 
 On Windows, books can also be dropped from a phone or media device without a drive letter (MTP). **The app cannot change
 files there.** It copies them into a folder on this computer and works on those copies. It asks for that folder the first
-time, and you can change it later below **Save to**, for new copies only. **Update
+time and proposes **Copied books** on the desktop, and you can change it later below **Save to**, for new copies only. **Update
 tags** and **Replace the originals** only change the copy, so copy the files back when you are done. The details of such a
 book say that it is a copy. The same goes for everything that another program only puts into the folder
 for temporary files, because that can disappear at any time. Books from there that are already in the list are moved at the
