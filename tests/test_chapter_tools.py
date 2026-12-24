@@ -188,21 +188,15 @@ def test_stop_listening(editor, monkeypatch):
 
 def test_play(editor, monkeypatch):
     played = []
-    monkeypatch.setattr(editor.player, "play", lambda content, seconds: played.append((content[:4], seconds)))
-    monkeypatch.setattr(editor.player, "playing", lambda: True)
+    monkeypatch.setattr(editor.sound, "play", lambda book, tools, start, until=None: played.append((start, until)))
     editor.table.selectRow(1)
     editor.lead_button.click()
-    ready(editor)
-    assert played == [(b"RIFF", 3)] and editor.play_button.text() == "Stop playing"
-    editor.play_button.click()
-    assert editor.play_button.text() == "Play"
+    start = editor.chapters[1][0]
+    assert played == [(start - 3, start)]
 
-    def fails(*_):
-        raise OSError("no player")
-    monkeypatch.setattr(editor.player, "play", fails)
+    monkeypatch.setattr(editor.sound, "play", lambda *_: editor.sound.ended.emit("no player"))
     editor.play_button.click()
-    ready(editor)
-    assert "no player" in editor.note.text()
+    assert "no player" in editor.note.text() and editor.play_button.text() == "Play"
 
 
 def test_without_ffmpeg(window):  # noqa: F811

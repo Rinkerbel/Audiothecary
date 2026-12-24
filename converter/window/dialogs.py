@@ -399,7 +399,7 @@ class TagEditor(QDialog):
         outer.addWidget(self.tabs, 1)
         outer.addWidget(self.note)
         outer.addLayout(bottom)
-        self.resize(720, 760)
+        self.resize(800, min(820, self.screen().availableGeometry().height() * 9 // 10))
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setSizes([520, 170])
         settings.keep_size(self, "tag_editor", dividers=self.splitter)
@@ -549,14 +549,20 @@ class TagEditor(QDialog):
     def _show_chapters(self):
         """The tab with the chapters, which only a single book has."""
         if self.chapters:
+            room = self.tabs.widget(1)
             self.tabs.removeTab(1)
             self.chapters.stop()
-            self.chapters.deleteLater()
+            room.deleteLater()      # with the editor in it
             self.chapters = None
         if len(self.books) == 1:
             self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values())
             self.chapters.changed.connect(self._count_chapters)
-            self.tabs.addTab(self.chapters, "")
+            room = QScrollArea(widgetResizable=True)        # for a low screen
+            room.setFrameShape(QScrollArea.NoFrame)
+            room.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            room.setWidget(self.chapters)
+            room.setMinimumWidth(self.chapters.minimumSizeHint().width())
+            self.tabs.addTab(room, "")
             self._count_chapters()
 
     def go_to(self, number):
@@ -616,14 +622,16 @@ class TagEditor(QDialog):
         self.tabs.setTabText(1, f"Chapters ({len(self.chapters.chapters)})")
 
     def _show_note(self):
-        text = "The converted book gets what is here. The original file is not changed."
+        """Says what OK saves that is not in the fields. Without that, the line is not there."""
+        text = ""
         extra = {"cover": any(c.cover is not None for c in self.online.values()),
                  "chapters": any(c.chapters for c in self.online.values())}
         if len(self.books) > 1 and self.online:
-            text += f" OK also saves what was found online for {len(self.online)} of these books."
+            text = f"OK also saves what was found online for {len(self.online)} of these books."
         elif any(extra.values()):
-            text += f" OK also saves the new {' and '.join(n for n, new in extra.items() if new)}."
+            text = f"OK also saves the new {' and '.join(n for n, new in extra.items() if new)}."
         self.note.setText(text)
+        self.note.setVisible(bool(text))
 
     def _with_changes(self):
         """Copies of the books with everything that OK would save."""

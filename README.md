@@ -154,9 +154,21 @@ the list, right-click it and choose **Remove missing books**.
 
 ### The chapters of a book
 
-- **Play** plays the start of the selected chapter. **Play up to it** plays the three seconds before it, which should
-  end in silence. The buttons beside them move the start. **Snap to pause** looks for the most likely pause nearby,
-  and **‹ Pause** and **Pause ›** go to the one before or after. On Linux, playing needs `pw-play`, `paplay` or `aplay`.
+- **The player** below the list plays from any place. The upper bar is the whole book, cut into its
+  chapters. The selected chapter gets at least half of it. The bar below it is a close-up of one minute, where the gaps
+  are pauses, so you can also be precise in a book of 20 hours. Click or drag in either of them. While it plays, the list
+  follows to the next chapter.
+- **To move the start of a chapter,** drag its flag in the close-up. It jumps to pauses that are near, unless you hold
+  Shift. **Start here** puts it where the player is. **Snap to pause** looks for the most likely pause nearby,
+  **‹ Pause** and **Pause ›** go to the one before or after, and there are buttons for a second and a tenth.
+  **Play up to it** plays the three seconds before the start, which should end in silence. **Add** makes a new chapter
+  where the player is.
+- **The words of the reader** are below that, as far as the app heard them while it looked for chapters. Click a word to
+  play from there. Select some, and they become the name of the chapter, or are added to it. **+ 30 s more** and
+  **+ 30 s before** between the words listen to that much more, or to what is left of the book, with the model or service that
+  you chose the last time in **Find by listening…**. Click it again to stop. Speech recognition does not say when each
+  word is said, so the marked word can be a little off.
+  The words are kept in the folder `transcripts` in the data folder, which you can delete at any time.
 - **Fit to recording** moves all chapters to the pauses of your recording, for example after they came from the online
   lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The first
   chapter is always locked, because it starts with the book.
@@ -220,7 +232,7 @@ the list, right-click it and choose **Remove missing books**.
   before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
-- **Undo** and **Redo** go through all changes, and **Undo all** brings back the chapters of the file.
+- **Undo** and **Redo** go through all changes of the chapters, and **Undo all** brings back the chapters of the file.
 
 ### What is written for which app
 

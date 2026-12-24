@@ -2,7 +2,7 @@
 rem Starts the converter. The first time, this also downloads what it needs into the .venv folder.
 setlocal
 cd /d "%~dp0"
-if exist ".venv\ready" goto run
+if exist ".venv\ready-2" goto run
 
 set "PY="
 py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=py -3"
@@ -19,12 +19,12 @@ echo.
 echo Step 1 of 2: making the .venv folder next to this file. Nothing is downloaded yet.
 %PY% -m venv .venv || goto failed
 echo.
-echo Step 2 of 2: downloading the parts of the app from pypi.org, about 85 MB in total:
-echo   PySide6 and shiboken6   the window
+echo Step 2 of 2: downloading the parts of the app from pypi.org, about 125 MB in total:
+echo   PySide6 and shiboken6   the window and the sound
 echo   mutagen                 reads and writes tags
 echo.
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --progress-bar on -r requirements.txt || goto failed
-echo ok> ".venv\ready"
+echo ok> ".venv\ready-2"
 echo.
 echo Done. Starting the app...
 

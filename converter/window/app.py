@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from converter import ROOT
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
-from converter.books import book_list, checks, data_folder, fill, settings, suggestions
+from converter.books import book_list, checks, data_folder, fill, settings, suggestions, transcripts
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
@@ -138,7 +138,7 @@ class Window(QMainWindow):
         folder = Path(store.fileName()).parent
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
-        listen_dialog.folder = folder / "speech"
+        listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
         self.newly_read, self.known_books, self.library_lock = [], [], threading.Lock()
         self.exporting = Work(self)

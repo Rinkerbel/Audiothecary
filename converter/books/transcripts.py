@@ -1,0 +1,51 @@
+"""Keeps what was heard in each book, so that no piece has to be transcribed twice.
+
+Every book has a small file of its own in the data folder. It only saves time, so it can be deleted.
+"""
+
+import hashlib
+import json
+import os
+
+from converter.audio.transcript import Transcript
+from converter.books.edits import EditStore
+
+folder = None       # the app says where. Without one, nothing is kept
+
+
+def _file(book):
+    return folder / (hashlib.sha256(EditStore.key(book).encode()).hexdigest()[:32] + ".json")
+
+
+def load(book):
+    """The Transcript of a book, which is empty if nothing was heard yet."""
+    if folder is not None and book.path is not None:
+        try:
+            kept = json.loads(_file(book).read_text(encoding="utf-8"))
+            if kept["size"] == book.size:       # another size means that another file has this name now
+                return Transcript.from_list(kept["heard"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return Transcript()
+
+
+def save(book, transcript):
+    if folder is None or book.path is None:
+        return
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        file = _file(book)
+        new = file.with_suffix(".tmp")
+        new.write_text(json.dumps({"book": str(book.path), "size": book.size, "heard": transcript.as_list()},
+                                  ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(new, file)
+    except OSError:
+        pass            # it only has to be heard again
+
+
+def keep(book, memory, pauses=()):
+    """Add what finding chapters by listening heard. Gives the Transcript."""
+    transcript = load(book)
+    if transcript.add_heard(memory, pauses):
+        save(book, transcript)
+    return transcript

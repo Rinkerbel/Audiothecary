@@ -1,3 +1,1 @@
 pyinstaller>=6.10
-# The window for sites that want to see a person. The app also works without it.
-PySide6-Addons>=6.7; sys_platform == "win32"

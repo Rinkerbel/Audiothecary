@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPalette, QPen, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QHeaderView, QLineEdit, QMenu, QProxyStyle,
-    QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QTabBar, QTabWidget, QToolButton, QWidget,
+    QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QTabBar, QToolButton, QWidget,
 )
 
 from converter.window.look import accent, faint, is_dark, mix
@@ -132,8 +132,6 @@ class Rounded(QProxyStyle):
             super().drawComplexControl(control, option, painter, widget)
 
     def pixelMetric(self, metric, option=None, widget=None):
-        if metric == QStyle.PM_DefaultFrameWidth and isinstance(widget, QTabWidget):
-            return 3            # the page is a square, which has to stay inside of the corners
         if metric == QStyle.PM_DefaultFrameWidth and isinstance(widget, QAbstractScrollArea):
             return 1
         if metric == QStyle.PM_DefaultFrameWidth and _is_popup(widget):
@@ -163,6 +161,8 @@ class Rounded(QProxyStyle):
         rect = super().subElementRect(element, option, widget)
         if element == QStyle.SE_LineEditContents and isinstance(widget, QLineEdit) and widget.hasFrame():
             rect.adjust(2, 0, -2, 0)
+        if element == QStyle.SE_TabWidgetTabContents:
+            rect.adjust(2, 2, -2, -2)       # the page is a square, which has to stay inside of the round corners
         return rect
 
     # ---- buttons and fields

@@ -51,6 +51,42 @@ def _read_number(text):
     return number if 0 <= number < 1e6 else None
 
 
+def _card_name(card):
+    return f"{card.name} ({'CUDA' if card.kind == 'cuda' else 'Vulkan'})"
+
+
+def chosen_card(cards):
+    """The choice of the last time, and otherwise the best card that is not a part of the processor. None is the
+    processor."""
+    saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is from version 1.7-rc2
+    if saved == "Processor":
+        return None
+    return next((card for card in cards if _card_name(card) == saved),
+                next((card for card in cards if not card.built_in), None))
+
+
+def saved_engine(book):
+    """What turns a piece of this book into text, with the choices of the last time: (engine, its name). None if there
+    is nothing that is ready, so that the user has to choose first."""
+    language = speech.language_of(audio_language(book))
+    service = next((service for service in speech.SERVICES if service.key == _saved("with")), None)
+    if service:
+        key, model = _saved(service.key + "_key"), _saved(service.key + "_model") or service.model
+        try:
+            base = service.base or speech.base_of(_saved(service.key + "_address"))
+            per_minute = int(_saved(service.key + "_per_minute", str(service.per_minute)))
+        except (speech.SpeechFailed, ValueError):
+            return None
+        if service.base and not key:
+            return None
+        return speech.Cloud(service, key, language, model, base, per_minute), f"{model} at {service.name}"
+    shelf, card = speech.Shelf(folder), chosen_card(graphics.cards())
+    model = next((model for model in shelf.models() if model.key == _saved("model", speech.USUAL)), None)
+    if not model or shelf.needed(model, card) or not shelf.program(card) or not shelf.model(model):
+        return None
+    return speech.Local(shelf, model, language, card), f"Whisper {model.key} on this computer"
+
+
 def _megabytes(size):
     return f"{size / (1 << 20):.0f} MB"
 
@@ -402,11 +438,10 @@ class ListenDialog(QDialog):
         """The choice of the last time, and otherwise the best card that is not a part of the processor."""
         self.runs_on.clear()
         for card in cards:
-            self.runs_on.addItem(f"{card.name} ({'CUDA' if card.kind == 'cuda' else 'Vulkan'})", card)
+            self.runs_on.addItem(_card_name(card), card)
         self.runs_on.addItem("Processor", None)
-        saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is from version 1.7-rc2
-        best = next((place for place, card in enumerate(cards) if not card.built_in), len(cards))
-        self.runs_on.setCurrentIndex(self.runs_on.findText(saved) if self.runs_on.findText(saved) >= 0 else best)
+        chosen = chosen_card(cards)
+        self.runs_on.setCurrentIndex(cards.index(chosen) if chosen else len(cards))
 
     @property
     def service(self):

@@ -2,7 +2,7 @@
 rem Makes dist\Voice Audiobook Converter.exe, a single file that needs no Python and no downloads.
 setlocal
 cd /d "%~dp0"
-if not exist ".venv\ready" (
+if not exist ".venv\ready-2" (
     echo Start the app once with "Start on Windows.bat" first.
     pause
     exit /b 1

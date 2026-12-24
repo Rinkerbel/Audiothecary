@@ -155,7 +155,7 @@ def test_lookup_for_the_book_in_sight(editor, monkeypatch):
     assert asked == [["Two"]] and editor.fields["LANGUAGE"].text() == "English"
     assert "cover and chapters" in editor.note.text() and editor.in_list[1].new_cover is None
     editor.go_to(2)
-    assert "cover" not in editor.note.text()
+    assert not editor.note.text() and editor.note.isHidden()
     assert values(editor, "LANGUAGE") == ["", "English", ""]
     assert [book.new_cover for book in editor.in_list] == [None, b"cover", None]
     assert editor.in_list[1].has_cover and editor.in_list[1].chapter_names == ["1", "2"]

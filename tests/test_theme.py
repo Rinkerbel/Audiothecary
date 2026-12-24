@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QWidget,
+    QApplication, QCheckBox, QComboBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTabWidget,
+    QWidget,
 )
 
 from test_app import wait, window  # noqa: F401
@@ -226,3 +227,20 @@ def test_lists_touch_their_line(rounded, switch):
     QApplication.processEvents()
     assert rows.mask().isEmpty() and heads.mask().isEmpty()
     holder.close()
+
+
+def test_a_page_does_not_cover_the_round_corners(rounded):
+    tabs = QTabWidget()
+    for name in "ab":
+        page = QWidget()
+        page.setAutoFillBackground(True)
+        tabs.addTab(page, name)
+    tabs.resize(300, 200)
+
+    def picture():
+        tabs.show()
+        QApplication.processEvents()
+        return tabs.grab().toImage()
+    filled = picture()
+    tabs.widget(0).setAutoFillBackground(False)
+    assert picture() == filled

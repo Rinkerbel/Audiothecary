@@ -268,6 +268,32 @@ class Ticks(QStyledItemDelegate):
             option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
 
 
+class CenteredTicks(Ticks):
+    """The same in the middle of the column. A click has to be on the box itself, as in other lists."""
+
+    def _middle(self, option, index):
+        """The option with only the room of the box."""
+        own = QStyleOptionViewItem(option)
+        self.initStyleOption(own, index)
+        style = self.parent().style()
+        wide = style.subElementRect(QStyle.SE_ItemViewItemCheckIndicator, own, self.parent()).width()
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.parent()) + 1
+        narrow = QStyleOptionViewItem(option)
+        narrow.rect = option.rect.adjusted((option.rect.width() - wide) // 2 - margin, 0, 0, 0)
+        return narrow
+
+    def paint(self, painter, option, index):
+        back = QStyleOptionViewItem(option)
+        self.initStyleOption(back, index)
+        back.features &= ~QStyleOptionViewItem.HasCheckIndicator
+        style = self.parent().style()
+        style.drawControl(QStyle.CE_ItemViewItem, back, painter, self.parent())
+        super().paint(painter, self._middle(option, index), index)
+
+    def editorEvent(self, event, model, option, index):
+        return super().editorEvent(event, model, self._middle(option, index), index)
+
+
 def _calendar_icon(color):
     def paint(painter):
         painter.setRenderHint(QPainter.Antialiasing, False)

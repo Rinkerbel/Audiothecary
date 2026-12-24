@@ -1,2 +1,4 @@
 PySide6-Essentials>=6.7
+# For playing sound, and on Windows for the window for sites that want to see a person.
+PySide6-Addons>=6.7
 mutagen>=1.47

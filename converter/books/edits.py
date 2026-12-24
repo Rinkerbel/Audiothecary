@@ -48,7 +48,7 @@ class EditStore:
         return path if path.exists() else self.folder / name
 
     @staticmethod
-    def _key(book):
+    def key(book):
         if book.files:
             first = min(book.originals, key=str)
             return os.path.normcase(real(first)) + os.path.normcase(JOINED)
@@ -56,7 +56,7 @@ class EditStore:
 
     def apply(self, book):
         """Bring back the edits of a book that was just read."""
-        edit = self.edits.get(self._key(book))
+        edit = self.edits.get(self.key(book))
         # Another size means that another file has this name now.
         if not edit or edit["size"] != book.size:
             return
@@ -83,13 +83,13 @@ class EditStore:
 
     def forget(self, book):
         """For an original that was replaced by the converted book, which has the edits."""
-        if self.edits.pop(self._key(book), None) is not None:
+        if self.edits.pop(self.key(book), None) is not None:
             self.remember([])
 
     def remember(self, books):
         for book in books:
             if not (book.is_edited() or book.doubts or book.not_heard):
-                self.edits.pop(self._key(book), None)
+                self.edits.pop(self.key(book), None)
                 continue
             before = book.original_tags()
             cover = None if book.new_cover is None else ""
@@ -99,7 +99,7 @@ class EditStore:
                     self.covers.mkdir(parents=True, exist_ok=True)
                     (self.covers / cover).write_bytes(book.new_cover)
             same_times = [c[0] for c in book.chapters] == [c[0] for c in book.file_chapters]
-            self.edits[self._key(book)] = {
+            self.edits[self.key(book)] = {
                 "size": book.size, "cover": cover,
                 # Only the names, which older versions understand too, or also the times.
                 "chapters": (book.chapter_names if same_times

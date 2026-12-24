@@ -57,12 +57,13 @@ Before a release, `VERSION` and the name of a build to try out end with `-rc1`, 
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
-PyInstaller and PySide6-Addons into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
+PyInstaller into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
 Close the app first if it runs from that file.
 
-PySide6-Addons has the small window in which you can show a site that you are a person. The file in
-`hooks` makes sure that only that part ends up in the exe. When you run the app from the code, it also
-works without PySide6-Addons, but then you save such a page with your browser instead.
+PySide6-Addons plays the sound, and has the small window in which you can show a site that you are a person. The files
+in `hooks` make sure that only those parts end up in the exe. The app also starts without PySide6-Addons, but then it
+plays nothing, and you save such a page with your browser instead. On Linux, playing needs PulseAudio or PipeWire, and
+the packages `libpulse0`, `libva2` and `libva-drm2`, which most systems have.
 
 The lookup sources are not in the app. `python tools/pack_sources.py` puts them in `dist/lookup-sources.zip`. When
 you change one, raise its `version`. The app looks at the files on the `main` branch, so everyone who has the

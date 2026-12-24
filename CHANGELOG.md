@@ -52,7 +52,12 @@ The text under a version becomes the text of its release on GitHub.
 
 **Chapters**
 
-- **You can listen to where a chapter starts,** move it by a second or a tenth, and snap it to a pause.
+- **The chapters have a real player,** with pause, 10 seconds back and on, and a bar to drag. The bar is
+  the whole book, cut into its chapters, with the most room for the selected one. A close-up shows one minute with its
+  pauses, where you drag the start of the chapter to the right one.
+- **The words of the reader are below the player.** Select some of them to use them as the name of the chapter.
+  **+ 30 s more** between the words listens to another half a minute. The app keeps what it heard of every book.
+- You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Fit to recording** moves all chapters to the pauses of your recording, such as those from the online lookup with
   estimated times. It notices if they are from another reading and changes nothing then.
 - **Change names…** numbers, finds and replaces, and changes upper and lower case for many chapters at once, with

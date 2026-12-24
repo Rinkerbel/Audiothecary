@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
 
 from converter.audio import listening, speech
-from converter.books import settings
+from converter.books import settings, transcripts
 from converter.window.compare_dialog import CompareDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
@@ -154,6 +154,7 @@ class ListenToBooks(ListenDialog):
 
     def _show_book(self, row, answer):
         self.known[row], result, problem = answer
+        transcripts.keep(self.books[row], self.heard_of.get(row, {}), self.known[row] or ())
         if problem:
             self._fill(row, "", str(problem))
             return
