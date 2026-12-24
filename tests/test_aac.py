@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import pytest
 from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
 from PySide6.QtCore import QSettings
 
 from test_app import drop, finish, window  # noqa: F401
@@ -245,6 +246,18 @@ def test_the_log_says_what_is_made(m4b, tmp_path):  # noqa: F811
     convert(replace(read_book(m4b, TOOLS)), tmp_path / "x.m4b", AacSettings(bitrate=48), TOOLS, log=log.append)
     assert "Output: AAC in .m4b, 48 kbps" in log
     assert MP4(tmp_path / "x.m4b").tags["\xa9too"] == [engine.MAKER]
+
+
+@pytest.mark.parametrize("wanted", [OpusSettings("m4b"), OpusSettings("opus"), AacSettings()])
+def test_a_book_made_before_the_new_name(m4b, tmp_path, wanted):  # noqa: F811
+    made = convert(read_book(m4b, TOOLS), tmp_path / f"x.{wanted.container}", wanted, TOOLS)
+    now = read_book(made, TOOLS)
+    opus = wanted.container == "opus"
+    file = OggOpus(made) if opus else MP4(made)
+    file["encoder" if opus else "\xa9too"] = ["Voice Audiobook Converter"]
+    file.save()
+    before = read_book(made, TOOLS)
+    assert now.made_here and before.made_here and before.file_tags == now.file_tags
 
 
 # ---------------------------------------------------------------- the window

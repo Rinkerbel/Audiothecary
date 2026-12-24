@@ -24,7 +24,7 @@ class Player:
     def play(self, content, seconds):
         """content is a .wav file. Raises OSError if it cannot be played."""
         self.stop()
-        self.folder = tempfile.TemporaryDirectory(prefix="voice-converter-", ignore_cleanup_errors=True)
+        self.folder = tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True)
         file = Path(self.folder.name) / "clip.wav"
         file.write_bytes(content)
         if sys.platform == "win32":

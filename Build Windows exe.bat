@@ -1,5 +1,5 @@
 @echo off
-rem Makes dist\Voice Audiobook Converter.exe, a single file that needs no Python and no downloads.
+rem Makes dist\Audiothecary.exe, a single file that needs no Python and no downloads.
 setlocal
 cd /d "%~dp0"
 if not exist ".venv\ready-2" (
@@ -14,10 +14,10 @@ if not exist "bin\ffmpeg.exe" (
 )
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements-build.txt || goto failed
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\converter\icon.ico" ^
-    --add-data "%cd%\converter\icon.ico;converter" --add-data "%cd%\bin;bin" --additional-hooks-dir "%cd%\hooks" --name "Voice Audiobook Converter" ^
+    --add-data "%cd%\converter\icon.ico;converter" --add-data "%cd%\bin;bin" --additional-hooks-dir "%cd%\hooks" --name "Audiothecary" ^
     --workpath build --specpath build --distpath dist app.py || goto failed
 echo.
-echo Done: %cd%\dist\Voice Audiobook Converter.exe
+echo Done: %cd%\dist\Audiothecary.exe
 exit /b 0
 
 :failed

@@ -1,4 +1,6 @@
-# Voice Audiobook Converter
+# Audiothecary
+
+*The audiobook apothecary*
 
 Converts audiobooks to Opus or AAC for the Voice player and keeps the tags, chapters and cover.
 
@@ -7,7 +9,7 @@ Converts audiobooks to Opus or AAC for the Voice player and keeps the tags, chap
 The app comes with its own ffmpeg. Another ffmpeg on the computer is never used, because it lacks some
 of the Opus options.
 
-- **Windows, one file:** `Voice Audiobook Converter.exe`. It needs no Python and no ffmpeg, and
+- **Windows, one file:** `Audiothecary.exe`. It needs no Python and no ffmpeg, and
   downloads nothing.
 - **From the code, on Windows or Linux:** see [BUILDING.md](BUILDING.md). It also covers building and
   testing.
@@ -386,11 +388,12 @@ results, keeps answers for a week, and waits between requests.
   why if a book is done in one piece, such as a damaged MP3 or Ogg Vorbis.
 - Folders called `Converted` and converted files next to their originals are skipped when you drop a
   folder.
-- Everything the app saves is in one folder next to it: `Voice Audiobook Converter data` on Windows and
-  `voice-audiobook-converter-data` on Linux. It has the settings, your edits, the log, the lookup sources
-  and what the lookup keeps. Move it along with the app. Files of older versions that are next to the app
-  move into it at the first start. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on
-  Windows or `~/.config/VoiceConverter` on Linux, and says so in the log.
+- Everything the app saves is in one folder next to it: `Audiothecary data` on Windows and
+  `audiothecary-data` on Linux. It has the settings, your edits, the log, the lookup sources
+  and what the lookup keeps. Move it along with the app. If there is a folder `Voice Audiobook Converter data`
+  from before the app got its new name, it uses that one and leaves its name as it is. Files of older versions that
+  are next to the app move into it at the first start. Where the app may not write there, it uses
+  `%APPDATA%\VoiceConverter` on Windows or `~/.config/VoiceConverter` on Linux, and says so in the log.
 - The log says what you did and what failed, and never has your keys. It is also saved, as `converter.log`.
   **Debug log** adds old and new values, the pages that were asked, the ffmpeg commands and their output and
   where the parts of a book were joined, for finding problems. It can be ticked while books are converted.

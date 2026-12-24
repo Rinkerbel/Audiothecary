@@ -4,6 +4,9 @@ The text under a version becomes the text of its release on GitHub.
 
 ## 1.7
 
+- **The app is now called Audiothecary, the audiobook apothecary,** because it does a lot more by now than converting
+  books for the Voice player. It also has a new icon. Put the new app in the folder of the old one, and it goes on with
+  the same list, edits and settings. Books that you converted before are still recognized.
 - **The list of books is easier to read.** Every book has its cover, its status is an icon with a word, and one that
   failed says why. Finished books are no longer green all over, only those that need attention have a colour.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is

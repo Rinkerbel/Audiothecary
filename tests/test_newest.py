@@ -37,7 +37,7 @@ def repos(tmp_path, monkeypatch):
     run(github, "init", "-q", "-b", "main")
     (github / "app.py").write_text("one")
     (github / "requirements.txt").write_text("nothing")
-    (github / ".gitignore").write_text("/.newest/\n/bin/\n/data-folder.txt\n/Voice*/\n/voice*/\n")
+    (github / ".gitignore").write_text("/.newest/\n/bin/\n/data-folder.txt\n/Voice*/\n/voice*/\n/Audio*/\n/audio*/\n")
     (github / "ffmpeg" / "build.sh").write_text("--enable-encoder=libopus,aac \\\n--enable-muxer=mp4\n")
     run(github, "add", ".")
     run(github, "commit", "-q", "-m", "one")
@@ -138,6 +138,16 @@ def test_the_data_of_another_copy(repos, tmp_path):
     data.rename(tmp_path / "moved")
     with pytest.raises(start.Problem, match="is not there"):
         start.prepare(work)
+
+
+def test_the_data_from_before_the_new_name(repos):
+    _, work, _ = repos
+    old = work / data_folder.OLD_NAME
+    old.mkdir()
+    (old / "edits.json").write_text("first")
+    _, told = start.prepare(work)
+    assert told["VOICE_CONVERTER_DATA"] == str(old) and (old / start.BACKUP / "edits.json").read_text() == "first"
+    assert not (work / data_folder.NAME).exists()
 
 
 # ---------------------------------------------------------------- one app for each data folder

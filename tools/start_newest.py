@@ -47,7 +47,7 @@ def data_of(root):
         place = ""
     if place and not Path(place).is_dir():
         raise Problem(f"The data folder in {WHERE} is not there: {place}")
-    return Path(place) if place else root / data_folder.NAME
+    return Path(place) if place else data_folder.beside(root)
 
 
 def install(root, wanted):

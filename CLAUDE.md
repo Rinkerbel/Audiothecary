@@ -1,4 +1,4 @@
-# Voice Audiobook Converter
+# Audiothecary
 
 A small personal app for Windows and Linux. [README.md](README.md) says what it does, [BUILDING.md](BUILDING.md) how
 to test and build it.

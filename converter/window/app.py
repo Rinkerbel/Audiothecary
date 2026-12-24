@@ -61,7 +61,7 @@ from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import MessageBox, Notice, Splitter
 from converter.window.work import Soon, Work
 
-NAME = "Voice Audiobook Converter"
+NAME = "Audiothecary"
 TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
@@ -75,7 +75,8 @@ ICON = ROOT / "converter" / "icon.ico"
 def open_store(app_folder=engine.APP_DIR, old=None):
     """The saved settings, whose folder has everything else that the app saves. Also lines for the log.
 
-    The first versions kept them in the settings folder of the user, so they are copied from there.
+    The first versions kept them in the settings folder of the user, so they are copied from there. That
+    folder still has the first name of the app.
     """
     if folder := data_folder.chosen():
         file = folder / "settings.ini"
@@ -2803,7 +2804,7 @@ def main():
     if sys.platform == "win32":
         import ctypes
         # Otherwise the taskbar shows the icon of Python.
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VoiceConverter")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Audiothecary")
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)

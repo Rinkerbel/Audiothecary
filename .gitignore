@@ -16,6 +16,8 @@ __pycache__/
 /converter-parts.zip
 
 # What the app saves, and the loose files of older versions
+/Audiothecary data/
+/audiothecary-data/
 /Voice Audiobook Converter data/
 /voice-audiobook-converter-data/
 /settings.ini

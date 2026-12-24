@@ -57,6 +57,19 @@ def test_nothing_is_overwritten(place, tmp_path):
     assert (folder / "edits.json").exists()         # the others move, as after an interrupted start
 
 
+def test_the_folder_from_before_the_new_name(place, tmp_path):
+    old = place / data_folder.OLD_NAME
+    put(old, LOOSE)
+    store, _ = app.open_store(place, QSettings(str(tmp_path / "user" / "VoiceConverter.ini"), QSettings.IniFormat))
+    assert Path(store.fileName()) == old / "settings.ini" and store.value("Opus/bitrate") == "24"
+    assert content(old) == LOOSE and [path.name for path in place.iterdir()] == [old.name]
+    old.rename(place / data_folder.NAME)        # by the user
+    folder, said = data_folder.find(place, tmp_path / "other")
+    assert folder == place / data_folder.NAME and content(folder) == LOOSE and not said
+    put(old, {"settings.ini": b"older"})        # an old version was started again
+    assert data_folder.find(place, tmp_path / "other")[0] == folder
+
+
 def test_sources_only_with_files_and_not_from_the_code(place, tmp_path):
     (place / "sources").mkdir()
     data_folder.find(place, tmp_path, packed=True)

@@ -1,4 +1,4 @@
-# Building Voice Audiobook Converter
+# Building Audiothecary
 
 How to run it from the code, test it and build it. For using the app, see [README.md](README.md).
 
@@ -70,7 +70,7 @@ Before a release, `VERSION` and the name of a build to try out end with `-rc1`, 
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
-PyInstaller into `.venv` and makes `dist\Voice Audiobook Converter.exe`, with Python and `bin` inside.
+PyInstaller into `.venv` and makes `dist\Audiothecary.exe`, with Python and `bin` inside.
 Close the app first if it runs from that file.
 
 PySide6-Addons plays the sound, and has the small window in which you can show a site that you are a person. The files
@@ -101,11 +101,11 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
     --add-data "$PWD/converter/icon.ico:converter" --additional-hooks-dir "$PWD/hooks" \
     --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \
-    --name voice-audiobook-converter \
+    --name audiothecary \
     --workpath build --specpath build --distpath dist app.py
 ```
 
-The result is `dist/voice-audiobook-converter`. It needs a Linux that is about as new as the one it was
+The result is `dist/audiothecary`. It needs a Linux that is about as new as the one it was
 built on, or newer. A file built on Ubuntu 24.04 needs glibc 2.38 or newer.
 
 ## The bundled ffmpeg

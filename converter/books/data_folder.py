@@ -8,10 +8,11 @@ import tempfile
 import time
 from pathlib import Path
 
-NAME = ("Voice Audiobook Converter data" if sys.platform == "win32"
-        else "voice-audiobook-converter-data")
-# What older versions put next to the app, without a folder.
+NAME = "Audiothecary data" if sys.platform == "win32" else "audiothecary-data"
+# From before the app was called Audiothecary.
+OLD_NAME = "Voice Audiobook Converter data" if sys.platform == "win32" else "voice-audiobook-converter-data"
 CHOSEN = "VOICE_CONVERTER_DATA"         # in the environment: another folder than the one next to the app
+# What older versions put next to the app, without a folder.
 LOOSE = re.compile(r"settings\.ini|settings-old\.ini|edits\.json|converted\.json|converter\.log(\.1)?|"
                    r"cover-[0-9a-f]{24}|lookup-cache|check-window|sources")
 
@@ -46,6 +47,12 @@ def _move(path, folder):
     return f"Moved {path.name} to {folder}"
 
 
+def beside(app_folder):
+    """The data folder next to the app. One with the old name stays as it is, so older versions still find it too."""
+    folder, old = Path(app_folder) / NAME, Path(app_folder) / OLD_NAME
+    return old if old.is_dir() and not folder.exists() else folder
+
+
 def find(app_folder, other, packed=hasattr(sys, "_MEIPASS")):
     """The folder for everything, and lines for the log.
 
@@ -54,7 +61,7 @@ def find(app_folder, other, packed=hasattr(sys, "_MEIPASS")):
     a start that was interrupted does no harm.
     """
     app_folder, other = Path(app_folder), Path(other)
-    folder = app_folder / NAME
+    folder = beside(app_folder)
     try:
         folder.mkdir(exist_ok=True)
         tempfile.TemporaryFile(dir=folder).close()

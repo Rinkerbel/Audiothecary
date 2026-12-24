@@ -358,7 +358,7 @@ def hold_file(path, subfolder, temporary, found, gone):
     try:
         if not temporary:
             raise OSError("It is not in danger")
-        link = Path(temporary) / f"voice-converter-{uuid.uuid4().hex}{path.suffix}"
+        link = Path(temporary) / f"audiothecary-{uuid.uuid4().hex}{path.suffix}"
         os.link(path, link)
         one.path, one.held = link, True
     except OSError:

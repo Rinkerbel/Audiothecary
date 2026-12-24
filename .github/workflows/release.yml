@@ -65,9 +65,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            file: voice-audiobook-converter
+            file: audiothecary
           - os: windows-2025
-            file: Voice Audiobook Converter.exe
+            file: Audiothecary.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -152,7 +152,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
-          chmod +x dist/voice-audiobook-converter
+          chmod +x dist/audiothecary
           python3 tools/pack_sources.py
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "Voice Audiobook Converter $version" --notes-file notes.md
+            --title "Audiothecary $version" --notes-file notes.md

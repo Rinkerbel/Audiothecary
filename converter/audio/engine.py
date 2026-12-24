@@ -437,7 +437,8 @@ def _names_to_mp4(name, values):
 
 
 # This is in every file from here, in the place for the program that made it.
-MAKER = "Voice Audiobook Converter"
+MAKER = "Audiothecary"
+MAKERS = [MAKER], ["Voice Audiobook Converter"]       # also the old name of the app
 WHOLE_DATE = "RELEASEDATE"
 
 
@@ -864,7 +865,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
         # Some programs write QuickTime keys, which only ffprobe can read.
         book.file_tags = _mp4_to_names(atoms) or {
             name: values for name, values in from_ffprobe.items() if name != "LANGUAGE"}
-        if atoms.get("\xa9too") == [MAKER]:
+        if atoms.get("\xa9too") in MAKERS:
             book.made_here = True
             book.file_tags = _join_date(_without_derived(book.file_tags))
             if "GENRE" in book.file_tags:
@@ -874,7 +875,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
     elif suffix == "opus":
         opus = OggOpus(path)
         book.file_tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
-        if opus.get("ENCODER") == [MAKER]:
+        if opus.get("ENCODER") in MAKERS:
             book.made_here = True
             book.file_tags = _join_date(_without_derived(book.file_tags))
         book.has_cover = "metadata_block_picture" in opus
@@ -989,7 +990,7 @@ def _made_beside(file, names):
         return True
     # Many originals are AAC, so one of them could have such a name too.
     try:
-        return (MP4(file).tags or {}).get("\xa9too") == [MAKER]
+        return (MP4(file).tags or {}).get("\xa9too") in MAKERS
     except (MutagenError, OSError):
         return False
 
@@ -1241,7 +1242,7 @@ def save_tags(book, tools):
         tags = {name: values for name, values in book.tags.items()
                 if values != before.get(name) or _derived(others[name]).get(name) != values}
         tags.update(_derived(tags))
-        if maker == [MAKER] or book.get("DATE") != replace(book, tags=before).get("DATE"):
+        if maker in MAKERS or book.get("DATE") != replace(book, tags=before).get("DATE"):
             tags = _split_date(tags)
         for name in {**raw, **before, **book.tags, **tags}:
             values = tags.get(name, [])
@@ -1789,7 +1790,7 @@ def _encode_in_parts(job, target, count, pool, queued):
     job.log(f"Encoding in {count} parts" + (
         ", joined at " + ", ".join(map(_clock, starts[1:])) if job.debugging else ""))
 
-    with tempfile.TemporaryDirectory(prefix="voice-converter-") as folder:
+    with tempfile.TemporaryDirectory(prefix="audiothecary-") as folder:
         def encode(index):
             start, last = starts[index], index == count - 1
             early = run_up * frame if index else 0
@@ -1893,7 +1894,7 @@ def _join_aac(paths, first_packets, run_up, samples, target, tools):
 
 def _join(paths, first_packets, run_up, frame, target, tools):
     """frame is in samples at 48 kHz, first_packets says where in the book each part begins."""
-    vendor = b"voice-converter"
+    vendor = b"audiothecary"
     sequence = written = 0
     with open(target, "wb") as out:
         def write(packets, position, first=False, last=False):

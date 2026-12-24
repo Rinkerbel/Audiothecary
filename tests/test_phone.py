@@ -358,7 +358,7 @@ def test_books_in_the_list_are_moved_with_their_edits(window, from_before, temp,
     assert single.path == stays / "book.m4b" and (single.title, len(single.chapters)) == ("My title", 3)
     assert joined.title == "Both" and [path.parent.parent for path in joined.originals] == [stays] * 2
     assert again.output.text() == str(stays / "Converted") and not again.only_copies.isHidden()
-    assert not [path for path in files(temp) if "voice-converter" in path] and from_before.exists()
+    assert not [path for path in files(temp) if "audiothecary" in path] and from_before.exists()
     for name in ("edits.json", "joined.json"):
         text = (again.library.file.parent / name).read_text(encoding="utf-8").casefold()
         assert "from phone" in text and str(temp).casefold().replace("\\", "\\\\") not in text
