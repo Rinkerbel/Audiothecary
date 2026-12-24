@@ -4,11 +4,11 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMenu
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMenu, QWidget
 
 from converter.audio import graphics
 from converter.audio.engine import OpusSettings
-from converter.window import app, listen_dialog
+from converter.window import app, curtain, listen_dialog
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import EncoderDialog, TagEditor
 from converter.window.join_dialog import JoinDialog
@@ -16,7 +16,8 @@ from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
 from converter.window.metadata_dialog import MetadataDialog
 from converter.window.models_window import ModelsWindow
-from test_app import window  # noqa: F401
+from converter.window.rounded import Rounded
+from test_app import wait, window  # noqa: F401
 from test_lookup import make_book
 from test_lookup_dialog import LookupDialog, open_dialog
 
@@ -99,3 +100,67 @@ def test_listening_opens_after_the_book_is_drawn(window, monkeypatch):  # noqa: 
     QApplication.processEvents()
     assert len(opened) == 1
     editor.close()
+
+
+def test_a_window_is_hidden_until_it_is_drawn(window):  # noqa: F811
+    told, dialog = [], QDialog()
+    drawn = []
+    hides = curtain.Curtain(lambda handle, hidden: told.append((handle, hidden, bool(drawn))), None)
+
+    class Drawn(QObject):
+        def eventFilter(self, _, event):
+            if event.type() == QEvent.Paint:
+                drawn.append(True)
+            return False
+    watcher = Drawn()
+    hides.add(dialog)
+    dialog.installEventFilter(watcher)
+    for _ in range(2):          # also the next time
+        told.clear()
+        drawn.clear()
+        dialog.show()
+        handle = int(dialog.winId())
+        assert told == [(handle, True, False)]
+        wait(lambda: len(told) > 1, 5)
+        assert told[1:] == [(handle, False, True)] and not hides.hidden
+        dialog.hide()
+    told.clear()
+    dialog.show()
+    dialog.hide()               # before it is drawn
+    assert [hidden for _, hidden, _ in told] == [True, False]
+
+
+def test_a_window_that_grows_is_hidden_until_it_is_drawn_in_that_size(window):  # noqa: F811
+    told, dialog = [], QDialog()
+    dialog.resize(300, 200)
+    hides = curtain.Curtain(lambda _, hidden: told.append((hidden, dialog.width())), lambda _: (600, 400))
+    hides.add(dialog)
+    dialog.show()
+    dialog.repaint()
+    assert told == [(True, 300)] and hides.hidden
+    dialog.resize(600, 400)
+    wait(lambda: len(told) > 1, 5)
+    assert told[1:] == [(False, 600)]
+    dialog.close()
+
+
+def test_a_window_never_stays_hidden(window, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(curtain, "LONGEST", 20)
+    told, dialog = [], QDialog()
+    hides = curtain.Curtain(lambda _, hidden: told.append(hidden), None)
+    hides.add(dialog)
+    dialog.setUpdatesEnabled(False)     # as if it is not drawn
+    dialog.show()
+    wait(lambda: len(told) == 2, 5)
+    assert told == [True, False]
+    dialog.close()
+
+
+def test_the_style_does_that_for_every_window():
+    style = Rounded()
+    given = []
+    style.curtain.add = given.append
+    dialog, part = QDialog(), QWidget()
+    style.polish(dialog)
+    style.polish(part)
+    assert given == [dialog]

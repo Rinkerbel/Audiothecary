@@ -231,7 +231,8 @@ the list, right-click it and choose **Remove missing books**.
     there if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`.
     **Runs on** shows what can do the work, and what is downloaded for it. That is the processor (8 MB), an NVIDIA card with
     CUDA, which needs another version of whisper.cpp of 671 MB, or any card whose driver has Vulkan 1.2, such as those of
-    AMD, Intel and NVIDIA (41 MB). On Linux, install whisper.cpp yourself first, with support for your card.
+    AMD, Intel and NVIDIA (41 MB). What finds speech after music comes along with every download. It needs the program for
+    the processor (whisper.cpp 1.9.2 from its own page on GitHub), so that comes along too. On Linux, install whisper.cpp yourself first, with support for your card.
   - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a
     slow computer, and usually costs a few cents. Short pieces of the book are sent there. The key is kept as plain
     text in `settings.ini`. Claude is not among them, because it does not take sound.

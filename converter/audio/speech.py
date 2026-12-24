@@ -467,23 +467,36 @@ class Shelf:
                 needed.insert(1, (VULKAN, "vulkan.zip"))
         return needed
 
-    def extras(self, model):
-        """[(Download, name)] that belongs to it and is not there yet, but it also works without: the version for only
-        English, and what finds the places where somebody speaks."""
-        extras = [(file, name) for file, name in model.downloads[1:] if not (self.folder / name).is_file()]
+    def extras(self, model=None):
+        """[(Download, name)] that comes along and is not there yet, but it also works without: the version of the model for
+        only English, and what finds the places where somebody speaks."""
+        extras = [(file, name) for file, name in (model.downloads[1:] if model else ()) if not (self.folder / name).is_file()]
         if sys.platform == "win32" and not self.program(name=SPEECH_FINDER):
             extras.append((PROGRAM, "program.zip"))
         if (sys.platform == "win32" or self.program(name=SPEECH_FINDER)) and not (self.folder / _SILERO).is_file():
             extras.append((VOICES, _SILERO))
         return extras
 
+    @property
+    def never_complete(self):
+        """Whether something was downloaded before what finds speech came along with it. If the user deleted the program
+        for the processor, which also has a part of that, its model is still there."""
+        return (not (self.folder / _SILERO).is_file() and bool(self.extras())
+                and any(map(self.model, self.models())))
+
     def missing(self, model=None, card=None):
-        """[(Download, name)] of all that is not there yet: what is needed, and the extras of the model."""
-        both = {name: file for file, name in [*self.needed(model, card), *(self.extras(model) if model else ())]}
+        """[(Download, name)] of all that is not there yet: what is needed, and the extras."""
+        both = {name: file for file, name in [*self.needed(model, card), *self.extras(model)]}
         return [(file, name) for name, file in both.items()]
 
     def get(self, model=None, stopped=lambda: False, progress=lambda share: None, card=None):
-        needed = self.missing(model, card)
+        self._get(self.missing(model, card), stopped, progress)
+
+    def complete(self, stopped=lambda: False, progress=lambda share: None):
+        """Only what finds speech."""
+        self._get(self.extras(), stopped, progress)
+
+    def _get(self, needed, stopped, progress):
         total, before = sum(download.size for download, _ in needed), 0
         for download, name in needed:
             fetch(download, self.folder / name, stopped,

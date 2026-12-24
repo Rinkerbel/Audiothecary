@@ -2,12 +2,13 @@
 It is the only place that downloads and deletes them."""
 
 import html
+from dataclasses import replace
 
 from PySide6.QtCore import QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
-    QPushButton, QRadioButton, QVBoxLayout, QWidget,
+    QPushButton, QRadioButton, QStyle, QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -120,16 +121,33 @@ class _Row(QAbstractButton):
 
 class _Program(QWidget):
     """One way to run the models: a graphics card or the processor, with the program that it needs."""
+    KINDS = {"cuda": ("CUDA", "Only for graphics cards of NVIDIA"),
+             "vulkan": ("Vulkan", "For graphics cards of every brand"),
+             None: ("Processor", "Slower. Also finds speech after music")}
 
-    def __init__(self, card, name):
+    def __init__(self, card, several):
+        """several is whether there are more cards for Vulkan, and then their names tell them apart."""
         super().__init__()
         self.card = card
+        name, about = self.KINDS[card and card.kind]
+        if several and card and card.kind == "vulkan":
+            name += f", {card.name}"
+        self.about = _label(about, small=True)
         self.choice, self.state, self.button = QRadioButton(name), _label(small=True), QPushButton()
         self.button.setAutoDefault(False)
+        self.choice.setAccessibleDescription(about)
+        below = QHBoxLayout()
+        below.setContentsMargins(self.choice.style().pixelMetric(QStyle.PM_ExclusiveIndicatorWidth)
+                                 + self.choice.style().pixelMetric(QStyle.PM_RadioButtonLabelSpacing), 0, 0, 0)
+        below.addWidget(self.about)
+        text = QVBoxLayout()
+        text.setSpacing(0)
+        text.addWidget(self.choice)
+        text.addLayout(below)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        layout.addWidget(self.choice, 1)
+        layout.addLayout(text, 1)
         layout.addWidget(self.state)
         layout.addWidget(self.button)
 
@@ -206,8 +224,10 @@ class ModelsWindow(QDialog):
         left.addStretch()
         left.addWidget(_label("Runs on", bold=True))
         self.programs, cards = [], QButtonGroup(self)
-        for place in range(listener.runs_on.count()):
-            program = _Program(listener.runs_on.itemData(place), listener.runs_on.itemText(place))
+        choices = [listener.runs_on.itemData(place) for place in range(listener.runs_on.count())]
+        several = sum(card is not None and card.kind == "vulkan" for card in choices) > 1
+        for place, card in enumerate(choices):
+            program = _Program(card, several)
             cards.addButton(program.choice)
             program.choice.setChecked(place == listener.runs_on.currentIndex())
             program.choice.toggled.connect(lambda on, place=place: on and listener.runs_on.setCurrentIndex(place))
@@ -264,6 +284,8 @@ class ModelsWindow(QDialog):
         listener.refreshed.connect(self.refresh)
         self.refresh()
         self.resize(980, self.sizeHint().height())
+        if self.shelf.never_complete:
+            self._download(None)
 
     @staticmethod
     def _button(text, action):
@@ -329,7 +351,10 @@ class ModelsWindow(QDialog):
         self.name.setText(str(model))
         self.star.setVisible(best)
         self.about.setText(self._reason() if best else model.about or "A file that you put in the folder yourself.")
-        self.here.show_facts([listener._time_fact(model), listener._memory_fact(model)])
+        memory = listener._memory_fact(model)
+        if listener.card and memory.detail == listener.card.name:
+            memory = replace(memory, detail="")
+        self.here.show_facts([listener._time_fact(model), memory])
         large = speech.MODELS[-1]
         if model.parameters:
             self.stated.show_facts([
@@ -351,15 +376,16 @@ class ModelsWindow(QDialog):
         must_install = self.shelf.must_install
         size = room.text(sum(download.size for download, _ in self.shelf.missing(model, listener.card)))
         self.remove.setVisible(bool(there and model.file) and not busy)
-        # A model from an earlier version came without these.
-        self.rest.setVisible(bool(there and self.shelf.extras(model)) and not busy)
-        self.rest.setText(f"Download the rest, {room.text(sum(file.size for file, _ in self.shelf.extras(model)))}")
-        self.rest.setToolTip(wrap("What finds speech after music" + (", and the version for English books" if model.english else "")))
+        # A model from an earlier version came without this.
+        english = [file for file, name in self.shelf.extras(model) if name == model.english_name]
+        self.rest.setVisible(bool(there and english) and not busy)
+        self.rest.setText(f"Download the English version, {room.text(sum(file.size for file in english))}")
+        self.rest.setToolTip(wrap("It hears English books better."))
         self.use.setVisible(not busy)
         self.use.setText("Use this model" if there else f"Download {size}")
         self.use.setEnabled(bool(there) or not must_install)
         self.use.setToolTip(wrap("" if there else "Install whisper.cpp first." if must_install else
-                                 f"With the program for: {listener.runs_on.currentText()}"
+                                 f"With the program for: {self._chosen_program().choice.text()}"
                                  if self.shelf.needed(None, listener.card) else ""))
         self._show_programs()
         self.close_button.setText("Stop" if busy else "Close")
@@ -368,6 +394,9 @@ class ModelsWindow(QDialog):
         self.note.setVisible(bool(self.problem))
         for part in (*self.rows, *self.programs):
             part.setEnabled(not busy)
+
+    def _chosen_program(self):
+        return next(program for program in self.programs if program.card == self.listener.card)
 
     def _show_programs(self):
         """whisper.cpp for every card. On Linux, the user installs it."""
@@ -398,18 +427,22 @@ class ModelsWindow(QDialog):
             self._download(self.model)
 
     def _download(self, model, program=None):
-        """A model with all that it needs, or without one, only the program."""
+        """A model with all that it needs, or only a program. Without both, it is what finds speech after music, which the
+        user did not ask for, so nothing is said if that does not work."""
         card = program.card if program else self.listener.card
-        what = f"the program for: {program.choice.text()}" if program else str(model)
+        what = f"the program for: {program.choice.text()}" if program else str(model or "what finds speech after music")
         none_before = not self.listener.on_disk
         journal.say(f"Downloading {what}")
 
         def job(stopped, progress):
-            self.shelf.get(model, stopped.is_set, self._teller(stopped), card)
+            if model or program:
+                self.shelf.get(model, stopped.is_set, self._teller(stopped), card)
+            else:
+                self.shelf.complete(stopped.is_set, self._teller(stopped))
 
         def then(_, problem):
             journal.say(f"The download failed: {problem}" if problem else "The download is complete")
-            self.problem = str(problem or "")
+            self.problem = str(problem or "") if model or program else ""
             self._changed(model if none_before else None)
         self.problem = f"Downloading {what}"
         self.bar.setValue(0)

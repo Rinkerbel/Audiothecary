@@ -857,8 +857,9 @@ def choose(dialog, key):
 
 
 def downloaded(dialog, *keys):
-    """As if these models were downloaded."""
+    """As if these models were downloaded, with what finds speech, so that no window gets that."""
     dialog.shelf.folder.mkdir(exist_ok=True)
+    (dialog.shelf.folder / speech._SILERO).write_text("model")
     for key in keys:
         (dialog.shelf.folder / f"ggml-{key}.bin").write_text("model")
 

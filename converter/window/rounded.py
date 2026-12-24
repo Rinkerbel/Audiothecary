@@ -5,11 +5,12 @@ import math
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QRegion
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QHeaderView, QLineEdit, QMenu, QProxyStyle,
-    QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QStyleOptionViewItem, QTabBar, QTableView, QToolButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QDialog, QHeaderView, QLineEdit, QMainWindow,
+    QMenu, QProxyStyle, QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QStyleOptionViewItem, QTabBar, QTableView, QToolButton,
     QWidget,
 )
 
+from converter.window.curtain import Curtain
 from converter.window.look import accent, faint, is_dark, mix
 
 ROUND = 6           # corners of fields, buttons and lists
@@ -102,7 +103,7 @@ def _is_list(thing):
 class Rounded(QProxyStyle):
     def __init__(self):
         super().__init__("Fusion")
-        self.corners = _Corners()
+        self.corners, self.curtain = _Corners(), Curtain()
         self.simple = {
             QStyle.PE_PanelButtonCommand: self._button, QStyle.PE_PanelButtonTool: self._button,
             QStyle.PE_FrameLineEdit: self._field_line, QStyle.PE_PanelLineEdit: self._field,
@@ -148,6 +149,8 @@ class Rounded(QProxyStyle):
     def polish(self, thing):
         # Also called with the app and with a palette, which it may change.
         result = super().polish(thing)
+        if isinstance(thing, (QDialog, QMainWindow)):
+            self.curtain.add(thing)
         if _is_popup(thing):
             # Otherwise the window behind the round corners stays square.
             thing.setWindowFlags(thing.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)

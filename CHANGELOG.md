@@ -89,7 +89,8 @@ The text under a version becomes the text of its release on GitHub.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
   downloaded, how many words each got wrong in OpenAI's own test in the language of the book, how long this book takes and
   how much memory it needs. A star marks the one that suits your computer. This is where you download and delete them, and
-  also the programs that run them on the graphics card or the processor. English books use a version that only knows English,
+  also the programs that run them on the graphics card or the processor. What finds speech after music comes along with
+  the first download. English books use a version that only knows English,
   where that hears better.
 - Windows no longer flash white when they open, and neither do small squares in the middle of the screen.
 - **If chapters are missing, it can search that whole part of the book,** also with a larger model. It also finds chapters

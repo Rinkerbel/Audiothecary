@@ -66,7 +66,7 @@ def test_windows_gets_every_program_once(shelf, monkeypatch):
     assert [name for _, name in shelf.missing(MEDIUM)] == ["program.zip", MEDIUM.file_name, speech._SILERO]
     assert [name for _, name in shelf.missing(MEDIUM, graphics.CUDA)] == [
         "program-gpu.zip", MEDIUM.file_name, "program.zip", speech._SILERO]
-    assert shelf.missing(None, graphics.CUDA) == [(speech.GPU_PROGRAM, "program-gpu.zip")]
+    assert [name for _, name in shelf.missing(None, graphics.CUDA)] == ["program-gpu.zip", "program.zip", speech._SILERO]
 
 
 def test_the_uncompressed_model_is_only_there_for_who_has_it(shelf):
@@ -123,6 +123,7 @@ def test_how_well_they_hear():
 def models(listener, monkeypatch):  # noqa: F811
     monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
     monkeypatch.setattr(speech.Local, "hear", lambda *_: [])
+    monkeypatch.setattr(speech.Shelf, "never_complete", False)
     listener.tools = None               # no test of the speed
     dialog = ModelsWindow(listener)
     dialog.show()
@@ -266,6 +267,7 @@ def test_the_programs(models, monkeypatch):
     dialog = ModelsWindow(listener)
     dialog.show()
     card, processor = dialog.programs
+    assert card.choice.text() == "CUDA" and "NVIDIA" in card.about.text() and processor.choice.text() == "Processor"
     assert card.choice.isChecked() and card.state.text() == "671 MB" and card.button.text() == "Download"
     processor.button.click()
     wait(lambda: not dialog.work.busy)
@@ -281,7 +283,45 @@ def test_the_programs(models, monkeypatch):
 def test_the_rest_of_a_model_from_an_earlier_version(models):
     downloaded(models.listener, SMALL.key)
     models.event(QEvent(QEvent.WindowActivate))
-    assert models.rest.isVisible() and models.rest.text() == "Download the rest, 182 MB"
-    put(models.shelf, SMALL.english_name, speech._SILERO)
+    assert models.rest.isVisible() and models.rest.text() == "Download the English version, 181 MB"
+    put(models.shelf, SMALL.english_name)
     models.refresh()
     assert models.rest.isHidden()
+
+
+def test_names_of_cards_are_only_there_to_tell_them_apart(listener):  # noqa: F811
+    first, second = graphics.Card("vulkan", "Radeon", 1), graphics.Card("vulkan", "Intel", 0, True)
+    for cards, names in (([graphics.CUDA, first], ["CUDA", "Vulkan", "Processor"]),
+                         ([first, second], ["Vulkan, Radeon", "Vulkan, Intel", "Processor"])):
+        listener.show_cards(cards)
+        dialog = ModelsWindow(listener)
+        assert [program.choice.text() for program in dialog.programs] == names
+        assert all(program.about.text() for program in dialog.programs)
+        dialog.done(0)
+
+
+@pytest.mark.parametrize("problem", [None, speech.SpeechFailed("No connection")])
+def test_what_finds_speech_comes_by_itself(listener, monkeypatch, problem):  # noqa: F811
+    """For who has models from an earlier version. Nobody hears of it if it does not work."""
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech.Local, "hear", lambda *_: [])
+    listener.tools, got = None, []
+
+    def fetch(download, target, stopped, progress):
+        got.append(target.name)
+        if problem:
+            raise problem
+        target.write_text("model")
+    monkeypatch.setattr(speech, "fetch", fetch)
+    ModelsWindow(listener).done(0)
+    assert not got                      # nothing was downloaded yet, so it comes with the first model
+    downloaded(listener, SMALL.key)
+    (listener.shelf.folder / speech._SILERO).unlink()
+    dialog = ModelsWindow(listener)
+    wait(lambda: not dialog.work.busy)
+    assert got == [speech._SILERO] and dialog.note.isHidden() and not dialog.shelf.model(SMALL, "en").name.count(".en")
+    dialog.done(0)
+    if not problem:
+        again = ModelsWindow(listener)
+        assert not again.work.busy
+        again.done(0)
