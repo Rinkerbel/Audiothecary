@@ -31,6 +31,7 @@ from pathlib import Path
 from converter.audio import pauses
 from converter.audio.engine import IN_BACKGROUND, Cancelled, ConversionError, _execute, _last_lines, processors
 from converter.audio.listening import CLIP
+from converter.audio.word_start import start_of
 from converter.books.languages import LANGUAGES
 from converter.online.lookup import _security
 
@@ -43,7 +44,7 @@ _BLOCK = 1 << 18
 _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en", "base.en", "small.en", "medium.en")},
           "large-v1": "large.v1", "large-v2": "large.v2", "large-v3": "large.v3", "large-v3-turbo": "large.v3.turbo"}
 # Its times are a little early, up to QUIET seconds, and those of medium are late. Measured with a computer voice of which the
-# time of every word is known. A word begins at the quietest moment in between.
+# time of every word is known. The first word, and one after a pause, begins at the quietest moment in between.
 QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
@@ -111,20 +112,45 @@ def _words_of(content):
     return words
 
 
+def _quiet(samples):
+    """(start, end) in seconds of every quiet stretch of at least 0.12 s."""
+    size = RATE // 100
+    level = [sum(map(abs, samples[n:n + size])) for n in range(0, len(samples) - size + 1, size)]
+    if not level:
+        return []
+    low, found, first = 0.04 * sorted(level)[len(level) * 9 // 10], [], None
+    for n, value in enumerate([*level, low + 1]):
+        if value < low:
+            first = n if first is None else first
+        elif first is not None:
+            if n - first >= 12:
+                found.append((first / 100, n / 100))
+            first = None
+    return found
+
+
 def _begun(words, sound, late=0):
     """The words with the moment when each really begins. sound is the .wav file, and late what their times are behind."""
     with wave.open(str(sound), "rb") as file:
         samples = array("h", file.readframes(file.getnframes()))
-    step, found = RATE // 200, []
-    for start, end, word in words:
-        start = max(0, start - late)
-        first = max(0, round((start - 0.02) * RATE))
-        last = min(len(samples) - step, round((start + QUIET + 0.02) * RATE))
-        loud = [sum(map(abs, samples[at:at + step])) for at in range(first, last, step)]
-        around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]     # of 40 ms, because a voice swings
-        if around:
-            start = first / RATE + (around.index(min(around)) + 4) / 200
-        found.append((round(start, 3), max(end - late, start), word))
+    step, found, quiet = RATE // 200, [], _quiet(samples)
+    words = [(max(0, start - late), end - late, word) for start, end, word in words]        # as early as those of the others
+    for number, (start, end, word) in enumerate(words):
+        begins, _, before = words[number - 1] if number else (start, start, "")
+        # Whisper does not always notice a pause, so the sound tells it as well.
+        paused = not number or end - start >= FIRST_PART - 0.005 or any(
+            begins < first and first - 0.1 <= start <= last + 0.1 for first, last in quiet)
+        if not paused and not _spaceless(word[0]):
+            until = words[number + 1][0] - start if number + 1 < len(words) else 0.3
+            start = max(found[-1][0], start_of(samples, start, start - begins, until, before, word))
+        else:
+            first = max(0, round((start - 0.02) * RATE))
+            last = min(len(samples) - step, round((start + QUIET + 0.02) * RATE))
+            loud = [sum(map(abs, samples[at:at + step])) for at in range(first, last, step)]
+            around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]     # of 40 ms, because a voice swings
+            if around:
+                start = first / RATE + (around.index(min(around)) + 4) / 200
+        found.append((round(start, 3), max(end, start), word))
     return found
 
 

@@ -470,18 +470,33 @@ def test_when_each_word_is_said():
     assert speech._words_of(json.dumps(plain).encode()) == [(0.5, 0.9, "One")]
 
 
-def test_a_word_begins_where_it_is_quiet(tmp_path):
-    """The voice is a hum here that is softer for 40 ms between the words."""
-    quiet = (0.55, 1.06, 1.72)
-    hum = [round((1000 if any(abs(n / 16000 - at) < 0.02 for at in quiet) else 9000) * math.sin(n / 9)) for n in range(32000)]
+def test_where_a_word_begins(tmp_path):
+    """Every word is a sound of another height here, with 40 ms between them in which it is softer."""
+    begins, heights = (0.55, 1.06, 1.72), (9, 3, 14, 5)
+    hum = [round((1000 if any(abs(n / 16000 - at) < 0.02 for at in begins) else 9000)
+                 * math.sin(n / heights[sum(n / 16000 >= at for at in begins)])) for n in range(32000)]
     (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
     early = [(0.5, 1, "one"), (1, 1.65, "two"), (1.7, 1.9, "three")]
     found = speech._begun(early, tmp_path / "a.wav")
-    assert [start for start, *_ in found] == pytest.approx(quiet, abs=0.006) and [word for *_, word in found] == [
+    assert [start for start, *_ in found] == pytest.approx(begins, abs=0.021) and [word for *_, word in found] == [
         "one", "two", "three"]
     late = [(start + 0.1, end + 0.1, word) for start, end, word in early]
-    assert [start for start, *_ in speech._begun(late, tmp_path / "a.wav", 0.1)] == pytest.approx(quiet, abs=0.006)
-    assert speech._begun([(1.99, 2.2, "end"), (3, 3.1, "after")], tmp_path / "a.wav")       # past the end of the sound
+    assert speech._begun(late, tmp_path / "a.wav", 0.1) == [
+        (start, pytest.approx(end), word) for start, end, word in found]
+    # Two words at one moment stay in order, and there can be words past the end of the sound.
+    known = [(0.5, 0.9, "one"), (1, 1.2, "two"), (1.01, 1.2, "a"), (1.99, 2.2, "end"), (3, 3.1, "after")]
+    times = [start for start, *_ in speech._begun(known, tmp_path / "a.wav")]
+    assert times == sorted(times) and len(times) == 5
+    assert speech._begun([(0, 0.2, "a"), (0.2, 0.4, "狼")], tmp_path / "a.wav")
+
+
+def test_a_word_after_a_pause(tmp_path, monkeypatch):
+    """The pause is only in the sound here. The word begins at its end, and not somewhere in the word."""
+    hum = [0 if 0.8 <= n / 16000 < 1.1 else round(9000 * math.sin(n / 9)) for n in range(32000)]
+    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
+    monkeypatch.setattr(speech, "start_of", lambda *_: pytest.fail("This is for words without a pause between them."))
+    found = speech._begun([(0.5, 0.8, "one"), (1.09, 1.4, "two")], tmp_path / "a.wav")
+    assert speech._quiet(hum) == [(0.8, 1.1)] and not speech._quiet([]) and 1.07 <= found[1][0] <= 1.1
 
 
 def test_words_without_spaces():
