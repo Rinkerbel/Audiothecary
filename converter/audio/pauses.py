@@ -125,3 +125,69 @@ def everywhere(book, tools, progress=lambda share: None):
                 pause = Pause(found.pop().start, pause.end)
             found.append(pause)
     return found
+
+
+class Nearby:
+    """The pauses of parts of a book, which are listened to one after the other as somebody looks around in it."""
+
+    PART, MORE = 120, 15        # seconds of a part, and on both sides of it so that pauses at its edges are whole
+
+    def __init__(self, duration):
+        self.duration, self.parts, self.found = duration, {}, None
+
+    def copy(self):
+        """One that another thread can add to."""
+        other = Nearby(self.duration)
+        other.parts, other.found = dict(self.parts), self.found
+        return other
+
+    def all(self, found):
+        """The pauses of the whole book are known."""
+        self.found = list(found)
+
+    def missing(self, begin, end):
+        """The first part that is needed for this stretch and not there yet, or None."""
+        if self.found is not None:
+            return None
+        last = int(max(begin, min(end, self.duration - 0.001) if self.duration else end) // self.PART)
+        return next((part for part in range(int(max(0, begin) // self.PART), last + 1) if part not in self.parts), None)
+
+    def listen(self, book, part, tools):
+        """Takes a moment. add() has to get what this gives."""
+        start, end = part * self.PART - self.MORE, (part + 1) * self.PART + self.MORE
+        if self.duration:       # at the end of the book there may be only silence, which needs speech to compare with
+            end = min(end, self.duration)
+            start = min(start, end - self.PART)
+        start = max(0, start)
+        return in_levels(loudness(sound(book, start, end, tools)), start)
+
+    def add(self, part, found):
+        begin, end = part * self.PART, (part + 1) * self.PART
+        self.parts[part] = [Pause(max(pause.start, begin), min(pause.end, end))
+                            for pause in found if pause.end > begin and pause.start < end]
+
+    def spans(self):
+        """The stretches that are known."""
+        if self.found is not None:
+            return [(0, self.duration)]
+        spans = []
+        for part in sorted(self.parts):
+            begin, end = part * self.PART, (part + 1) * self.PART
+            if self.duration:
+                end = min(end, self.duration)
+            if spans and spans[-1][1] == begin:
+                spans[-1] = spans[-1][0], end
+            else:
+                spans.append((begin, end))
+        return spans
+
+    def pauses(self):
+        if self.found is not None:
+            return self.found
+        whole = []
+        for part in sorted(self.parts):
+            for pause in self.parts[part]:
+                if whole and pause.start - whole[-1].end < 2 * SECONDS:     # goes on over the edge
+                    pause = Pause(whole.pop().start, pause.end)
+                whole.append(pause)
+        return [pause for pause in whole if pause.length >= SHORTEST]

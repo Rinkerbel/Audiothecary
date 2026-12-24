@@ -9,6 +9,12 @@ OVERLAP = 3         # seconds that a further piece shares with what is known, so
 TAIL = 30           # words on both sides that are compared to find where two pieces meet
 SLACK = 7           # seconds that the time of a word can be off
 SAME = 3            # words in a row that say that it is the same place
+CLOSE = 0.6         # seconds. The same word at nearly the same time is the same word
+SILENCE = 2.5       # seconds. In a pause as long as this, a word that seems to be said was made up
+EDGE = 0.3, 1.2     # seconds. A word that begins so close to the start or the end of a piece can be cut in two
+HOLE = 4            # seconds of sound without a word, after which it is worth to listen there again
+FEW = 3             # words. If there are less in such a place, it was music
+LEAST = 0.3         # seconds of sound. In less nobody says anything
 
 
 @dataclass
@@ -47,18 +53,102 @@ def timed(text, start, end, pauses=()):
     return found
 
 
+def spoken(words):
+    """Only what is said. Whisper also writes [music], (laughs), or >> where somebody else speaks."""
+    kept, number = [], 0
+    while number < len(words):
+        word = words[number][-1]
+        if close := {"[": "]", "(": ")", "*": "*"}.get(word[:1]):
+            last = next((n for n in range(number, min(number + 6, len(words)))
+                         if words[n][-1].rstrip(".,!?;:").endswith(close) and (n > number or len(word) > 1)), None)
+            if last is not None:
+                number = last + 1
+                continue
+        if re.search(r"\w", word):
+            kept.append((*words[number][:-1], re.sub(r"^(>>|[♪♫-])+(?=\w)", "", word)))
+        number += 1
+    return kept
+
+
+def fitted(words, start, pauses):
+    """(time, word) for the words of a piece that begins at start, with (start, end of the first part, word) for each.
+    No word begins inside a pause. What seems to be said in the middle of a long one is left out: Whisper makes up a word
+    if there is only silence."""
+    found, last = [], start
+    for one, two, word in words:
+        one, two = start + one, start + two
+        for pause in pauses or ():
+            if pause.start < two and one < pause.end:
+                if two >= pause.end - 0.1 or pause.end - two < two - pause.start and pause.end - two < 0.5:
+                    one = max(one, pause.end)
+                elif one >= pause.start - 0.05 and two > pause.start + 0.3:
+                    if pause.length >= SILENCE and two > pause.start + 0.5:
+                        break
+                    one = max(last, pause.start - 0.2)
+        else:
+            last = max(last, one)
+            found.append((round(last, 2), word))
+    return found
+
+
+def sound_in(start, end, pauses):
+    """Seconds of a stretch that are not a pause."""
+    return end - start - sum(max(0, min(end, pause.end) - max(start, pause.start)) for pause in pauses or ())
+
+
+def holes(text, start, end, pauses):
+    """(start, end) of where there is sound in a piece, but none of its words. The larger models sometimes leave out whole
+    sentences, mostly if a piece begins in the middle of one."""
+    if not getattr(text, "words", None):
+        return []
+    times = [time for time, _ in fitted(spoken(text.words), start, pauses)]
+    found = []
+    for one, two in zip([start, *(time + 0.7 for time in times)], [*times, end]):
+        if two > one and sound_in(one, two, pauses) >= HOLE:
+            # The end is a little later, because the last word there would be cut in two otherwise.
+            found.append((one, min(end, two + 0.2)))
+    return found
+
+
+def filled(text, start, end, pauses, hear, times=3):
+    """The text of a piece with what was left out in it. hear(start, end) listens to a part again. What that leaves out is
+    tried again too, as long as something new is heard."""
+    more = []
+    for one, two in holes(text, start, end, pauses):
+        again = hear(one, two)
+        words = [(first + one - start, last + one - start, word)
+                 for first, last, word in spoken(getattr(again, "words", None) or ()) if one + last < two]
+        more += words if len(words) >= FEW else []
+    if not more:
+        return text
+    words = sorted([*text.words, *more], key=lambda word: word[0])
+    text = type(text).of(" ".join(word for *_, word in words), words)
+    return filled(text, start, end, pauses, hear, times - 1) if times > 1 else text
+
+
+def in_pause(place, pauses):
+    """Otherwise a word could be cut in two here."""
+    return any(pause.start - 0.05 <= place <= pause.end + 0.05 for pause in pauses or ())
+
+
 def _joined(one, two):
     """Two runs that overlap, where two begins later. They meet at words that both of them heard."""
+    middle = (two.start + one.end) / 2
+    both = [(abs(time - middle), n, m) for n, (time, word) in enumerate(one.words) if time >= two.start - CLOSE
+            for m, (other, same) in enumerate(two.words[:TAIL]) if abs(time - other) <= CLOSE and _bare(word) == _bare(same)]
+    if both:
+        _, n, m = min(both)
+        return Run(one.start, two.end, one.words[:n + 1] + [(max(one.words[n][0], t), w) for t, w in two.words[m + 1:]])
     near = [n for n, (time, _) in enumerate(one.words) if time >= two.start - SLACK][-TAIL:]
     first = near[0] if near else len(one.words)
-    tail, head = [_bare(word) for _, word in one.words[first:]], [_bare(word) for time, word in two.words[:TAIL] if time <= one.end + SLACK]
+    tail = [_bare(word) for _, word in one.words[first:]]
+    head = [_bare(word) for time, word in two.words[:TAIL] if time <= one.end + SLACK]
     match = SequenceMatcher(None, tail, head, autojunk=False).find_longest_match()
     if match.size >= SAME:
         words = one.words[:first + match.a + match.size]
         last = words[-1][0]
         words = words + [(max(last, time), word) for time, word in two.words[match.b + match.size:]]
     else:
-        middle = (two.start + one.end) / 2
         words = [w for w in one.words if w[0] < middle] + [w for w in two.words if w[0] >= middle]
     return Run(one.start, two.end, words)
 
@@ -67,14 +157,35 @@ class Transcript:
     def __init__(self, runs=()):
         self.runs = list(runs)      # in order, and they do not overlap
 
-    def add(self, start, end, text, pauses=()):
-        """What was heard in a piece. What was known already stays. Says whether anything is new."""
-        new = Run(start, end, timed(text, start, end, pauses))
+    def add(self, start, end, text, pauses=(), begins_well=False, last=False):
+        """What was heard in a piece. What was known already stays. Says whether anything is new.
+
+        The words at its edges can be cut in two, so they are left out, unless it begins_well or is the last of the book.
+        """
+        words = getattr(text, "words", None)
+        if not text.strip() or sound_in(start, end, pauses) < LEAST:
+            new = Run(start, end)
+        elif words is None:
+            text = " ".join(word for word, in spoken([(word,) for word in text.split()]))
+            new = Run(start, end, timed(text, start, end, pauses))
+        else:
+            new = Run(start, end, [word for word in fitted(spoken(words), start, pauses) if word[0] < end])
+            if len(new.words) > 2 and new.words[0][0] < start + EDGE[0] and start > 0 and not (
+                    begins_well or in_pause(start, pauses)):
+                del new.words[0]
+                new.start = new.words[0][0]
+            if len(new.words) > 2 and new.words[-1][0] > end - EDGE[1] and not last and not in_pause(end, pauses):
+                new.end = new.words.pop()[0]
+        start, end = new.start, new.end
         if any(run.start <= start + 0.01 and run.end >= end - 0.01 for run in self.runs):
             return False
         kept = []
         for run in self.runs:
-            if run.end <= new.start or run.start >= new.end:
+            if abs(run.end - new.start) < 0.05:
+                new = Run(run.start, new.end, run.words + new.words)
+            elif abs(run.start - new.end) < 0.05:
+                new = Run(new.start, run.end, new.words + run.words)
+            elif run.end <= new.start or run.start >= new.end:
                 kept.append(run)
             elif run.start < new.start:
                 new = _joined(run, new)
@@ -85,12 +196,12 @@ class Transcript:
         return True
 
     def add_heard(self, memory, pauses=()):
-        """What finding chapters by listening heard: {engine: {Spot: text}}. The last engine is the best one."""
+        """What finding chapters by listening heard: {engine: {Spot: Heard}}. The last engine is the best one."""
         new = False
         for name in reversed(list(memory)):
             if name != "voiceless":         # stretches without speech, not a text
                 for spot, text in sorted(memory[name].items(), key=lambda item: item[0].listen):
-                    new |= self.add(spot.listen, spot.listen + spot.length, text, pauses)
+                    new |= self.add(spot.listen, spot.listen + spot.length, text, pauses, begins_well=True)
         return new
 
     def at(self, place):

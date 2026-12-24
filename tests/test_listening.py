@@ -451,6 +451,64 @@ def test_long_pieces(tmp_path, fake):
     assert said[0].strip() == "28 seconds" and "'-ac'" not in (tmp_path / "asked").read_text()
 
 
+def told(*tokens):
+    """What whisper-cli writes with -ojf, for (token, hundredths of a second where it ends)."""
+    parts = [{"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}, "t_dtw": -1}]
+    parts += [{"text": text, "offsets": {"from": 0, "to": 0}, "t_dtw": end} for text, end in tokens]
+    return json.dumps({"transcription": [{"tokens": parts}]}, ensure_ascii=False).encode()
+
+
+def test_when_each_word_is_said():
+    """A word begins where the one before it ends, but the first part of a word does not take long."""
+    found = speech._words_of(told((" The", 640), (" Wolf", 674), (" Prom", 710), ("ise", 740), (".", 742), (" Plop", 980)))
+    assert [(round(start, 2), end, word) for start, end, word in found] == [
+        (5.8, 6.4, "The"), (6.4, 6.74, "Wolf"), (6.74, 7.1, "Promise."), (9.2, 9.8, "Plop")]
+    # Without -dtw there are only the ordinary times.
+    plain = {"transcription": [{"tokens": [{"text": " One", "offsets": {"from": 500, "to": 900}}]}]}
+    assert speech._words_of(json.dumps(plain).encode()) == [(0.5, 0.9, "One")]
+
+
+def test_words_without_spaces():
+    assert [word for *_, word in speech._words_of(told(("狼", 50), ("と", 80), ("香辛料", 150), ("。", 160)))] == [
+        "狼", "と", "香辛料。"]
+    letter = "狼".encode()          # one letter in two parts
+    content = told(("@1", 50), ("@2", 80)).replace(b"@1", letter[:2]).replace(b"@2", letter[2:])
+    assert [word for *_, word in speech._words_of(content)] == ["狼"]
+
+
+@needs_scripts
+def test_local_tells_the_times(tmp_path, fake):
+    program = tmp_path / "bin" / "whisper-cli"
+    given = told((" Chapter", 60), (" One", 90)).decode()
+    program.write_text(program.read_text() + f"""
+if "-dtw" in given:
+    for target in targets:
+        open(target + ".json", "w").write({given!r})
+""")
+    book = recording(tmp_path / "a.wav", [20])
+    said, = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    assert said.words == [(0, 0.6, "Chapter"), (0.6, 0.9, "One")] and said.strip() == "8 seconds"
+    assert "'-dtw', 'tiny', '-nfa'" in (tmp_path / "asked").read_text()
+    assert {speech.Local(fake, model).timed for model in speech.MODELS} == {
+        "tiny", "base", "small", "medium", "large.v3.turbo", "large.v3"}
+    assert speech.Local(fake, speech.Model("distil", "own")).timed is None
+
+
+@needs_scripts
+def test_an_old_program_that_tells_no_times(tmp_path, fake):
+    program = tmp_path / "bin" / "whisper-cli"
+    first, rest = program.read_text().split("given = sys.argv[1:]\n")
+    program.write_text(first + """given = sys.argv[1:]
+if "-nfa" in given:
+    print("error: unknown argument: -nfa", file=sys.stderr)
+    sys.exit(0)
+""" + rest)
+    engine, book = speech.Local(fake, speech.MODELS[0]), recording(tmp_path / "a.wav", [20])
+    said, = engine.hear(book, [Spot(0, 0)], TOOLS)
+    assert said.strip() == "8 seconds" and said.words is None and not engine.tells_times
+    assert engine.hear(book, [Spot(1, 1)], TOOLS)[0].strip() == "8 seconds"
+
+
 @pytest.fixture
 def finder(tmp_path, monkeypatch):
     """A program that says there is speech in the first 5 seconds of every piece, and in seconds 15 to 20."""
@@ -557,6 +615,17 @@ def test_cloud(tmp_path, site):
     assert headers["Authorization"] == "Bearer made-up"
     assert b'name="language"\r\n\r\nde\r\n' in body and b"whisper-large-v3-turbo" in body and b"RIFF" in body
     assert b"a.wav" not in body
+
+
+def test_cloud_tells_the_times(tmp_path, site):
+    """The words come without punctuation, and sometimes one is missing."""
+    words = [{"word": word, "start": n, "end": n + 0.5} for n, word in enumerate(["Chapter", "One", "was", "raining"])]
+    site.answers = [(200, {}, {"text": "Chapter One. It was raining.", "words": words})]
+    said, = speech.Cloud(site.service, "made-up").hear(recording(tmp_path / "a.wav", [9]), [Spot(0, 0)], TOOLS)
+    assert said.words == [(0, 0.5, "Chapter"), (1, 1.5, "One."), (1.5, 1.5, "It"), (2, 2.5, "was"), (3, 3.5, "raining.")]
+    assert b'name="timestamp_granularities[]"' in site.asked[0][1] and b"verbose_json" in site.asked[0][1]
+    _, body, _ = speech.Cloud(speech.SERVICES[1], "x")._question(b"")       # its usual model cannot do that
+    assert b"verbose_json" not in body
 
 
 def test_several_languages(site):

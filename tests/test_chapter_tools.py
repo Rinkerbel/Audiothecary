@@ -165,16 +165,33 @@ def test_fit_in_the_editor(editor):
     starts = [start for start, _ in editor.chapters]
     assert starts[3] == locked and editor.locked == {locked}
     assert starts[1:3] + starts[4:] == pytest.approx(editor.true[1:3] + editor.true[4:], abs=0.1)
-    assert "moved to a pause" in editor.note.text() and editor.fit_button.text() == "Fit to recording"
+    assert "moved to a pause" in editor.note.text() and editor.fit_button.text() == "Snap all to pauses"
     editor.go_back()
     assert editor.chapters == editor.original
-    editor.show_chapters([(n * 31, str(n)) for n in range(8)], locked=())
+    # Chapters of something else: each one goes to a pause nearby.
+    others = [(n * 31, str(n)) for n in range(8)]
+    editor.show_chapters(others, locked=())
     editor.fit()
     ready(editor)
-    assert "another reading" in editor.note.text() and editor.chapters[1][0] == 31
-    editor.show_chapters(editor.chapters[:3])
+    assert "as a whole" in editor.note.text()
+    assert all(abs(new - old) <= 20 for (new, _), (old, _) in zip(editor.chapters, others)) and editor.chapters != others
+
+
+@pytest.mark.parametrize("count", [2, 3, 5])
+def test_snapping_a_few_chapters(window, tmp_path, count):  # noqa: F811
+    book, true = reading(tmp_path / "a.wav", count)
+    book.chapters = [(0, "One"), *((start + 2, "Name") for start in true[1:])]
+    editor = ChapterEditor(book, TOOLS)
     editor.fit()
-    assert "at least 5" in editor.note.text()
+    ready(editor)
+    assert [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
+    assert editor.note.text().startswith(f"{count - 1} chapter{'s' * (count > 2)} moved to a pause.")
+    editor.stop()
+
+
+def test_a_chapter_without_a_pause_nearby():
+    fit = chapter_fit.each([0, 50, 100, 200], [pauses.Pause(48, 51), pauses.Pause(198, 199)], 300, {3: 200})
+    assert fit.starts == [0, 50.75, 100, 200] and fit.doubtful == [False, False, True, False]
 
 
 def test_stop_listening(editor, monkeypatch):
@@ -191,9 +208,8 @@ def test_play(editor, monkeypatch):
     played = []
     monkeypatch.setattr(editor.sound, "play", lambda book, tools, start, until=None: played.append((start, until)))
     editor.table.selectRow(1)
-    editor.lead_button.click()
-    start = editor.chapters[1][0]
-    assert played == [(start - 3, start)]
+    editor.play_button.click()
+    assert played == [(editor.chapters[1][0], None)]
 
     monkeypatch.setattr(editor.sound, "play", lambda *_: editor.sound.ended.emit("no player"))
     editor.play_button.click()

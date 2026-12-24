@@ -386,23 +386,18 @@ def test_a_short_chapter_is_no_sliver(window):  # noqa: F811
         return strip.about(*block).replace("\N{NO-BREAK SPACE}", " ")
 
     blocks = strip.blocks(600)
-    # Into the next one, except at the end. The widths are still true.
-    assert [block[2:] for block in blocks] == [(0, 2), (2, 3), (3, 6), (6, 8)]
-    for left, wide, first, after in blocks:
-        assert wide == pytest.approx(sum(lengths[first:after]) / sum(lengths) * 600)
-        assert left == pytest.approx(sum(lengths[:first]) / sum(lengths) * 600)
+    assert [block[2:] for block in blocks] == [(n, n + 1) for n in range(8)]
+    assert all(block[1] == pytest.approx(8) for block in blocks if lengths[block[2]] < 60)
+    scale = (600 - 4 * 8) / (3600 + 3000 + 3300 + 9000)        # the others stay in proportion
+    assert all(block[1] == pytest.approx(lengths[block[2]] * scale) for block in blocks if lengths[block[2]] > 60)
     assert about(0, 2) == "1. Intro, 10 s\n2. One, 1 h 00 min"
     assert about(7, 8) == "8. Chapter without a name, 20 s"
     assert about(0, 7) == "1. Intro\n…\n7. Four\n\n7 chapters, 5 h 15 min"
     assert strip.note.text() == ""
-    strip.show_chapters([10] + [215] * 5)               # 8 pixels of 850, next to much wider ones
-    assert strip.blocks(850)[0][2:] == (0, 2)
-    strip.show_chapters([60, 240] * 40)                 # but short ones that are usual stay
-    assert len(strip.blocks(1200)) == 80
     strip.show_chapters([1, 1])
     assert [block[:2] for block in strip.blocks(100)] == [(0, 50), (50, 50)]
     strip.show_chapters([1, 100000, 1])
-    assert [block[2:] for block in strip.blocks(100)] == [(0, 3)]
+    assert [block[1] for block in strip.blocks(100)] == [8, 84, 8]
 
 
 def test_hovering_over_a_block(books, monkeypatch):
@@ -413,10 +408,11 @@ def test_hovering_over_a_block(books, monkeypatch):
     books._show_details()
     QApplication.processEvents()
     bar = books.info.strip.bar
-    assert bar.block_at(3) == (0, 2) and bar.block_at(bar.width() - 3) == (2, 3) and bar.block_at(-5) is None
+    assert bar.block_at(3) == (0, 1) and bar.block_at(bar.width() - 3) == (2, 3) and bar.block_at(-5) is None
     point = QPoint(3, 5)
     QApplication.sendEvent(bar, QHelpEvent(QEvent.ToolTip, point, bar.mapToGlobal(point)))
-    assert "Intro" in told[-1] and "One &lt;b&gt;" in told[-1] and bar.under == (0, 2)
+    assert "Intro" in told[-1] and bar.under == (0, 1)
+    assert bar.block_at(20) == (1, 2)
     assert not bar.grab().isNull()
     QApplication.sendEvent(bar, QEvent(QEvent.Leave))
     assert bar.under is None

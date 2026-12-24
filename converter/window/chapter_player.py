@@ -1,19 +1,20 @@
-"""The parts of the player below the list of chapters: its buttons, the bar of the book and the close-up of a minute."""
+"""The parts of the player below the list of chapters: its buttons, the bar of the book and the close-up of the sound."""
 
 from bisect import bisect_right
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
-from converter.window.look import accent, faint, is_dark, tone, working
+from converter.window.look import accent, faint, is_dark, mix, paint_icon, shares, tone, working
 from converter.window.table import clock
 from converter.window.widgets import wrap
 
-MINUTE = 60         # seconds that the close-up shows
-LEAD = 20           # of those before the start of a chapter
-SNAP = 9            # pixels in which the flag jumps to a pause
-STEP, BIG_STEP = 5, 30      # seconds for the arrow keys and the page keys
+SPAN = 60                   # seconds that the close-up shows
+CLOSEST, WIDEST = 10, 600   # and what it can be made to show
+LEAD = 20                   # of those before the start of a chapter
+SNAP = 9                    # pixels in which a flag jumps to a pause
+QUICK, CALM = 130, 260      # milliseconds of a change that is not a jump
 
 
 def exact(seconds):
@@ -22,24 +23,79 @@ def exact(seconds):
     return f"{ms // 3_600_000}:{ms // 60_000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
 
 
-def _smaller(font, by=1.0):
+def smaller(font, by=1.0):
     font = QFont(font)
     if font.pointSizeF() > 0:
         font.setPointSizeF(max(6, font.pointSizeF() - by))
     return font
 
 
-class RoundButton(QAbstractButton):
-    """play, back, on, previous or next, drawn in the colours of the app."""
+class Glide(QVariantAnimation):
+    """A number that moves to another one instead of jumping there. changed is called for every step."""
 
-    def __init__(self, kind, name, tip, action):
+    def __init__(self, parent, changed, time=CALM):
+        super().__init__(parent)
+        self.now, self.aim, self.changed = 0.0, 0.0, changed
+        self.setDuration(time)
+        self.setEasingCurve(QEasingCurve.OutCubic)
+        self.valueChanged.connect(self._step)
+
+    def _step(self, value):
+        if self.state() == QVariantAnimation.Running:
+            self.now = float(value)
+            self.changed()
+
+    def jump(self, value):
+        self.stop()
+        self.now = self.aim = float(value)
+
+    def to(self, value):
+        if abs(value - self.aim) < 1e-6:
+            return
+        self.stop()
+        self.aim = float(value)
+        self.setStartValue(self.now)
+        self.setEndValue(self.aim)
+        self.start()
+
+    @property
+    def moving(self):
+        return self.state() == QVariantAnimation.Running
+
+
+class _DrawnButton(QAbstractButton):
+    """A button that is only a drawing. It never keeps the focus after a click, so that the keys stay with the player."""
+
+    def __init__(self, name, tip, action):
         super().__init__()
-        self.kind = kind
         self.setText(name)          # for screen readers, because it is not drawn
         self.setToolTip(wrap(tip))
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(self.sizeHint())
+        self.setFocusPolicy(Qt.TabFocus)
         self.clicked.connect(lambda: action())
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def _ink(self):
+        color = self.palette().color(QPalette.Active, QPalette.WindowText)
+        if not self.isEnabled():
+            color.setAlphaF(0.35)
+        return color
+
+
+class RoundButton(_DrawnButton):
+    """play, back, on, previous or next, drawn in the colours of the app."""
+
+    def __init__(self, kind, name, action):
+        super().__init__(name, "", action)
+        self.kind = kind
+        self.setFixedSize(self.sizeHint())
 
     def sizeHint(self):
         side = 44 if self.kind in ("play", "pause") else 34
@@ -51,14 +107,6 @@ class RoundButton(QAbstractButton):
             self.setText(name)
             self.update()
 
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self.update()
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self.update()
-
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
@@ -67,20 +115,13 @@ class RoundButton(QAbstractButton):
         if self.kind in ("play", "pause"):
             self._paint_big(painter, over)
         else:
-            if over or self.isDown():
-                painter.setBrush(faint(palette, 0.18 if self.isDown() else 0.1))
+            if over or self.isDown() or self.hasFocus():
+                painter.setBrush(faint(palette, 0.18 if self.isDown() or self.hasFocus() else 0.1))
                 painter.drawEllipse(QRectF(self.rect()))
-            color = palette.color(QPalette.Active, QPalette.WindowText)
-            if not self.isEnabled():
-                color.setAlphaF(0.35)
-            self._paint_small(painter, color)
-        if self.hasFocus():
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(palette.color(QPalette.WindowText), 1, Qt.DotLine))
-            painter.drawEllipse(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+            self._paint_small(painter, self._ink())
 
     def _paint_big(self, painter, over):
-        color = accent().lighter(112) if over else accent()
+        color = accent().lighter(112) if over or self.hasFocus() else accent()
         if not self.isEnabled():
             color = faint(self.palette(), 0.25)
         painter.setBrush(color.darker(115) if self.isDown() else color)
@@ -119,6 +160,70 @@ class RoundButton(QAbstractButton):
         painter.drawLine(QPointF(11, 11), QPointF(11, 23))
 
 
+class ToolButton(_DrawnButton):
+    """A small button with an icon, or with a short text such as −0.1 s. The tooltip says what an icon does."""
+
+    HIGH = 28
+
+    def __init__(self, icon, tip, action, text=""):
+        super().__init__(text or tip, tip, action)
+        self.icon_name, self.drawn = icon, text
+        self.setFixedSize(self.sizeHint())
+
+    def sizeHint(self):
+        wide = self.fontMetrics().horizontalAdvance(self.drawn) + 14 if self.drawn else self.HIGH + 4
+        return QSize(wide, self.HIGH)
+
+    def paintEvent(self, event):
+        painter, palette, room = QPainter(self), self.palette(), QRectF(self.rect())
+        painter.setRenderHint(QPainter.Antialiasing)
+        if self.isEnabled() and (self.underMouse() or self.isDown() or self.hasFocus()):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(faint(palette, 0.18 if self.isDown() or self.hasFocus() else 0.1))
+            painter.drawRoundedRect(room, 5, 5)
+        if self.drawn:
+            painter.setPen(self._ink())
+            painter.drawText(room, Qt.AlignCenter, self.drawn)
+        else:
+            place = QRectF(0, 0, 18, 18)
+            place.moveCenter(room.center())
+            paint_icon(painter, self.icon_name, place, self._ink(), 1.8)
+
+
+class TimeTip(QWidget):
+    """The time at the mouse, in the middle above it. An ordinary tooltip is large, and covers what it is about."""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.text = ""
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def tell(self, line, x, top, text):
+        """x and top are a place in line."""
+        if self.parentWidget() is not line.window():
+            self.setParent(line.window())
+        self.text = text
+        metrics = self.fontMetrics()
+        self.resize(metrics.horizontalAdvance(text) + 14, metrics.height() + 6)
+        point = line.mapTo(line.window(), QPointF(x, top).toPoint())
+        left = min(max(2, point.x() - self.width() // 2), line.window().width() - self.width() - 2)
+        self.move(left, point.y() - self.height() - 3)
+        self.raise_()
+        self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        painter, palette = QPainter(self), self.palette()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        text, back = palette.color(QPalette.Active, QPalette.WindowText), palette.color(QPalette.Window)
+        painter.setBrush(mix(text, back, 0.9))
+        painter.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        painter.setPen(back)
+        painter.drawText(self.rect(), Qt.AlignCenter, self.text)
+
+
 class _Line(QWidget):
     """A stretch of time from left to right that is clicked or dragged to go somewhere.
 
@@ -127,12 +232,13 @@ class _Line(QWidget):
 
     sought = Signal(float)
     EDGE = 9        # pixels at both ends
+    TOP = 0         # where the time at the mouse is written, above this
 
     def __init__(self, name):
         super().__init__()
         self.begin, self.end, self.place, self.dragged = 0, 1, 0, None
+        self.tip = TimeTip(self)
         self.setAccessibleName(name)
-        self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
@@ -151,9 +257,13 @@ class _Line(QWidget):
     def about(self, time):
         return clock(time)
 
+    def _tell(self, time):
+        self.tip.tell(self, self.x(time), self.TOP, self.about(time))
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.dragged = self.time(event.position().x())
+            self._tell(self.dragged)
             self.update()
 
     def mouseMoveEvent(self, event):
@@ -161,7 +271,7 @@ class _Line(QWidget):
         if self.dragged is not None:
             self.dragged = time
             self.update()
-        QToolTip.showText(event.globalPosition().toPoint(), self.about(time), self)
+        self._tell(time)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.dragged is not None:
@@ -171,33 +281,21 @@ class _Line(QWidget):
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
-        QToolTip.hideText()
+        self.tip.hide()
 
-    def keyPressEvent(self, event):
-        by = {Qt.Key_Left: -STEP, Qt.Key_Right: STEP, Qt.Key_PageDown: BIG_STEP, Qt.Key_PageUp: -BIG_STEP}.get(event.key())
-        if by is None:
-            super().keyPressEvent(event)
-        else:
-            self.sought.emit(max(0, self.place + by))
-
-    def focusInEvent(self, event):
-        super().focusInEvent(event)
-        self.update()
-
-    def focusOutEvent(self, event):
-        super().focusOutEvent(event)
-        self.update()
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        try:
+            self.tip.hide()
+        except RuntimeError:
+            pass                # it belongs to the window, which is gone
 
 
 class BookBar(_Line):
-    """The whole book, with a gap between its chapters.
+    """The whole book, with a gap between its chapters. Every chapter is as wide as it is long, except that very short
+    ones, such as the credits, stay wide enough to be seen."""
 
-    The one that is played gets much more room than the others. In a book of 20 hours, one pixel would otherwise be
-    more than a minute.
-    """
-
-    ROOM = 0.5          # how much of the bar the chapter gets that is played, at least
-    GAP = 3             # pixels between two chapters, if both are wide enough
+    GAP, LEAST = 2, 8       # pixels between two chapters, and of a chapter
 
     def __init__(self):
         super().__init__("Place in the book")
@@ -205,33 +303,32 @@ class BookBar(_Line):
         self.chapters, self.row, self.edges, self.under = [], -1, [], None
 
     def show_place(self, chapters, row, duration, place):
-        """row is the chapter that gets more room, or -1."""
-        self.place, self.end = place, max(duration, 0.001)
-        if (chapters, row) != (self.chapters, self.row) or not self.edges:
-            self.chapters, self.row = list(chapters), row
+        """row is the chapter that stands out, or -1."""
+        changed = chapters != self.chapters or max(duration, 0.001) != self.end
+        self.place, self.end, self.row = place, max(duration, 0.001), row
+        if changed or not self.edges:
+            self.chapters = list(chapters)
             self._lay_out()
         self.update()
 
     def _lay_out(self):
-        """Where every chapter begins, as (time, share of the bar). In between, both grow evenly."""
+        """Where every chapter begins, as (time, pixel). In between, both grow evenly."""
         starts = [start for start, _ in self.chapters if start < self.end] or [0]
         if starts[0] > 0:
             starts.insert(0, 0)
         times = [*starts, self.end]
-        lengths = [two - one for one, two in zip(times, times[1:])]
-        row = self.row if 0 <= self.row < len(lengths) else -1
-        if len(lengths) > 1 and row >= 0 and lengths[row] / self.end < self.ROOM:
-            others = self.end - lengths[row]
-            shares = [self.ROOM if n == row else (1 - self.ROOM) * length / others for n, length in enumerate(lengths)]
-        else:
-            shares = [length / self.end for length in lengths]
-        self.edges, share = [], 0
-        for time, more in zip(times, [*shares, 0]):
-            self.edges.append((time, share))
-            share += more
+        wide = max(1, self.width() - 2 * self.EDGE)
+        self.edges, x = [], self.EDGE
+        for time, more in zip(times, [*shares([two - one for one, two in zip(times, times[1:])], wide, self.LEAST), 0]):
+            self.edges.append((time, x))
+            x += more
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._lay_out()
 
     def _between(self, value, one, two):
-        """From the times to the shares, or the other way round."""
+        """From the times to the pixels, or the other way round."""
         row = min(max(1, bisect_right(self.edges, value, key=lambda edge: edge[one])), len(self.edges) - 1)
         first, second = self.edges[row - 1], self.edges[row]
         size = second[one] - first[one]
@@ -239,24 +336,15 @@ class BookBar(_Line):
         return first[two] + min(1, max(0, share)) * (second[two] - first[two])
 
     def x(self, time):
-        return self.EDGE + self._between(time, 0, 1) * (self.width() - 2 * self.EDGE)
+        return self._between(time, 0, 1)
 
     def time(self, x):
-        return self._between(min(1, max(0, (x - self.EDGE) / max(1, self.width() - 2 * self.EDGE))), 1, 0)
-
-    def _chapter(self, time):
-        return bisect_right(self.chapters, time, key=lambda chapter: chapter[0]) - 1
-
-    def about(self, time):
-        row = self._chapter(time)
-        if row < 0:
-            return clock(time)
-        start, name = self.chapters[row]
-        return f"{name or f'Chapter {row + 1}'}\n{clock(time - start)} in the chapter, {clock(time)} in the book"
+        return self._between(x, 1, 0)
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
-        self._hover(self._chapter(self.time(event.position().x())))
+        time = self.time(event.position().x())
+        self._hover(bisect_right(self.chapters, time, key=lambda chapter: chapter[0]) - 1)
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
@@ -273,173 +361,334 @@ class BookBar(_Line):
         painter.setPen(Qt.NoPen)
         ready = self.isEnabled()
         y, at, color = self.height() / 2, self.x(self.shown), working(palette) if ready else faint(palette, 0.3)
-        parts = self._parts()
+        parts = self.parts()
         for row, (left, right) in enumerate(parts):
             strong = len(parts) > 1 and row == self.row
             high = 8 if ready and row == self.under and len(parts) > 1 else 6
-            for one, two, brush in ((left, right, faint(palette, 0.3 if strong else 0.17)), (left, min(right, at), color)):
-                if two > one:
-                    painter.setBrush(brush)
-                    painter.drawRoundedRect(QRectF(one, y - high / 2, two - one, high), 2, 2)
+            room = QRectF(left, y - high / 2, right - left, high)
+            painter.setBrush(faint(palette, 0.34 if strong else 0.17))
+            painter.drawRoundedRect(room, 2.5, 2.5)
+            if at > left:
+                painter.save()
+                painter.setClipRect(QRectF(left, 0, at - left, self.height()))
+                painter.setBrush(color)
+                painter.drawRoundedRect(room, 2.5, 2.5)
+                painter.restore()
         painter.setBrush(color)
         painter.drawEllipse(QPointF(at, y), 8, 8)
         painter.setBrush(palette.color(QPalette.Base))
-        painter.drawEllipse(QPointF(at, y), 4.5 if self.hasFocus() else 3, 4.5 if self.hasFocus() else 3)
+        painter.drawEllipse(QPointF(at, y), 3, 3)
 
-    def _parts(self):
+    def parts(self):
         """(left, right) of every chapter. Without a gap where they are too narrow for one."""
-        wide = self.width() - 2 * self.EDGE
-        places = [self.EDGE + share * wide for _, share in self.edges]
         found = []
-        for number, (left, right) in enumerate(zip(places, places[1:])):
-            last = number == len(places) - 2
+        for number, ((_, left), (_, right)) in enumerate(zip(self.edges, self.edges[1:])):
+            last = number == len(self.edges) - 2
             found.append((left, right if last or right - left < 2 * self.GAP else right - self.GAP))
         return found
 
 
 class CloseUp(_Line):
-    """One minute of the book. The gaps are pauses, and a flag is where a chapter starts. That of the selected chapter
-    can be dragged, and jumps to a pause nearby. With Shift, it goes exactly where the mouse is."""
+    """About a minute of the book. The gaps are pauses, and flags are where chapters start.
 
-    flag_moved = Signal(float)
+    Flags can be dragged, and jump to a pause nearby. With Shift, they go exactly where the mouse is. The wheel and the
+    middle button move what is shown, and the wheel with Ctrl shows more or less of it.
+    """
+
+    flag_moved = Signal(int, float)         # the row of the chapter and where it starts now
+    flag_dragged = Signal(int, float)       # the same on the way there
+    flag_menu = Signal(int, object)         # the row, and the point on the screen
+    turned = Signal()                       # it shows another part of the book
 
     def __init__(self):
-        super().__init__("One minute around this place")
+        super().__init__("Sound around this place")
         self.setFixedHeight(58)
-        self.flags, self.selected, self.pauses, self.holds = [], None, None, None    # holds: where the flag is dragged to
-        self.duration = 0
-        self.movable = False
-        self.end = MINUTE
+        self.flags, self.selected, self.over = [], None, None
+        self.holds = None       # (row, time) of the flag that is dragged
+        self.grabbed = None     # (x, begin) while the middle button is down
+        self.known, self.pauses = [], []        # the parts that were listened to, as (start, end), and all their pauses
+        self.duration, self.span, self.movable = 0, SPAN, False
+        self.away = False       # whether the user looks at another part than the player
+        self.end = SPAN
+        self.glide = Glide(self, self._glided)
+
+    # ---- which part is shown
+
+    def _glided(self):
+        self.begin, self.end = self.glide.now, self.glide.now + self.span
+        self.turned.emit()
+        self.update()
+
+    def _inside(self, begin):
+        return max(0, min(begin, self.duration - self.span) if self.duration else begin)
+
+    def show_from(self, begin, smoothly=True):
+        begin = self._inside(begin)
+        # Something far away would only be a blur on the way.
+        if not smoothly or not self.isVisible() or abs(begin - self.begin) > 3 * self.span:
+            self.glide.jump(begin)
+            self._glided()
+        elif not self.glide.moving or abs(begin - self.glide.aim) > 1e-6:
+            if not self.glide.moving:
+                self.glide.now = self.glide.aim = self.begin
+            self.glide.to(begin)
 
     def shows(self, start):
         """Whether the start of a chapter is well in view."""
-        return self.begin + 5 <= start <= self.begin + MINUTE - 10
+        return self.begin + 0.08 * self.span <= start <= self.begin + 0.83 * self.span
 
-    def turn_to(self, place, start=None):
-        """Show the minute with this place. With the start of a chapter, that has some room before it."""
-        begin = self.begin
-        if start is not None:
-            begin = start - LEAD
-        elif not begin <= place <= begin + 0.92 * MINUTE:
-            begin = place - 0.12 * MINUTE
-        if self.duration:
-            begin = min(begin, self.duration - MINUTE)
-        begin = max(0, begin)
-        if begin != self.begin:
-            self.begin, self.end, self.pauses = begin, begin + MINUTE, None
+    def turn_to(self, place, start=None, playing=False):
+        """Show this place. With the start of a chapter, that has some room before it. While it is playing, the sound
+        moves along below the mark once that is past the middle."""
         self.place = place
+        if start is not None:
+            self.away = False
+            self.show_from(start - LEAD * self.span / SPAN)
+        elif self.away and playing:
+            self.away = not self.begin <= place <= self.end
+        elif playing and self.dragged is None and self.holds is None:
+            middle = self.begin + 0.6 * self.span
+            if middle < place < middle + 1.5 and not self.glide.moving:
+                self.show_from(place - 0.6 * self.span, smoothly=False)
+            elif not self.begin <= place <= middle and not self.glide.moving:
+                self.show_from(place - (0.6 if place > middle else 0.2) * self.span)
+        elif not playing and not self.begin <= place <= self.end:
+            self.away = False
+            self.show_from(place - 0.4 * self.span)
         self.update()
 
-    def show_chapters(self, chapters, selected):
-        """selected is the row whose flag can be moved, or -1. The first chapter always starts with the book."""
+    def wheelEvent(self, event):
+        by = event.angleDelta().y() or event.angleDelta().x()
+        if event.modifiers() & Qt.ControlModifier:
+            at = self.time(event.position().x())
+            share = (at - self.begin) / self.span
+            most = min(WIDEST, self.duration or WIDEST)
+            self.span = min(max(self.span * 0.8 ** (by / 120), min(CLOSEST, most)), most)
+            self.show_from(at - share * self.span, smoothly=False)
+        else:
+            self.show_from((self.glide.aim if self.glide.moving else self.begin) - by / 120 * self.span / 6)
+        self.away = True
+        self.tip.hide()
+        event.accept()
+
+    # ---- chapters and pauses
+
+    def show_chapters(self, chapters, selected, movable=True):
+        """selected is the row whose flag stands out, or -1. The first chapter always starts with the book."""
         self.flags = list(chapters)
         self.selected = selected if 0 <= selected < len(self.flags) else None
-        self.movable = bool(self.selected)
+        self.movable = movable
         self.update()
 
-    def show_pauses(self, begin, pauses):
-        if begin == self.begin:
-            self.pauses = [pause for pause in pauses if pause.end > self.begin and pause.start < self.end]
-            self.update()
+    def show_pauses(self, known, pauses):
+        """All pauses in the parts that are known."""
+        self.known, self.pauses = list(known), list(pauses)
+        self.update()
 
     def about(self, time):
         return exact(time)
 
-    # ---- the flag
+    # ---- the flags
 
-    def _label(self, metrics):
-        """(text, rectangle) of the flag of the selected chapter, or None."""
-        if self.selected is None:
-            return None
-        time = self.flags[self.selected][0] if self.holds is None else self.holds
-        if not self.begin <= time <= self.end:
-            return None
-        text = "Chapter starts" if self.holds is None else exact(time)
-        wide, x = metrics.horizontalAdvance(text) + 12, self.x(time)
-        left = x - 1 if x + wide < self.width() else x + 1 - wide
-        return text, QRectF(left, 0, wide, metrics.height() + 2)
+    def _time_of(self, row):
+        return self.holds[1] if self.holds and self.holds[0] == row else self.flags[row][0]
 
-    def _on_flag(self, point):
-        found = self.movable and self._label(QFontMetricsF(_smaller(self.font())))
-        return bool(found) and (found[1].adjusted(-3, 0, 3, 3).contains(point)
-                                or abs(point.x() - self.x(self.flags[self.selected][0])) <= 4)
+    def labels(self):
+        """(row, text, rectangle, x) of every flag that is in view, from left to right."""
+        metrics = QFontMetricsF(smaller(self.font()))
+        rows = [row for row in range(len(self.flags)) if self.begin <= self._time_of(row) <= self.end]
+        places = [self.x(self._time_of(row)) for row in rows] + [self.width() + 1]
+        found = []
+        for row, x, after in zip(rows, places, places[1:]):
+            held = self.holds and self.holds[0] == row
+            text = exact(self.holds[1]) if held else " ".join(self.flags[row][1].split()) or f"Chapter {row + 1}"
+            room = max(after - x - 4, 0) if len(rows) > 1 and after <= self.width() else self.width() - x
+            most = 190
+            if room < 60 and after > self.width():      # near the edge, so it points the other way
+                wide = min(metrics.horizontalAdvance(text) + 12, most)
+                place = QRectF(x + 1 - wide, 0, wide, metrics.height() + 2)
+            else:
+                wide = min(metrics.horizontalAdvance(text) + 12, most, room)
+                place = QRectF(x - 1, 0, max(wide, 8), metrics.height() + 2)
+            found.append((row, metrics.elidedText(text, Qt.ElideRight, place.width() - 10), place, x))
+        return found
+
+    def flag_at(self, point):
+        """The row of the flag at this place, or None. The selected one is on top."""
+        found = [row for row, _, place, x in self.labels()
+                 if place.adjusted(-3, 0, 3, 3).contains(point) or abs(point.x() - x) <= 4]
+        return self.selected if self.selected in found else found[0] if found else None
 
     def snapped(self, time, freely=False):
-        near = min((pause.mark for pause in self.pauses or ()), key=lambda mark: abs(mark - time), default=None)
+        near = min((pause.mark for pause in self.pauses), key=lambda mark: abs(mark - time), default=None)
         if not freely and near is not None and abs(self.x(near) - self.x(time)) <= SNAP:
             return near
         return time
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self._on_flag(event.position()):
-            self.holds = self.flags[self.selected][0]
+        self.tip.hide()
+        if event.button() == Qt.MiddleButton:
+            self.glide.stop()
+            self.grabbed, self.away = (event.position().x(), self.begin), True
+            self.setCursor(Qt.ClosedHandCursor)
+            return
+        row = self.flag_at(event.position())
+        if event.button() == Qt.LeftButton and self.movable and row:       # not the first one
+            self.holds = row, self.flags[row][0]
             self.update()
+        elif event.button() == Qt.RightButton and row is not None:
+            self.flag_menu.emit(row, event.globalPosition().toPoint())
         else:
+            self.away = False
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.holds is not None:
-            self.holds = self.snapped(self.time(event.position().x()), bool(event.modifiers() & Qt.ShiftModifier))
+        x = event.position().x()
+        if self.grabbed:
+            pixels = max(1, self.width() - 2 * self.EDGE)
+            self.show_from(self.grabbed[1] - (x - self.grabbed[0]) * self.span / pixels, smoothly=False)
+            return
+        if self.holds:
+            row = self.holds[0]
+            low = self.flags[row - 1][0] + 0.001
+            high = (self.flags[row + 1][0] if row + 1 < len(self.flags) else self.duration or float("inf")) - 0.001
+            time = self.snapped(self.time(x), bool(event.modifiers() & Qt.ShiftModifier))
+            self.holds = row, min(max(time, low), high)
+            self.flag_dragged.emit(*self.holds)
             self.update()
             return
-        over = self.dragged is None and self._on_flag(event.position())
-        self.setCursor(Qt.SizeHorCursor if over else Qt.ArrowCursor)
-        super().mouseMoveEvent(event)
+        over = None if self.dragged is not None else self.flag_at(event.position())
+        if over != self.over:
+            self.over = over
+            self.update()
+        self.setCursor(Qt.SizeHorCursor if over and self.movable else Qt.ArrowCursor)
+        if over is None:
+            super().mouseMoveEvent(event)
+        else:
+            self.tip.hide()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.holds is not None:
-            time, self.holds = self.holds, None
-            if abs(time - self.flags[self.selected][0]) >= 0.001:
-                self.flag_moved.emit(time)
+        if event.button() == Qt.MiddleButton and self.grabbed:
+            self.grabbed = None
+            self.setCursor(Qt.ArrowCursor)
+        elif event.button() == Qt.LeftButton and self.holds:
+            (row, time), self.holds = self.holds, None
+            self.flag_moved.emit(row, time)
             self.update()
         else:
             super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.over = None
+        self.update()
+
+    def hold(self, row, time):
+        """Shows a flag somewhere else while its tag in the transcript is dragged. None for row ends that."""
+        self.holds = None if row is None else (row, time)
+        self.update()
 
     # ---- drawing
 
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        small = _smaller(self.font())
+        small = smaller(self.font())
         painter.setFont(small)
         metrics = QFontMetricsF(small)
         top, high, at = metrics.height() + 6, 15, self.x(self.shown)
         strong, weak = working(palette) if self.isEnabled() else faint(palette, 0.3), faint(palette, 0.28)
         last = min(self.end, self.duration) if self.duration else self.end
+        pauses = [pause for pause in self.pauses if pause.end > self.begin and pause.start < self.end]
         painter.setPen(Qt.NoPen)
+        painter.setBrush(faint(palette, 0.12))      # a thin line where nothing was listened to yet
         edge = self.begin
-        for start, end in [*((pause.start, pause.end) for pause in self.pauses or ()), (last, last)]:
-            for one, two, color in ((edge, min(start, self.shown), strong), (max(edge, self.shown), start, weak)):
-                if two > one:
-                    painter.setBrush(color)
-                    painter.drawRoundedRect(QRectF(self.x(one), top, self.x(two) - self.x(one), high), 2.5, 2.5)
-            edge = end
+        for start, end in [*self.known, (last, last)]:
+            if (until := min(start, last)) > edge:
+                painter.drawRect(QRectF(self.x(edge), top + high / 2 - 1, self.x(until) - self.x(edge), 2))
+            edge = max(edge, end)
+        painter.setClipRect(QRectF(self.EDGE, 0, self.width() - 2 * self.EDGE, self.height()))
+        for first, after in self.known:
+            edge = first
+            for start, end in [*((p.start, p.end) for p in pauses if p.end > first and p.start < after), (after, after)]:
+                left, right = max(edge, self.begin - 5), min(start, self.end + 5, last)
+                if right > left:
+                    self._speech(painter, left, right, top, high, strong, weak)
+                edge = max(edge, end)
+        painter.setClipping(False)
         painter.setPen(faint(palette, 0.62))
         free = 0
-        for pause in self.pauses or ():
+        for pause in pauses:
             text = f"{pause.length:.1f} s"
             wide = metrics.horizontalAdvance(text)
             left = self.x((pause.start + pause.end) / 2) - wide / 2
-            if pause.length >= 1 and left > free:
+            if pause.length >= 1 and left > free and left + wide < self.width():
                 painter.drawText(QPointF(left, top + high + metrics.ascent() + 2), text)
                 free = left + wide + 6
-        odd, dark = tone(palette, "odd"), is_dark(palette)
-        for row, (time, _) in enumerate(self.flags):
-            if row != self.selected and self.begin <= time <= self.end:
-                painter.setPen(QPen(faint(palette, 0.6), 1.5))
-                painter.drawLine(QPointF(self.x(time), top - 5), QPointF(self.x(time), top + high + 4))
-        if label := self._label(metrics):
-            text, place = label
-            x = self.x(self.flags[self.selected][0] if self.holds is None else self.holds)
-            painter.setPen(QPen(odd, 2))
-            painter.drawLine(QPointF(x, 2), QPointF(x, top + high + 5))
+        labels = self.labels()
+        for label in sorted(labels, key=lambda label: label[0] == self.selected):
+            self._flag(painter, label, top + high + 5)
+        if self.begin <= self.shown <= self.end:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(odd)
-            painter.drawRoundedRect(place, 3, 3)
-            painter.setPen(Qt.black if dark else Qt.white)
-            painter.drawText(place, Qt.AlignCenter, text)
-        color = palette.color(QPalette.Active, QPalette.WindowText)
+            painter.setBrush(palette.color(QPalette.Active, QPalette.WindowText))
+            painter.drawRoundedRect(QRectF(at - 1.25, top - 4, 2.5, high + 8), 1.2, 1.2)
+            painter.drawEllipse(QPointF(at, top + high + 4), 4, 4)
+
+    def _speech(self, painter, start, end, top, high, strong, weak):
+        left, right, at = self.x(start), self.x(end), self.x(self.shown)
+        room = QRectF(left, top, right - left, high)
+        painter.setBrush(weak)
+        painter.drawRoundedRect(room, 2.5, 2.5)
+        if at > left:
+            painter.save()
+            painter.setClipRect(QRectF(left, top, at - left, high), Qt.IntersectClip)
+            painter.setBrush(strong)
+            painter.drawRoundedRect(room, 2.5, 2.5)
+            painter.restore()
+
+    def _flag(self, painter, label, bottom):
+        (row, text, place, x), palette = label, self.palette()
+        odd, back = tone(palette, "odd"), palette.color(QPalette.Window)
+        main = row == self.selected or bool(self.holds and self.holds[0] == row)
+        color = odd if main or row == self.over else mix(odd, back, 0.6)
+        painter.setPen(QPen(color, 2))
+        painter.drawLine(QPointF(x, 2), QPointF(x, bottom))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(color)
-        painter.drawRoundedRect(QRectF(at - 1.25, top - 4, 2.5, high + 8), 1.2, 1.2)
-        painter.drawEllipse(QPointF(at, top + high + 4), 5 if self.hasFocus() else 4, 5 if self.hasFocus() else 4)
+        painter.setBrush(color if main else mix(odd, back, 0.28))
+        painter.drawRoundedRect(place, 3, 3)
+        painter.setPen((Qt.black if is_dark(palette) else Qt.white) if main else palette.color(QPalette.WindowText))
+        painter.drawText(place, Qt.AlignCenter, text)
+
+
+class ChapterLabel(QWidget):
+    """The chapter that the tools next to it are about, with the colour of its flag."""
+
+    def __init__(self):
+        super().__init__()
+        self.start, self.name = None, ""
+        self.setFixedHeight(ToolButton.HIGH)
+        self.setMinimumWidth(110)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def show_chapter(self, start, name):
+        """None for start if there is no chapter, or if several are selected."""
+        self.start, self.name = start, " ".join(name.split())
+        self.update()
+
+    def paintEvent(self, event):
+        painter, palette = QPainter(self), self.palette()
+        painter.setRenderHint(QPainter.Antialiasing)
+        if self.start is None:
+            painter.setPen(faint(palette, 0.6))
+            painter.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, "Select a chapter to change it")
+            return
+        middle, metrics = self.height() / 2, QFontMetricsF(self.font())
+        paint_icon(painter, "flag", QRectF(0, middle - 8, 16, 16), tone(palette, "odd"), 1.8)
+        time = exact(self.start)
+        wide = metrics.horizontalAdvance(time)
+        name = metrics.elidedText(self.name or "Without a name", Qt.ElideRight, self.width() - 22 - wide - 10)
+        base = middle + metrics.capHeight() / 2
+        painter.setPen(palette.color(QPalette.WindowText))
+        painter.drawText(QPointF(22, base), name)
+        painter.setPen(faint(palette, 0.6))
+        painter.drawText(QPointF(22 + metrics.horizontalAdvance(name) + 8, base), time)

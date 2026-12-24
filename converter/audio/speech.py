@@ -24,6 +24,7 @@ import wave
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from converter.audio import pauses
@@ -37,6 +38,10 @@ WHISPER, SPEECH_FINDER = "whisper-cli", "whisper-vad-speech-segments"
 TOGETHER = 40               # pieces for one start of the program, because a command can only be so long
 SOUND = 768                 # of 1500: how much of its 30 seconds the model looks at. This is 15 seconds
 _BLOCK = 1 << 18
+# What whisper.cpp calls the models of which it knows how to tell the time of every word.
+_TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en", "base.en", "small.en", "medium.en")},
+          "large-v1": "large.v1", "large-v2": "large.v2", "large-v3": "large.v3", "large-v3-turbo": "large.v3.turbo"}
+FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
 _VULKAN = "ggml-vulkan.dll"
 # The folder of the program for every kind of graphics card, and without one.
@@ -45,6 +50,80 @@ _FOLDERS = {None: "program", "cuda": "program-gpu", "vulkan": "program-vulkan"}
 
 class SpeechFailed(ConversionError):
     pass
+
+
+class Heard(str):
+    """The text of a piece. words has (start, end of its first part, word) in seconds from the start of the piece, or is
+    None if whoever listened did not say when."""
+
+    words = None
+
+    @classmethod
+    def of(cls, text, words):
+        heard = cls(text)
+        heard.words = words or None
+        return heard
+
+
+def _spaceless(letter):
+    """Whether it is of a language that is written without spaces, Japanese or Chinese."""
+    return "\u3041" <= letter <= "\u30ff" or "\u3400" <= letter <= "\u9fff"
+
+
+def _words_of(content):
+    """The words in what whisper-cli writes with -ojf. Its -dtw gives the moment when a part of a word ends, which is
+    also when the next one begins, unless there is a pause between them."""
+    parts, before = [], 0.0
+    # A letter can be divided over two parts, so these are read as bytes first.
+    for segment in json.loads(content.decode("latin-1"))["transcription"]:
+        for token in segment.get("tokens", ()):
+            text = token["text"].encode("latin-1")
+            if text.startswith(b"[_"):
+                continue
+            if token.get("t_dtw", -1) >= 0:
+                end = token["t_dtw"] / 100
+                parts.append((max(before, end - FIRST_PART), end, text))
+            else:
+                start, end = (token["offsets"][key] / 1000 for key in ("from", "to"))
+                parts.append((start, end, text))
+            before = end
+    words, waiting = [], None
+    for start, end, text in parts:
+        if waiting:
+            start, text, waiting = waiting[0], waiting[1] + text, None
+        try:
+            text = text.decode()
+        except UnicodeDecodeError as problem:
+            if problem.end == len(text):        # the rest of the letter comes with the next part
+                waiting = start, text
+                continue
+            text = text.decode("utf-8", "replace")
+        for number, piece in enumerate(re.split(r"\s+", text)):
+            goes_on = not number and words and not text[:1].isspace()
+            if piece and goes_on and not (_spaceless(piece[0]) and words[-1][2][-1:] not in "「『（“"):
+                words[-1] = *words[-1][:2], words[-1][2] + piece
+            elif piece:
+                words.append((start, end, piece))
+    return words
+
+
+def _matched(text, words):
+    """The words of a text with the times of words, which some sites give without capitals and punctuation."""
+    said, times = text.split(), [(float(w["start"]), float(w["end"]), str(w["word"])) for w in words]
+    one, two = ([re.sub(r"[\W_]+", "", word.lower()) for word in some] for some in (said, [w[2] for w in times]))
+    if len(one) == len(two):
+        return [(start, end, word) for word, (start, end, _) in zip(said, times)]
+    found = {}
+    for block in SequenceMatcher(None, one, two, autojunk=False).get_matching_blocks():
+        found |= {block.a + n: times[block.b + n][:2] for n in range(block.size)}
+    if len(found) < len(said) / 2:
+        return None
+    # Any other word begins where the one before it ended.
+    result, last = [], (0.0, 0.0)
+    for number, word in enumerate(said):
+        last = found.get(number, (last[1], last[1]))
+        result.append((*last, word))
+    return result
 
 
 @dataclass(frozen=True)
@@ -398,10 +477,12 @@ class Local:
     def __init__(self, shelf, model, language="", card=None):
         self.program, self.model, self.language = shelf.program(card), shelf.model(model), language
         self.card, self.used_card = card, None
+        self.timed = _TIMED.get(re.sub(r"-q\d\w*$", "", model.key))
+        self.tells_times = True         # until the program turns out to be too old for that
         self.name = f"{model.key} {language}"
 
     def hear(self, book, spots, tools, progress=lambda share: None):
-        """The text of every spot."""
+        """What was Heard at every spot."""
         said = []
         for first in range(0, len(spots), TOGETHER):
             some = spots[first:first + TOGETHER]
@@ -424,6 +505,8 @@ class Local:
                 command += ["-ng"] if any(spot.length > CLIP for spot in spots) else ["-ac", str(SOUND), "-ng"]
             for path in sounds:
                 command += ["-f", str(path), "-of", str(path.with_suffix(""))]
+            # The exact times do not go together with flash attention.
+            times = ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
 
             options = dict(IN_BACKGROUND)
             if self.card and self.card.kind == "vulkan":
@@ -433,8 +516,12 @@ class Local:
                 progress(sum(path.exists() for path in texts))
                 return tools.stopped()
             try:
-                code, _, messages = _execute(command, replace(tools, stopped=look), "Speech recognition",
+                code, _, messages = _execute(command + times, replace(tools, stopped=look), "Speech recognition",
                                              options=options)
+                if times and not texts[0].exists() and b"unknown argument" in messages:
+                    self.tells_times = False
+                    code, _, messages = _execute(command, replace(tools, stopped=look), "Speech recognition",
+                                                 options=options)
             except OSError as error:
                 raise SpeechFailed(f"The speech program could not start: {error}") from None
             if code or not texts[0].exists():
@@ -444,7 +531,15 @@ class Local:
             if self.card:
                 self.used_card = self.used_card is not False and f"using {self.card.kind}".encode() in messages.lower()
             progress(len(spots))
-            return [path.read_text("utf-8", "replace") if path.exists() else "" for path in texts]
+            return [self._heard(path) for path in texts]
+
+    @staticmethod
+    def _heard(path):
+        text = path.read_text("utf-8", "replace") if path.exists() else ""
+        try:
+            return Heard.of(text, _words_of(path.with_suffix(".json").read_bytes()))
+        except (OSError, ValueError, KeyError, TypeError):
+            return Heard(text)
 
 
 # ---------------------------------------------------------------- at a site
@@ -594,6 +689,8 @@ class Cloud:
             name = urllib.parse.quote(self.model.removeprefix("models/"))
             return f"{self.base}/models/{name}:generateContent", json.dumps(question).encode(), "application/json"
         fields = {"model": self.model, "response_format": "json"}
+        if self.service.key in ("groq", "openai") and "whisper" in self.model:
+            fields |= {"response_format": "verbose_json", "timestamp_granularities[]": "word"}
         if self.language:
             fields["languages[]" if self.model.startswith("gpt-transcribe") else "language"] = self.language
         return f"{self.base}/audio/transcriptions", *_form(fields, sound)
@@ -602,7 +699,11 @@ class Cloud:
         if not isinstance(found, dict):
             return ""
         if self.service.kind != "gemini":
-            return str(found.get("text") or "")
+            text = str(found.get("text") or "")
+            try:
+                return Heard.of(text, _matched(text, found["words"]))
+            except (KeyError, TypeError, ValueError):
+                return Heard(text)
         try:
             parts = found["candidates"][0]["content"]["parts"]
             return " ".join(str(part.get("text") or (part.get("audioTranscription") or {}).get("text") or "").strip()

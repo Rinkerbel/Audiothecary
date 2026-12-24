@@ -1,96 +1,84 @@
-"""What the reader says around this place, like the lyrics of a song. Selected words can become the name of the chapter."""
+"""What the reader says around this place, like the lyrics of a song. Selected words can become the name of a chapter."""
 
+import time as clocks
 from bisect import bisect_right
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QColor, QFont, QFontMetricsF, QMouseEvent, QPainter, QPalette, QPen, QPyTextObject, QTextBlockFormat, QTextCharFormat,
-    QTextCursor, QTextFormat,
-)
-from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QTextEdit
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPalette, QPen
+from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QFrame, QHBoxLayout
 
-from converter.audio.transcript import Run
+from converter.window.chapter_player import CALM, QUICK, Glide, smaller
 from converter.window.look import accent, faint, is_dark, mix, tone, working
 
 ENDS = " \t\n.,;:!?…\"“”„«»-–—"     # left out around selected words
-BEFORE, MORE, HERE, LABEL = "before", "more", "here", "label"
-TEXTS = {BEFORE: "+ {} s before", MORE: "+ {} s more", HERE: "+ transcribe {} s from here"}
-TIPS = {BEFORE: "Transcribes the {} seconds before this", MORE: "Transcribes the {} seconds after this",
-        HERE: "Transcribes {} seconds from where the player is"}
+BEFORE, MORE, HERE = "before", "more", "here"
+TEXTS = {BEFORE: "+ {}s before", MORE: "+ {}s more", HERE: "+ {}s from here"}
 BUSY = "Transcribing…"
 LONGEST = 28            # letters of a name that are shown
 GRIP = 5                # pixels beside the end of a selection where it can be dragged
+ONSET = 0.1             # seconds before a word where it is played from, because a soft beginning is easily missed
+PATIENCE = 4            # seconds after which it follows the player again when somebody scrolled
+
+
+@dataclass(frozen=True)
+class Word:
+    time: float
+    text: str
+    main: bool = True       # whether it belongs to the chapter that is selected
+
+
+@dataclass(frozen=True)
+class Tag:
+    """The start of a chapter."""
+    row: int
+    time: float
+    text: str
+    main: bool = True
 
 
 @dataclass(frozen=True)
 class Pill:
-    """A small button in the text. at is the place in the book that it is about, and seconds how much
-    it transcribes."""
+    """A small button. at is the place in the book that it is about, and seconds how much it transcribes."""
     kind: str
     at: float
-    start: float
     seconds: int = 0
+
+    @property
+    def time(self):
+        return self.at
+
+
+@dataclass(frozen=True)
+class Gap:
+    """A line of its own that says how much is left out."""
+    time: float
+    text: str
 
 
 def short(name):
     return name if len(name) <= LONGEST else name[:LONGEST - 1].rstrip() + "…"
 
 
-class _Pills(QPyTextObject):
-    """Draws the buttons and the name of the chapter between the words. Each is one letter for the text."""
+def _tight(text):
+    """Whether this is written without spaces, as in Japanese and Chinese."""
+    return bool(text) and ("\u3040" <= text[0] <= "\u30ff" or "\u3400" <= text[0] <= "\u9fff" or
+                           "\u3000" <= text[0] <= "\u303f" or "\uff00" <= text[0] <= "\uffef")
 
-    KIND, TEXT, NUMBER = QTextFormat.UserObject + 1, QTextFormat.UserProperty + 1, QTextFormat.UserProperty + 2
 
-    def __init__(self, bar):
-        super().__init__(bar)
-        self.bar = bar
-
-    def font(self):
-        font = QFont(self.bar.font())
-        if font.pointSizeF() > 0:
-            font.setPointSizeF(font.pointSizeF() - 1)
-        return font
-
-    def intrinsicSize(self, document, place, form):
-        metrics = QFontMetricsF(self.font())
-        return QSizeF(metrics.horizontalAdvance(form.property(self.TEXT)) + 18, metrics.height() + 4)
-
-    def drawObject(self, painter, rect, document, place, form):
-        bar, palette = self.bar, self.bar.palette()
-        pill = bar.pills[form.property(self.NUMBER)][1]
-        room, text = QRectF(rect).adjusted(1, 1, -1, -1), form.property(self.TEXT)
-        # The bottom of the button is on the line of the letters. Its own letters have to be there.
-        room.translate(0, QFontMetricsF(self.font()).descent() + 2)
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setFont(self.font())
-        if pill.kind == LABEL:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(tone(palette, "odd"))
-            painter.drawRoundedRect(room, 4, 4)
-            painter.setPen(Qt.black if is_dark(palette) else Qt.white)
-        else:
-            busy, over = bar.is_busy(pill), bar.over == pill
-            painter.setBrush(faint(palette, 0.1) if over else Qt.NoBrush)
-            pen = QPen(working(palette) if busy else faint(palette, 0.6 if over else 0.4), 1.6 if busy else 1)
-            if busy:
-                pen.setDashPattern([3, 2.5])
-                pen.setDashOffset(-bar.turn)
-            painter.setPen(pen)
-            painter.drawRoundedRect(room, room.height() / 2, room.height() / 2)
-            painter.setPen(faint(palette, 0.35 if bar.busy and not busy else 0.78))
-        painter.drawText(room, Qt.AlignCenter, text)
-        painter.restore()
+def _from_right(text):
+    return any("\u0590" <= letter <= "\u08ff" for letter in text)
 
 
 class _Choice(QAbstractButton):
     """One of the buttons for the selected words."""
 
-    def __init__(self, main, action):
+    def __init__(self, text, main, action):
         super().__init__()
         self.main = main
+        self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
         self.clicked.connect(lambda: action())
 
     def sizeHint(self):
@@ -122,17 +110,16 @@ class _Choice(QAbstractButton):
 
 
 class Bubble(QFrame):
-    """The two buttons that float below the selected words."""
+    """The buttons that float below the selected words."""
 
-    def __init__(self, parent, use, add):
+    def __init__(self, parent, use, add, divide):
         super().__init__(parent)
-        self.use, self.add = _Choice(True, use), _Choice(False, add)
-        self.use.setText("Use as name")
+        self.use, self.add = _Choice("Use as name", True, use), _Choice("", False, add)
+        self.divide = _Choice("New chapter", False, divide)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(5)
-        for button in (self.use, self.add):
-            button.setFont(self.font())
+        for button in (self.use, self.add, self.divide):
             layout.addWidget(button)
         self.setCursor(Qt.ArrowCursor)
         self.hide()
@@ -145,152 +132,235 @@ class Bubble(QFrame):
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
 
-class TranscriptBar(QTextEdit):
-    """sought: a word was clicked. named: the selected words, and whether they are added to the name that there is.
-    wanted: the kind of a small button in the text, and the place that it is about."""
+class TranscriptBar(QAbstractScrollArea):
+    """Words, the starts of chapters and small buttons, line after line.
+
+    sought: a word was clicked. named: the selected words, and whether they are added to the name that there is.
+    divided: a new chapter at a place, with the selected words as its name. wanted: the kind of a small button, and the
+    place that it is about. tag_dragged: a chapter is dragged between two words that are said at these times, or None at an
+    end. tag_dropped: it is let go. tag_menu and word_menu: the right button on a chapter or a word, with the point on the
+    screen.
+    """
 
     sought = Signal(float)
     named = Signal(str, bool)
+    divided = Signal(str, float)
     wanted = Signal(str, float)
-    LINES = 4       # the two buttons fit below or above the words then
-    SPREAD = 1.4    # of the lines, so that there is room for the small buttons
+    tag_dragged = Signal(int, object, object)
+    tag_dropped = Signal()
+    tag_menu = Signal(int, object)
+    word_menu = Signal(float, object)
+    LINES, LEAST = 4, 2
+    SPREAD = 1.4        # of the lines, so that there is room for the small buttons
+    SIDE = 8            # pixels beside the text
+    ABOVE = 6
 
     def __init__(self):
-        super().__init__(readOnly=True)
-        self.words, self.times = [], []     # (first place in the text, the one after it), and when each word is said
-        self.pills = []                     # (place in the text, Pill)
-        self.now, self.name, self.content, self.pressed = -1, None, None, None
-        self.busy, self.over, self.turn, self.gripped = None, None, 0, False
-        self.start, self.moved = None, False    # of the chapter, and whether it was scrolled since that was shown
-        self.setAccessibleName("What the reader says")
-        self.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        super().__init__()
         font = QFont(self.font())
         if font.pointSizeF() > 0:
             font.setPointSizeF(font.pointSizeF() + 1)
         self.setFont(font)
-        self.document().setDocumentMargin(6)
-        self.drawer = _Pills(self)
-        self.document().documentLayout().registerHandler(_Pills.KIND, self.drawer)
+        self.items, self.rooms = [], []         # what there is, and its rectangle in the whole text
+        self.words, self.times = [], []         # the places of the words in items, and when each of them is said
+        self.high = 0
+        self.now, self.place, self.playing = None, 0, False     # now is the word that is said, as a place in items
+        self.name, self.chosen = None, None     # chosen: the first and the last word, as places in words
+        self.busy, self.over, self.turn = None, None, 0
+        self.pressed, self.doing, self.fixed = None, None, 0
+        self.scrolled_at = -PATIENCE
+        self.widths = {}
         self.line = round(self.fontMetrics().lineSpacing() * self.SPREAD)
-        self.setFixedHeight(self.line * self.LINES + 12 + 2 * self.frameWidth())
+        self.setAccessibleName("What the reader says")
+        self.setFocusPolicy(Qt.NoFocus)         # the keys belong to the player
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setMinimumHeight(self.height_for(self.LEAST))
+        self.setFixedHeight(self.height_for(self.LINES))
         self.viewport().setMouseTracking(True)
+        self.viewport().setCursor(Qt.ArrowCursor)
         self.spinner = QTimer(self, interval=50, timeout=self._spin)
-        self.bubble = Bubble(self.viewport(), lambda: self._take(False), lambda: self._take(True))
-        self.selectionChanged.connect(self._selected)
-        self.verticalScrollBar().valueChanged.connect(self._scrolled)
-        self._soften()
+        self.glide = Glide(self, lambda: self.verticalScrollBar().setValue(round(self.glide.now)), CALM)
+        self.growth = Glide(self, self._lay_out, QUICK)       # the width of the button that is busy, or was
+        self.sized = None
+        self.bubble = Bubble(self.viewport(), lambda: self._take(False), lambda: self._take(True), self._divide)
+        bar = self.verticalScrollBar()
+        bar.valueChanged.connect(self._place_bubble)
+        bar.sliderPressed.connect(self._scrolled)
+        bar.actionTriggered.connect(self._scrolled)
 
-    def _soften(self):
-        """Selected words keep their colour. What is behind them is drawn here, see paintEvent."""
-        text, tint = self.palette().color(QPalette.Text), QColor(Qt.transparent)
-        palette = self.palette()
-        if palette.color(QPalette.Highlight) != tint or palette.color(QPalette.HighlightedText) != text:
-            changed = QPalette()
-            changed.setColor(QPalette.Highlight, tint)
-            changed.setColor(QPalette.HighlightedText, text)
-            self.setPalette(changed)
+    def height_for(self, lines):
+        return self.line * lines + 2 * self.ABOVE + 2 * self.frameWidth()
 
-    # ---- the text
+    # ---- the layout
 
-    def show_parts(self, parts, start, label):
-        """parts are Runs and Pills in order. label is written where the chapter starts."""
-        content = [part if isinstance(part, Pill) else (part.start, list(part.words)) for part in parts], start, label
-        if self.busy:           # its button stays, wherever the player goes
-            if content[1:] == (self.content or content)[1:]:
-                return
-        if content == self.content or self._only_moved(content):
-            return
-        self.content = content
-        self._write(parts, start, label)
+    def _wide(self, text, font):
+        key = text, font.pointSizeF()
+        if key not in self.widths:
+            if len(self.widths) > 20000:
+                self.widths.clear()
+            self.widths[key] = QFontMetricsF(font).horizontalAdvance(text)
+        return self.widths[key]
 
-    def _only_moved(self, content):
-        """Whether only the button for where the player is has another place. It needs no new text for that."""
-        old = self.content
-        if not old or old[1:] != content[1:] or len(old[0]) != len(content[0]):
-            return False
-        moved = [(one, two) for one, two in zip(old[0], content[0]) if one != two]
-        if not all(isinstance(one, Pill) and isinstance(two, Pill) and one.kind == two.kind == HERE
-                   and one.seconds == two.seconds for one, two in moved):
-            return False
-        new = dict(moved)
-        self.pills = [(place, new.get(pill, pill)) for place, pill in self.pills]
-        self.over = new.get(self.over, self.over)
-        self.content = content
-        return True
+    def text_of(self, item):
+        if isinstance(item, Pill):
+            return BUSY if self.is_busy(item) else TEXTS[item.kind].format(item.seconds)
+        return short(item.text) if isinstance(item, Tag) else item.text
 
-    def _write(self, parts, start, label):
-        # The label stays where it is, if this is the same chapter with more words or another name.
-        high = self._label_top() if start == self.start and self.pills else None
-        self.start = start
-        self.blockSignals(True)
-        self.clear()
-        self.words, self.times, self.pills, self.now, self.over = [], [], [], -1, None
-        self.setExtraSelections([])
-        cursor, plain, before = QTextCursor(self.document()), QTextCharFormat(), QTextCharFormat()
-        lines = QTextBlockFormat()
-        lines.setLineHeight(self.line, QTextBlockFormat.FixedHeight.value)
-        cursor.setBlockFormat(lines)
-        before.setForeground(faint(self.palette(), 0.62))
-        mark = Pill(LABEL, start, start) if label else None
+    def _width_of(self, item):
+        if isinstance(item, Word):
+            return self._wide(item.text, self.font())
+        wide = self._wide(self.text_of(item), smaller(self.font())) + (18 if isinstance(item, Pill) else 14)
+        if isinstance(item, Pill) and (item.kind, item.at) == self.sized and self.growth.moving:
+            return self.growth.now
+        return wide
 
-        def label_here():
-            nonlocal mark
-            self._insert(cursor, mark, short(label), plain)
-            mark = None
-        for part in parts:
-            if mark and part.start >= start and (isinstance(part, Run) or part.kind != BEFORE):
-                label_here()
-            if isinstance(part, Pill):
-                self._insert(cursor, part, TEXTS[part.kind].format(part.seconds), plain)
+    def _lay_out(self):
+        """A rectangle for everything. What is in view stays where it is."""
+        kept = self._anchor()
+        wide, space = self.viewport().width() - 2 * self.SIDE, self._wide(" ", self.font()) + 0.5
+        rooms, x, y, before = [], 0, self.ABOVE, None
+        for item in self.items:
+            if isinstance(item, Gap):
+                if x:
+                    y += self.line
+                rooms.append(QRectF(self.SIDE, y, wide, self.line))
+                x, y, before = 0, y + self.line, None
                 continue
-            for time, word in part.words:
-                if mark and time >= start - 0.3:
-                    label_here()
-                first = cursor.position()
-                cursor.insertText(word, before if mark else plain)
-                self.words.append((first, cursor.position()))
-                self.times.append(time)
-                cursor.insertText(" ", plain)
-        if mark:
-            label_here()
-        self.blockSignals(False)
-        bar = self.verticalScrollBar()
-        self.moved = high is not None and self.moved
-        if self.moved:
-            bar.setValue(bar.value() + self._label_top() - high)
-        else:
-            self._to_label()
-        self._selected()
+            size = self._width_of(item)
+            if before is not None:
+                both = isinstance(item, Word) and isinstance(before, Word)
+                x += (0 if _tight(item.text) and _tight(before.text) else space) if both else space + 3
+            if x and x + size > wide:
+                x, y = 0, y + self.line
+            rooms.append(QRectF(self.SIDE + x, y, size, self.line))
+            x, before = x + size, item
+        if self.mirrored:
+            for item, room in zip(self.items, rooms):
+                if not isinstance(item, Gap):
+                    room.moveLeft(self.viewport().width() - room.right())
+        self.rooms, self.high = rooms, (y + self.line if x or not self.items else y) + self.ABOVE
+        bar, seen = self.verticalScrollBar(), self.viewport().height()
+        bar.setPageStep(seen)
+        bar.setSingleStep(self.line)
+        bar.setRange(0, max(0, round(self.high - seen)))
+        if kept:
+            number, high = kept
+            by = round(self.rooms[number].top() - high) - bar.value()
+            if by:
+                moving, aim = self.glide.moving, self.glide.aim + by
+                self.glide.stop()
+                bar.setValue(bar.value() + by)
+                if moving:          # it was on its way somewhere, which moved along
+                    self._scroll_to(aim)
+        self._place_bubble()
+        self.viewport().update()
 
-    def _label_top(self):
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(next((place for place, pill in self.pills if pill.kind == LABEL), 0))
-        return self.cursorRect(cursor).center().y()
+    def _anchor(self):
+        """(place in the new items, how high it is in view) of something that was in view before, or None."""
+        if not self.rooms or not self.old_items:
+            return None
+        top, bottom = self.verticalScrollBar().value(), self.verticalScrollBar().value() + self.viewport().height()
+        seen = [number for number, room in enumerate(self.rooms) if room.bottom() > top and room.top() < bottom]
+        places = {(type(item), item.time): number for number, item in enumerate(self.items)}
+        # The word that is said now is what somebody looks at.
+        seen.sort(key=lambda number: (not isinstance(self.old_items[number], Word),
+                                      abs(self.old_items[number].time - self.place)))
+        for number in seen:
+            item = self.old_items[number]
+            if (found := places.get((type(item), item.time))) is not None:
+                return found, self.rooms[number].top() - top
+        return None
 
-    def _to_label(self):
-        """Begins with the line of the label, which is the start of the chapter."""
-        bar = self.verticalScrollBar()
-        bar.setValue(bar.value() + self._label_top() - self.line // 2 - 6)
-        self.moved = False
+    old_items = ()
 
-    def _insert(self, cursor, pill, text, plain):
-        form = QTextCharFormat()
-        form.setObjectType(_Pills.KIND)
-        form.setProperty(_Pills.TEXT, text)
-        form.setProperty(_Pills.NUMBER, len(self.pills))
-        self.pills.append((cursor.position(), pill))
-        cursor.insertText("\N{OBJECT REPLACEMENT CHARACTER}", form)
-        cursor.insertText(" ", plain)
+    def show_items(self, items):
+        items = list(items)
+        if items == self.items:
+            return
+        chosen = self.chosen and [self.items[self.words[number]].time for number in self.chosen]
+        self.old_items, self.items = self.items, items
+        self.words = [number for number, item in enumerate(items) if isinstance(item, Word)]
+        self.times = [items[number].time for number in self.words]
+        self.mirrored = sum(_from_right(items[number].text) for number in self.words) > len(self.words) / 2
+        self.chosen = None
+        if chosen and all(time in self.times for time in chosen):
+            self.chosen = self.times.index(chosen[0]), self.times.index(chosen[1])
+        self.over = None
+        self._lay_out()
+        self.old_items = self.items
+        self._find_now()
+        self._show_bubble()
+
+    mirrored = False
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.old_items = self.items
+        self._lay_out()
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.PaletteChange and hasattr(self, "bubble"):
-            self._soften()
-            if self.content:        # the colours are in the text
-                parts, start, label = self.content
-                self._write([part if isinstance(part, Pill) else Run(part[0], part[0], part[1]) for part in parts],
-                            start, label)
-                self._write_busy()
+        if event.type() == QEvent.PaletteChange:
+            self.viewport().update()
+
+    # ---- the word that is said now
+
+    def show_place(self, place, playing):
+        """Marks the word that is said now, and scrolls to it, unless somebody just scrolled somewhere else."""
+        moved, began = place != self.place, playing and not self.playing
+        self.place, self.playing = place, playing
+        self._find_now()
+        if not moved and not began:
+            return
+        if not playing or began:
+            self.scrolled_at = -PATIENCE
+        if self.doing is None and self.chosen is None and clocks.monotonic() - self.scrolled_at > PATIENCE:
+            self.follow()
+
+    def _find_now(self):
+        row = bisect_right(self.times, self.place + ONSET + 0.02) - 1
+        # Nothing is known of this place, or it is a pause.
+        now = self.words[row] if row >= 0 and self.place - self.times[row] <= 1.5 else None
+        if now != self.now:
+            self.now = now
+            self.viewport().update()
+
+    def follow(self):
+        """The line that is said now is the second one, so that there is something to read after it."""
+        if not self.items:
+            return
+        times = [item.time for item in self.items]
+        number = max(0, bisect_right(times, self.place + 0.02) - 1)
+        room, bar, seen = self.rooms[number], self.verticalScrollBar(), self.viewport().height()
+        if not self.playing and room.top() - self.ABOVE >= bar.value() and room.bottom() + self.ABOVE <= bar.value() + seen:
+            return
+        # With only a few lines, more of them come after it.
+        first = self.line if seen < 7 * self.line else 2 * self.line
+        self._scroll_to(room.top() - self.ABOVE - first)
+
+    def _scroll_to(self, value):
+        bar = self.verticalScrollBar()
+        value = min(max(0, round(value)), bar.maximum())
+        if not self.isVisible():
+            bar.setValue(value)
+            return
+        if not self.glide.moving:
+            self.glide.jump(bar.value())
+        self.glide.to(value)
+
+    def _scrolled(self, *_):
+        self.glide.stop()
+        self.scrolled_at = clocks.monotonic()
+
+    def wheelEvent(self, event):
+        bar = self.verticalScrollBar()
+        if not bar.maximum():
+            event.ignore()
+            return
+        self.scrolled_at = clocks.monotonic()
+        start = self.glide.aim if self.glide.moving else bar.value()
+        self._scroll_to(start - event.angleDelta().y() / 120 * 2 * self.line)
+        event.accept()
 
     # ---- the small buttons
 
@@ -299,108 +369,67 @@ class TranscriptBar(QTextEdit):
 
     def show_busy(self, busy):
         """(kind, at) of the button whose work goes on, or None."""
+        about = busy or self.busy
+        number = next((number for number, item in enumerate(self.items)
+                       if isinstance(item, Pill) and (item.kind, item.at) == about), None)
+        old = self.rooms[number].width() if number is not None else 0
         self.busy = busy
         if busy:
             self.spinner.start()
         else:
             self.spinner.stop()
-            self.content = None         # the text of the button is another one again
-        self._write_busy()
-
-    def _write_busy(self):
-        for number, (place, pill) in enumerate(self.pills):
-            if self.busy and self.is_busy(pill):
-                form = QTextCharFormat()
-                form.setProperty(_Pills.TEXT, BUSY)
-                cursor = QTextCursor(self.document())
-                cursor.setPosition(place)
-                cursor.setPosition(place + 1, QTextCursor.KeepAnchor)
-                cursor.mergeCharFormat(form)
-                self._scroll_to(number)
-        self.viewport().update()
+        if number is not None:
+            self.sized = None
+            wide = self._width_of(self.items[number])
+            self.sized = about
+            self.growth.jump(old)
+            if self.isVisible():
+                self.growth.to(wide)
+        self.old_items = self.items
+        self._lay_out()
+        if busy and number is not None:
+            room, bar = self.rooms[number], self.verticalScrollBar()
+            if room.top() < bar.value() or room.bottom() + self.ABOVE > bar.value() + self.viewport().height():
+                self._scroll_to(room.bottom() + self.ABOVE - self.viewport().height())
 
     def _spin(self):
         self.turn = (self.turn + 0.45) % 5.5        # the length of one dash and the gap after it
         self.viewport().update()
 
-    def pill_room(self, number):
-        """Where one of them is, in the window of the text."""
-        place, pill = self.pills[number]
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(place)
-        form = QTextCursor(cursor)
-        form.movePosition(QTextCursor.Right)
-        size, line = self.drawer.intrinsicSize(None, 0, form.charFormat()), self.cursorRect(cursor)
-        return QRectF(line.left(), line.top(), size.width(), line.height())
-
-    def pill_at(self, point):
-        return next((pill for number, (_, pill) in enumerate(self.pills)
-                     if pill.kind != LABEL and self.pill_room(number).contains(point)), None)
-
-    # ---- the word that is said now
-
-    def show_place(self, place, follow):
-        """Marks the word that is said now. follow scrolls to it."""
-        now = bisect_right(self.times, place) - 1
-        if now >= 0 and place - self.times[now] > 1.5:      # nothing is known of this place, or it is a pause
-            now = -1
-        if now == self.now:
-            return
-        self.now = now
-        marks = []
-        if now >= 0:
-            mark = QTextEdit.ExtraSelection()
-            mark.cursor = self._cursor(now, now)
-            mark.format.setForeground(QColor(Qt.white))
-            marks.append(mark)
-            if follow and not self.textCursor().hasSelection():
-                place, bar = self.cursorRect(mark.cursor), self.verticalScrollBar()
-                if place.top() < 0 or place.bottom() > self.viewport().height():
-                    bar.setValue(bar.value() + place.center().y() - self.line // 2 - 6)
-        self.setExtraSelections(marks)
-
-    def _scroll_to(self, number):
-        """Shows all of a small button. It can be on another line now, because its text is longer."""
-        room, bar = self.pill_room(number), self.verticalScrollBar()
-        bar.setValue(round(bar.value() + min(0, room.top() - 6) + max(0, room.bottom() + 6 - self.viewport().height())))
-
-    def _cursor(self, first, last):
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(self.words[first][0])
-        cursor.setPosition(self.words[last][1], QTextCursor.KeepAnchor)
-        return cursor
-
     # ---- the mouse
 
-    def word_at(self, position):
-        """The number of the word at a place in the text, or -1."""
-        row = bisect_right(self.words, (position, float("inf"))) - 1
-        return row if row >= 0 and position <= self.words[row][1] else -1
+    def _inside(self, point):
+        return QPointF(point) + QPointF(0, self.verticalScrollBar().value())
 
-    def _rooms(self, first, after, more=0):
-        """What is behind a part of the text, one rectangle for each line, with the letters in the middle. more is how
-        much higher and lower it gets."""
-        layout = self.document().firstBlock().layout()
-        metrics, corner = QFontMetricsF(self.font()), layout.position()
-        half, found = metrics.height() / 2 + 1.5 + more, []
-        for number in range(layout.lineCount()):
-            line = layout.lineAt(number)
-            begin, end = max(first, line.textStart()), min(after, line.textStart() + line.textLength())
-            if begin < end:
-                left, right = (corner.x() + line.cursorToX(place)[0] for place in (begin, end))
-                middle = corner.y() + line.y() + line.ascent() - metrics.capHeight() / 2
-                found.append(QRectF(left - self.horizontalScrollBar().value(),
-                                    middle - half - self.verticalScrollBar().value(), right - left, 2 * half))
-        return found
+    def item_at(self, point):
+        """The place in items of what is here, or None."""
+        point = self._inside(point)
+        return next((number for number, room in enumerate(self.rooms)
+                     if room.adjusted(-2, 0, 2, 0).contains(point)), None)
+
+    def seen(self, number):
+        """Where something is in view."""
+        return self.rooms[number].translated(0, -self.verticalScrollBar().value())
+
+    def _word_near(self, point):
+        """The word that is closest to this point, as a place in words."""
+        point = self._inside(point)
+        if not self.words:
+            return None
+
+        def far(row):
+            room = self.rooms[self.words[row]]
+            down = max(0, room.top() - point.y(), point.y() - room.bottom())
+            return down, max(0, room.left() - point.x(), point.x() - room.right())
+        return min(range(len(self.words)), key=far)
 
     def _ends(self):
-        """The thin lines at both ends of the selection, or None."""
-        chosen = self.textCursor()
-        rooms = self._rooms(chosen.selectionStart(), chosen.selectionEnd(), 3) if chosen.hasSelection() else None
-        if not rooms:
+        """The thin lines at both ends of the selection in view, or None."""
+        if not self.chosen:
             return None
-        return [QRectF(x - 1, room.top(), 2, room.height()) for x, room in
-                ((rooms[0].left() - 1, rooms[0]), (rooms[-1].right() + 1, rooms[-1]))]
+        first, last = (self._letters(self.seen(self.words[row])).adjusted(0, -3, 0, 3) for row in self.chosen)
+        left, right = (first.right() + 1, last.left() - 1) if self.mirrored else (first.left() - 1, last.right() + 1)
+        return [QRectF(left - 1, first.top(), 2, first.height()), QRectF(right - 1, last.top(), 2, last.height())]
 
     def _grip(self, point):
         """0 or 1 for the end of the selection that is under the mouse, or None."""
@@ -410,89 +439,200 @@ class TranscriptBar(QTextEdit):
         return None
 
     def mousePressEvent(self, event):
-        point = event.position().toPoint()
+        point = event.position()
+        number = self.item_at(point)
+        item = None if number is None else self.items[number]
+        if event.button() == Qt.RightButton:
+            if isinstance(item, Tag):
+                self.tag_menu.emit(item.row, event.globalPosition().toPoint())
+            elif isinstance(item, Word):
+                self.word_menu.emit(item.time, event.globalPosition().toPoint())
+            return
+        if event.button() != Qt.LeftButton:
+            return
         self.pressed = point
-        if event.button() == Qt.LeftButton:
-            if self.pill_at(point):
-                return
-            if (grip := self._grip(point)) is not None:
-                chosen, other = self.textCursor(), QTextCursor(self.document())
-                ends = chosen.selectionStart(), chosen.selectionEnd()
-                other.setPosition(ends[1 - grip])
-                other.setPosition(ends[grip], QTextCursor.KeepAnchor)
-                self.setTextCursor(other)
-                # With Shift, the other end stays where it is.
-                event = QMouseEvent(event.type(), event.position(), event.globalPosition(), event.button(), event.buttons(),
-                                    event.modifiers() | Qt.ShiftModifier)
-                self.gripped = True
-        super().mousePressEvent(event)
+        if (grip := self._grip(point)) is not None:
+            self.doing, self.fixed = "select", self.chosen[1 - grip]
+        elif isinstance(item, Pill):
+            self.doing = item
+        elif isinstance(item, Tag):
+            self.doing = item
+        elif isinstance(item, Word):
+            self.doing, self.fixed = "word", self.words.index(number)
+        else:
+            self.doing = None
+            self.choose(None)
 
     def mouseMoveEvent(self, event):
-        point = event.position().toPoint()
-        if event.buttons() & Qt.LeftButton:
-            if self.pressed is None or not self.pill_at(self.pressed):
-                super().mouseMoveEvent(event)
+        point = event.position()
+        if not event.buttons() & Qt.LeftButton:
+            self._hover(point)
             return
-        over = self.pill_at(point)
+        far = self.pressed is not None and (point - self.pressed).manhattanLength() >= GRIP
+        if self.doing == "word" and far:
+            self.doing = "select"
+        if self.doing == "select":
+            other = self._word_near(point)
+            self.choose((min(self.fixed, other), max(self.fixed, other)), floating=False)
+        elif isinstance(self.doing, Tag) and self.doing.row > 0 and (far or self.pressed is None):
+            self.pressed = None             # it is on its way now
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+            self._drag_tag(point)
+        if self.doing is not None and not isinstance(self.doing, Pill):
+            high = self.viewport().height()     # near an edge, more comes into view
+            by = -1 if point.y() < 4 else 1 if point.y() > high - 4 else 0
+            if by and self.pressed is None or by and self.doing == "select":
+                self._scroll_to(self.verticalScrollBar().value() + by * self.line)
+
+    def _drag_tag(self, point):
+        row, own = self._word_near(point), self.item_at(point)
+        if row is None or own is not None and self.items[own] == Tag(self.doing.row, self.items[own].time, self.doing.text):
+            return          # it is there already
+        room, x = self.rooms[self.words[row]], point.x()
+        after = (x > room.center().x()) != self.mirrored
+        row += after
+        self.tag_dragged.emit(self.doing.row, self.times[row - 1] if row else None,
+                              self.times[row] if row < len(self.times) else None)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        doing, pressed, self.doing, self.pressed = self.doing, self.pressed, None, None
+        number = self.item_at(event.position())
+        if isinstance(doing, Pill):
+            if number is not None and self.items[number] == doing and (not self.busy or self.is_busy(doing)):
+                self.wanted.emit(doing.kind, doing.at)
+        elif isinstance(doing, Tag):
+            if pressed is None:
+                self.tag_dropped.emit()
+            else:
+                self.sought.emit(doing.time)
+        elif doing == "word":
+            self.choose(None)
+            self.sought.emit(max(0, self.times[self.fixed] - ONSET))
+        elif doing == "select":
+            self._show_bubble()
+        self._hover(event.position())
+
+    def _hover(self, point):
+        number = self.item_at(point)
+        item = None if number is None else self.items[number]
+        over = number if isinstance(item, (Pill, Tag, Word)) else None
         if over != self.over:
             self.over = over
-            tip = "Click to stop" if over and self.is_busy(over) else TIPS[over.kind].format(over.seconds) if over and not self.busy else ""
-            self.viewport().setToolTip(f"<p>{tip}</p>" if tip else "")
             self.viewport().update()
-        self.viewport().setCursor(Qt.PointingHandCursor if over else Qt.SizeHorCursor if self._grip(point) is not None
-                                  else Qt.IBeamCursor)
+        shape = Qt.ArrowCursor
+        if self._grip(point) is not None:
+            shape = Qt.SizeHorCursor
+        elif isinstance(item, Tag):
+            shape = Qt.OpenHandCursor if item.row > 0 else Qt.PointingHandCursor
+        elif isinstance(item, (Pill, Word)):
+            shape = Qt.PointingHandCursor
+        self.viewport().setCursor(shape)
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
         self.over = None
         self.viewport().update()
 
-    def mouseReleaseEvent(self, event):
-        point, pressed, gripped = event.position().toPoint(), self.pressed, self.gripped
-        self.pressed, self.gripped = None, False
-        if event.button() == Qt.LeftButton and pressed is not None and (pill := self.pill_at(pressed)):
-            if self.pill_at(point) == pill and (not self.busy or self.is_busy(pill)):
-                self.wanted.emit(pill.kind, pill.at)
-            return
-        super().mouseReleaseEvent(event)
-        if event.button() != Qt.LeftButton:
-            return
-        if self.textCursor().hasSelection():
-            self._whole_words()
-        elif not gripped and pressed is not None and (point - pressed).manhattanLength() < GRIP:
-            word = self.word_at(self.cursorForPosition(pressed).position())
-            if word >= 0:
-                self.sought.emit(self.times[word])
+    # ---- drawing
 
-    def _chosen(self):
-        """The numbers of the first and the last word that are selected, or None."""
-        cursor = self.textCursor()
-        rows = [row for row, (first, after) in enumerate(self.words)
-                if first < cursor.selectionEnd() and after > cursor.selectionStart()]
-        return (rows[0], rows[-1]) if cursor.hasSelection() and rows else None
-
-    def _whole_words(self):
-        if chosen := self._chosen():
-            self.setTextCursor(self._cursor(*chosen))
+    def _letters(self, room):
+        """What is behind the letters of a line. They are in the middle of it."""
+        high = QFontMetricsF(self.font()).height() + 3
+        return QRectF(room.left(), room.center().y() - high / 2, room.width(), high)
 
     def paintEvent(self, event):
-        # Qt's own background goes from line to line, and the letters are not in the middle of that.
-        painter, chosen = QPainter(self.viewport()), self.textCursor()
+        painter, palette = QPainter(self.viewport()), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        if self.now >= 0:
-            painter.setBrush(accent())
-            for room in self._rooms(*self.words[self.now]):
-                painter.drawRoundedRect(room.adjusted(-2, 0, 2, 0), 3, 3)
-        if ends := self._ends():            # with a thin line at both ends, where the selection can be dragged
-            painter.setBrush(mix(accent(), self.palette().color(QPalette.Base), 0.38))
-            for room in self._rooms(chosen.selectionStart(), chosen.selectionEnd()):
-                painter.drawRect(room.adjusted(-1, 0, 1, 0))
-            painter.setBrush(working(self.palette()))
+        top, seen = self.verticalScrollBar().value(), self.viewport().height()
+        painter.translate(0, -top)
+        metrics = QFontMetricsF(self.font())
+        drop = metrics.capHeight() / 2          # from the middle of a line to where the letters stand
+        text, weak = palette.color(QPalette.Active, QPalette.Text), faint(palette, 0.6)
+        self._paint_chosen(painter)
+        for number, (item, room) in enumerate(zip(self.items, self.rooms)):
+            if room.bottom() < top or room.top() > top + seen:
+                continue
+            if isinstance(item, Word):
+                if number == self.now:
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(accent())
+                    painter.drawRoundedRect(self._letters(room).adjusted(-2, 0, 2, 0), 3, 3)
+                elif number == self.over and self.doing is None:
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(faint(palette, 0.09))
+                    painter.drawRoundedRect(self._letters(room).adjusted(-2, 0, 2, 0), 3, 3)
+                painter.setFont(self.font())
+                painter.setPen(Qt.white if number == self.now else text if item.main else weak)
+                painter.drawText(QPointF(room.left(), room.center().y() + drop), item.text)
+            elif isinstance(item, Gap):
+                self._paint_gap(painter, item, room)
+            else:
+                self._paint_small(painter, item, room, number)
+        if ends := self._ends():
+            painter.resetTransform()
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(working(palette))
             for end in ends:
                 painter.drawRoundedRect(end, 1, 1)
-        painter.end()
-        super().paintEvent(event)
+
+    def _paint_chosen(self, painter):
+        """Behind the selected words. What is between them, such as the start of a chapter, is left out."""
+        if not self.chosen:
+            return
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(mix(accent(), self.palette().color(QPalette.Base), 0.38))
+        numbers = self.words[self.chosen[0]:self.chosen[1] + 1]
+        whole = None
+        for number, after in zip(numbers, [*numbers[1:], None]):
+            room = self._letters(self.rooms[number])
+            whole = room if whole is None else whole.united(room)
+            if after != number + 1 or self.rooms[after].top() != self.rooms[number].top():
+                painter.drawRect(whole.adjusted(-1, 0, 1, 0))
+                whole = None
+
+    def _paint_gap(self, painter, item, room):
+        font, palette = smaller(self.font()), self.palette()
+        painter.setFont(font)
+        wide = self._wide(item.text, font) + 24
+        middle = QRectF(room.center().x() - wide / 2, room.top(), wide, room.height())
+        painter.setPen(faint(palette, 0.6))
+        painter.drawText(middle, Qt.AlignCenter, item.text)
+        painter.setPen(QPen(faint(palette, 0.22), 1))
+        y = round(room.center().y()) + 0.5
+        painter.drawLine(QPointF(room.left(), y), QPointF(middle.left(), y))
+        painter.drawLine(QPointF(middle.right(), y), QPointF(room.right(), y))
+
+    def _paint_small(self, painter, item, room, number):
+        """A button, or the start of a chapter."""
+        palette, font, over = self.palette(), smaller(self.font()), number == self.over
+        metrics = QFontMetricsF(font)
+        high = metrics.height() + 4
+        room = QRectF(room.left() + 0.5, room.center().y() - high / 2, room.width() - 1, high)
+        painter.save()
+        painter.setFont(font)
+        if isinstance(item, Tag):
+            odd, base = tone(palette, "odd"), palette.color(QPalette.Base)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush((odd.lighter(108) if over else odd) if item.main else mix(odd, base, 0.45 if over else 0.3))
+            painter.drawRoundedRect(room, 4, 4)
+            painter.setPen((Qt.black if is_dark(palette) else Qt.white) if item.main else
+                           palette.color(QPalette.Active, QPalette.Text))
+        else:
+            busy = self.is_busy(item)
+            painter.setBrush(faint(palette, 0.1) if over and (busy or not self.busy) else Qt.NoBrush)
+            pen = QPen(working(palette) if busy else faint(palette, 0.6 if over else 0.4), 1.6 if busy else 1)
+            if busy:
+                pen.setDashPattern([3, 2.5])
+                pen.setDashOffset(-self.turn)
+            painter.setPen(pen)
+            painter.drawRoundedRect(room, high / 2, high / 2)
+            painter.setPen(faint(palette, 0.35 if self.busy and not busy else 0.78))
+        painter.setClipRect(room)
+        painter.drawText(QPointF(room.center().x() - self._wide(self.text_of(item), font) / 2,
+                                 room.center().y() + metrics.capHeight() / 2), self.text_of(item))
+        painter.restore()
 
     # ---- names
 
@@ -500,27 +640,35 @@ class TranscriptBar(QTextEdit):
         """The name of the chapter that can get the selected words, or None if there is none."""
         if name != self.name:
             self.name = name
-            self._selected()
+            self._show_bubble()
+
+    def choose(self, chosen, floating=True):
+        """The first and the last word, or None. The buttons come once the mouse is let go."""
+        if chosen != self.chosen:
+            self.chosen = chosen
+            self.viewport().update()
+        if floating:
+            self._show_bubble()
+        else:
+            self.bubble.hide()
 
     def chosen_text(self):
-        chosen = self._chosen()
-        if not chosen:
+        if not self.chosen:
             return ""
-        text = self.document().toPlainText()
-        return " ".join(text[first:after] for first, after in self.words[chosen[0]:chosen[1] + 1]).strip(ENDS)
+        text = ""
+        for number in self.words[self.chosen[0]:self.chosen[1] + 1]:
+            word = self.items[number].text
+            text += word if not text or _tight(word) and _tight(text[-1]) else " " + word
+        return text.strip(ENDS)
 
-    def _selected(self):
-        useful = self.name is not None and bool(self.chosen_text())
+    def _show_bubble(self):
+        useful = bool(self.chosen_text())
         if useful:
-            self.bubble.add.setText(f"Add to “{short(self.name).replace('&', '&&')}”")
+            self.bubble.use.setVisible(self.name is not None)
+            self.bubble.add.setText(f"Add to “{short(self.name or '').replace('&', '&&')}”")
             self.bubble.add.setVisible(bool(self.name))
             self.bubble.adjustSize()
         self.bubble.setVisible(useful)
-        self._place_bubble()
-        self.viewport().update()
-
-    def _scrolled(self):
-        self.moved = True
         self._place_bubble()
 
     def _place_bubble(self):
@@ -531,20 +679,16 @@ class TranscriptBar(QTextEdit):
         if y + self.bubble.height() > room.height():        # above it, or as low as possible
             above = round(top.top()) - self.bubble.height() - 3
             y = above if above >= 0 else room.height() - self.bubble.height()
-        x = round(top.left()) if top.top() == bottom.top() else 6
+        x = round(top.left()) if top.top() == bottom.top() else self.SIDE
         self.bubble.move(QPoint(max(0, min(x, room.width() - self.bubble.width())), y))
-
-    def resizeEvent(self, event):
-        moved = self.moved
-        super().resizeEvent(event)
-        if not moved:
-            self._to_label()
-        self._place_bubble()
 
     def _take(self, adding):
         text = self.chosen_text()
-        cursor = self.textCursor()
-        cursor.clearSelection()
-        self.setTextCursor(cursor)
+        self.choose(None)
         if text:
             self.named.emit(text, adding)
+
+    def _divide(self):
+        text, time = self.chosen_text(), self.times[self.chosen[0]]
+        self.choose(None)
+        self.divided.emit(text, time)

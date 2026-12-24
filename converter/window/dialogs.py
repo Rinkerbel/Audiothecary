@@ -846,8 +846,7 @@ class TagEditor(QDialog):
             self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values())
             self.chapters.changed.connect(self._count_chapters)
             self.chapters.stepped.connect(self._chapters_stepped)
-            if hasattr(self.chapters, "logged"):
-                self.chapters.logged.connect(journal.say)
+            self.chapters.logged.connect(journal.say)
             room = QScrollArea(widgetResizable=True)        # for a low screen
             room.setFrameShape(QScrollArea.NoFrame)
             room.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

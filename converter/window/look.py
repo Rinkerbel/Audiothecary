@@ -143,6 +143,35 @@ def _paint(painter, name, color):
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 11, 12, 16.5)
             painter.drawPoint(QPointF(12, 7.6))
+        case "new chapter":
+            _line(painter, 5, 21, 5, 4, 15.5, 4, 13, 8, 15.5, 12, 5, 12)
+            _line(painter, 18, 14, 18, 21)
+            _line(painter, 14.5, 17.5, 21.5, 17.5)
+        case "flag":
+            _line(painter, 5, 21, 5, 4, 19, 4, 16, 8.5, 19, 13, 5, 13)
+        case "bin":
+            _line(painter, 4, 6.5, 20, 6.5)
+            _line(painter, 9, 6.5, 9, 4, 15, 4, 15, 6.5)
+            _line(painter, 6, 6.5, 7, 20.5, 17, 20.5, 18, 6.5)
+            _line(painter, 10.3, 10.5, 10.3, 16.5)
+            _line(painter, 13.7, 10.5, 13.7, 16.5)
+        case "start here":          # a flag that is put down
+            _line(painter, 8, 21, 8, 4, 19, 4, 16.2, 8, 19, 12, 8, 12)
+            _line(painter, 3.5, 21, 12.5, 21)
+        case "pause before" | "pause after":
+            if name == "pause after":
+                painter.translate(24, 0)
+                painter.scale(-1, 1)
+            _line(painter, 4.5, 5, 4.5, 19)
+            _line(painter, 20, 12, 9, 12)
+            _line(painter, 13, 7.5, 8.5, 12, 13, 16.5)
+        case "snap":                # a magnet
+            painter.drawArc(QRectF(5, 8, 14, 12), 180 * 16, 180 * 16)
+            painter.drawArc(QRectF(9.5, 11, 5, 4.5), 180 * 16, 180 * 16)
+            _line(painter, 5, 14, 5, 4.5, 9.5, 4.5, 9.5, 13.2)
+            _line(painter, 19, 14, 19, 4.5, 14.5, 4.5, 14.5, 13.2)
+            _line(painter, 5, 8, 9.5, 8)
+            _line(painter, 14.5, 8, 19, 8)
         case "table":
             for y in (5.5, 12, 18.5):
                 _line(painter, 3.5, y, 20.5, y)
@@ -556,15 +585,31 @@ class Thumbs(QObject):
 
 # ---------------------------------------------------------------- chapters
 
+def shares(lengths, width, least):
+    """How many pixels each of these lengths gets. Very short ones get a little more, so that they can be seen, and all
+    others are in proportion."""
+    least = min(least, width / len(lengths) / 2) if lengths else 0
+    short = set()
+    while True:
+        left = width - least * len(short)
+        total = sum(length for number, length in enumerate(lengths) if number not in short)
+        scale = left / total if total else 0
+        more = {number for number, length in enumerate(lengths) if number not in short and length * scale < least}
+        if not more:
+            return [least if number in short else length * scale for number, length in enumerate(lengths)]
+        short |= more
+
+
 class ChapterStrip(QWidget):
     """The chapters of a book in a row, each as wide as it is long.
 
-    If there are too many of them, neighbours share a block, and a line below says how many. One that would only be a
-    sliver, such as an introduction, joins the next one. Hovering over a block says what is in it.
+    If there are too many of them, neighbours share a block, and a line below says how many. A very short one, such as an
+    introduction, is a little wider than it should be. Hovering over a block says what is in it.
     """
 
-    NARROWEST = 5       # pixels that a block has at least
-    HEIGHT = 12
+    NARROWEST = 5       # pixels that a block has on average at least
+    LEAST = 8           # and what a short one gets, if there is room for that
+    HEIGHT = 10
     STEPS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
     def __init__(self):
@@ -593,22 +638,12 @@ class ChapterStrip(QWidget):
 
     def blocks(self, width):
         """Every block as (left, width, first chapter, the one after its last)."""
-        step, scale = self.together(width), width / sum(self.lengths)
-        # Next to wide blocks, one that is higher than wide is a sliver too.
-        usual = width / -(-len(self.lengths) // step)
-        least = max(self.NARROWEST, min(self.HEIGHT, 0.3 * usual))
-        starts, wide = [], least
-        for start in range(0, len(self.lengths), step):
-            if wide >= least:       # or else the one before is too narrow to be left alone
-                starts.append(start)
-                wide = 0
-            wide += sum(self.lengths[start:start + step]) * scale
-        if wide < least and len(starts) > 1:       # nothing follows, so it joins the one before
-            starts.pop()
+        step = self.together(width)
+        starts = range(0, len(self.lengths), step)
         found, left = [], 0
-        for first, after in zip(starts, [*starts[1:], len(self.lengths)]):
-            wide = sum(self.lengths[first:after]) * scale
-            found.append((left, wide, first, after))
+        for first, wide in zip(starts, shares([sum(self.lengths[start:start + step]) for start in starts], width,
+                                              self.LEAST)):
+            found.append((left, wide, first, min(first + step, len(self.lengths))))
             left += wide
         return found
 
@@ -681,8 +716,8 @@ class _Blocks(QWidget):
         painter, back = QPainter(self), self.palette().color(QPalette.Window)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        colors = [mix(accent(), back, share) for share in (0.9, 0.62)]
+        color = mix(accent(), back, 0.8)
         light = mix(accent(), self.palette().color(QPalette.WindowText), 0.65)
-        for number, (left, wide, first, after) in enumerate(self.strip.blocks(self.width())):
-            painter.setBrush(light if (first, after) == self.under else colors[number % 2])
-            painter.drawRoundedRect(QRectF(left, 0, max(1, wide - 1.5), self.height()), 1.5, 1.5)
+        for left, wide, first, after in self.strip.blocks(self.width()):
+            painter.setBrush(light if (first, after) == self.under else color)
+            painter.drawRoundedRect(QRectF(left, 0, max(1, wide - 2), self.height()), 2.5, 2.5)

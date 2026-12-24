@@ -16,6 +16,7 @@ CHANGE = 0.35           # what a change of the distance costs, and for every tim
 NOTHING = 0.6           # what a chapter without a pause costs
 CLEARLY = 0.3           # by how much a chapter must fit better than chance would
 FEWEST = 5              # chapters. With less, chance fits as well
+NEARBY = 20             # seconds in which a pause is looked for if there is only one chapter to go by
 
 
 @dataclass
@@ -94,7 +95,7 @@ def fit(expected, pauses, duration, locked=None, others=()):
             place += length * (0.94 + 0.02 * turn)
             turned.append(place)
         chance.append(_best(turned, pauses, usual, reach, {0: 0.0})[1])
-    fits = count >= FEWEST and (value - max(chance)) / count > CLEARLY
+    fits = len(expected) >= FEWEST and (value - max(chance)) / count > CLEARLY
 
     starts, doubtful = [], []
     for number, (start, gain) in enumerate(found):
@@ -105,3 +106,24 @@ def fit(expected, pauses, duration, locked=None, others=()):
     if any(b <= a for a, b in zip(starts, starts[1:])) or duration and starts[-1] >= duration:
         fits = False
     return Fit(starts, doubtful, fits)
+
+
+def near(place, pauses, low, high, way=0):
+    """The most likely pause for one chapter, which has to start between low and high, or None. With way -1 or 1 it is the
+    next one before or after the place."""
+    found = [p for p in pauses if low + 1 <= p.mark <= high - 1 and abs(p.mark - place) <= NEARBY]
+    if way:
+        return min((p for p in found if (p.mark - place) * way > 0.05), key=lambda p: abs(p.mark - place), default=None)
+    # Between chapters there is a long pause, so a longer one can be a little further away.
+    return max(found, key=lambda p: p.length / (1 + abs(p.mark - place) / 5), default=None)
+
+
+def each(starts, pauses, duration, locked=None):
+    """Every chapter by itself goes to its most likely pause. Those without one stay, and are doubtful."""
+    locked, new, doubtful = {0: 0.0, **(locked or {})}, [], []
+    for number, place in enumerate(starts):
+        after = starts[number + 1] if number + 1 < len(starts) else duration or float("inf")
+        found = None if number in locked else near(place, pauses, new[-1], after)
+        new.append(round(found.mark, 3) if found else place)
+        doubtful.append(number not in locked and not found)
+    return Fit(new, doubtful, True)

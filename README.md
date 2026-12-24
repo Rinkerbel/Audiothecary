@@ -161,25 +161,32 @@ the list, right-click it and choose **Remove missing books**.
 ### The chapters of a book
 
 - **The player** below the list plays from any place. The upper bar is the whole book, cut into its
-  chapters. The selected chapter gets at least half of it. The bar below it is a close-up of one minute, where the gaps
-  are pauses, so you can also be precise in a book of 20 hours. Click or drag in either of them. While it plays, the list
-  follows to the next chapter.
-- **To move the start of a chapter,** drag its flag in the close-up. It jumps to pauses that are near, unless you hold
-  Shift. **Start here** puts it where the player is. **Snap to pause** looks for the most likely pause nearby,
-  **‹ Pause** and **Pause ›** go to the one before or after, and there are buttons for a second and a tenth.
-  **Play up to it** plays the three seconds before the start, which should end in silence. **Add** makes a new chapter
-  where the player is.
-- **The words of the reader** are below that, as far as the app heard them while it looked for chapters. Click a word to
-  play from there. Select some, and they become the name of the chapter, or are added to it. **+ 30 s more** and
-  **+ 30 s before** between the words listen to that much more, or to what is left of the book, with the model or service that
-  you chose the last time in **Find by listening…**. Click it again to stop. Speech recognition does not say when each
-  word is said, so the marked word can be a little off.
+  chapters. Each is as wide as it is long, only very short ones are a little wider so that you can see them. The bar below
+  it is a close-up of one minute, where the gaps are pauses, so you can also be precise in a book of 20 hours. Click or drag
+  in either of them. While it plays, the list follows to the next chapter.
+- **To look around in the close-up,** turn the mouse wheel or drag with the middle button. With Ctrl, the wheel shows more or
+  less of the book.
+- **Keys for the player:** the space bar plays and pauses, the left and right arrows go one second back and on, and `,` and
+  `.` a tenth of a second. With Alt, the arrows go to the pause before or after.
+- **To move the start of a chapter,** drag its flag in the close-up, or its name between the words. The flag jumps to pauses
+  that are near, unless you hold Shift. The row of buttons below the player also changes the selected chapter: to the pause
+  before or after, by a second or a tenth, to the best pause nearby, or to where the player is. The last two make a
+  new chapter where the player is, and delete the selected one. The right mouse button on a flag or a name deletes too.
+- **The words of the reader** are below that: about two minutes before the player and four after it, as far as something
+  listened to them. A line with `~` says how much is missing in between. Click a word to play from there, and drag the line
+  above the box to make it higher. Select some words, and they become the name of the chapter, are added to it, or begin a
+  new chapter. The right mouse button on a word makes a new chapter there.
+  **+ 30s more**, **+ 30s before** and **+ 30s from here** listen to that much more, or to what is left, with the model or
+  service that you chose the last time in **Find by listening…**. Click it again to stop. With a model on this computer,
+  and with the Whisper models at Groq and OpenAI, the time of every word is known. With other services it is an estimate, so
+  the marked word can be a little off.
   The words are kept in the folder `transcripts` in the data folder, which you can delete at any time.
-- **Fit to recording** moves all chapters to the pauses of your recording, for example after they came from the online
-  lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The first
-  chapter is always locked, because it starts with the book.
-  A warning sign shows where the pause is not clear. If the chapters do not match the pauses at all, they are
-  probably from another reading of the book, and nothing is changed.
+- **Snap all to pauses** moves all chapters to the pauses of your recording, for example after they came from the online
+  lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The
+  first chapter is always locked, because it starts with the book.
+  With 5 chapters or more, it first tries to find a place for all of them together, so they can also be a few minutes off.
+  If they do not match like that, or if there are fewer, each one goes to the best pause within 20 seconds.
+  A warning sign shows where there is no clear pause.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
   listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
   It also writes the title that comes after the number, but only if at least half of the chapters have one. Otherwise it

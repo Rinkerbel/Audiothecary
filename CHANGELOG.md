@@ -11,8 +11,8 @@ The text under a version becomes the text of its release on GitHub.
 - **A second view shows the books in groups,** by series, author, narrator or genre, with the details beside them. The two buttons at the top right switch
   between the views. A group can be collapsed, and the button next to them has the kind of groups,
   the order of the groups and of the books in them, and more details to show.
-- **The chapters of the selected book are shown as a strip,** each as wide as it is long. If there are too many, or if one
-  would only be a sliver, they share a block. Hover over a block to see what is in it.
+- **The chapters of the selected book are shown as a strip,** each as wide as it is long. Very short ones stay wide
+  enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
 - The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
   the books in the list.
 - The window no longer opens a little lower after every start.
@@ -64,13 +64,16 @@ The text under a version becomes the text of its release on GitHub.
 **Chapters**
 
 - **The chapters have a real player,** with pause, 10 seconds back and on, and a bar to drag. The bar is
-  the whole book, cut into its chapters, with the most room for the selected one. A close-up shows one minute with its
-  pauses, where you drag the start of the chapter to the right one.
-- **The words of the reader are below the player.** Select some of them to use them as the name of the chapter.
-  **+ 30 s more** between the words listens to another half a minute. The app keeps what it heard of every book.
+  the whole book, cut into its chapters. A close-up shows one minute with its pauses, where you drag the start of any
+  chapter to the right one. The mouse wheel and the middle button move the close-up.
+- **Keys for the player:** the space bar, the left and right arrows for a second, `,` and `.` for a tenth, and
+  Alt with an arrow for the pause before or after.
+- **The words of the reader are below the player,** and scroll along while it plays. Select some of them to use them as the
+  name of the chapter. The chapters stand between the words, where you can drag them too.
+- **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
-- **Fit to recording** moves all chapters to the pauses of your recording, such as those from the online lookup with
-  estimated times. It notices if they are from another reading and changes nothing then.
+- **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
+  estimated times.
 - **Change names…** numbers, finds and replaces, and changes upper and lower case for many chapters at once, with
   a preview.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.

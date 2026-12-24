@@ -10,6 +10,7 @@ import os
 from converter.audio.transcript import Transcript
 from converter.books.edits import EditStore
 
+VERSION = 2         # before that, the times of the words were only estimates
 folder = None       # the app says where. Without one, nothing is kept
 
 
@@ -22,7 +23,7 @@ def load(book):
     if folder is not None and book.path is not None:
         try:
             kept = json.loads(_file(book).read_text(encoding="utf-8"))
-            if kept["size"] == book.size:       # another size means that another file has this name now
+            if kept.get("version") == VERSION and kept["size"] == book.size:       # another size means that another file has this name now
                 return Transcript.from_list(kept["heard"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -36,8 +37,8 @@ def save(book, transcript):
         folder.mkdir(parents=True, exist_ok=True)
         file = _file(book)
         new = file.with_suffix(".tmp")
-        new.write_text(json.dumps({"book": str(book.path), "size": book.size, "heard": transcript.as_list()},
-                                  ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        new.write_text(json.dumps({"version": VERSION, "book": str(book.path), "size": book.size,
+                                   "heard": transcript.as_list()}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(new, file)
     except OSError:
         pass            # it only has to be heard again

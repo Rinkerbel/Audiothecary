@@ -621,7 +621,7 @@ def _with_times(theirs, book, sure, name):
         note += " They may be inaccurate."
     if not exact:
         note += (f" Your book is {_in_words(abs(more))} {'shorter' if more > 0 else 'longer'} than the one of "
-                 f"{name}, so these times are estimates. Fit to recording in the Chapters tab of the tag "
+                 f"{name}, so these times are estimates. Snap all to pauses in the Chapters tab of the tag "
                  "editor moves them to the pauses.")
     return Chapters([" ".join(title.split()) or f"Chapter {number}"
                      for number, title in enumerate(theirs.names, 1)], starts, note,

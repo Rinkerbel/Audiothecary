@@ -153,7 +153,7 @@ def _height_key(name):
     return "Window/height_of_" + re.sub(r"\W+", "_", name.lower())
 
 
-class _Handle(QWidget):
+class Handle(QWidget):
     """The line under something that can be dragged to make it higher."""
 
     moved = Signal(int)
@@ -199,7 +199,7 @@ class LongText(QWidget):
 
     def __init__(self, text, name):
         super().__init__()
-        self.edit, self.handle = QPlainTextEdit(text), _Handle()
+        self.edit, self.handle = QPlainTextEdit(text), Handle()
         self.edit.setTabChangesFocus(True)
         self.edit.setFixedHeight(text_height(name, self.edit.fontMetrics()))
         self.handle.moved.connect(self._grow)
