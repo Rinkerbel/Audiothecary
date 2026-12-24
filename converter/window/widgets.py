@@ -458,12 +458,20 @@ def open_menu(menu, point):
     menu.exec(point)
 
 
-def column_line(painter, rect, color):
-    """The line at the end of a column. Headings and cells both draw it here, so it is the same."""
-    painter.fillRect(rect.adjusted(rect.width() - 1, 0, 0, 0), color)
+def column_line(painter, rect, color, width):
+    """The line at the end of a column. Headings and cells both draw it here, so it is the same. There is none at the
+    edge of the table, whose width this is: the frame is there already."""
+    if rect.right() < width - 1:
+        painter.fillRect(rect.adjusted(rect.width() - 1, 0, 0, 0), color)
 
 
-def heading(painter, rect, color, draw_it):
+def row_line(painter, rect, color, height):
+    """The same for the line below a row."""
+    if rect.bottom() < height - 1:
+        painter.fillRect(rect.adjusted(0, rect.height() - 1, 0, 0), color)
+
+
+def heading(painter, rect, color, draw_it, width):
     """A heading with column_line instead of the line of the style, which is one pixel beside it.
 
     draw_it(rect) draws the heading so much wider that the line of the style is cut off.
@@ -472,7 +480,7 @@ def heading(painter, rect, color, draw_it):
     painter.setClipRect(rect)
     draw_it(rect.adjusted(0, 0, 2, 0))
     painter.restore()
-    column_line(painter, rect, color)
+    column_line(painter, rect, color, width)
 
 
 class Header(QHeaderView):
@@ -513,7 +521,7 @@ class Header(QHeaderView):
         def draw_it(wider):
             option.rect = wider
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
-        heading(painter, rect, self.line(), draw_it)
+        heading(painter, rect, self.line(), draw_it, self.viewport().width())
         right, inside = self._is_right(index), rect.adjusted(self.padding(), 0, -self.padding(), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
@@ -622,7 +630,6 @@ class Calendar(QCalendarWidget):
         today = QTextCharFormat(plain)
         today.setFontWeight(QFont.Bold)
         today.setFontUnderline(True)
-        today.setToolTip(wrap("Today"))
         self.setDateTextFormat(QDate.currentDate(), today)
         self.findChild(object, "qt_calendar_navigationbar").setStyleSheet(
             f"#qt_calendar_navigationbar {{ background: {bar.name()}; }}"
@@ -636,7 +643,8 @@ class DateButton(QToolButton):
     """Opens a calendar for a text field. Any other text, such as only a year, stays possible."""
 
     def __init__(self, edit):
-        super().__init__(toolTip=wrap("Pick a date"))
+        super().__init__()
+        self.setAccessibleName("Pick a date")
         self.edit = edit
         follow(self, lambda: self.setIcon(
             _calendar_icon(self.palette().color(QPalette.ButtonText))))

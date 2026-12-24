@@ -51,6 +51,12 @@ def number(part):
     return float(match[0]) if match else None
 
 
+def _last_number(part):
+    """What a volume is sorted by: its number, or the last one of several such as 1-3. None without one."""
+    numbers = re.findall(r"\d+(?:\.\d+)?", part)
+    return float(numbers[-1]) if numbers else None
+
+
 def next_part(part):
     value = number(part)
     return str(int(value) + 1) if value is not None else ""
@@ -85,57 +91,49 @@ class Volumes:
         os.replace(temporary, self.file)
 
     def all(self):
-        """The same form as from_books gives, the newest first."""
+        """The same form as described() gives, the newest first."""
         return [{name: str(text) for name, text in volume.items()}
                 for volume in reversed(self.series.values())]
 
 
-def _described(book):
+def described(book):
     return {"title": book.title, "part": book.part, **{name: book.get(name) for name in FROM_VOLUME}}
 
 
-def _score(volume, title, author, series, folder_names):
-    """How likely this is the series of the book, 0 for no sign of it."""
-    theirs = simple(volume["series"])
-    if series:
-        return 5 if theirs == simple(series) else 0
-    if theirs and re.search(rf"\b{re.escape(theirs)}\b", simple(title)):
-        return 4
-    if theirs and theirs in folder_names:
-        return 3
-    same_author = author and simple(author) == simple(volume["author"])
-    first = simple(title).split()[:2]
-    if len(first) == 2 and first == simple(volume["title"]).split()[:2]:
-        return 2 + bool(same_author)
-    return 1 if same_author else 0
+def _series_of(book, names):
+    """The key of the series that this book belongs to. Without one, its title or a folder has to name it."""
+    if book.series.strip():
+        return simple(book.series)
+    title, folders = f" {simple(book.title)} ", {simple(name) for name in book.path.parent.parts[-3:]}
+    return max((name for name in names if f" {name} " in title or name in folders), default="",
+               key=lambda name: (f" {name} " in title, len(name)))
 
 
-def volumes(book, books, remembered=()):
-    """The last volume of every series that this book could belong to, the most likely one first."""
-    latest = {}
-    known = [_described(other) for other in books if other is not book and other.series]
-    ours = number(book.part)
-    for volume in [*known, *remembered]:
-        key = simple(volume.get("series", ""))
-        if not key or volume.get("title") == book.title and volume.get("part") == book.part:
-            continue
-        part = number(volume.get("part", ""))
-        if ours is not None and part is not None and part > ours and key == simple(book.series):
-            continue        # a later one is no previous volume
-        if key not in latest or (part or 0) > (number(latest[key]["part"]) or 0):
-            latest[key] = volume
-    folders = {simple(name) for name in book.path.parent.parts[-3:]}
-    scored = [(_score(volume, book.title, book.author, book.series, folders), volume)
-              for volume in latest.values()]
-    return [volume for score, volume in sorted(scored, key=lambda pair: -pair[0]) if score]
+def previous(book, volumes, remembered=()):
+    """The last volume before this book in its series, or None. volumes are the other books, from described().
+
+    Without a number, the book is taken for a new one, so it is the last volume that is known.
+    """
+    known = [volume for volume in (*volumes, *remembered) if simple(volume.get("series", ""))
+             and (volume.get("title"), volume.get("part")) != (book.title, book.part)]
+    series = _series_of(book, {simple(volume["series"]) for volume in known})
+    ours = number(book.part or lookup.volume(book.title))
+    found = [(_last_number(volume.get("part", "")), volume) for volume in known if simple(volume["series"]) == series]
+    if ours is not None:
+        found = [(theirs, volume) for theirs, volume in found if theirs is not None and theirs < ours]
+    return max(found, key=lambda pair: -1 if pair[0] is None else pair[0], default=(0, None))[1]
 
 
-def continued(volume, present):
-    """Field: text for the empty fields of a book. present has what its fields have now."""
+def continued(volume, present, volumes=()):
+    """Field: text for the empty fields of a book. present has what its fields have now.
+
+    A number that another one of the volumes has already is not offered.
+    """
     found = {name: volume.get(name, "") for name in FROM_VOLUME
              if volume.get(name) and not present.get(name, "").strip()}
     same = not present.get("series", "").strip() or simple(present["series"]) == simple(volume["series"])
     part = lookup.volume(present.get("title", "")) or next_part(volume.get("part", ""))
-    if same and part and not present.get("part", "").strip():
+    taken = {number(other["part"]) for other in volumes if simple(other["series"]) == simple(volume["series"])}
+    if same and part and number(part) not in taken and not present.get("part", "").strip():
         found["part"] = part
     return found

@@ -19,7 +19,8 @@ from converter.books.fields import INFO, STORED_AS, default_columns, info_column
 from converter.books.history import State
 from converter.books.sizes import size_text
 from converter.window import look, widgets
-from converter.window.widgets import PADDING, Header, NumberBox, column_line, line_color, paint_sheets, wrap
+from converter.window.widgets import (
+    PADDING, Header, NumberBox, column_line, line_color, paint_sheets, row_line, wrap)
 
 
 def clock(seconds):
@@ -562,9 +563,9 @@ class TintedDelegate(QStyledItemDelegate):
             paint(painter, option, row)
         else:
             super().paint(painter, self._odd(option, row, column), index)
-        line = self._line(table.palette())
-        column_line(painter, option.rect, line)
-        painter.fillRect(option.rect.adjusted(0, option.rect.height() - 1, 0, 0), line)
+        line, room = self._line(table.palette()), table.viewport().size()
+        column_line(painter, option.rect, line, room.width())
+        row_line(painter, option.rect, line, room.height())
         if column == table.books.badge:
             self._paint_cover(painter, option, row)
         if option.state & QStyle.State_Selected and column == table.first_column():

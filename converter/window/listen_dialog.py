@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
+from converter import journal
 from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed
 from converter.audio.engine import audio_language, processors
 from converter.books import settings
@@ -79,6 +80,7 @@ def saved_engine(book):
             return None
         if service.base and not key:
             return None
+        journal.hide([key])
         return speech.Cloud(service, key, language, model, base, per_minute), f"{model} at {service.name}"
     shelf, card = speech.Shelf(folder), chosen_card(graphics.cards())
     model = next((model for model in shelf.models() if model.key == _saved("model", speech.USUAL)), None)
@@ -240,7 +242,7 @@ class ListenDialog(QDialog):
         self.model.setInsertPolicy(QComboBox.NoInsert)
         self.model.lineEdit().setPlaceholderText("Name of the model")
         self.remove = self._button("Delete download", self._remove)
-        self.get_list = self._button("Get list", self.ask_models, "Asks the service which models it has")
+        self.get_list = self._button("Get list", self.ask_models)
         self.address = QLineEdit(placeholderText="https://example.com/v1 or http://localhost:8000/v1")
         self.key = QLineEdit(echoMode=QLineEdit.Password)
         self.get_key = self._button("Get one…", lambda: QDesktopServices.openUrl(QUrl(self.service.keys)))
@@ -502,6 +504,7 @@ class ListenDialog(QDialog):
 
     def _cloud(self):
         """What asks the service. SpeechFailed if the address cannot be right."""
+        journal.hide([self.key.text().strip()])
         base = self.service.base or speech.base_of(self.address.text())
         return speech.Cloud(self.service, self.key.text().strip(), self.language.currentData(),
                             self.model.currentText().strip(), base, self.per_minute.value())
@@ -828,6 +831,7 @@ class ListenDialog(QDialog):
         if MessageBox.question(self, "Delete download", f"Delete the download of {model.key}?") == MessageBox.Yes:
             try:
                 self.shelf.remove(model)
+                journal.say(f"Deleted the speech model {model.key}")
             except OSError as error:
                 self.note.setText(f"It could not be deleted: {error}")
             self._fill_local(model.key)
@@ -837,7 +841,11 @@ class ListenDialog(QDialog):
 
     def download(self, task):
         """What is not there yet. After that, the speed is tested, so that the time is known before it starts."""
+        names = ", ".join(model.key for model in filter(None, (task.model, task.better)))
+        journal.say(f"Downloading what listening needs, with the model {names}")
+
         def then(_, problem):
+            journal.say(f"The download failed: {problem}" if problem else "The download is complete")
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
             self._tell(str(problem) if problem else "The download is complete.")
@@ -860,6 +868,9 @@ class ListenDialog(QDialog):
         def then(answer, problem):
             if answer:
                 self.pauses, self.result_, problem = answer
+            journal.say(f"Listening failed: {problem}" if problem else
+                        f"Listening found {len(self.result_.chapters)} chapters, {len(self.result_.doubtful)} of them "
+                        f"not certain, from {len(self.result_.heard)} places")
             task.keep_pace()
             if self.result_ and self.result_.chapters:
                 self.accept()
@@ -872,6 +883,7 @@ class ListenDialog(QDialog):
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
         self.heard.hide()
+        self._say_start(task, [book], check)
         self._begin(job, then)
 
     def _task(self):
@@ -886,6 +898,13 @@ class ListenDialog(QDialog):
         return _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
                      self.words.text().split(","), self.way,
                      self._pace_name(model))
+
+    @staticmethod
+    def _say_start(task, books, check=False):
+        journal.say(f"Listening to {'check' if check else 'find'} the chapters of "
+                    f"{journal.listed([book.title or book.path.stem for book in books])}, with "
+                    + (f"{task.cloud.model} at {task.cloud.service.name}" if task.cloud else
+                       f"{task.model.key} on {task.card.name if task.card else 'the processor'}"))
 
     def _teller(self, stopped):
         def tell(text, share):
@@ -918,6 +937,8 @@ class ListenDialog(QDialog):
     def reject(self):
         """The button stops the work first, and closes the window the next time."""
         if self.work.busy:
+            if not self.asking:
+                journal.say(f"Stopped: {self.stage_name or 'listening'}")
             self.work.stop()
             self.note.setText("" if self.asking else self.STOPPED)
             self._fill_local(self.local_model.currentData().key)

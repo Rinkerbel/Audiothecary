@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from converter import journal
 from converter.books import settings
 from converter.online import lookup
 from converter.window.widgets import OkCancel
@@ -67,6 +68,8 @@ class NamesOnline(QDialog):
         self.stopped = stopped = threading.Event()
         self.number += 1
         number, sources = self.number, self.sources
+        journal.say(f"Looking for the printed book {title} {author} on "
+                    + ", ".join(source.name for source in sources))
         self.editions.clear()
         self.status.setText(f"Searching {', '.join(source.name for source in sources)}…")
 
@@ -90,6 +93,7 @@ class NamesOnline(QDialog):
         if number != self.number:
             return
         # A list as long as the book most likely is the right one. Otherwise they stay in their order.
+        journal.say(problems or f"Found {len(found)} lists of chapters")
         self.lists = sorted(found, key=lambda one: len(one.names) != self.count)
         for one in self.lists:
             self.editions.addItem(QListWidgetItem(f"{len(one.names)} chapters: {one.about}"))

@@ -1,4 +1,4 @@
-"""The window that takes metadata from one book to another, whichever file it belongs to."""
+"""The window that copies metadata from one book to another, whichever file it belongs to."""
 
 from pathlib import Path
 
@@ -17,6 +17,19 @@ from converter.window.work import Work
 BOOK, SOURCE, FIRST = range(3)
 KINDS = list(library.KINDS)
 NOTHING = "Nothing"
+MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library.SERIES: "series",
+           library.CHAPTERS: "chapters", library.COVER: "cover", library.OTHER: "other tags"}
+
+
+def _why_not(record, book, kind, looking=False):
+    """Why there is nothing to tick."""
+    if kind == library.COVER and record.cover is None:
+        return "Looking for the cover…" if looking else "No cover is known"
+    if not library.has(record, kind):
+        return f"The source has no {MISSING[kind]}"
+    if kind == library.CHAPTERS and library.chapters_do_not_fit(record, book):
+        return "The chapters do not fit the length of this book"
+    return "Already the same"
 
 
 def _shown(text, most=150):
@@ -29,18 +42,22 @@ def _name(record):
 
 
 class MetadataDialog(QDialog):
-    """records are the books that something can be taken from. chosen() has (book, Record, kinds) after exec()."""
+    """records are the books that something can be copied from. chosen() has (book, Record, kinds) after exec().
 
-    def __init__(self, books, records, tools, parent=None):
+    covers has {place: book} of those whose cover nobody read yet. That happens when one of them is chosen.
+    """
+
+    def __init__(self, books, records, tools, parent=None, covers=None):
         super().__init__(parent)
-        self.setWindowTitle("Take over metadata")
+        self.setWindowTitle("Copy metadata")
         self.books, self.records, self.tools = books, list(records), tools
         self.work, self.sources, self.from_file = Work(self), [], []
-        about = QLabel("Choose for every book where it gets metadata from, and tick what to take over. A click on a "
+        self.covers, self.looking = covers or {}, Work(self)
+        about = QLabel("Choose for every book which one to copy from, and tick what it should get. A click on a "
                        "heading ticks the whole column. With several rows selected, a tick counts for all of them.",
                        wordWrap=True)
         self.table = QTableWidget(len(books), FIRST + len(KINDS))
-        self.table.setHorizontalHeaderLabels(["Book", "Take from", *library.KINDS.values()])
+        self.table.setHorizontalHeaderLabels(["Book", "Copy from", *library.KINDS.values()])
         line_up(self.table)
         header = self.table.horizontalHeader()
         self.table.setColumnWidth(BOOK, 220)
@@ -90,7 +107,8 @@ class MetadataDialog(QDialog):
         book, source = self.books[row], self.sources[row]
         own = {str(path) for path in book.originals}
         others = [record for record in self.records if record.place not in own or record in self.from_file]
-        like = [record for record in others if record.fits(book)]
+        like = ([record for record in others if record.fits(book)]
+                or [record for record in others if record.may_fit(book)])
         rest = sorted((record for record in others if record not in like),
                       key=lambda record: (abs(record.duration - book.duration), record.title))
         source.clear()
@@ -101,7 +119,8 @@ class MetadataDialog(QDialog):
             source.insertSeparator(source.count())
         for record in rest:
             source.addItem(_name(record), record)
-        useful = next((record for record in like if library.differences(record, book)), None)
+        useful = next((record for record in like if library.differences(record, book)
+                       or record.place in self.covers and not book.has_cover), None)
         chosen = chosen if chosen is not None else useful
         place = next((n for n in range(source.count()) if source.itemData(n) is chosen), 0) if chosen else 0
         source.setCurrentIndex(place)
@@ -110,6 +129,8 @@ class MetadataDialog(QDialog):
     def _show(self, row):
         book, record = self.books[row], self.sources[row].currentData()
         changes = library.differences(record, book) if record else {}
+        if record and record.cover is None and record.place in self.covers:
+            self._look_for_covers()
         same = bool(record) and abs(record.duration - book.duration) <= library.SAME_LENGTH
         self.table.blockSignals(True)
         for column, kind in enumerate(KINDS, FIRST):
@@ -125,10 +146,44 @@ class MetadataDialog(QDialog):
                     tip += "\nThe other recording has another length, so the times may be wrong."
                 item.setToolTip(wrap(tip))
             elif record:
-                item.setToolTip(wrap("Nothing else than the book has"))
+                item.setToolTip(wrap(_why_not(record, book, kind, record.place in self.covers)))
             self.table.setItem(row, column, item)
         self.table.blockSignals(False)
         self._count()
+
+    def _look_for_covers(self):
+        """In the background, those of the books that are chosen now."""
+        if self.looking.busy:
+            return
+        wanted = [record for source in self.sources if (record := source.currentData()) and record.cover is None
+                  and record.place in self.covers]
+        if not wanted:
+            return
+        books = [(record.place, self.covers[record.place]) for record in wanted]
+
+        def job(stopped, _):
+            tools, found = self.tools.until(stopped), {}
+            for place, book in books:
+                try:
+                    found[place] = engine.read_cover(book, tools) or b""
+                except (engine.ConversionError, OSError):
+                    found[place] = None
+            return found
+
+        def then(found, _):
+            for place in dict(books):
+                del self.covers[place]
+            for record in wanted:
+                record.cover = (found or {}).get(record.place)
+            for row, source in enumerate(self.sources):
+                if any(source.currentData() is record for record in wanted):
+                    ticks = {column: self.table.item(row, column).checkState() for column in range(FIRST, FIRST + len(KINDS))
+                             if self.table.item(row, column).flags() & Qt.ItemIsUserCheckable}
+                    self._show(row)
+                    for column, state in ticks.items():     # what the user changed in the meantime
+                        self._set([row], column, state)
+            self._look_for_covers()
+        self.looking.start(job, then)
 
     # ---- ticks
 
@@ -203,4 +258,5 @@ class MetadataDialog(QDialog):
 
     def done(self, result):
         self.work.stop()
+        self.looking.stop()
         super().done(result)

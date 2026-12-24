@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QIcon, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -97,6 +97,7 @@ class ChapterEditor(QWidget):
     """Chapters that are locked or doubtful are remembered by their start, so it does not matter if others
     are added or removed."""
     changed = Signal()
+    stepped = Signal(str)       # what was just done, for whoever keeps the steps. go_back and go_on do not say it
 
     def __init__(self, book, tools=None, sources=()):
         super().__init__()
@@ -146,11 +147,7 @@ class ChapterEditor(QWidget):
         self.fit_button = self._button("Fit to recording", self.fit)
         self.listen_button = self._button("Find by listening…", self.find_by_listening,
                                           "Finds chapters that the reader announces")
-        self.step_back = self._button("Undo", self.go_back)
-        self.step_on = self._button("Redo", self.go_on)
         self.undo_button = self._button("Undo all", self.undo)
-        for key, button in ((QKeySequence.Undo, self.step_back), (QKeySequence.Redo, self.step_on)):
-            QShortcut(key, self, activated=button.click, context=Qt.WidgetWithChildrenShortcut)
         side = QVBoxLayout()
         for buttons in ((self.add_button, self.remove_button),
                         (self.change_button, self.number_button, self.names_button, self.file_button),
@@ -158,11 +155,6 @@ class ChapterEditor(QWidget):
             for button in buttons:
                 side.addWidget(button)
             side.addSpacing(10)
-        both = QHBoxLayout()
-        for button in (self.step_back, self.step_on):
-            button.setMinimumWidth(50)      # together as wide as the others
-            both.addWidget(button)
-        side.addLayout(both)
         side.addWidget(self.undo_button)
         side.addStretch()
 
@@ -269,6 +261,7 @@ class ChapterEditor(QWidget):
         if chapters != self.chapters or locked != self.locked:
             self.past.append((self.chapters, self.locked, self.doubtful))
             self.future.clear()
+            self.stepped.emit("chapters")
         starts = {start for start, _ in chapters}
         self.chapters, self.locked, self.doubtful = chapters, locked & starts, {
             start: why for start, why in doubtful.items() if start in starts}
@@ -340,8 +333,6 @@ class ChapterEditor(QWidget):
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
         self.listen_button.setEnabled(sound and not busy)
         self.undo_button.setEnabled(self.chapters != self.original and not busy)
-        self.step_back.setEnabled(bool(self.past) and not busy)
-        self.step_on.setEnabled(bool(self.future) and not busy)
         self.lead_button.setEnabled(sound and row > 0)
         self.here_button.setEnabled(self.tools is not None and row > 0 and not busy)
         for button in self.nudges:

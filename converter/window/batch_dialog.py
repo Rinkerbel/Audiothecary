@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from converter import journal
 from converter.books import settings
 from converter.online import combine, lookup
 from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_up, picture_info, wrap
@@ -21,7 +22,7 @@ class _Signals(QObject):
 
 
 class BatchDialog(QDialog):
-    """taken() has the place of a book and what to take over, as (values, cover, chapters) of the ticked ones.
+    """taken() has the place of a book and what to use, as (values, cover, chapters) of the ticked ones.
 
     Only empty fields are filled, so nothing gets lost without the user seeing it.
     """
@@ -66,6 +67,7 @@ class BatchDialog(QDialog):
         self.resize(940, 520)
         settings.keep_size(self, "all_matches")
         self._ticked()
+        journal.say(f"Looking online for {journal.books(len(books))} on {source.name}")
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
 
@@ -127,6 +129,7 @@ class BatchDialog(QDialog):
         name = self.books[row].title or self.books[row].path.name
         self.table.blockSignals(True)
         if answer is None or isinstance(answer, str):
+            journal.say(f"  {name}: {answer or 'nothing was found'}", not answer)
             self._fill(row, name, answer or "Nothing was found", "", "")
         else:
             result, clear, values, cover, chapters = answer
@@ -147,6 +150,8 @@ class BatchDialog(QDialog):
     def _finished(self):
         self.stop_button.setEnabled(False)
         fits = sum(self.table.item(row, TICK).checkState() == Qt.Checked for row in self.found)
+        journal.say(f"{'Stopped. ' if self.stopped.is_set() else ''}{fits} of {journal.books(len(self.books))} have a "
+                    f"clear match on {self.source.name}")
         self.status.setText(f"{'Stopped. ' if self.stopped.is_set() else ''}{fits} of {len(self.books)} books have a "
                             "clear match. Tick others only if the title and the narrator are right.")
 

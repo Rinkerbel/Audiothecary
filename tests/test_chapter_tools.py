@@ -139,19 +139,20 @@ def test_snap_and_nudge(editor):
 
 
 def test_undo_and_redo(editor):
-    first = list(editor.chapters)
+    first, said = list(editor.chapters), []
+    editor.stepped.connect(said.append)
     editor.table.selectRow(1)
     editor.nudge(1)
     editor.number()
     last = list(editor.chapters)
-    editor.step_back.click()
-    editor.step_back.click()
-    assert editor.chapters == first and not editor.step_back.isEnabled()
-    editor.step_on.click()
-    editor.step_on.click()
-    assert editor.chapters == last and not editor.step_on.isEnabled()
+    editor.go_back()
+    editor.go_back()
+    assert editor.chapters == first and not editor.past and len(said) == 2
+    editor.go_on()
+    editor.go_on()
+    assert editor.chapters == last and not editor.future and len(said) == 2
     editor.undo()
-    editor.step_back.click()        # that can be undone too
+    editor.go_back()        # that can be undone too
     assert editor.chapters == last
 
 
@@ -165,7 +166,7 @@ def test_fit_in_the_editor(editor):
     assert starts[3] == locked and editor.locked == {locked}
     assert starts[1:3] + starts[4:] == pytest.approx(editor.true[1:3] + editor.true[4:], abs=0.1)
     assert "moved to a pause" in editor.note.text() and editor.fit_button.text() == "Fit to recording"
-    editor.step_back.click()
+    editor.go_back()
     assert editor.chapters == editor.original
     editor.show_chapters([(n * 31, str(n)) for n in range(8)], locked=())
     editor.fit()

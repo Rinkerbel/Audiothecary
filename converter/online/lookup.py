@@ -22,6 +22,7 @@ from math import isfinite
 from pathlib import Path
 from statistics import median
 
+from converter import journal
 from converter.audio.engine import chapter_problem
 
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
@@ -402,7 +403,8 @@ class Web:
                 pace.wait(self.stopped)
             if self.stopped.is_set():
                 raise Stopped()
-            wait = attempt
+            wait, began = attempt, time.monotonic()
+            asked_for = journal.address(address)
             try:
                 request = urllib.request.Request(
                     address, body, {"User-Agent": "Mozilla/5.0", **headers})
@@ -410,11 +412,13 @@ class Web:
                     if answer.status == 202:        # a page that wants to see a person
                         raise NeedsPerson(f"{name} wants to see that you are a person.", address)
                     data = answer.read(limit + 1)
+                journal.say(f"{name}: {asked_for} gave {len(data)} bytes in {time.monotonic() - began:.1f} s", True)
                 if len(data) > limit:
                     raise LookupFailed("The answer was too large.")
                 return data
             except urllib.error.HTTPError as error:
                 error.close()
+                journal.say(f"{name}: {asked_for} gave error {error.code} in {time.monotonic() - began:.1f} s", True)
                 if error.code == 404:
                     return None
                 if error.code == 429:
@@ -439,6 +443,7 @@ class Web:
                         f"{name} did not accept the search (error {error.code}).") from None
             except OSError as error:
                 reason = getattr(error, "reason", error)
+                journal.say(f"{name}: {asked_for} did not answer: {reason}", True)
                 if isinstance(reason, ssl.SSLCertVerificationError):
                     raise LookupFailed("The secure connection could not be checked. "
                                        + reason.verify_message) from None

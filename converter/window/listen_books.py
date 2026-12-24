@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
 
+from converter import journal
 from converter.audio import listening, speech
 from converter.books import settings, transcripts
 from converter.window.compare_dialog import CompareDialog
@@ -49,8 +50,7 @@ class ListenToBooks(ListenDialog):
             self._fill(row)
         self.table.itemSelectionChanged.connect(self._refresh)
         self.table.doubleClicked.connect(lambda _: self.compare())
-        self.compare_button = self._button("Compare…", self.compare,
-                                           "The chapters of the selected book beside those that were found")
+        self.compare_button = self._button("Compare…", self.compare)
         self.use = self._button("Use the ticked chapters", self.accept)
         layout = self.layout()
         layout.insertWidget(layout.indexOf(self.heard), self.table, 1)
@@ -147,13 +147,18 @@ class ListenToBooks(ListenDialog):
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
             found = sum(bool(result.chapters) for result in self.results.values())
+            journal.say(f"Listening failed: {problem}" if problem else
+                        f"Chapters were heard in {found} of {journal.books(len(self.books))}")
             self._tell(str(problem) if problem else f"Chapters were heard in {found} of {len(self.books)} books. " +
                        ("Books where nothing changed are not ticked." if checks else
                         "Books that had chapters already are not ticked."))
+        self._say_start(task, [book for _, book in to_do], checks)
         self._begin(job, then)
 
     def _show_book(self, row, answer):
         self.known[row], result, problem = answer
+        journal.say(f"  {self.books[row].title or self.books[row].path.stem}: "
+                    + (str(problem) if problem else f"{len(result.chapters)} chapters"), not problem)
         transcripts.keep(self.books[row], self.heard_of.get(row, {}), self.known[row] or ())
         if problem:
             self._fill(row, "", str(problem))

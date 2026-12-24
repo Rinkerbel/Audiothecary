@@ -215,7 +215,8 @@ class BookInfo(QGroupBox):
     collapsed = Signal(bool)
 
     def __init__(self):
-        super().__init__("Selected book")
+        super().__init__()
+        self.setAccessibleName("Selected book")
         self.tint, self.is_collapsed, self.has_values = None, False, False
         self.cover = Cover()
         self.cover.setCursor(Qt.PointingHandCursor)

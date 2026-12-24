@@ -26,14 +26,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from converter import NEWEST, NOTE, ROOT
+from converter import NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import book_list, checks, data_folder, fill, settings, suggestions, transcripts
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
-from converter.books.library import Library, Record, take, write
+from converter.books.library import Library, Record, offers, take, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
 from converter.online import lookup, source_files
@@ -55,6 +55,7 @@ from converter.window.source_dialog import OptionsDialog, SourcesButton, Sources
 from converter.window.table import MISSING, BookModel, BookTable, Row, clock
 from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
+from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import MessageBox, Notice, Splitter
 from converter.window.work import Work
 
@@ -144,7 +145,8 @@ class Window(QMainWindow):
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
-        self.newly_read, self.known_books, self.library_lock = [], [], threading.Lock()
+        self.offered, self.refused = [], set()      # see _look_in_library
+        self.newly_read, self.library_lock = [], threading.Lock()
         self.exporting = Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
@@ -156,12 +158,12 @@ class Window(QMainWindow):
         self.check_wanted = False
         self.saving = QTimer(self, singleShot=True, interval=1000)
         self.saving.timeout.connect(self._save_list)
-        self.log_file = open_log(folder)
+        self.log_file = journal.Writer(open_log(folder))
         self.fields = settings.load_fields(self.store)
         self.model = BookModel()
         self.model.set_columns(settings.load_columns(self.store))
         self.model.edited.connect(lambda row: self._edited([row]))
-        self.history = History(self.model.rows)
+        self.history, self.batch, self.just_added = History(self.model.rows, self._stepped), None, []
         for keys, redo in (("Ctrl+Z", False), ("Ctrl+Y", True), ("Ctrl+Shift+Z", True)):
             QShortcut(QKeySequence(keys), self, lambda redo=redo: self.undo(redo))
         for changed in (self.model.rowsInserted, self.model.modelReset):
@@ -200,6 +202,10 @@ class Window(QMainWindow):
         if moved := self.edits.moved:
             self._log(f"Moved {moved} cover{'' if moved == 1 else 's'} to {self.edits.covers}")
         lookup.log = self.signals.log.emit      # it is used from other threads
+        journal.write = lambda text, debug, log=self.signals.log, on=self.debugging: (
+            log.emit(text) if on.is_set() or not debug else None)
+        self.output_said, self.saying_output = self.output.text(), QTimer(self, singleShot=True, interval=1500)
+        self.saying_output.timeout.connect(self._say_output)
         self.source_states, self.source_remark, self.source_check = [], "", 0
         self.sources_window = None
         places = self._load_sources()
@@ -268,8 +274,9 @@ class Window(QMainWindow):
         top.addWidget(self.as_table)
         top.addWidget(self.as_series)
 
-        self.known_before = Notice("Take over…")
+        self.known_before = Notice("Copy from…")
         self.known_before.clicked.connect(self._take_known)
+        self.known_before.close_button.clicked.connect(self._refuse_known)
         self.table = BookTable(self.model)
         if layout := settings.load_layout(self.store):
             self.table.restore_layout(layout)
@@ -317,6 +324,7 @@ class Window(QMainWindow):
         self.output.setText(str(Path(folder)) if folder else "")
         self.output.textEdited.connect(self._remember_output)
         self.output.textChanged.connect(self._refresh)
+        self.output.textChanged.connect(lambda: self.saying_output.start())
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
         self.browse.clicked.connect(self._choose_output)
         self.open_output.clicked.connect(self._open_output)
@@ -366,6 +374,9 @@ class Window(QMainWindow):
         self.remove_done.setChecked(self.store.value("Conversion/remove_done", False, bool))
         self.remove_done.toggled.connect(
             lambda on: self.store.setValue("Conversion/remove_done", on))
+        for box in (self.keep_folders, self.replace, self.split, self.remove_done):
+            box.toggled.connect(lambda on, box=box: journal.say(f"{box.text()}: {'on' if on else 'off'}"))
+        self.processes.valueChanged.connect(lambda n: journal.say(f"At once: {n}", True))
         options = QHBoxLayout()
         for box in (self.keep_folders, self.replace, self.remove_done):
             options.addWidget(box)
@@ -438,9 +449,11 @@ class Window(QMainWindow):
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
             buttons.addWidget(widget)
-        buttons.addStretch()
+        self.arrows = UndoButtons(self.history.list)
+        self.arrows.asked.connect(self.undo)
+        buttons.addWidget(self.arrows, 1)
         # All of one size, and with room for the number of books, so that nothing moves.
-        widest = QPushButton("Convert selected (999)").sizeHint().width() + 14
+        widest = QPushButton("Convert selected (999)").sizeHint().width() + 8
         for button in (self.update_button, self.selected_button, self.start_button):
             button.setFixedWidth(widest)
             buttons.addWidget(button)
@@ -556,6 +569,7 @@ class Window(QMainWindow):
         if dialog.exec():
             self.settings = dialog.settings()
             settings.save_encoders(self.store, self.settings, dialog.opus(), dialog.aac())
+            journal.say(f"Encoder: {self.settings.summary()}")
             self._show_place()
             self._refresh()
 
@@ -599,6 +613,9 @@ class Window(QMainWindow):
             folder = first if first.is_dir() else first.parent
             self.output.setText(str(folder / engine.OUTPUT_FOLDER))
         known = self._originals()
+        if not self.reading:
+            self.batch = object()       # what is added until everything is read is one step
+        journal.say(f"Reading {journal.listed(paths, 5)}", True)
         self.reading += 1
         self._refresh()
         threading.Thread(target=self._read, daemon=True,
@@ -642,13 +659,17 @@ class Window(QMainWindow):
         if self._originals() & {engine.real(path) for path in book.originals}:
             return
         self.edits.apply(book)
-        self.model.add(Row(book))
+        row = Row(book)
+        self.model.add(row)
+        self.history.added(row, self.batch)
         self.newly_read.append(book)
+        self.just_added.append(book)
         self._refresh()
         if len(self.rows) == 1:
             self.table.selectRow(0)
 
     def _read_failed(self, name, error):
+        journal.say(f"{name} could not be read: {error}")
         MessageBox.warning(self, NAME, f"{name} could not be read, so it was left out.\n\n{error}")
 
     # ---- the list of the last time, and files that are gone
@@ -778,6 +799,8 @@ class Window(QMainWindow):
     def _mark(self, row, gone):
         """Show whether files of a book are gone. Says whether that is news."""
         before = row.status, row.detail
+        if gone and row.status != MISSING:
+            journal.say(f"Files are missing: {journal.listed(gone, 5)}")
         if gone:
             row.status, row.detail = MISSING, self._about_missing(row.book, gone)
         elif row.status == MISSING:
@@ -803,6 +826,11 @@ class Window(QMainWindow):
         self._refresh()
         self.check_files()      # one that was missing may be among them
         if not self.reading:
+            if self.just_added:
+                journal.say(f"Added {journal.books(len(self.just_added))}: "
+                            + journal.listed([book.title or book.path.stem for book in self.just_added]))
+                self.just_added = []
+            self.arrows.refresh()
             self._look_in_library()
         if not found:
             self.left.setText("There were no audiobooks in what you added. Folders named Converted "
@@ -823,15 +851,29 @@ class Window(QMainWindow):
 
     # ---- editing
 
-    def _edited(self, rows):
-        """Every edit of books ends up here, so this is also where it can be undone from."""
-        self.history.edited(rows)
+    def _stepped(self, step, how):
+        """Every step of the history, so everything that can be undone is in the log."""
+        if not how:             # undo() still has to bring books back, and does this after it
+            self.arrows.refresh()
+        if step.batch and not how:
+            return              # it is said when all of them are read
+        said = str(step) if not step.why or how else f"{step.why}, {step}"
+        said = f"{how}: {said}" if how else said[:1].upper() + said[1:]
+        journal.say(f"{said}: {journal.listed(step.names())}")
+        if self.debugging.is_set():
+            for line in step.details(how == "Undone"):
+                journal.say("  " + line, True)
+
+    def _edited(self, rows, why=""):
+        """Every edit of books ends up here, so this is also where it can be undone from. why is what the user did."""
+        self.history.edited(rows, why)
         self._keep_in_library([row.book for row in rows])
         self.look_again.start()
         try:
             self.edits.remember([row.book for row in rows])
         except OSError as error:
             self.left.setText(f"The changes could not be saved for the next start. {error}")
+            journal.say(f"The changes could not be saved: {error}")
         for row in rows:
             if row.status == "Done" and row.has_unsaved_edits():
                 row.status = "Tags changed"
@@ -843,29 +885,39 @@ class Window(QMainWindow):
         self.model.refresh()
         self._selection_changed()
 
-    def undo(self, redo=False):
-        """One step back, or forth again. Nothing in a file changes."""
+    def undo(self, redo=False, count=1):
+        """Some steps back, or forth again. Nothing in a file changes."""
         if self.running or self.reading and self.restoring:
             return
-        step = self.history.go(redo)
-        if not step:
-            self.left.setText(f"There is nothing to {'redo' if redo else 'undo'}.")
+        said, touched, rows, look = [], [], [], False
+        while len(said) < count and (step := self.history.go(redo)):
+            said.append(step.about())
+            rows = [row for row, *_ in step.changed]
+            out, into = step.moves(redo)
+            if out:
+                self.model.remove(out)
+            if into:
+                there = self._originals()       # one may have been added again in the meantime
+                back = [(place, row) for place, row in into
+                        if not there & {engine.real(path) for path in row.book.originals}]
+                self.model.restore(back)
+                rows, look = [row for _, row in back], True
+            if step.joins:
+                moved = [row for _, row in (*step.removed, *step.added)]
+                self._remember_joins(self.joins.put, [path for row in moved for path in row.book.originals],
+                                     step.joins[redo])
+            touched += rows
+        self.arrows.told(redo, said)
+        self.arrows.refresh()
+        if not said:
             return
-        rows = [row for row, *_ in step.changed]
-        if step.removed and redo:
-            self.model.remove([row for _, row in step.removed])
-        elif step.removed:
-            there = self._originals()       # one may have been added again in the meantime
-            back = [(place, row) for place, row in step.removed
-                    if not there & {engine.real(path) for path in row.book.originals}]
-            self.model.restore(back)
-            rows = [row for _, row in back]
+        there = set(self.rows)
+        rows = [row for row in rows if row in there]
         self.table.show_row(rows[0]) if len(rows) == 1 else self.table.select_rows(rows)
-        self._edited(rows)
+        self._edited(list(dict.fromkeys(touched)))
         self._refresh()
-        if step.removed and not redo:
+        if look:
             self.check_files()
-        self.left.setText(f"{'Redone' if redo else 'Undone'}: {step}.")
 
     # ---- several files as one book
 
@@ -885,33 +937,37 @@ class Window(QMainWindow):
                 else joining.join(dialog.files, dialog.chapters_from))
         if book is old:
             return
-        self._remember_joins(self.joins.join, book)
-        self._exchange(rows, [book])
+        text = "order of the files" if old else f"joining {len(files)} files"
+        self._exchange(rows, [book], text, lambda: self._remember_joins(self.joins.join, book))
 
     def separate_books(self):
         rows = [row for row in self._editable_rows() if row.book.files]
         files = []
         for row in rows:
-            self._remember_joins(self.joins.separate, row.book)
             for file in row.book.files:
                 file.undo_edits()
                 self.edits.apply(file)
                 files.append(file)
-        self._exchange(rows, files)
+        if files:
+            self._exchange(rows, files, f"separating {journal.books(len(rows))}", lambda: [
+                self._remember_joins(self.joins.separate, row.book) for row in rows])
 
-    def _remember_joins(self, what, book):
+    def _remember_joins(self, what, *about):
         try:
-            what(book)
+            what(*about)
         except OSError as error:
             self._log(f"joined.json could not be written: {error}")
 
-    def _exchange(self, rows, books):
-        """Other rows for the same files."""
-        self.history.forget(rows)
+    def _exchange(self, rows, books, text, remember):
+        """Other rows for the same files. text is what the step is called, and remember() tells JoinStore."""
+        paths = [path for row in rows for path in row.book.originals]
+        before, joins = self.history.places(rows), self.joins.about(paths)
+        remember()
         self.model.remove(rows)
         new = [Row(book) for book in books]
         for row in new:
             self.model.add(row)
+        self.history.exchanged(before, new, text, (joins, self.joins.about(paths)))
         self.table.select_rows(new)
         self._edited(new)
         self._refresh()
@@ -931,7 +987,8 @@ class Window(QMainWindow):
                                start, [row.book for row in order], self.tools, self.volumes.all(),
                                [row.book for row in self.rows])
             editor.fields_changed.connect(self.set_fields)
-            editor.saved.connect(lambda books: self._edited([by_book[id(b)] for b in books]))
+            editor.saved.connect(lambda books: self._edited(
+                [by_book[id(b)] for b in books], "Edit window"))
             editor.exec()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
@@ -947,7 +1004,7 @@ class Window(QMainWindow):
             chosen = dialog.chosen()
             failed = fill.apply(chosen)
             books = {id(offer.book) for offer in chosen}
-            self._edited([row for row in rows if id(row.book) in books])
+            self._edited([row for row in rows if id(row.book) in books], "Filled in from files")
             if failed:
                 MessageBox.warning(self, NAME, "\n".join(failed))
 
@@ -963,7 +1020,7 @@ class Window(QMainWindow):
             for row in rows:
                 if id(row.book) in taken:
                     row.book.take_heard(taken[id(row.book)])
-            self._edited([row for row in rows if id(row.book) in taken])
+            self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
 
     def check_books(self):
         """What may need attention before converting. Every remark opens the tag editor or the covers."""
@@ -977,7 +1034,7 @@ class Window(QMainWindow):
             self.choose_cover() if field == "cover" else self.edit_tags(field)
         def swap(book):
             book.swap_author_and_narrator()
-            self._edited([by_book[id(book)]])
+            self._edited([by_book[id(book)]], "Swapped")
         dialog.edit.connect(edit)
         dialog.swap.connect(swap)
         dialog.changed.connect(lambda: self.store.setValue("Check/state", json.dumps(
@@ -1043,6 +1100,7 @@ class Window(QMainWindow):
         for source in found.values():
             source.set_to = {option.name: self.store.value(self._option_key(source, option.name), "", str)
                              for option in source.options}
+            journal.hide(source.set_to[option.name] for option in source.options if option.secret)
         return found
 
     @staticmethod
@@ -1053,6 +1111,8 @@ class Window(QMainWindow):
         """The settings of a source, such as a key. The log never has them."""
         dialog = OptionsDialog(source, self.sources_window)
         if dialog.exec():
+            journal.say(f"The settings of the plugin {source.name} were changed")
+            journal.hide(dialog.values()[option.name] for option in source.options if option.secret)
             for name, text in dialog.values().items():
                 key = self._option_key(source, name)
                 self.store.setValue(key, text) if text else self.store.remove(key)
@@ -1146,7 +1206,7 @@ class Window(QMainWindow):
 
             def use(number, choice):
                 rows[number].book.set_cover(choice.cover)
-                self._edited([rows[number]])
+                self._edited([rows[number]], "Online lookup")
             dialog.taken.connect(use)
             with self.history.together():
                 dialog.exec()
@@ -1172,7 +1232,7 @@ class Window(QMainWindow):
         rows = [row for row in self._editable_rows() if row.book.can_swap()]
         for row in rows:
             row.book.swap_author_and_narrator()
-        self._edited(rows)
+        self._edited(rows, "Swapped")
 
     # ---- metadata apart from the files
 
@@ -1206,20 +1266,43 @@ class Window(QMainWindow):
             threading.Thread(target=work, daemon=True).start()
 
     def _look_in_library(self):
-        """Whether books that were just added were edited before in another place."""
-        books, self.newly_read = [book for book in self.newly_read if not book.is_edited()], []
+        """Whether books that were just added are known already: edited before in another place, or also in the list
+        with more metadata. This only offers it."""
+        books, self.newly_read = [book for book in self.newly_read if not book.is_edited()
+                                  and str(book.originals[0]) not in self.refused], []
         try:
-            self.known_books = [book for book in books if self.library.like(book)]
+            found = offers(books, [row.book for row in self.rows if row.status != MISSING], self.library)
         except Exception as error:
             self._log(f"The library of metadata could not be read: {error}")
             return
-        if count := len(self.known_books):
-            self.known_before.tell("You edited this book before in another place." if count == len(books) == 1 else
-                                   f"You edited {count} of the new books before in another place.")
+        if not found:
+            return              # an offer from before stays
+        there = {id(row.book) for row in self.rows}
+        if not self.known_before.isHidden():
+            found = [offer for offer in self.offered if id(offer.book) in there and not offer.book.is_edited()
+                     and all(offer.book is not new.book for new in found)] + found
+        self.offered, count, one = found, len(found), found[0]
+        if not all(offer.sure for offer in found):
+            text = (f"This may be the same recording as {one.title}." if count == 1 else
+                    f"{count} of the new books may be the same recordings as others that the app knows.")
+        elif not all(offer.edited for offer in found):
+            text = (f"{one.title} is known already, with more metadata than the new file has." if count == 1 else
+                    f"{count} of the new books are known already, with more metadata than their files have.")
+        else:
+            text = ("You edited this book before in another place." if count == len(books) == 1 else
+                    f"You edited {count} of the new books before in another place.")
+        journal.say(text)
+        self.known_before.tell(text)
+
+    def _refuse_known(self):
+        """Closed, so these books are not offered again until the next start."""
+        self.refused |= {str(offer.book.originals[0]) for offer in self.offered}
+        self.offered = []
 
     def _take_known(self):
         self.known_before.hide()
-        rows = [row for row in self.rows if any(row.book is book for book in self.known_books)]
+        rows = [row for row in self.rows if any(row.book is offer.book for offer in self.offered)]
+        self._refuse_known()
         if rows and not self.running:
             self.take_metadata(rows)
 
@@ -1236,12 +1319,16 @@ class Window(QMainWindow):
         places = {record.place for record in records}
         records += [Record.of(row.book, row.book.new_cover) for row in self.rows
                     if str(row.book.originals[0]) not in places]
-        dialog = MetadataDialog([row.book for row in rows], records, self.tools, self)
+        # What the library knows of a book of the list may not have its cover.
+        covers = {str(row.book.originals[0]): row.book for row in self.rows
+                  if row.book.has_cover and row.book.new_cover is None and row.status != MISSING}
+        dialog = MetadataDialog([row.book for row in rows], records, self.tools, self, covers)
         if dialog.exec():
             chosen = dialog.chosen()
             for book, record, kinds in chosen:
                 take(record, book, kinds)
-            self._edited([row for row in rows if any(row.book is book for book, *_ in chosen)])
+            self._edited([row for row in rows if any(row.book is book for book, *_ in chosen)],
+                         "Metadata copied")
 
     def export_metadata(self):
         books = [copy.copy(row.book) for row in self._editable_rows()]
@@ -1261,6 +1348,8 @@ class Window(QMainWindow):
             write(path, records)
 
         def then(_, problem):
+            journal.say(f"The metadata could not be exported: {problem}" if problem else
+                        f"Exported the metadata of {journal.books(len(books))} to {path}")
             self.left.setText(f"The metadata could not be exported. {problem}" if problem else
                               f"The metadata is in {path}")
         records = list(map(Record.of, books))
@@ -1271,7 +1360,7 @@ class Window(QMainWindow):
         rows = self._editable_rows()
         for row in rows:
             row.book.undo_edits()
-        self._edited(rows)
+        self._edited(rows, "Discarded all edits")
 
     def choose_cover(self):
         if not self._editable_rows():
@@ -1286,21 +1375,21 @@ class Window(QMainWindow):
         rows = self._editable_rows()
         data = engine.read_cover(rows[0].book, self.tools) if len(rows) == 1 else None
         if data:
-            self._offer_cover(data)
+            self._offer_cover(data, "Shrunk or converted")
 
-    def _offer_cover(self, data):
+    def _offer_cover(self, data, why="Chosen"):
         if QImage.fromData(data).isNull():
             MessageBox.warning(self, NAME, "This picture could not be read.")
             return
         dialog = CoverDialog(data, self)
         if dialog.exec():
-            self.set_cover(dialog.data)
+            self.set_cover(dialog.data, why)
 
-    def set_cover(self, data):
+    def set_cover(self, data, why=""):
         rows = self._editable_rows()
         for row in rows:
             row.book.set_cover(data)
-        self._edited(rows)
+        self._edited(rows, why or ("Chosen" if data else "Removed"))
 
     def save_cover(self):
         book = self.table.selected_rows()[0].book
@@ -1309,6 +1398,7 @@ class Window(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Save the cover", book.path.stem + ending)
         if path:
             Path(path).write_bytes(data)
+            journal.say(f"Saved the cover of {book.title or book.path.stem} as {path}")
 
     # ---- menus
 
@@ -1334,25 +1424,19 @@ class Window(QMainWindow):
         return menu
 
     def _book_menu(self):
-        """Only what applies to the selected books. Something is grey while it has to wait."""
+        """Every entry is always there, at the same place. Those that do not apply or have to wait are grey."""
         rows, menu = self.table.selected_rows(), QMenu(self)
         there = [row for row in rows if row.status != MISSING]
-        one, joined = len(rows) == 1, [row for row in rows if row.book.files]
+        one, joined = len(rows) == 1, any(row.book.files for row in rows)
         free = not self.running
 
         def add(text, action, applies, ready=free):
-            if applies:
-                menu.addAction(text, action).setEnabled(ready)
+            menu.addAction(text, action).setEnabled(bool(applies and ready))
 
-        for redo, name, keys in ((False, "Undo", "Ctrl+Z"), (True, "Redo", "Ctrl+Y")):
-            step = self.history.next(redo)
-            add(f"{name} {step}\t{keys}", lambda redo=redo: self.undo(redo), step)
-        if not menu.isEmpty():
-            menu.addSeparator()
-        add("Edit book…" if one else "Edit books…", lambda: self.edit_tags(), there)
+        add("Edit books…" if len(rows) > 1 else "Edit book…", lambda: self.edit_tags(), there)
         add("Fill in from files…", self.fill_in, there)
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
-        add("Take over metadata…", self.take_metadata, there, free and bool(self.tools))
+        add("Copy metadata from…", self.take_metadata, there, free and bool(self.tools))
         add("Export metadata…", self.export_metadata, there, free and bool(self.tools))
         add("Swap author and narrator", self.swap_author_and_narrator, any(row.book.can_swap() for row in there))
         add("Discard all edits", self.discard_edits, any(row.book.is_edited() for row in there))
@@ -1419,6 +1503,8 @@ class Window(QMainWindow):
         self.start_button.setEnabled(self.running and not self.stop.is_set() or self._is_ready())
         self._count_selected()
         self.model.lock(self.running)
+        if self.arrows.locked != self.running:
+            self.arrows.refresh(self.running)
 
     def _why_no_update(self, rows):
         """Why the tags of these books cannot be updated now, or an empty text."""
@@ -1447,6 +1533,7 @@ class Window(QMainWindow):
         # Replacing the originals has to be chosen again after every start.
         if self._where() != engine.REPLACE:
             self.store.setValue("Conversion/next_to_originals", self._where() == engine.NEXT_TO)
+        journal.say(f"Save to: {self.place.currentText()}")
         self._show_place()
         self._refresh()
 
@@ -1539,10 +1626,12 @@ class Window(QMainWindow):
             engine.log_running()
 
     def _log(self, text):
+        # Not even in the message of an error that a source or a service sent.
+        text = journal.clean(text)
         now = time.strftime("%H:%M:%S  ")
         self.log.appendPlainText("\n".join(now + line for line in text.splitlines()))
         for line in text.splitlines():
-            self.log_file.handle(logging.makeLogRecord({"msg": line}))
+            self.log_file.write(line)
 
     def _name_processes(self, split):
         self.processes_label.setText("Processes at once:" if split else "Books at once:")
@@ -1571,6 +1660,12 @@ class Window(QMainWindow):
         # With / between folders, because \\ would be written twice in the file.
         text = self.output.text().strip()
         self.store.setValue("Conversion/output_folder", Path(text).as_posix() if text else "")
+
+    def _say_output(self):
+        """Once it was typed."""
+        if self.output.text() != self.output_said:
+            self.output_said = self.output.text()
+            journal.say(f"Output folder: {self.output_said or 'none'}")
 
     def _open_output(self):
         folder = Path(self.output.text().strip())
@@ -1920,6 +2015,7 @@ class Window(QMainWindow):
             self._remember_joins(self.joins.forget, row.book)
         written = row.book.new_cover
         row.use(book)
+        self.history.settled(row)
         self.history.rewritten(row, self.old_covers.pop(row, None), written)
         self.saving.start()
 
@@ -1985,7 +2081,7 @@ class Window(QMainWindow):
             names = [row.book.title or row.book.path.stem for row in done]
             more = f" and {len(names) - 3} more" if len(names) > 3 else ""
             text += f" Removed from the list: {', '.join(names[:3])}{more}."
-            self._log("Removed from the list: " + ", ".join(names))
+            self.history.removed(done)
             self.model.remove(done)
             self._show_details()
         self.left.setText(text)
@@ -1999,6 +2095,9 @@ class Window(QMainWindow):
                 event.ignore()
                 return
         self._save_list()
+        self._say_output()
+        QApplication.sendPostedEvents(self.signals)
+        self.log_file.flush()
         self.closing.set()
         self._save_columns()
         settings.save_place(self)

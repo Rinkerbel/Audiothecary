@@ -102,6 +102,14 @@ def _paint(painter, name, color):
             _line(painter, 9, 4, 20, 4, 20, 16)
         case "open":
             _line(painter, 6, 9, 12, 15, 18, 9)
+        case "undo" | "redo":
+            if name == "redo":          # the same in a mirror
+                painter.translate(24, 0)
+                painter.scale(-1, 1)
+            _line(painter, 8.5, 4, 3.5, 9, 8.5, 14)
+            _line(painter, 3.5, 9, 14.5, 9)
+            painter.drawArc(QRectF(9, 9, 11, 11), 90 * 16, -180 * 16)
+            _line(painter, 14.5, 20, 9, 20)
         case "closed":
             _line(painter, 9, 6, 15, 12, 9, 18)
         case "memory":

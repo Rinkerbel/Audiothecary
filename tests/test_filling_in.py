@@ -14,6 +14,7 @@ from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.table import Row
+from converter.window.widgets import wrap
 from test_app import drop, wait, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, cover, m4b      # noqa: F401  (fixtures)
 from test_lookup_dialog import make_book
@@ -192,46 +193,81 @@ def test_values():
     assert all(genre and genre == genre.strip() for genre in suggestions.GENRES)
 
 
-def test_volumes_and_what_they_fill_in(tmp_path):
+def before(book, *others, remembered=()):
+    found = suggestions.previous(book, [suggestions.described(other) for other in others if other.series], remembered)
+    return found and found["part"]
+
+
+def test_the_volume_before(tmp_path):
+    many = [volume(n) for n in range(1, 31)]
+    assert before(many[14], *many[:14], *many[15:]) == "14" and before(many[0], *many[1:]) is None
     new = make_book(title="Tales, Vol. 7", author="", narrator="")
-    other = make_book(title="Else", author="X Y", series="Different", part="1")
-    assert suggestions.volumes(new, [volume(1), volume(3), other])[0]["part"] == "3"
-    found = suggestions.continued(suggestions.volumes(new, [volume(3)])[0], {"title": new.title, "author": "Mine"})
+    assert before(new, volume(1), volume(3), volume(9), make_book(title="Else", series="Different", part="1")) == "3"
+    found = suggestions.continued(suggestions.described(volume(3)), {"title": new.title, "author": "Mine"})
     assert found["part"] == "7" and found["series"] == "Tales" and "author" not in found
-    assert suggestions.volumes(volume(2), [volume(1), volume(3)])[0]["part"] == "1"
-    assert not suggestions.volumes(make_book(title="Nothing", author="Nobody"), [volume(1)])
+    # Without a number it is a new one, so what comes before it is the last one.
+    assert before(make_book(title="New", series="tales"), *many) == "30"
+    assert before(make_book(title="New", series="Tales"), volume("1-3"), volume(2)) == "1-3"
+    assert before(volume(5), volume("1-3"), volume("4.5"), volume("")) == "4.5"
+    # The same author or the same first words are not enough.
+    assert before(make_book(title="A new tale", author="A Writer"), *many) is None
+    assert before(make_book(title="Tale 31", author="A Writer"), *many) is None
+    inside = make_book(title="Thing")
+    inside.path = tmp_path / "Tales" / "thing.m4b"
+    assert before(inside, *many) == "30"
     store = suggestions.Volumes(tmp_path)
     store.remember(volume(4))
     store.remember(volume(2))
     store.remember(make_book(title="Alone"))
     assert [v["part"] for v in suggestions.Volumes(tmp_path).all()] == ["4"]
+    assert before(volume(5), volume(3), remembered=store.all()) == "4"
+    assert before(volume(4), volume(3), remembered=store.all()) == "3"
     store.file.write_text("[]")
     assert not suggestions.Volumes(tmp_path).all()
+
+
+def test_no_number_twice():
+    others = [suggestions.described(volume(n)) for n in (1, 2, 3)]
+    assert suggestions.continued(others[1], {"title": "New"}, others).get("part") is None
+    assert suggestions.continued(others[2], {"title": "New"}, others)["part"] == "4"
+    assert "part" not in suggestions.continued(suggestions.described(volume("1-3")), {"title": "New"}, others)
+    assert "part" not in suggestions.continued(others[2], {"title": "New", "series": "Other"}, others)
 
 
 def test_the_tag_editor_continues_a_series(window):
     new = make_book(title="A new tale", author="A Writer", narrator="")
     editor = TagEditor([new], window, in_list=[new, volume(1), volume(2)])
+    assert not editor.previous.isEnabled() and "No earlier volume" in editor.previous.toolTip()
     editor._type(editor.fields["PUBLISHER"], "Typed")
-    editor._list_volumes()
-    action = editor.previous.menu().actions()[0]
-    assert action.text() == "Tales 2: Tale 2"
-    action.trigger()
+    editor._type(editor.fields["series"], "Tales")
+    assert editor.looking.isActive()
+    editor.looking.timeout.emit()
+    assert editor.previous.toolTip() == wrap("Fills the empty fields from Tales 2: Tale 2")
+    assert editor.previous.menu() is None
+    editor.previous.click()
     shown = {name: editor._text(edit) for name, edit in editor.fields.items()}
     assert (shown["series"], shown["part"], shown["narrator"]) == ("Tales", "3", "R Eader")
     assert shown["PUBLISHER"] == "Typed" and shown["title"] == "A new tale" and not new.series
+    editor.undo()
+    assert not editor._text(editor.fields["part"]) and editor._text(editor.fields["series"]) == "Tales"
+    editor.undo(redo=True)
+    editor.tabs.setCurrentIndex(1)
+    assert editor.previous.isHidden()
     editor.accept()
     assert new.part == "3"
 
 
 def test_several_books_keep_what_differs(window):
-    books = [make_book(title="A tale", author="A Writer", narrator=name) for name in ("N One", "N Two")]
+    books = [make_book(title="A tale", series="Tales", narrator=name) for name in ("N One", "N Two")]
     editor = TagEditor(books, window, in_list=[*books, volume(2)])
-    editor._list_volumes()
-    editor.previous.menu().actions()[0].trigger()
+    editor.previous.click()
     editor.accept()
     assert [book.narrator for book in books] == ["N One", "N Two"]
-    assert [(book.series, book.part) for book in books] == [("Tales", "")] * 2
+    assert [(book.author, book.part) for book in books] == [("A Writer", "")] * 2
+    books = [volume(2), volume(3)]
+    editor = TagEditor(books, window, in_list=[volume(1), *books, make_book(title="Tale 2.5", series="Tales", part="2.5")])
+    assert not editor.previous.isEnabled()      # it is not the same one for both
+    editor.reject()
 
 
 def test_suggestions_while_typing(window):

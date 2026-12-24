@@ -98,24 +98,29 @@ the list, right-click it and choose **Remove missing books**.
   shown. Click a cell of a selected row, or press F2, to edit it in the list.
 - The arrow at the top right of the selected book collapses its details, so that a small screen has more
   room for the list. A warning sign there says if something is wrong with the book.
-- The right-click menu only has what applies to the selected books. **Discard all edits** brings back what is in the
-  files.
+- The right-click menu always has everything at the same place. What does not apply to the selected books is grey.
+  **Discard all edits** brings back what is in the files.
 - Click the cover to choose another one, look one up online, or convert, shrink, save or remove it.
 - **Chapters** in the tag editor of one book changes their names and when they start, see below.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags, cover and chapters.
-- **Ctrl+Z** undoes the last edit, also of many books at once and also **Remove from list**, and **Ctrl+Y** or
-  **Ctrl+Shift+Z** brings it back. It goes back up to 100 steps, until you close the app. Joining and separating cannot
-  be undone that way. Files do not change: if the tags were written already, press **Update tags** again.
+- **Ctrl+Z** undoes the last step and **Ctrl+Y** or **Ctrl+Shift+Z** brings it back: every edit, also of many books at
+  once, and also adding, removing, joining and separating books. The two arrows at the bottom do the same. The small arrow
+  beside each has a list, where you can go back several steps at once. It goes back up to 100 steps, until you close the
+  app. Files do not change: if the tags were written already, press **Update tags** again.
+- The tag editor has its own arrows and steps, for its fields and its chapters together, until you save the book.
 - **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
   selected (Ctrl+A selects all). If a book has a converted file, that one is updated, and the original is not touched. Use it once for
   books that an older version converted, so that they get the tags described below.
-- **Take over metadata…** in the menu of the right mouse button takes the title, names, series, chapters, cover and other
-  tags of one book to another file, for one or many books at once. It can take them from any book that you edited before,
+- **Copy metadata from…** in the menu of the right mouse button copies the title, names, series, chapters, cover and other
+  tags of one book to another file, for one or many books at once. It can copy them from any book that you edited before,
   from the others in the list, or with **From a file…** from another audiobook or exported metadata. You tick what each
-  book gets. For example, add the books on your player, take over their new chapters, and press **Update tags**.
+  book gets. For example, add the books on your player, copy their new chapters, and press **Update tags**.
 - The app remembers the metadata of every book that you edited, in `library.db` in the data folder, also after it is gone
-  from the list. If you add the same recording from another place, it offers to take that over.
+  from the list. If you add the same recording from another place, it offers to copy that. It also does so if a book in the
+  list has a title, names, a series, a cover or chapters that the new file lacks. A long file without a title and an
+  author is recognized by its length alone, and then the app says that it may be the same. Nothing is copied before you
+  looked at it.
 - **Export metadata…** writes everything about the selected books, with their covers, into one `.json` file.
 - If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
   `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. No copy of the
@@ -124,7 +129,7 @@ the list, right-click it and choose **Remove missing books**.
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
   the words in the search field are sent, and the store for Audnexus.
-- You choose the book and tick what to take over, also the cover and the names of the chapters, which
+- You choose the book and tick what to use, also the cover and the names of the chapters, which
   keep their times. If the book has no chapters or other ones, you can add or
   replace them with their times. If it is up to 10 percent longer or shorter than the one that was found, the times
   are estimates, so check a few of them. With a larger difference it is probably another edition, and they are not offered. Double-click a found value to change it first. A found cover can be saved as JPEG or
@@ -232,7 +237,7 @@ the list, right-click it and choose **Remove missing books**.
   before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
-- **Undo** and **Redo** go through all changes of the chapters, and **Undo all** brings back the chapters of the file.
+- The arrows for undo and redo also go through the changes of the chapters. **Undo all** brings back the chapters of the file.
 
 ### What is written for which app
 
@@ -255,7 +260,8 @@ follow when you change the title, author, series or part:
   folder with several books, only files with the name of the book count.
 - **Check books…** lists what may need attention. **What to check** turns checks on and off, and **Hide** is for a remark
   that is fine as it is.
-- **From series** in the tag editor lists the last volumes of series, also of books that you converted before.
+- **Fill from previous** in the tag editor fills the empty fields from the volume before this one in the series, also from
+  a book that you converted before. Keep the mouse on it to see which one. It is grey if none is known.
 - In the online lookup, **Several sites** puts together what the sites say about the same recording. The button next to it
   chooses which sites. The most common value
   counts, or else that of the best match. **All clear matches…** does this for many books and only fills empty fields.
@@ -348,5 +354,6 @@ results, keeps answers for a week, and waits between requests.
   and what the lookup keeps. Move it along with the app. Files of older versions that are next to the app
   move into it at the first start. Where the app may not write there, it uses `%APPDATA%\VoiceConverter` on
   Windows or `~/.config/VoiceConverter` on Linux, and says so in the log.
-- The log is also saved, as `converter.log`. **Debug log** adds the ffmpeg commands and their output and
+- The log says what you did and what failed, and never has your keys. It is also saved, as `converter.log`.
+  **Debug log** adds old and new values, the pages that were asked, the ffmpeg commands and their output and
   where the parts of a book were joined, for finding problems. It can be ticked while books are converted.

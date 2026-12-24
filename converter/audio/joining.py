@@ -121,6 +121,18 @@ class JoinStore:
         self.apart.append([str(real(path)) for path in book.originals])
         self._save()
 
+    def about(self, paths):
+        """What is remembered of these files, for put()."""
+        keys = self._keys(paths)
+        return ([entry for entry in self.joined if keys & self._keys(entry["files"])],
+                [entry for entry in self.apart if keys & self._keys(entry)])
+
+    def put(self, paths, what):
+        self._forget(paths)
+        self.joined += what[0]
+        self.apart += what[1]
+        self._save()
+
     def _save(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.file.with_suffix(".tmp")

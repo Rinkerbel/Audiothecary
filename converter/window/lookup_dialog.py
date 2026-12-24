@@ -1,4 +1,4 @@
-"""The window that finds a book online and shows what could be taken over."""
+"""The window that finds a book online and shows what could be used of it."""
 
 import sys
 import threading
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from converter import journal
 from converter.audio.engine import SEPARATOR
 from converter.books import settings
 from converter.books.fields import Field
@@ -42,7 +43,7 @@ MORE_FIELDS = [Field("Subtitle", "SUBTITLE"), Field("ASIN", "ASIN"), Field("ISBN
 
 @dataclass
 class Choice:
-    """What to take over for one book."""
+    """What to use for one book."""
     values: dict = field(default_factory=dict)      # tag or field: text
     cover: bytes | None = None                      # None: it stays as it is
     chapters: list | None = None                    # all names, or None
@@ -162,8 +163,7 @@ class _AllBox(QCheckBox):
         self.setCheckState(Qt.Unchecked if not ticked else
                            Qt.Checked if ticked >= possible else Qt.PartiallyChecked)
         self.all_ticked = 0 < possible <= ticked
-        self.setToolTip(wrap("Deselect all" if self.all_ticked else "Select all"))
-        self.setAccessibleName(self.toolTip())
+        self.setAccessibleName("Deselect all" if self.all_ticked else "Select all")
 
 
 class _Editor(QStyledItemDelegate):
@@ -220,7 +220,7 @@ class _Text(QPlainTextEdit):
 class LookupDialog(QDialog):
     """Goes through the books one by one. The result is in self.chosen, and nothing else changes.
 
-    chosen has a Choice for the number of every book for which something was taken over. With
+    chosen has a Choice for the number of every book for which something was used. With
     covers_only, there is nothing else to choose.
     """
 
@@ -410,7 +410,6 @@ class LookupDialog(QDialog):
         self.skip, self.finish = QPushButton("Skip"), QPushButton("Finish")
         self.skip.clicked.connect(self.skip_book)
         self.finish.clicked.connect(self.accept)
-        self.finish.setToolTip(wrap("Leaves out the other books"))
         for button in (self.back, self.skip, self.finish):
             button.setVisible(several)
         cancel = QPushButton("Cancel")
@@ -629,6 +628,7 @@ class LookupDialog(QDialog):
     def _report(self, problem, again, what):
         """Tell what failed, why, and what the user can do."""
         text = f"{what} {self._explain(problem)}"
+        journal.say(text)
         if isinstance(problem, lookup.NeedsPerson):
             saved = self.source.reads_saved
             text += (" Pass the check in a small window" + (", or open a saved page" if saved else "")
@@ -767,7 +767,12 @@ class LookupDialog(QDialog):
             fresh = fresh or (self.here, way.text) in self.nothing     # not the empty answer once more
             job = lambda stopped: (way, lookup.search(source, way, region, book, stopped, fresh))
         here = self.here
+        journal.say(f"Looking online for {journal.short(text)} on {self._asked()}")
         self._start(job, lambda answer, problem: self._searched(answer, problem, here, text))
+
+    def _asked(self):
+        """The names of the sites that are asked now."""
+        return ", ".join(getattr(self.source, "sources", None) or [self.source.name])
 
     def _way(self):
         """Which of the ways to look for this book the text is, or None if the user typed it.
@@ -785,6 +790,8 @@ class LookupDialog(QDialog):
 
     def _searched(self, answer, problem, here, text):
         self._set_searching(False)
+        for site, why in (getattr(self.source, "problems", None) or {}).items() if not problem else ():
+            journal.say(f"The search on {site} failed: {why}")
         if problem:
             self._report(problem, self._search, f"The search on {self.source.name} failed.")
             return
@@ -806,14 +813,26 @@ class LookupDialog(QDialog):
         self.last = here, text
         if not results:
             what = f" for {way.by} {way.text}" if way and way.exact else ""
+            journal.say(f"Nothing was found on {self.source.name}")
             self._say(f"Nothing was found{what} on {self.source.name}. Try other words or another place.")
             return
         count = "1 book" if len(results) == 1 else f"{len(results)} books"
+        journal.say(f"Found {count} on {self.source.name} by {way.by}: {way.text}")
+        for site, number in self._per_site(results).items():
+            journal.say(f"  {site}: {number}", True)
         self.summary = f"{nothing}Found {count} by {way.by}: {way.text}"
         if problems := getattr(self.source, "problems", None):
             self.summary += "\n" + " ".join(problems.values())
         self._say(self.summary)
         self._show(results, lookup.is_clear(results, self.book))
+
+    @staticmethod
+    def _per_site(results):
+        """How many of the results every site knows, if several were asked."""
+        found = {}
+        for site in (site for result in results for site, _ in result.parts):
+            found[site] = found.get(site, 0) + 1
+        return found
 
     def _in_order(self):
         """Which result comes in which row. What has nothing in that column is always last."""
@@ -1208,9 +1227,17 @@ class LookupDialog(QDialog):
             if names:
                 choice.chapters, choice.starts = names.names, names.starts or None
                 choice.exact_starts = names.exact_starts or None
+            self._say_used(left[row], choice)
             self.chosen[left[row]] = choice
             self.taken.emit(left[row], choice)
         self.accept()
+
+    def _say_used(self, number, choice):
+        labels = {field.name: field.label for field in self.fields}
+        what = [labels.get(name, name) for name in choice.values]
+        what += ["cover"] * bool(choice.cover) + ["chapters"] * bool(choice.chapters)
+        book = self.books[number]
+        journal.say(f"Used from {self.source.name} for {book.title or book.path.stem}: {', '.join(what)}")
 
     def take_over(self):
         self.setFocus()     # finishes a cell that is still being typed in
@@ -1222,6 +1249,7 @@ class LookupDialog(QDialog):
         def finish():
             if self.cover.isChecked():
                 choice.cover = self.options.result()
+            self._say_used(self.at, choice)
             self.chosen[self.at] = choice
             self.taken.emit(self.at, choice)
             self.next_book()

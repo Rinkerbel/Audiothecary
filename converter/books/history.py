@@ -1,13 +1,15 @@
 """What can be undone in the list of books. No window code in here.
 
 A step has the books it changed, with what they had before and after it. Undoing one only touches what that step
-changed, so it also fits a file that got its tags in the meantime.
+changed, so it also fits a file that got its tags in the meantime. Books can also come and go: they were added or
+removed, or files became one book or several.
 """
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from converter.audio.engine import read_cover
+from converter.journal import books, short
 
 MOST = 100
 _NAMES = {"ALBUM": "title", "TITLE": "title", "ARTIST": "author", "AUTHOR": "author", "COMPOSER": "narrator",
@@ -34,9 +36,26 @@ class State:
 class Step:
     changed: list = field(default_factory=list)     # (row, State before, State after)
     removed: list = field(default_factory=list)     # (place in the list, row)
+    added: list = field(default_factory=list)       # the same, with the place that they got
+    text: str = ""          # what it is called, if the removed ones became the added ones: the same files
+    joins: tuple = ()       # and what JoinStore had about them, before and after
+    why: str = ""           # what the user did, for the log
+    batch: object = None    # added books of the same batch are one step
 
-    def what(self):
-        """Such as "author and cover", or an empty text if books were removed."""
+    @property
+    def rows(self):
+        """Those that it is about, for the user."""
+        if self.removed and self.added:
+            return [row for _, row in min(self.removed, self.added, key=len)]
+        return [row for row, *_ in self.changed] or [row for _, row in self.removed or self.added]
+
+    def moves(self, redo):
+        """(rows that leave the list, (place, row) that come into it)"""
+        out, into = (self.removed, self.added) if redo else (self.added, self.removed)
+        return [row for _, row in out], sorted(into, key=lambda entry: entry[0])
+
+    def fields(self):
+        """What is different, such as ["author", "cover"]."""
         found = []
         for _, old, new in self.changed:
             names = [n for n in {**old.tags, **new.tags} if old.tags.get(n) != new.tags.get(n)]
@@ -44,15 +63,46 @@ class Step:
             found += ["cover"] * (old.cover != new.cover)
             found += ["chapters"] * ((old.chapters, old.unsure, old.lost) != (new.chapters, new.unsure, new.lost))
         usual = list(dict.fromkeys(_NAMES.values()))
-        found = sorted(dict.fromkeys(found), key=lambda name: usual.index(name) if name in usual else len(usual))
+        return sorted(dict.fromkeys(found), key=lambda name: usual.index(name) if name in usual else len(usual))
+
+    def what(self):
+        """Such as "author and cover", or an empty text if books came or went."""
+        found = self.fields()
         if len(found) > 3:
             found = ["changes"]
         return " and ".join(filter(None, [", ".join(found[:-1]), *found[-1:]]))
 
     def __str__(self):
-        count = len(self.removed or self.changed)
-        books = f"{count} book{'' if count == 1 else 's'}"
-        return f"removing {books}" if self.removed else f"{self.what()} of {books}"
+        if self.text:
+            return self.text
+        how = "removing " if self.removed else "adding " if self.added else f"{self.what()} of "
+        return how + books(len(self.rows))
+
+    def names(self):
+        return [row.book.title or row.book.path.stem for row in self.rows]
+
+    def about(self):
+        """The same with the names of the books, for a list of steps."""
+        names = self.names()
+        return f"{self}: {short(names[0], 60)}{f' and {len(names) - 1} more' if len(names) > 1 else ''}"
+
+    def details(self, back=False):
+        """A line for everything that is different, for the debug log. With back, it was undone."""
+        for row, old, new in self.changed:
+            old, new = (new, old) if back else (old, new)
+            name = short(row.book.title or row.book.path.stem, 60)
+            for tag in {**old.tags, **new.tags}:
+                if old.tags.get(tag) != new.tags.get(tag):
+                    was, now = (f"“{short('; '.join(tags[tag]))}”" if tag in tags else "nothing"
+                                for tags in (old.tags, new.tags))
+                    yield f"{name}: {tag} from {was} to {now}"
+            if old.cover != new.cover:
+                was, now = ("the one in the file" if cover is None else f"{len(cover)} bytes" if cover else "none"
+                            for cover in (old.cover, new.cover))
+                yield f"{name}: cover from {was} to {now}"
+            if old.chapters != new.chapters:
+                yield f"{name}: chapters from {len(old.chapters)} to {len(new.chapters)}" + "".join(
+                    f", {start:.3f} “{short(text, 40)}”" for start, text in new.chapters[:5])
 
 
 def _change(book, now, then):
@@ -72,18 +122,22 @@ def _change(book, now, then):
 
 
 class History:
-    """rows is the list of the window. Its rows have a book, and known is where they keep their State."""
+    """rows is the list of the window. Its rows have a book, and known is where they keep their State.
 
-    def __init__(self, rows):
-        self.rows, self.done, self.undone = rows, [], []
+    told(step, how) hears of every step, so that none is missing in the log. how is empty, "Undone" or "Redone".
+    """
+
+    def __init__(self, rows, told=lambda step, how: None):
+        self.rows, self.done, self.undone, self.told = rows, [], [], told
         self.open = None        # the step that several changes go into, see together
 
     def _add(self, step):
         self.done = [*self.done, step][-MOST:]
         self.undone.clear()
+        self.told(step, "")
 
-    def edited(self, rows):
-        """These may have changed."""
+    def edited(self, rows, why=""):
+        """These may have changed. why is what the user did, for the log."""
         changed = []
         for row in rows:
             before, row.known = row.known, State.of(row.book)
@@ -92,8 +146,9 @@ class History:
         if not changed:
             return
         if self.open is None:
-            self._add(Step(changed))
+            self._add(Step(changed, why=why))
             return
+        self.open.why = self.open.why or why
         for row, before, after in changed:
             mine = next((n for n, entry in enumerate(self.open.changed) if entry[0] is row), None)
             if mine is None:
@@ -112,20 +167,41 @@ class History:
             if step.changed:
                 self._add(step)
 
+    def places(self, rows):
+        """(place, row) for each of these, as Step wants them."""
+        wanted = set(rows)
+        return [(place, row) for place, row in enumerate(self.rows) if row in wanted]
+
     def removed(self, rows):
         """These are about to be taken out of the list."""
-        gone = set(rows)
-        if gone:
-            self._add(Step(removed=[(place, row) for place, row in enumerate(self.rows) if row in gone]))
+        if rows:
+            self._add(Step(removed=self.places(rows)))
 
-    def forget(self, rows):
-        """These books are something else now, because files were joined or separated."""
-        gone = set(rows)
-        for steps in (self.done, self.undone):
+    def added(self, row, batch):
+        """This one was just put at the end of the list. Those of the same batch are one step."""
+        entry = len(self.rows) - 1, row
+        if self.done and self.done[-1].batch is batch:
+            self.done[-1].added.append(entry)
+        else:
+            self._add(Step(added=[entry], batch=batch))
+
+    def exchanged(self, before, rows, text, joins=()):
+        """The rows in before, from places(), became these: the same files as one book or as several."""
+        self._add(Step(removed=before, added=self.places(rows), text=text, joins=joins))
+
+    def settled(self, row):
+        """The files of this book were written again, so they can no longer be what they were before they were joined
+        or separated."""
+        others = set()
+        for step in [*self.done, *self.undone]:
+            sides = [{one for _, one in side} for side in (step.removed, step.added)]
+            if step.text and row in sides[0] | sides[1]:
+                others |= sides[row in sides[0]]
+        for steps in (self.done, self.undone) if others else ():
             for step in steps:
-                step.changed = [entry for entry in step.changed if entry[0] not in gone]
-                step.removed = [entry for entry in step.removed if entry[1] not in gone]
-            steps[:] = [step for step in steps if step.changed or step.removed]
+                step.changed = [entry for entry in step.changed if entry[0] not in others]
+            steps[:] = [step for step in steps if (step.changed or step.removed or step.added)
+                        and not others & {one for _, one in (*step.removed, *step.added)}]
 
     # ---- a file that gets new content
 
@@ -157,13 +233,19 @@ class History:
         while steps:
             step = steps[-1]
             step.changed = [entry for entry in step.changed if entry[0] in there]
-            if step.changed or step.removed and (not redo or any(row in there for _, row in step.removed)):
+            out, into = step.moves(redo)
+            if step.changed or (all if step.text else any)(row in there for row in out) and out or into and not out:
                 return step
             steps.pop()
         return None
 
+    def list(self, redo=False, most=15):
+        """The last steps as text, the newest first."""
+        self.next(redo)
+        return [step.about() for step in reversed((self.undone if redo else self.done)[-most:])]
+
     def go(self, redo=False):
-        """Take the next step back, or again. Books that were removed are for the window to put back or take out."""
+        """Take the next step back, or again. Books that come or go are for the window, see Step.moves()."""
         step = self.next(redo)
         if step:
             (self.undone if redo else self.done).pop()
@@ -171,4 +253,5 @@ class History:
             for row, old, new in step.changed:
                 _change(row.book, *((old, new) if redo else (new, old)))
                 row.known = State.of(row.book)
+            self.told(step, "Redone" if redo else "Undone")
         return step

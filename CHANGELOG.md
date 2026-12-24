@@ -32,22 +32,31 @@ The text under a version becomes the text of its release on GitHub.
 - **The search field of the online lookup shows what was searched.** If an ISBN finds nothing and the title does,
   the title is in the field, the text above the results says so, and **Search** looks for that again.
   What you type yourself, such as an ISBN, is searched as it is and nothing else.
-- **Show converted file** is no longer offered for a book that was not converted, if its original has the name that
+- **Show converted file** is grey for a book that was not converted, if its original has the name that
   the new file will get.
 - **AAC is a second encoder,** for players that do not know Opus. Choose it in **Encoder settings…**, the new name of
   Opus settings. It starts at 64 kbps and always makes `.m4b` files. Opus stays the usual choice, because it sounds
   clearly better at 32 kbps.
 - The app no longer overwrites a book in the output folder that it did not make itself, also with **Allow
   overwriting**.
-- **Ctrl+Z undoes the last edit in the list, and Ctrl+Y brings it back.** That goes for everything that you change in
-  one or many books, such as tags, covers and chapters, and for books that you removed from the list. It never changes
-  a file, so press **Update tags** again if the old tags should be in there.
-- **The right-click menu is tidier.** It only shows what applies to the selected books. **Edit tags…** is now **Edit
+- **Ctrl+Z undoes the last step, and Ctrl+Y brings it back.** That goes for everything that you change in one or many
+  books, such as tags, covers and chapters, and for adding, removing, joining and separating books. It never changes a
+  file, so press **Update tags** again if the old tags should be in there.
+- **Two arrows for undo and redo** are at the bottom of the window. The small arrow beside each lists the last steps, and
+  a click on one goes back to there at once.
+- **The tag editor has the same arrows, for everything that you do in it** before you save: typing, clearing, dates, the
+  online lookup, other tags and chapters. Ctrl+Z goes to the field or chapter where it happened.
+- **The log says what you did:** books that come and go, every edit, what was undone, lookups, listening and settings, and
+  what failed. The debug log also has old and new values. Keys are never in it.
+- **The right-click menu is tidier.** Everything is always at the same place, and grey if it does not apply to the
+  selected books. **Edit tags…** is now **Edit
   book…**, and **Undo all edits** is **Discard all edits**. A cover is changed with a click on it, and the buttons for
   converting and for updating tags are at the bottom of the window.
 - **Starting the app a second time with the same data folder is no longer possible,** because both would write their own list
   and edits.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
+- Tables no longer have a second line right beside their frame.
+- The box with the selected book has no title any more, so it is as high as the list beside it.
 - The lines between the headings of the list are exactly above those between its columns.
 - **The whole app has rounded corners:** buttons, fields, lists, tabs, menus and tooltips, in the light and the dark
   theme. Scroll bars are thinner and have no arrows.
@@ -80,7 +89,6 @@ The text under a version becomes the text of its release on GitHub.
   sign beside a chapter says why.
 - The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
   seconds, so its times fit your computer, and learns from every book.
-- Undo and Redo for every step.
 - **Look for the printed book…** gets chapter names from Open Library, for the few books where it has them.
 
 **Tags**
@@ -90,7 +98,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Check books…** lists what may need attention before you convert, such as an author and narrator that are swapped, a missing cover, a gap in a
   series, two spellings of a name, or chapters that look wrong. Books with such a remark also have a small warning sign in the
   list. Keep the mouse on it to read why.
-- **From series** in the tag editor fills the empty fields from another volume, with the next part.
+- **Fill from previous** in the tag editor fills the empty fields from the volume before this one, with the next part.
+  Keep the mouse on it to see which volume that is.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 
 **Online lookup**
@@ -117,9 +126,10 @@ The text under a version becomes the text of its release on GitHub.
   clear, and otherwise with **Join into one book…**. The sound has no gaps. Chapters can be merged from the
   files, or every file becomes one.
 - **The chapters of a book can be edited:** their names, when they start, and how many there are.
-- **Take over metadata…** brings the title, names, series, chapters, cover or other tags of one book to another file, for one
+- **Copy metadata from…** brings the title, names, series, chapters, cover or other tags of one book to another file, for one
   or many books. The app remembers every book that you edited, and offers its metadata if you add the same recording from
-  another place. **Export metadata…** writes it into a file.
+  another place. It also offers what a book in the list has and a new file lacks. If a long file does not say what it is,
+  the app finds it by its length, and says that it only may be the same. **Export metadata…** writes it into a file.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the

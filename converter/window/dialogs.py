@@ -1,17 +1,20 @@
 """The settings of the encoder, the tag editor and the window for a new cover."""
 
 import copy
-from dataclasses import replace
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field as entry, replace
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
     QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from converter import journal
 from converter.audio import engine
 from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books import settings, suggestions
@@ -24,6 +27,7 @@ from converter.window.completer import Suggest
 from converter.window.cover_options import CoverOptions
 from converter.window.lookup_dialog import Choice, LookupDialog, Online, can_look_up
 from converter.window.theme import follow
+from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import (
     DateButton, LongText, MessageBox, NumberBox, OkCancel, Picture, WholeRows, is_number, line_up, wrap)
 
@@ -324,6 +328,59 @@ def _copy(book):
     return new
 
 
+PAUSE = 1.5         # seconds without typing, then more of it is a step of its own
+
+
+@dataclass(frozen=True)
+class Form:
+    """What was typed on the page with the tags. Only what is not as in the books, so it also fits other fields."""
+    changed: dict = entry(default_factory=dict)     # tag or field: (text, whether it counts even if it is the same),
+                                                    # or None for a tag that was removed
+    added: tuple = ()                               # (tag, text, whether the tag cannot be changed)
+    online: dict = entry(default_factory=dict)      # see TagEditor.online
+
+
+@dataclass
+class Done:
+    """A step in the tag editor."""
+    what: str
+    before: Form
+    after: Form
+    chapters: int = 0       # how many steps of the chapter editor belong to it
+    key: object = None      # the field in which the typing may go on
+
+
+class _Keys(QObject):
+    """Undo and redo for the whole window. Otherwise, the field with the cursor takes the keys for itself."""
+
+    def eventFilter(self, thing, event):
+        if event.type() not in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            return False
+        back = event.matches(QKeySequence.Undo)
+        if not back and not event.matches(QKeySequence.Redo) and event.keyCombination().toCombined() not in (
+                (Qt.CTRL | Qt.Key_Y).toCombined(), (Qt.CTRL | Qt.SHIFT | Qt.Key_Z).toCombined()):
+            return False
+        event.accept()
+        if event.type() == QEvent.KeyPress:
+            if thing.isWindow():        # the suggestions
+                thing.hide()
+            self.parent().undo(not back)
+        return True
+
+
+def _called(label):
+    """The name of a field inside of a sentence."""
+    return label if label[:2].isupper() else label[:1].lower() + label[1:]
+
+
+def _end_of_change(old, new):
+    """Where the cursor belongs after one text became the other."""
+    same = 0
+    while same < min(len(old), len(new)) and old[-1 - same] == new[-1 - same]:
+        same += 1
+    return len(new) - same
+
+
 class TagEditor(QDialog):
     """Edits one book, or several at once. From one book, Back and Next go through the list.
 
@@ -349,15 +406,27 @@ class TagEditor(QDialog):
         self.online = {}        # place in self.books: the Choice of what was found online
         self.shown = fields or default_fields()
         self.known_books, self.suggested = list(known) or self.in_list, {}
+        self.described = {}     # what previous volumes are looked for in, by the id of the book
+        # The steps of both pages, in the order in which they were done.
+        self.done_steps, self.undone_steps, self.now, self.busy = [], [], Form(), 0
+        self.chapter_steps, self.typed_at, self.by_hand = None, 0, False
+        self.keys = _Keys(self)
+        QApplication.instance().focusChanged.connect(self._watch)
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setMinimumHeight(120)
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.splitter.setAutoFillBackground(True)       # or the tab shines through in its lower part
         self.splitter.addWidget(self.scroll)
-        self._fill({})
+        self._fill()
         self.chapters = None
-        self.tabs = QTabWidget(tabBarAutoHide=True)
+        self.arrows = UndoButtons(self._steps, at_end=True)
+        self.arrows.said.setFixedWidth(280)     # the corner of the tabs only looks at the size hint
+        self.arrows.asked.connect(self.undo)
+        for keys, redo in (("Ctrl+Z", False), ("Ctrl+Y", True), ("Ctrl+Shift+Z", True)):
+            QShortcut(QKeySequence(keys), self, activated=lambda redo=redo: self.undo(redo))
+        self.tabs = QTabWidget()
+        self.tabs.setCornerWidget(self.arrows, Qt.TopRightCorner)
         self.tabs.addTab(self.splitter, "Tags")
         self._show_chapters()
         self.note = QLabel()
@@ -369,11 +438,17 @@ class TagEditor(QDialog):
         customize = QPushButton("Customize fields…")
         customize.setAutoDefault(False)
         customize.clicked.connect(self.customize)
-        self.previous = QPushButton("From series")
+        self.previous = QPushButton("Fill from previous")
         self.previous.setAutoDefault(False)
-        self.previous.setToolTip(wrap("Fills the empty fields from another volume of the series"))
-        self.previous.setMenu(QMenu(self.previous))
-        self.previous.menu().aboutToShow.connect(self._list_volumes)
+        self.previous.clicked.connect(self.fill_from_previous)
+        self.looking = QTimer(self, singleShot=True, interval=300)
+        self.looking.timeout.connect(self._find_previous)
+        for button in (self.previous, customize):       # nothing moves when the page changes
+            policy = button.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            button.setSizePolicy(policy)
+            self.tabs.currentChanged.connect(lambda page, button=button: button.setVisible(page == 0))
+        self._start_over()
         box = OkCancel(self)
         self.cancel = box.cancel
         bottom = QHBoxLayout()
@@ -411,10 +486,10 @@ class TagEditor(QDialog):
             self.fields[start].setFocus()
             QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.fields[start]))
 
-    def _fill(self, typed):
-        """Build the form. typed holds what was changed already, as tag or field: text."""
+    def _fill(self):
+        """Build the form with what the books have."""
         form = QFormLayout()
-        self.fields, self.start = {}, {}
+        self.fields, self.start, self.differing = {}, {}, set()
         for field in self.shown:
             values = {book.get(field.name) for book in self.books}
             text = values.pop() if len(values) == 1 else None
@@ -427,6 +502,9 @@ class TagEditor(QDialog):
                 shown = NumberBox(text or "")
                 edit = shown.lineEdit()
             self.fields[field.name], self.start[field.name] = edit, self._text(edit)
+            if isinstance(edit, QLineEdit):
+                edit.textEdited.connect(self._by_hand)
+            edit.textChanged.connect(lambda *_, f=field, e=edit: self._field_changed(f, e))
             if field.name in suggestions.FIELDS and isinstance(edit, QLineEdit):
                 Suggest(edit, self._known(field.name), field.name == "GENRE")
             row = QHBoxLayout()
@@ -436,14 +514,12 @@ class TagEditor(QDialog):
             if field.kind == "date" and isinstance(edit, QLineEdit):
                 row.addWidget(DateButton(edit))
             if text is None:
+                self.differing.add(field.name)
                 edit.setPlaceholderText(DIFFERENT)
                 clear = QPushButton("Clear")
                 clear.setAutoDefault(False)
-                clear.setToolTip(wrap("Removes this tag from all selected books"))
                 clear.clicked.connect(lambda _, e=edit: self._clear(e))
                 row.addWidget(clear)
-            if field.name in typed:
-                self._type(edit, typed[field.name])
             caption = QLabel(field.label + ":")
             for widget in (caption, edit):
                 widget.setToolTip(wrap(HINTS.get(field.name, "")))
@@ -458,19 +534,15 @@ class TagEditor(QDialog):
         self.others.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.others.setItemDelegate(WholeRows(self.others))
         self.others.setMinimumHeight(70)
-        self.removed, self.before = set(), {}
+        self.before = {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
         taken |= {book.tag_of(field.name) for book in self.books for field in self.shown}
         names = {n for book in self.books for n in book.tags}
-        for name in sorted((names | set(typed)) - taken):
-            if name in names:
-                values = {book.get(name) for book in self.books}
-                self.before[name] = values.pop() if len(values) == 1 else DIFFERENT
-            text = typed.get(name, self.before.get(name, ""))
-            if text:
-                self._add_row(name, text)
-            else:
-                self.removed.add(name)
+        for name in sorted(names - taken):
+            values = {book.get(name) for book in self.books}
+            self.before[name] = values.pop() if len(values) == 1 else DIFFERENT
+            self._put_row(name, self.before[name], True)
+        self.others.itemChanged.connect(self._row_changed)
         add, remove = QPushButton("Add tag"), QPushButton("Remove tag")
         for button in (add, remove):
             button.setAutoDefault(False)
@@ -499,6 +571,182 @@ class TagEditor(QDialog):
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
 
+    # ---- undo and redo
+
+    def _watch(self, _, now):
+        """What gets the cursor in this window must not take the keys for undo and redo."""
+        if now is not None and self.isAncestorOf(now):
+            now.installEventFilter(self.keys)
+            if isinstance(now, QLineEdit) and now.completer():
+                now.completer().popup().installEventFilter(self.keys)
+
+    def _steps(self, redo):
+        """What can be undone or redone, the newest first."""
+        return [step.what for step in reversed((self.undone_steps if redo else self.done_steps)[-15:])]
+
+    def _form(self):
+        changed, there, added = {}, set(), []
+        for name, edit in self.fields.items():
+            text, typed = self._text(edit), bool(edit.property("typed"))
+            if typed or text != self.start[name]:
+                changed[name] = text, typed
+        for name, text, own in self._rows():
+            if own is None:
+                there.add(name)
+                if text != self.before[name]:
+                    changed[name] = text, False
+            else:
+                added.append((name, text, own))
+        changed |= {name: None for name in self.before if name not in there}
+        return Form(changed, tuple(added), dict(self.online))
+
+    def _add_step(self, step):
+        self.now = step.after
+        self.looking.start()
+        if step.before == step.after and not step.chapters:
+            return
+        self.done_steps.append(step)
+        self.undone_steps.clear()
+        self.arrows.refresh()
+        journal.say(f"Edit window, {self._about()}: {step.what}", True)
+
+    def _about(self):
+        return journal.listed([book.title or book.path.name for book in self.books], 3)
+
+    @contextmanager
+    def _as_one(self, what):
+        """Everything in here is one step, also what changes the chapters."""
+        before, self.chapter_steps = self.now, 0
+        self.busy += 1
+        try:
+            yield
+        finally:
+            self.busy -= 1
+            steps, self.chapter_steps = self.chapter_steps, None
+            self._add_step(Done(what, before, self._form(), steps))
+
+    def _chapters_stepped(self, what):
+        if self.chapter_steps is None:
+            self._add_step(Done(_called(what), self.now, self.now, 1))
+        else:
+            self.chapter_steps += 1
+
+    def _by_hand(self, *_):
+        self.by_hand = True     # and not a date that was picked, or a click on the arrows of a number
+
+    def _field_changed(self, field, edit):
+        by_hand, self.by_hand = self.by_hand or not isinstance(edit, QLineEdit), False
+        if self.busy:
+            return
+        key, now, last = (field.name, by_hand), self._form(), self.done_steps[-1] if self.done_steps else None
+        if last and last.key == key and time.monotonic() - self.typed_at < PAUSE:
+            last.after = self.now = now
+            if last.before == last.after:       # typed and taken away again
+                self.done_steps.pop()
+                self.arrows.refresh()
+            self.looking.start()
+        else:
+            self._add_step(Done(_called(field.label), self.now, now, key=key))
+        self.typed_at = time.monotonic()
+
+    def _row_changed(self, item):
+        if not self.busy:
+            name = self.others.item(item.row(), 0).text().strip().upper()
+            self._add_step(Done(f"tag {name}" if name else "new tag", self.now, self._form()))
+
+    def _finish_cell(self):
+        """What is still being typed in a cell counts too, so it is what is undone first."""
+        for table in (self.others, self.chapters.table if self.chapters else None):
+            if table and table.state() == QAbstractItemView.EditingState:
+                self.setFocus()
+
+    def undo(self, redo=False, count=1):
+        """Steps back or forth again, on the page where they happened. Only for the books that are shown."""
+        self._finish_cell()
+        said = []
+        while len(said) < count and (source := self.undone_steps if redo else self.done_steps):
+            step = source[-1]
+            if step.chapters and self.chapters.work.busy:
+                self.arrows.tell("Wait until the chapters are ready")
+                return
+            source.pop()
+            (self.done_steps if redo else self.undone_steps).append(step)
+            if step.chapters:
+                self.tabs.setCurrentIndex(1)
+                for _ in range(step.chapters):
+                    self.chapters.go_on() if redo else self.chapters.go_back()
+            self.now = step.after if redo else step.before
+            if step.before != step.after:
+                self._go_to_form(self.now)
+            said.append(step.what)
+        self.typed_at = 0
+        self.now = self._form()
+        self.looking.start()
+        self.arrows.refresh()
+        self.arrows.told(redo, said)
+        if said:
+            journal.say(f"Edit window, {self._about()}: {'redone' if redo else 'undone'}: {', '.join(said)}", True)
+
+    def _go_to_form(self, form):
+        """Show it, with the cursor where something is different."""
+        edit, row = self._show_form(form)
+        if edit is not None or row is not None:
+            self.tabs.setCurrentIndex(0)
+        if edit is not None:
+            edit.setFocus()
+            self.scroll.ensureWidgetVisible(edit)
+        elif row is not None:
+            self.others.setFocus()
+            row = min(row, self.others.rowCount() - 1)
+            if row >= 0:
+                self.others.setCurrentCell(row, 1)
+                self.others.scrollToItem(self.others.item(row, 1))
+
+    def _show_form(self, form):
+        """Only touches what is different. Gives the first field and the first row that are, or None."""
+        self.busy += 1
+        fields, others = {}, dict.fromkeys(self.before, "")
+        others |= self.before
+        added = []
+        for name, value in form.changed.items():
+            text, typed = value or ("", True)
+            if name in self.fields:
+                fields[name] = text, typed
+            elif name not in self.before:       # it had a field when that was typed
+                added += [(name, text, True)] if text else []
+            elif typed and not text:
+                del others[name]
+            else:
+                others[name] = text
+        for name, text, fixed in form.added:
+            if name in self.fields and text:    # it has a field now
+                fields[name] = text, True
+            else:
+                added.append((name, text, fixed))
+        first = None
+        for name, edit in self.fields.items():
+            text, typed = fields.get(name, (self.start[name], False))
+            if text != self._text(edit) or typed != bool(edit.property("typed")):
+                self._put(edit, text, typed)
+                first = first if first is not None else edit
+        now, wanted = self._rows(), [*((name, text, None) for name, text in others.items()), *added]
+        place = None
+        if now != wanted:
+            place = next((n for n, (a, b) in enumerate(zip(now, wanted)) if a != b), min(len(now), len(wanted)))
+            if [(name, own) for name, _, own in now] == [(name, own) for name, _, own in wanted]:
+                for row, (_, text, _) in enumerate(wanted):
+                    if self.others.item(row, 1).text() != text:
+                        self.others.item(row, 1).setText(text)
+            else:
+                self.others.setRowCount(0)
+                for name, text, own in wanted:
+                    self._put_row(name, text, own is None, bool(own))
+        self.online = dict(form.online)
+        self.busy -= 1
+        if hasattr(self, "note"):
+            self._show_note()
+        return first, place
+
     # ---- what other books have
 
     def _known(self, name):
@@ -507,29 +755,48 @@ class TagEditor(QDialog):
             self.suggested[name] = suggestions.values(name, self.known_books)
         return self.suggested[name]
 
-    def _list_volumes(self):
-        """Look when it is asked for, with what was typed until then."""
-        menu = self.previous.menu()
-        menu.clear()
-        found = suggestions.volumes(self._with_changes()[0], [
-            book for book in self.known_books if not any(book is ours for ours in self.books)], self.volumes)
-        for volume in found[:12]:
-            part = f" {volume['part']}" if volume["part"] else ""
-            text = f"{volume['series']}{part}: {volume['title']}".replace("&", "&&")
-            menu.addAction(text, lambda v=volume: self.continue_from(v))
-        if not found:
-            menu.addAction("No other volume is known").setEnabled(False)
+    def _others(self):
+        """The other books that have a series, as suggestions.previous() wants them."""
+        ours = {id(book) for book in self.books}
+        for book in self.known_books:
+            if id(book) not in self.described:
+                self.described[id(book)] = suggestions.described(book) if book.series else None
+        return [found for book in self.known_books if id(book) not in ours and (found := self.described[id(book)])]
 
-    def continue_from(self, volume):
-        present = {"title": self._with_changes()[0].title}
+    def _find_previous(self):
+        """The volume before this book, with what was typed until now. For several books, it has to be the same one."""
+        others, found = self._others(), []
+        for book in self._with_changes():
+            volume = suggestions.previous(book, others, self.volumes)
+            if volume is None or found and volume != found[0]:
+                found = []
+                break
+            found.append(volume)
+        volume = found[0] if found else None
+        self.previous.setEnabled(volume is not None)
+        self.previous.setToolTip(wrap(
+            f"Fills the empty fields from {f'{volume['series']} {volume['part']}'.strip()}: {volume['title']}"
+            if volume else "No earlier volume of this series is known"))
+        return volume
+
+    def fill_from_previous(self):
+        self._finish_cell()
+        volume, book = self._find_previous(), self._with_changes()[0]
+        if volume is None:
+            return
+        present = {"title": book.title}
         for name in [*suggestions.FROM_VOLUME, "part"]:
             edit = self.fields.get(name)
-            different = edit is not None and edit.placeholderText() == DIFFERENT and not self._text(edit)
-            present[name] = DIFFERENT if different else self._with_changes()[0].get(name)
-        found = suggestions.continued(volume, present)
+            different = name in self.differing and not self._text(edit)
+            present[name] = DIFFERENT if different else book.get(name)
+        found = suggestions.continued(volume, present, self._others())
         if len(self.books) > 1:
             found.pop("part", None)
-        self._fill({**dict(self.changes()), **found})
+        if not found:
+            self.arrows.tell("No field is empty")
+            return
+        with self._as_one("fill from previous"):
+            self._set_values(found)
 
     # ---- one book after the other
 
@@ -557,6 +824,9 @@ class TagEditor(QDialog):
         if len(self.books) == 1:
             self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values())
             self.chapters.changed.connect(self._count_chapters)
+            self.chapters.stepped.connect(self._chapters_stepped)
+            if hasattr(self.chapters, "logged"):
+                self.chapters.logged.connect(journal.say)
             room = QScrollArea(widgetResizable=True)        # for a low screen
             room.setFrameShape(QScrollArea.NoFrame)
             room.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -577,8 +847,9 @@ class TagEditor(QDialog):
         tab = self.tabs.currentIndex()
         self.setUpdatesEnabled(False)
         self.at, self.online, self.books = number, {}, [self.in_list[number]]
-        self._fill({})
+        self._fill()
         self._show_chapters()
+        self._start_over()
         self.tabs.setCurrentIndex(tab)
         self._show_place()
         self._show_note()
@@ -596,6 +867,12 @@ class TagEditor(QDialog):
         elif in_table[1] and self.chapters:
             self.chapters.table.setFocus()
         self.setUpdatesEnabled(True)
+
+    def _start_over(self):
+        """Another book, whose steps have nothing to do with those before. The main window can undo what was saved."""
+        self.done_steps, self.undone_steps, self.now = [], [], self._form()
+        self.arrows.refresh()
+        self._find_previous()
 
     def _is_changed(self):
         return bool(self.changes() or self.online or self.chapters and self.chapters.is_changed)
@@ -615,6 +892,8 @@ class TagEditor(QDialog):
             return False
         if self._is_changed():
             self._apply(self.books, changes)
+            for book in self.books:
+                self.described.pop(id(book), None)
             self.saved.emit(self.books)
         return True
 
@@ -660,12 +939,16 @@ class TagEditor(QDialog):
             self.use_found(dialog.chosen)
 
     def use_found(self, chosen):
+        with self._as_one("online lookup"):
+            self._use_found(chosen)
+
+    def _use_found(self, chosen):
         for number, choice in chosen.items():
             before = self.online.get(number, Choice())
             values = {**before.values, **choice.values}
             if len(self.books) == 1:
                 # Show them in the fields, where they can still be changed.
-                self._fill({**dict(self.changes()), **values})
+                self._set_values(values)
                 values = {}
                 if choice.starts:
                     self.chapters.show_found(list(zip(choice.starts, choice.chapters)), choice.exact_starts)
@@ -684,44 +967,87 @@ class TagEditor(QDialog):
             self.set_shown(dialog.fields)
 
     def set_shown(self, fields):
-        typed = dict(self.changes())
+        form = self._form()
         self.shown = fields
-        self._fill(typed)
+        self._fill()
+        self._show_form(form)
+        self.now = self._form()     # the steps before it fit the new fields too
         self.fields_changed.emit(fields)
 
     @staticmethod
     def _text(edit):
         return edit.text() if isinstance(edit, QLineEdit) else edit.toPlainText()
 
-    @staticmethod
-    def _type(edit, text):
-        edit.setText(text) if isinstance(edit, QLineEdit) else edit.setPlainText(text)
-        # Also if it is the text that was there: an empty one clears the tag of several books.
-        edit.setProperty("typed", True)
+    def _put(self, edit, text, typed):
+        """typed says that it counts even if it is the text that was there: an empty one clears the tag of several
+        books."""
+        place = _end_of_change(self._text(edit), text)
+        edit.setProperty("typed", typed)
+        if isinstance(edit, QLineEdit):
+            edit.setText(text)
+            edit.setCursorPosition(place)
+        else:
+            edit.setPlainText(text)
+            cursor = edit.textCursor()
+            cursor.setPosition(place)
+            edit.setTextCursor(cursor)
+        if any(self.fields.get(name) is edit for name in self.differing):
+            edit.setPlaceholderText("(will be removed)" if typed and not text else DIFFERENT)
+
+    def _type(self, edit, text, what="{}"):
+        name = next(name for name, one in self.fields.items() if one is edit)
+        with self._as_one(what.format(_called(next(field.label for field in self.shown if field.name == name)))):
+            self._put(edit, text, True)
 
     def _clear(self, edit):
-        self._type(edit, "")
-        edit.setPlaceholderText("(will be removed)")
+        self._type(edit, "", "clearing {}")
 
-    def _add_row(self, name, value):
+    def _set_values(self, values):
+        """New texts for tags and fields, as if they were typed."""
+        form = self._form()
+        self._show_form(Form({**form.changed, **{name: (text, True) for name, text in values.items()}},
+                             tuple(row for row in form.added if row[0].strip().upper() not in values), form.online))
+
+    def _rows(self):
+        """The other tags as (tag, text, own): None for one of the books, and otherwise whether the tag is fixed."""
+        found = []
+        for row in range(self.others.rowCount()):
+            name = self.others.item(row, 0)
+            fixed = not name.flags() & Qt.ItemIsEditable
+            found.append((name.text(), self.others.item(row, 1).text(), None if name.data(Qt.UserRole) else fixed))
+        return found
+
+    def _put_row(self, name, value, of_books=False, fixed=True):
+        """A line at the end of the other tags."""
+        self.busy += 1
         row = self.others.rowCount()
         self.others.insertRow(row)
         item = QTableWidgetItem(name)
-        if name:
+        item.setData(Qt.UserRole, of_books)
+        if fixed:
             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
         self.others.setItem(row, 0, item)
         self.others.setItem(row, 1, QTableWidgetItem(value))
+        self.busy -= 1
         return item
 
+    def _add_row(self, name, value):
+        with self._as_one(f"adding tag {name.upper()}" if name else "adding a tag"):
+            return self._put_row(name, value, fixed=bool(name))
+
     def add_tag(self):
+        self._finish_cell()
         item = self._add_row("", "")
         self.others.scrollToItem(item)
         self.others.editItem(item)
 
     def remove_tags(self):
-        for row in sorted({i.row() for i in self.others.selectedIndexes()}, reverse=True):
-            self.removed.add(self.others.item(row, 0).text())
-            self.others.removeRow(row)
+        self._finish_cell()
+        rows = sorted({i.row() for i in self.others.selectedIndexes()}, reverse=True)
+        names = [self.others.item(row, 0).text() for row in rows]
+        with self._as_one(f"removing tag {names[0]}" if len(rows) == 1 else f"removing {len(rows)} tags"):
+            for row in rows:
+                self.others.removeRow(row)
 
     def changes(self):
         """What to set, as (tag or field, text) pairs."""
@@ -730,7 +1056,8 @@ class TagEditor(QDialog):
             # Not isModified(), because Enter in a number field sets that back.
             if self._text(edit) != self.start[name] or edit.property("typed"):
                 found.append((name, self._text(edit).strip()))
-        found += [(name, "") for name in self.removed if name in self.before]
+        there = {name for name, _, own in self._rows() if own is None}
+        found += [(name, "") for name in self.before if name not in there]
         for row in range(self.others.rowCount()):
             name = self.others.item(row, 0).text().strip().upper()
             text = self.others.item(row, 1).text()
@@ -745,6 +1072,7 @@ class TagEditor(QDialog):
     def done(self, result):
         if self.chapters:
             self.chapters.stop()
+        self.looking.stop()
         super().done(result)
 
 

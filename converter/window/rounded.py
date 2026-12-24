@@ -3,10 +3,11 @@
 import math
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPalette, QPen, QRegion
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QHeaderView, QLineEdit, QMenu, QProxyStyle,
-    QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QTabBar, QToolButton, QWidget,
+    QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QStyleOptionViewItem, QTabBar, QTableView, QToolButton,
+    QWidget,
 )
 
 from converter.window.look import accent, faint, is_dark, mix
@@ -112,7 +113,7 @@ class Rounded(QProxyStyle):
         self.parts = {
             QStyle.CE_ProgressBarGroove: self._groove, QStyle.CE_ProgressBarContents: self._progress,
             QStyle.CE_MenuItem: self._menu_item, QStyle.CE_HeaderSection: self._heading,
-            QStyle.CE_TabBarTabShape: self._tab, QStyle.CE_TabBarTabLabel: self._tab_text,
+            QStyle.CE_ItemViewItem: self._cell, QStyle.CE_TabBarTabShape: self._tab, QStyle.CE_TabBarTabLabel: self._tab_text,
         }
         self.whole = {QStyle.CC_SpinBox: self._spin, QStyle.CC_ScrollBar: self._scroll,
                       QStyle.CC_Slider: self._slider}
@@ -155,6 +156,12 @@ class Rounded(QProxyStyle):
             thing.setAttribute(Qt.WA_Hover)
         elif _is_list(thing):
             self.corners.add(thing)
+            if isinstance(thing, QTableView) and not thing.property("own_lines"):
+                thing.setProperty("own_lines", True)
+                thing.setGridStyle(Qt.NoPen)        # the lines are in _cell, but keep their room
+                # What is at the edge has no line, so what moves away from it has to be drawn again.
+                for bar in (thing.horizontalScrollBar(), thing.verticalScrollBar()):
+                    bar.valueChanged.connect(thing.viewport().update)
         return result
 
     def subElementRect(self, element, option, widget=None):
@@ -275,11 +282,24 @@ class Rounded(QProxyStyle):
     def _tip(self, option, painter, widget):
         shape(painter, option.rect, ROUND, line(option.palette), option.palette.brush(QPalette.ToolTipBase))
 
+    def _cell(self, option, painter, widget):
+        """With the lines after it, except at the edge of the table. Those would be beside the frame, and end at its
+        round corner."""
+        super().drawControl(QStyle.CE_ItemViewItem, option, painter, widget)
+        if isinstance(widget, QTableView) and widget.showGrid() and widget.gridStyle() == Qt.NoPen:
+            hint = self.styleHint(QStyle.SH_Table_GridLineColor, QStyleOptionViewItem(), widget)
+            color, rect, room = QColor.fromRgb(hint & 0xffffffff), option.rect, widget.viewport().size()
+            if rect.right() + 1 < room.width() - 1:
+                painter.fillRect(QRect(rect.right() + 1, rect.top(), 1, rect.height() + 1), color)
+            if rect.bottom() + 1 < room.height() - 1:
+                painter.fillRect(QRect(rect.left(), rect.bottom() + 1, rect.width() + 1, 1), color)
+
     def _heading(self, option, painter, widget):
         palette, rect = option.palette, option.rect
         shade = 0.12 if _is(option, QStyle.State_Sunken) else 0.09 if _is(option, QStyle.State_MouseOver) else 0.05
         painter.fillRect(rect, _heading_colour(palette, shade))
-        painter.fillRect(QRect(rect.right(), rect.top(), 1, rect.height()), faint(palette, 0.13))
+        if widget is None or rect.right() < widget.width() - 1:
+            painter.fillRect(QRect(rect.right(), rect.top(), 1, rect.height()), faint(palette, 0.13))
         painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), faint(palette, 0.13))
 
     def _tab(self, option, painter, widget):

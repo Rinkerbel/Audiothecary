@@ -438,11 +438,11 @@ def test_box_for_all_values(server, pictures):
     search(dialog)
     wait(dialog.use.isEnabled)
     box, order = dialog.all, rows(dialog.values)
-    assert box.checkState() == Qt.PartiallyChecked and box.toolTip() == wrap("Select all")
+    assert box.checkState() == Qt.PartiallyChecked and box.accessibleName() == "Select all"
     dialog._edit_value(row_of(dialog, "Genre"), "")     # removes the tag
     dialog._set_value(row_of(dialog, "Genre"), "", False)
     QTest.mouseClick(box, Qt.LeftButton)
-    assert box.checkState() == Qt.Checked and box.toolTip() == wrap("Deselect all")
+    assert box.checkState() == Qt.Checked and box.accessibleName() == "Deselect all"
     ticked = dialog.ticked()
     assert "author" in ticked
     assert "GENRE" not in ticked and "title" not in ticked      # the title is the same

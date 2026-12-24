@@ -2,15 +2,18 @@
 
 import json
 import shutil
+import time
 
 import pytest
+from mutagen.mp4 import MP4
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog
 
-from converter.audio.engine import Book, read_book
+from converter.audio.engine import Book, read_book, read_cover
 from converter.books import library
 from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Library, Record
 from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
+from converter.window.widgets import wrap
 from test_app import drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixture)
 
@@ -76,16 +79,20 @@ def test_a_broken_file(edited, tmp_path, change):
             library.read(path)
 
 
+def like(known, book):
+    return [offer.title for offer in library.offers([book], [], known)]
+
+
 def test_the_library_remembers(edited, tmp_path):
     known, copy = Library(tmp_path / "data"), book(tmp_path / "player" / "a.m4b")
-    assert not known.all() and not known.like(copy)
+    assert not known.all() and not like(known, copy)
     known.put([Record.of(edited, JPEG)])
     known.put([Record.of(edited)])          # without a look at the cover
-    [found] = Library(tmp_path / "data").like(copy)
-    assert found.cover == JPEG and found.as_book().chapters == edited.chapters
-    assert not known.like(edited)           # that is the book itself
+    [found] = Library(tmp_path / "data").all()
+    assert like(known, copy) and found.cover == JPEG and found.as_book().chapters == edited.chapters
+    assert not like(known, edited)           # that is the book itself
     library.take(found, copy, library.KINDS)
-    assert not known.like(copy)             # nothing would change
+    assert not like(known, copy)             # nothing would change
     known.forget([str(edited.path)])
     assert not known.all()
 
@@ -158,3 +165,106 @@ def test_export(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     wait(lambda: not window.exporting.busy)
     [record] = library.read(tmp_path / "out.json")
     assert record.title == window.rows[0].book.title and record.cover.startswith(b"\xff\xd8")
+
+
+# ---------------------------------------------------------------- what is offered for books that were just added
+
+def named(path, length=2000, **tags):
+    """A long book with these tags, and none of its own."""
+    found = book(path, duration=length)
+    found.tags = {}
+    for name, text in tags.items():
+        found.set(name, text)
+    found.file_tags = {name: list(values) for name, values in found.tags.items()}
+    found.chapters = []
+    return found
+
+
+def test_what_is_offered(edited, tmp_path):
+    known = Library(tmp_path / "data")
+    whole = named(tmp_path / "whole.m4b", title="Tale", author="Ann", narrator="Bob", series="Tales")
+    whole.chapters = [(0, "One"), (900, "Two")]
+    bare = named(tmp_path / "bare.m4b", title="Tale", author="Ann")
+    [offer] = library.offers([bare], [whole, bare], known)
+    assert (offer.book, offer.title, offer.sure, offer.edited) == (bare, "Tale", True, False)
+    # Nothing that it lacks, although some of it is different.
+    same = named(tmp_path / "same.m4b", title="Tale", author="Someone", narrator="Else", series="Other")
+    same.chapters = [(0, "1"), (800, "2")]
+    assert not library.offers([same], [whole, same], known)
+    assert not library.offers([whole], [bare, whole], known)
+    longer = named(tmp_path / "longer.m4b", length=2003, title="Tale")
+    assert not library.offers([longer], [whole], known)
+    # Without a title and an author, only the length can say it, and it has to be the same.
+    unknown = named(tmp_path / "x1.m4b", length=2000.4)
+    [offer] = library.offers([unknown], [whole], known)
+    assert not offer.sure and offer.title == "Tale"
+    for other in (named(tmp_path / "x2.m4b", length=2000.7), named(tmp_path / "x3.m4b", length=2000.4, title="Else"),
+                  named(tmp_path / "x4.m4b", length=2000.4, author="Eve")):
+        assert not library.offers([other], [whole], known)
+    short = named(tmp_path / "short.m4b", length=1700, title="Short", author="Ann")
+    assert not library.offers([named(tmp_path / "x5.m4b", length=1700)], [short], known)
+    known.put([Record.of(whole)])
+    [offer] = library.offers([unknown], [], known)
+    assert not offer.sure and offer.edited
+
+
+def test_hundreds_of_books(tmp_path):
+    known = Library(tmp_path / "data")
+    many = [named(tmp_path / f"{n}.m4b", length=2000 + 7 * n, title=f"Tale {n}", author="Ann", narrator="Bob")
+            for n in range(500)]
+    known.put([Record.of(one, JPEG * 1000) for one in many])
+    new = [named(tmp_path / "new" / f"{n}.m4b", length=2000 + 7 * n, title=f"Tale {n}") for n in range(500)]
+    began = time.monotonic()
+    assert len(library.offers(new, [*many, *new], known)) == 500
+    assert time.monotonic() - began < 3
+
+
+def test_the_notice(window, m4b, tmp_path, monkeypatch):  # noqa: F811
+    shutil.copy(m4b, tmp_path / "one.m4b")
+    bare = tmp_path / "in" / "bare.m4b"
+    bare.parent.mkdir()
+    shutil.copy(m4b, bare)
+    sound = MP4(bare)
+    sound.tags.clear()
+    sound["\xa9alb"] = [read_book(m4b, TOOLS).title]
+    sound.save()
+    drop(window, tmp_path / "one.m4b")
+    drop(window, bare)
+    [full] = [row for row in window.rows if row.book.path.stem == "one"]
+    notice = window.known_before
+    assert not notice.isHidden() and "is known already, with more metadata" in notice.text.text()
+    seen = []
+
+    def exec_(dialog):
+        wait(lambda: not dialog.looking.busy)
+        seen.append([kind for _, _, kinds in dialog.chosen() for kind in kinds])
+        return True
+    monkeypatch.setattr(MetadataDialog, "exec", exec_)
+    notice.action.click()
+    [row] = [row for row in window.rows if row is not full]
+    assert row.book.author == full.book.author and COVER in seen[0]
+    assert read_cover(row.book, TOOLS) == read_cover(full.book, TOOLS) and not full.book.is_edited()
+    # Closed means that it is not asked again.
+    window.undo()
+    window.table.select_rows([row])
+    window._remove_selected()
+    window.refused.clear()
+    drop(window, bare)
+    assert not notice.isHidden()
+    notice.close_button.click()
+    window.undo()
+    drop(window, bare)
+    assert notice.isHidden()
+
+
+def test_why_there_is_nothing_to_tick(window, tmp_path):  # noqa: F811
+    source = named(tmp_path / "a.m4b", title="Tale", author="Ann")
+    target = named(tmp_path / "b.m4b", title="Tale")
+    dialog = MetadataDialog([target], [Record.of(source, b"")], TOOLS)
+    tips = [dialog.table.item(0, FIRST + n).toolTip() for n in range(len(KINDS))]
+    assert dialog.windowTitle() == "Copy metadata" and wrap("Already the same") == tips[KINDS.index(TITLE)]
+    assert tips[KINDS.index(SERIES)] == wrap("The source has no series")
+    assert tips[KINDS.index(CHAPTERS)] == wrap("The source has no chapters")
+    assert tips[KINDS.index(COVER)] == wrap("The source has no cover")
+    assert tips[KINDS.index(OTHER)] == wrap("The source has no other tags")
+    dialog.reject()
