@@ -58,8 +58,8 @@ class Bar(QWidget):
 
 
 class _Tile(QFrame):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent):
+        super().__init__(parent)        # without that, it would be a window of its own for a moment
         self.fact = None
         self.setObjectName("tile")
         self.setStyleSheet("#tile { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
@@ -130,7 +130,7 @@ class Tiles(QWidget):
 
     def show_facts(self, facts):
         while len(self.tiles) < len(facts):
-            self.tiles.append(_Tile())
+            self.tiles.append(_Tile(self))
         if len(facts) != self.count:
             self.count = len(facts)
             for place, tile in enumerate(self.tiles):

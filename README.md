@@ -220,22 +220,22 @@ the list, right-click it and choose **Remove missing books**.
   Chapters that it is less sure of get a warning sign. Hover over the sign to see why. These remarks stay with the
   book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
   - **On this computer,** free and private. The app runs one of the [Whisper](https://github.com/openai/whisper) models
-    with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). **Manage models…** opens a window where you download,
-    choose and delete them. It shows for each one how many words it got wrong in OpenAI's own test in the language of the
+    with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). **Manage…** opens a window where you download,
+    choose and delete the models and the programs that run them. Nothing is downloaded anywhere else. It shows for each one how many words it got wrong in OpenAI's own test in the language of the
     book, how long this book takes, and how much memory it needs. A star marks the one that suits your computer: Large turbo
     with a graphics card, and Small without one. English books use the version of Tiny, Base or Small that only knows
     English, because it hears that better. It comes along with the download. A long book can take from minutes to more than
     an hour, and without a graphics card the processor is busy all that time. Another model for whisper.cpp also appears
     there if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`.
-    **Runs on** shows which graphics cards can do the work: an NVIDIA card with
+    **Runs on** shows what can do the work, and what is downloaded for it. That is the processor (8 MB), an NVIDIA card with
     CUDA, which needs another version of whisper.cpp of 671 MB, or any card whose driver has Vulkan 1.2, such as those of
-    AMD, Intel and NVIDIA, which needs 34 MB more. On Linux, install whisper.cpp yourself first, with support for your card.
+    AMD, Intel and NVIDIA (41 MB). On Linux, install whisper.cpp yourself first, with support for your card.
   - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a
     slow computer, and usually costs a few cents. Short pieces of the book are sent there. The key is kept as plain
     text in `settings.ini`. Claude is not among them, because it does not take sound.
   - **At another address** that works like OpenAI (`/audio/transcriptions`), such as a server of your own.
 
-  The window shows the time, memory, download, cost and privacy of what you chose. When a model is there for the first
+  The window shows the time, memory, cost and privacy of what you chose. When a model is there for the first
   time, the app tests for some seconds how quick it is on your computer, and it learns from every book after that.
 
   Under **More options**, **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can

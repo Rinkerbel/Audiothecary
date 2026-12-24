@@ -69,7 +69,6 @@ class JoinDialog(QDialog):
         self.result = QLabel()
         self.chapters.currentIndexChanged.connect(self._show_result)
         self.about = QLabel(about, wordWrap=True)
-        self.about.setVisible(bool(about))
         self.note = QLabel("The files stay as they are. The names and times of the chapters can be "
                            "changed afterwards with Edit book, or looked up there.")
         self.note.setWordWrap(True)
@@ -81,6 +80,7 @@ class JoinDialog(QDialog):
         layout.addLayout(row)
         layout.addWidget(self.result)
         layout.addWidget(self.about)
+        self.about.setVisible(bool(about))
         layout.addWidget(self.note)
         layout.addWidget(box)
         self.resize(760, 520)

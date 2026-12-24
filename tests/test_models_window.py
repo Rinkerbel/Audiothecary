@@ -44,27 +44,29 @@ def test_english_books_get_the_model_for_only_english(shelf):
     assert not list(shelf.folder.iterdir())
 
 
-def test_the_model_for_only_english_comes_along(shelf, monkeypatch):
+def test_what_comes_along_with_a_model(shelf, monkeypatch):
     got = []
 
     def fetch(download, target, stopped, progress):
-        if download is MODELS["base-q5_1"].english:
-            raise speech.SpeechFailed("no internet")
         got.append(target.name)
         target.write_text("model")
     monkeypatch.setattr(speech, "fetch", fetch)
     monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
     shelf.get(SMALL)
-    assert got == [SMALL.file_name, SMALL.english_name]
-    # Who has the normal one from an earlier version gets the other one with the first English book.
+    assert got == [SMALL.file_name, SMALL.english_name, speech._SILERO] and not shelf.missing(SMALL)
+    # Who has the normal one from an earlier version can go on without the other one, or get it.
     (shelf.folder / SMALL.english_name).unlink()
-    assert not shelf.needed(SMALL)
+    assert not shelf.needed(SMALL) and [name for _, name in shelf.extras(SMALL)] == [SMALL.english_name]
     shelf.get(SMALL)
-    assert not (shelf.folder / SMALL.english_name).exists()
-    shelf.get(SMALL, english=True)
-    assert (shelf.folder / SMALL.english_name).exists()
-    put(shelf, "ggml-base-q5_1.bin")
-    shelf.get(MODELS["base-q5_1"], english=True)        # and it goes on without it if that does not work
+    assert got[3:] == [SMALL.english_name]
+
+
+def test_windows_gets_every_program_once(shelf, monkeypatch):
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    assert [name for _, name in shelf.missing(MEDIUM)] == ["program.zip", MEDIUM.file_name, speech._SILERO]
+    assert [name for _, name in shelf.missing(MEDIUM, graphics.CUDA)] == [
+        "program-gpu.zip", MEDIUM.file_name, "program.zip", speech._SILERO]
+    assert shelf.missing(None, graphics.CUDA) == [(speech.GPU_PROGRAM, "program-gpu.zip")]
 
 
 def test_the_uncompressed_model_is_only_there_for_who_has_it(shelf):
@@ -137,7 +139,7 @@ def pick(dialog, key):
 def test_the_window_with_the_models(models):
     assert models.model is SMALL and models.keys == list(MODELS)
     assert [row.model.key for row in models.rows if row.star.isVisibleTo(row)] == [SMALL.key]
-    assert models.about.text().startswith("Recommended") and models.use.text() == "Download 362 MB"
+    assert models.about.text().startswith("Recommended") and models.use.text() == "Download 363 MB"
     assert models.remove.isHidden() and models.total.text().startswith("No models yet.")
     QTest.keyClick(models.rows[2], Qt.Key_Down)
     assert models.model is MEDIUM and models.name.text() == "Whisper Medium" and models.star.isHidden()
@@ -230,9 +232,9 @@ def test_which_books_are_english(listener, tmp_path):  # noqa: F811
     dutch, english = Book(tmp_path / "a.wav", duration=100), Book(tmp_path / "b.wav", duration=100)
     dutch.track_language, english.track_language = "nld", "eng"
     dialog = ListenToBooks([dutch, english], None)
-    assert dialog.languages() == ["nl", "en"] and dialog._task().english
+    assert dialog.languages() == ["nl", "en"]
     dialog.language.setCurrentIndex(dialog.language.findData("nl"))
-    assert dialog.languages() == ["nl"] and not dialog._task().english
+    assert dialog.languages() == ["nl"]
 
 
 def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
@@ -242,3 +244,44 @@ def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
     assert usual.each == pytest.approx(1.5) != before and slow.each == pytest.approx(3) and not measured
     listener.show_cards([graphics.CUDA])
     assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each
+
+
+def test_the_programs(models, monkeypatch):
+    """Those for the graphics card and the processor are downloaded, chosen and deleted here."""
+    listener, got = models.listener, []  # noqa: F811
+    models.done(0)
+    monkeypatch.undo()
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(listen_dialog, "folder", models.shelf.folder)
+    monkeypatch.setattr(room, "card_memory", lambda card: None)
+    monkeypatch.setattr(models_window.MessageBox, "question", lambda *_: QMessageBox.Yes)
+    listener.show_cards([graphics.CUDA])
+
+    def get(shelf, model, stopped, progress, card):
+        got.append((model, card))
+        program = shelf.folder / ("program-gpu" if card else "program") / "whisper-cli.exe"
+        program.parent.mkdir(parents=True)
+        program.write_text("program")
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    card, processor = dialog.programs
+    assert card.choice.isChecked() and card.state.text() == "671 MB" and card.button.text() == "Download"
+    processor.button.click()
+    wait(lambda: not dialog.work.busy)
+    assert got == [(None, None)] and processor.state.text().startswith("✓ Downloaded") and processor.button.text() == "Delete"
+    assert listener.card is graphics.CUDA           # a download chooses nothing
+    processor.choice.click()
+    assert listener.card is None and dialog.model.key == TURBO.key
+    processor.button.click()
+    assert processor.button.text() == "Download" and not dialog.shelf.program()
+    dialog.done(0)
+
+
+def test_the_rest_of_a_model_from_an_earlier_version(models):
+    downloaded(models.listener, SMALL.key)
+    models.event(QEvent(QEvent.WindowActivate))
+    assert models.rest.isVisible() and models.rest.text() == "Download the rest, 182 MB"
+    put(models.shelf, SMALL.english_name, speech._SILERO)
+    models.refresh()
+    assert models.rest.isHidden()

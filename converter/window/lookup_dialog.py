@@ -268,8 +268,6 @@ class LookupDialog(QDialog):
         self.which.setAutoDefault(False)
         self.which.setMenu(QMenu(self.which))
         self.which.menu().aboutToHide.connect(self._other_sites)
-        self._list_sites()
-        self._list_regions()
         self.go = QPushButton("Search")
         self.go.clicked.connect(self.search)
         line = QHBoxLayout()
@@ -410,8 +408,9 @@ class LookupDialog(QDialog):
         self.skip, self.finish = QPushButton("Skip"), QPushButton("Finish")
         self.skip.clicked.connect(self.skip_book)
         self.finish.clicked.connect(self.accept)
-        for button in (self.back, self.skip, self.finish):
-            button.setVisible(several)
+        if not several:
+            for button in (self.back, self.skip, self.finish):
+                button.hide()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         if several:
@@ -421,7 +420,8 @@ class LookupDialog(QDialog):
         self.at_once = QPushButton("All clear matches…")
         self.at_once.clicked.connect(self.take_all)
         self.at_once.setAutoDefault(False)
-        self.at_once.setVisible(several and not covers_only)
+        if covers_only or not several:
+            self.at_once.hide()
         bottom.addWidget(QLabel("Your files do not change until you save and convert."), 1)
         bottom.addWidget(self.at_once)
         for button in (self.back, self.use, self.skip, self.finish, cancel):
@@ -432,6 +432,8 @@ class LookupDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.heading)
         layout.addLayout(line)
+        self._list_sites()          # not before these parts are in the window, or they would be windows for a moment
+        self._list_regions()
         said = QHBoxLayout()
         said.addWidget(self.warning, 0, Qt.AlignTop)
         said.addWidget(self.status, 1)

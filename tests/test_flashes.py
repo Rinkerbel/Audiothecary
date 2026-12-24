@@ -1,0 +1,101 @@
+"""Parts that are shown before they are in a window are small windows themselves for a moment, which flashes."""
+
+from dataclasses import replace
+
+import pytest
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMenu
+
+from converter.audio import graphics
+from converter.audio.engine import OpusSettings
+from converter.window import app, listen_dialog
+from converter.window.chapter_editor import ChapterEditor
+from converter.window.dialogs import EncoderDialog, TagEditor
+from converter.window.join_dialog import JoinDialog
+from converter.window.listen_books import ListenToBooks
+from converter.window.listen_dialog import ListenDialog
+from converter.window.metadata_dialog import MetadataDialog
+from converter.window.models_window import ModelsWindow
+from test_app import window  # noqa: F401
+from test_lookup import make_book
+from test_lookup_dialog import LookupDialog, open_dialog
+
+
+class Watcher(QObject):
+    """Remembers what was shown as a window of its own, although it is only a part of one."""
+
+    def __init__(self):
+        super().__init__()
+        self.loose = []
+
+    def eventFilter(self, thing, event):
+        if event.type() == QEvent.Show and thing.isWidgetType() and thing.isWindow():
+            if not isinstance(thing, (QDialog, QMainWindow, QMenu, ChapterEditor)) and thing.windowType() not in (Qt.Popup, Qt.ToolTip):
+                self.loose.append(f"{type(thing).__name__} {thing.objectName()}")
+        return False
+
+
+def book(number=1):
+    made = make_book(title=f"Book {number}", artist="Somebody")
+    made.duration, made.chapters = 3600, [(0, "One"), (900, "Two"), (1800, "Three")]
+    return made
+
+
+WINDOWS = {
+    "listen": lambda _: ListenDialog(book(), None, chapters=book().chapters),
+    "listen to books": lambda _: ListenToBooks([book(1), book(2)], None),
+    "models": lambda _: ModelsWindow(ListenDialog(book(), None)),
+    "chapters": lambda _: ChapterEditor(book()),
+    "tags": lambda _: TagEditor([book()]),
+    "tags of two": lambda _: TagEditor([book(1), book(2)]),
+    "encoder": lambda _: EncoderDialog(OpusSettings()),
+    "join": lambda _: JoinDialog([book(1), replace(book(2), chapters=[])]),
+    "metadata": lambda window: MetadataDialog([book()], [], None, of=window.library),
+    "lookup": lambda _: open_dialog(book()),
+    "lookup of two": lambda _: open_dialog(book(1), book(2))}
+
+
+@pytest.mark.parametrize("name", ["main", *WINDOWS])
+def test_nothing_is_a_window_before_its_time(window, tmp_path, monkeypatch, name):  # noqa: F811
+    monkeypatch.setattr(graphics, "cards", list)
+    monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
+    monkeypatch.setattr(LookupDialog, "_start", lambda *_: None)       # it searches by itself
+    watcher = Watcher()
+    QApplication.instance().installEventFilter(watcher)
+    try:
+        if name == "main":
+            store = QSettings(str(tmp_path / "other.ini"), QSettings.IniFormat)
+            store.setValue("Adding/phone_folder", str(tmp_path))
+            opened = app.Window(store)
+        else:
+            opened = WINDOWS[name](window)
+        opened.show()
+        QApplication.processEvents()
+    finally:
+        QApplication.instance().removeEventFilter(watcher)
+    assert opened.isVisible() and not watcher.loose
+    opened.close()
+
+
+def test_listening_opens_after_the_book_is_drawn(window, monkeypatch):  # noqa: F811
+    drawn, opened = [], []
+    monkeypatch.setattr(ChapterEditor, "find_by_listening", lambda _: opened.append(list(drawn)))
+    editor = TagEditor([book()], window, start="listen")
+
+    class Drawn(QObject):
+        def eventFilter(self, _, event):
+            if event.type() == QEvent.Paint:
+                drawn.append(True)
+            return False
+    watcher = Drawn()
+    editor.installEventFilter(watcher)
+    QApplication.processEvents()
+    assert not opened
+    editor.show()
+    for _ in range(5):
+        QApplication.processEvents()
+    assert len(opened) == 1 and opened[0]
+    editor.repaint()
+    QApplication.processEvents()
+    assert len(opened) == 1
+    editor.close()

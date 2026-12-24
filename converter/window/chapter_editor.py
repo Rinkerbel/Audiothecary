@@ -1006,7 +1006,7 @@ class ChapterEditor(QWidget):
             self._stop_hearing()
             return
         if not (found := listen_dialog.saved_engine(self.book)):
-            self.note.setText(f"{NO_MODEL}. If it is not there yet, that window downloads it.")
+            self.note.setText(f"{NO_MODEL}. If it is not there yet, download it there with Manage….")
             return
         if kind == HERE:            # the player can be a bit further than when the button was drawn
             at = self.unknown = self.place

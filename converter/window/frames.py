@@ -16,7 +16,8 @@ def is_calm():
         wanted = ctypes.c_int(1)
         ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(wanted), 0)      # SPI_GETCLIENTAREAANIMATION
         return not wanted.value
-    hints = QApplication.styleHints().accessibility()
+    style = QApplication.styleHints()       # has to stay as long as its hints are used
+    hints = style.accessibility()
     return "reduce" in str(getattr(hints, "motionPreference", str)()).lower()
 
 

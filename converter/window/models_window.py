@@ -1,4 +1,5 @@
-"""The window with the speech models: what each of them can do, and which ones are on this computer."""
+"""The window with the speech models and the programs that run them: what each of them can do, and what is on this computer.
+It is the only place that downloads and deletes them."""
 
 import html
 
@@ -6,7 +7,7 @@ from PySide6.QtCore import QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
-    QPushButton, QVBoxLayout, QWidget,
+    QPushButton, QRadioButton, QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -117,6 +118,22 @@ class _Row(QAbstractButton):
         painter.drawRoundedRect(inside, 6, 6)
 
 
+class _Program(QWidget):
+    """One way to run the models: a graphics card or the processor, with the program that it needs."""
+
+    def __init__(self, card, name):
+        super().__init__()
+        self.card = card
+        self.choice, self.state, self.button = QRadioButton(name), _label(small=True), QPushButton()
+        self.button.setAutoDefault(False)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        layout.addWidget(self.choice, 1)
+        layout.addWidget(self.state)
+        layout.addWidget(self.button)
+
+
 class _Languages(QFrame):
     """How many words a model got wrong in the language of the book and in some that many people speak."""
 
@@ -187,6 +204,16 @@ class ModelsWindow(QDialog):
         hint.addStretch()
         left.addLayout(hint)
         left.addStretch()
+        left.addWidget(_label("Runs on", bold=True))
+        self.programs, cards = [], QButtonGroup(self)
+        for place in range(listener.runs_on.count()):
+            program = _Program(listener.runs_on.itemData(place), listener.runs_on.itemText(place))
+            cards.addButton(program.choice)
+            program.choice.setChecked(place == listener.runs_on.currentIndex())
+            program.choice.toggled.connect(lambda on, place=place: on and listener.runs_on.setCurrentIndex(place))
+            program.button.clicked.connect(lambda _, program=program: self._get_or_remove(program))
+            self.programs.append(program)
+            left.addWidget(program)
 
         self.name, self.star, self.about = _label(bold=True), _star(), _label(wraps=True)
         font = self.name.font()
@@ -221,11 +248,12 @@ class ModelsWindow(QDialog):
         self.open = self._button("Open folder", self._open_folder)
         self.remove = self._button("Delete download", self._remove)
         self.use, self.close_button = self._button("", self._use), self._button("Close", self.reject)
+        self.rest = self._button("", lambda: self._download(self.model))
         bottom = QHBoxLayout()
         bottom.addWidget(self.total)
         bottom.addWidget(self.open)
         bottom.addStretch()
-        for button in (self.remove, self.use, self.close_button):
+        for button in (self.remove, self.rest, self.use, self.close_button):
             bottom.addWidget(button)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -320,19 +348,39 @@ class ModelsWindow(QDialog):
         self.total.setText((f"{len(ours)} model{'' if len(ours) == 1 else 's'}, "
                             f"{room.text(sum(map(self.shelf.size, ours)))}. " if ours else "No models yet. ")
                            + (f"{free.free / room.GB:.0f} GB free on the disk." if free else ""))
-        needed = sum(download.size for download, _ in self.shelf.needed(model, listener.card))
-        possible = not self.shelf.must_install
+        must_install = self.shelf.must_install
+        size = room.text(sum(download.size for download, _ in self.shelf.missing(model, listener.card)))
         self.remove.setVisible(bool(there and model.file) and not busy)
+        # A model from an earlier version came without these.
+        self.rest.setVisible(bool(there and self.shelf.extras(model)) and not busy)
+        self.rest.setText(f"Download the rest, {room.text(sum(file.size for file, _ in self.shelf.extras(model)))}")
+        self.rest.setToolTip(wrap("What finds speech after music" + (", and the version for English books" if model.english else "")))
         self.use.setVisible(not busy)
-        self.use.setText("Use this model" if there else f"Download {room.text(needed)}")
-        self.use.setEnabled(bool(there) or possible)
-        self.use.setToolTip("" if there or possible else wrap("Install whisper.cpp first."))
+        self.use.setText("Use this model" if there else f"Download {size}")
+        self.use.setEnabled(bool(there) or not must_install)
+        self.use.setToolTip(wrap("" if there else "Install whisper.cpp first." if must_install else
+                                 f"With the program for: {listener.runs_on.currentText()}"
+                                 if self.shelf.needed(None, listener.card) else ""))
+        self._show_programs()
         self.close_button.setText("Stop" if busy else "Close")
         self.bar.setVisible(busy)
         self.note.setText(self.problem)
         self.note.setVisible(bool(self.problem))
-        for row in self.rows:
-            row.setEnabled(not busy)
+        for part in (*self.rows, *self.programs):
+            part.setEnabled(not busy)
+
+    def _show_programs(self):
+        """whisper.cpp for every card. On Linux, the user installs it."""
+        for program in self.programs:
+            there = bool(self.shelf.program(program.card))
+            size = self.shelf.program_size(program.card) if there else sum(
+                file.size for file, _ in self.shelf.needed(None, program.card))
+            can_get = there or bool(size)
+            program.state.setText((f"✓ Downloaded, {room.text(size)}" if size else "✓ Installed") if there else
+                                  room.text(size) if can_get else "Install whisper.cpp first")
+            program.button.setText("Delete" if there else "Download")
+            program.button.setAccessibleName(f"{program.button.text()} the program for {program.choice.text()}")
+            program.button.setVisible(bool(size))
 
     def _reason(self):
         if self.listener.card and self.model.key == speech.BETTER:
@@ -347,12 +395,14 @@ class ModelsWindow(QDialog):
             self.listener.choose_model(self.model)
             self.accept()
         else:
-            self._download()
+            self._download(self.model)
 
-    def _download(self):
-        model, card = self.model, self.listener.card
+    def _download(self, model, program=None):
+        """A model with all that it needs, or without one, only the program."""
+        card = program.card if program else self.listener.card
+        what = f"the program for: {program.choice.text()}" if program else str(model)
         none_before = not self.listener.on_disk
-        journal.say(f"Downloading {model}")
+        journal.say(f"Downloading {what}")
 
         def job(stopped, progress):
             self.shelf.get(model, stopped.is_set, self._teller(stopped), card)
@@ -361,7 +411,7 @@ class ModelsWindow(QDialog):
             journal.say(f"The download failed: {problem}" if problem else "The download is complete")
             self.problem = str(problem or "")
             self._changed(model if none_before else None)
-        self.problem = ""
+        self.problem = f"Downloading {what}"
         self.bar.setValue(0)
         self.work.start(job, then)
         self.show_model()
@@ -385,6 +435,22 @@ class ModelsWindow(QDialog):
         try:
             self.shelf.remove(model)
             journal.say(f"Deleted the speech model {model}")
+        except OSError as error:
+            self.problem = f"It could not be deleted: {error}"
+        self._changed()
+
+    def _get_or_remove(self, program):
+        name = program.choice.text()
+        if not self.shelf.program(program.card):
+            self._download(None, program)
+            return
+        if MessageBox.question(self, "Delete download", f"Delete the program for: {name}?",
+                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.problem = ""
+        try:
+            self.shelf.remove_program(program.card)
+            journal.say(f"Deleted the speech program for: {name}")
         except OSError as error:
             self.problem = f"It could not be deleted: {error}"
         self._changed()

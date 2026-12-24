@@ -504,7 +504,6 @@ class Window(QMainWindow):
         for button in (self.update_button, self.selected_button, self.start_button):
             button.setFixedWidth(widest)
             buttons.addWidget(button)
-        self._show_place()
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -516,6 +515,7 @@ class Window(QMainWindow):
         layout.addLayout(grid)
         layout.addWidget(self.left)
         layout.addLayout(buttons)
+        self._show_place()          # not before these parts are in the window, or they would be windows for a moment
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.splitter.addWidget(body)

@@ -7,8 +7,8 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-    QProgressBar, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QProgressBar, QPushButton, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -53,7 +53,9 @@ def _read_number(text):
     return number if 0 <= number < 1e6 else None
 
 
-def _card_name(card):
+def card_name(card):
+    if not card:
+        return "Processor"
     return f"{card.name} ({'CUDA' if card.kind == 'cuda' else 'Vulkan'})"
 
 
@@ -63,7 +65,7 @@ def chosen_card(cards):
     saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is from version 1.7-rc2
     if saved == "Processor":
         return None
-    return next((card for card in cards if _card_name(card) == saved),
+    return next((card for card in cards if card_name(card) == saved),
                 next((card for card in cards if not card.built_in), None))
 
 
@@ -143,23 +145,17 @@ def time_left(spent, share, shown=False):
 class _Task:
     """Listens to one book after another with the same settings, outside the window. Without cloud, it does so on this
     computer. The language can be None, for that of each book. missing is how chapters that are missing are looked for:
-    empty for not at all, "same" for the same model, or the Model for that. english is whether there is a book in that."""
+    empty for not at all, "same" for the same model, or the Model for that."""
 
-    def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name, english=False):
+    def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
         self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
-        self.words, self.missing, self.pace_name, self.english = words, missing, pace_name, english
+        self.words, self.missing, self.pace_name = words, missing, pace_name
         self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
         self.read, self.reading = 0, 0          # seconds of books, and how long it took to find their pauses
 
     @property
     def better(self):
         return self.missing if isinstance(self.missing, speech.Model) else None
-
-    def prepare(self, stopped, tell):
-        if not self.cloud:
-            for model in filter(None, (self.model, self.better)):
-                self.shelf.get(model, stopped, lambda share, name=model: tell(f"Downloading {name}", share), self.card,
-                               self.english)
 
     def _engine(self, book, model):
         language = speech.language_of(audio_language(book)) if self.language is None else self.language
@@ -254,7 +250,8 @@ class ListenDialog(QDialog):
         self.local_model, self.model = QComboBox(), QComboBox(editable=True)
         self.model.setInsertPolicy(QComboBox.NoInsert)
         self.model.lineEdit().setPlaceholderText("Name of the model")
-        self.manage = self._button("Manage models…", self.manage_models)
+        self.manage = self._button("Manage…", self.manage_models)
+        self.manage.setAccessibleName("Manage the models and what they run on")
         self.get_list = self._button("Get list", self.ask_models)
         self.address = QLineEdit(placeholderText="https://example.com/v1 or http://localhost:8000/v1")
         self.key = QLineEdit(echoMode=QLineEdit.Password)
@@ -273,11 +270,20 @@ class ListenDialog(QDialog):
         self.form.addRow("What to do:", self.what)
         self.form.addRow("Listen with:", self.where)
         self.address_line = self._line("Address:", self.address)
-        self.local_line = self._line("Model:", self.local_model, self.manage)
         self.model_line = self._line("Model:", self.model, self.get_list)
         self.key_line = self._line("Your key:", self.key, self.get_key)
         self.runs_on = QComboBox()
-        self.form.addRow("Runs on:", self.runs_on)
+        # The button is as high as both lines, because it is about both.
+        self.local_line = QWidget()
+        self.local_grid = QGridLayout(self.local_line)
+        self.local_grid.setContentsMargins(0, 0, 0, 0)
+        for row, (name, choice) in enumerate((("Model:", self.local_model), ("Runs on:", self.runs_on))):
+            self.local_grid.addWidget(QLabel(name, buddy=choice), row, 0)
+            self.local_grid.addWidget(choice, row, 1)
+        self.local_grid.addWidget(self.manage, 0, 2, 2, 1)
+        self.local_grid.setColumnStretch(1, 1)
+        self.manage.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        self.form.addRow(self.local_line)
         self.show_cards(graphics.cards())
         self.more = QToolButton(autoRaise=True, toolButtonStyle=Qt.ToolButtonTextBesideIcon)
         self.shows_more = _saved("more") == "yes"
@@ -371,7 +377,7 @@ class ListenDialog(QDialog):
         self.local_model.blockSignals(True)
         self.local_model.clear()
         for model in there or [best]:
-            self.local_model.addItem(str(model) if there else f"{model} ({room.text(model.download_size)} to download)", model)
+            self.local_model.addItem(str(model) if there else f"{model} (not downloaded yet)", model)
             if model == best:
                 row = self.local_model.count() - 1
                 self.local_model.setItemIcon(row, look.icon("star", look.tone(self.palette(), "odd")))
@@ -417,9 +423,8 @@ class ListenDialog(QDialog):
         self.missing.addItem("Search that whole part of the book", "same")
         for other in speech.MODELS if self.is_local and model.effort else ():
             there = self.shelf.model(other)
-            if other.effort > model.effort and (there or other.key == speech.BETTER):
-                self.missing.addItem(f"Search it with {other}"
-                                     + ("" if there else f" ({room.text(other.download_size)} to download)"), other)
+            if other.effort > model.effort and there:
+                self.missing.addItem(f"Search it with {other}", other)
         keys = [getattr(self.missing.itemData(n), "key", self.missing.itemData(n)) for n in range(self.missing.count())]
         self.missing.setCurrentIndex(keys.index(chosen) if chosen in keys else 1)
         self.missing.blockSignals(False)
@@ -449,11 +454,8 @@ class ListenDialog(QDialog):
         return self.way if isinstance(self.way, speech.Model) else None
 
     def _needed(self):
-        """What has to be downloaded first."""
-        needed = {}
-        for model in filter(None, (self.local_model.currentData(), self.better)) if self.is_local else ():
-            needed |= {name: download for download, name in self.shelf.needed(model, self.card)}
-        return needed.values()
+        """Whether something has to be downloaded first."""
+        return self.is_local and bool(self.shelf.needed(self.local_model.currentData(), self.card))
 
     def _chose_names(self, row):
         """The last entry asks for a file, whose names become an entry of their own."""
@@ -483,9 +485,8 @@ class ListenDialog(QDialog):
     def show_cards(self, cards):
         """The choice of the last time, and otherwise the best card that is not a part of the processor."""
         self.runs_on.clear()
-        for card in cards:
-            self.runs_on.addItem(_card_name(card), card)
-        self.runs_on.addItem("Processor", None)
+        for card in (*cards, None):
+            self.runs_on.addItem(card_name(card), card)
         chosen = chosen_card(cards)
         self.runs_on.setCurrentIndex(cards.index(chosen) if chosen else len(cards))
 
@@ -722,16 +723,14 @@ class ListenDialog(QDialog):
         missing = self._if_missing()
         searching = missing and Fact(
             "search", "If chapters are missing", missing[0], missing[1], "Only for the hours where they should be",
-            tip="If it finds no chapters at all, it looks for music between them, which may download up to 9 MB.")
+            tip="If it finds no chapters at all, it looks for music between them.")
         if self.is_local:
             yield self._memory_fact(self.local_model.currentData(), self.better)
-            if needed := sum(download.size for download in self._needed()):
-                there = room.disk(self.shelf.folder)
-                short = there and needed > there.free
-                yield Fact("download", "Download", room.text(needed), "once",
-                           "There is too little room on the disk." if short else
-                           f"{there.free / room.GB:.0f} GB free on the disk" if there else "",
-                           ((ODD if short else FULL, 0, needed / max(1, there.free)),) if there else ())
+            if not self.shelf.must_install and self._needed():
+                model = self.local_model.currentData()
+                yield Fact("download", "Before you start", "Get the model" if not self.shelf.model(model) else "Get the program",
+                           "", f"{model} is not downloaded yet." if not self.shelf.model(model) else
+                           f"Nothing is downloaded yet that works with: {card_name(self.card)}.")
             if searching:
                 yield searching
             yield Fact("private", "Privacy", "Stays here", "", "Nothing leaves this computer")
@@ -851,6 +850,13 @@ class ListenDialog(QDialog):
         self.more.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
         self.more.setText("More options" + (f"  ({', '.join(changed)})" if changed and not shown else ""))
 
+    def _line_up(self):
+        """Gives the names of the two lines beside the button the width of the others."""
+        names = [self.form.itemAt(row, QFormLayout.LabelRole) for row in range(self.form.rowCount()) if self.form.isRowVisible(row)]
+        self.local_grid.setColumnMinimumWidth(0, max(name.widget().sizeHint().width() for name in names if name))
+        self.local_grid.setHorizontalSpacing(self.form.horizontalSpacing())
+        self.local_grid.setVerticalSpacing(self.form.verticalSpacing())
+
     def _refresh(self):
         busy, service, local = self.work.busy, self.service, self.is_local
         listening_now = busy and not self.asking
@@ -864,16 +870,15 @@ class ListenDialog(QDialog):
         self.form.setRowVisible(self.model_line, not local and service.kind != "deepseek")
         self.form.setRowVisible(self.address_line, not local and not service.base)
         self.form.setRowVisible(self.key_line, not local)
-        self.form.setRowVisible(self.runs_on, local and self.runs_on.count() > 1)
         self._show_more()
         self._show_rates()
+        self._line_up()
         self._show_facts()
         self.bar.setVisible(listening_now)
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
-        needed = self._needed()
-        self.go.setText(f"Download {room.text(sum(d.size for d in needed))}" if needed else "Start")
+        self.go.setText("Choose what to download…" if not self.shelf.must_install and self._needed() else "Start")
         if local:
             ready = not self.shelf.must_install
         else:
@@ -888,31 +893,18 @@ class ListenDialog(QDialog):
 
     # ---- listening
 
-    def download(self, task):
-        """What is not there yet. After that, the speed is tested, so that the time is known before it starts."""
-        names = ", ".join(str(model) for model in filter(None, (task.model, task.better)))
-        journal.say(f"Downloading what listening needs, with the model {names}")
-
-        def then(_, problem):
-            journal.say(f"The download failed: {problem}" if problem else "The download is complete")
-            self._fill_local(self.local_model.currentData().key)
-            self._refresh()
-            self._tell(str(problem) if problem else "The download is complete.")
-        self._begin(lambda stopped, _: task.prepare(stopped.is_set, self._teller(stopped)), then)
-
     def start(self):
         self.look_again()
-        if not (task := self._task()):
-            return
         if self._needed():
-            self.download(task)
+            self.manage_models()
+            return
+        if not (task := self._task()):
             return
         known, book, memory, names = self.pauses, self.book, self.memory, self.names.currentData() or []
         check = self.chapters if self.checks else ()
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
-            task.prepare(stopped.is_set, tell)
             return task.listen(book, known, memory, tools, tell, names, check)
 
         def then(answer, problem):
@@ -947,7 +939,7 @@ class ListenDialog(QDialog):
         model = self.local_model.currentData()
         return _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
                      self.words.text().split(","), self.way,
-                     self._pace_name(model), "en" in self.languages())
+                     self._pace_name(model))
 
     def languages(self):
         """Those of the books, with an empty text for one that is not known."""

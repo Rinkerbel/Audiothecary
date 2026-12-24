@@ -405,18 +405,10 @@ class Shelf:
         """Whether the program is missing and the app cannot download it."""
         return sys.platform != "win32" and not self.program()
 
-    def speech_finder(self, stopped=lambda: False):
-        """(program, its model) after downloading what is not there, or None if that is impossible."""
-        model = self.folder / _SILERO
-        if sys.platform == "win32" and not self.program(name=SPEECH_FINDER):
-            fetch(PROGRAM, self.folder / "program.zip", stopped)
-            self._unpack(self.folder / "program.zip")
-        program = self.program(name=SPEECH_FINDER)
-        if not program:
-            return None
-        if not model.is_file():
-            fetch(VOICES, model, stopped)
-        return program, model
+    def speech_finder(self):
+        """(program, its model), or None if they are not there."""
+        program, model = self.program(name=SPEECH_FINDER), self.folder / _SILERO
+        return (program, model) if program and model.is_file() else None
 
     def model(self, model, language=""):
         """Its file, or None. That for only English is used for English, if it is there."""
@@ -438,10 +430,10 @@ class Shelf:
         own = sorted(path for path in self.folder.glob("ggml-*.bin") if path.name not in names)
         return known + [Model(path.stem.removeprefix("ggml-")) for path in own]
 
-    def needed(self, model, card=None):
-        """[(Download, name)] that is not there yet."""
-        needed = [(file, name) for file, name in model.downloads
-                  if not (self.folder / name).is_file()] if not self.model(model) else []
+    def needed(self, model=None, card=None):
+        """[(Download, name)] of what this model does not work without and is not there yet. Without a model, it is only the
+        program."""
+        needed = [(model.file, model.file_name)] if model and model.file and not self.model(model) else []
         if sys.platform == "win32" and not self.program(card):
             folder = _FOLDERS[card and card.kind]
             needed.insert(0, (GPU_PROGRAM if folder == "program-gpu" else PROGRAM, folder + ".zip"))
@@ -449,9 +441,23 @@ class Shelf:
                 needed.insert(1, (VULKAN, "vulkan.zip"))
         return needed
 
-    def get(self, model, stopped=lambda: False, progress=lambda share: None, card=None, english=False):
-        """With english, also what is only for that and is not there yet. It goes on without that if it has to."""
-        needed = self.needed(model, card)
+    def extras(self, model):
+        """[(Download, name)] that belongs to it and is not there yet, but it also works without: the version for only
+        English, and what finds the places where somebody speaks."""
+        extras = [(file, name) for file, name in model.downloads[1:] if not (self.folder / name).is_file()]
+        if sys.platform == "win32" and not self.program(name=SPEECH_FINDER):
+            extras.append((PROGRAM, "program.zip"))
+        if (sys.platform == "win32" or self.program(name=SPEECH_FINDER)) and not (self.folder / _SILERO).is_file():
+            extras.append((VOICES, _SILERO))
+        return extras
+
+    def missing(self, model=None, card=None):
+        """[(Download, name)] of all that is not there yet: what is needed, and the extras of the model."""
+        both = {name: file for file, name in [*self.needed(model, card), *(self.extras(model) if model else ())]}
+        return [(file, name) for name, file in both.items()]
+
+    def get(self, model=None, stopped=lambda: False, progress=lambda share: None, card=None):
+        needed = self.missing(model, card)
         total, before = sum(download.size for download, _ in needed), 0
         for download, name in needed:
             fetch(download, self.folder / name, stopped,
@@ -461,11 +467,6 @@ class Shelf:
             elif name.endswith(".zip"):
                 self._unpack(self.folder / name)
             before += download.size
-        if english and model.english and not (self.folder / model.english_name).is_file():
-            try:
-                fetch(model.english, self.folder / model.english_name, stopped, progress)
-            except SpeechFailed:
-                pass
 
     def _unpack(self, file):
         """First under another name, so that a program that is there is also complete."""
@@ -497,13 +498,20 @@ class Shelf:
             part.unlink(missing_ok=True)
 
     def remove(self, model):
-        """Also the program, if no model is left that needs it."""
         for name in {model.file_name, *(name for _, name in model.downloads)}:
             (self.folder / name).unlink(missing_ok=True)
-        if not any(self.model(other) for other in self.models()):
-            (self.folder / _SILERO).unlink(missing_ok=True)
-            for name in _FOLDERS.values():
-                shutil.rmtree(self.folder / name, ignore_errors=True)
+
+    def program_size(self, card=None):
+        """Bytes on the disk."""
+        return sum(path.stat().st_size for path in (self.folder / _FOLDERS[card and card.kind]).rglob("*") if path.is_file())
+
+    def remove_program(self, card=None):
+        """An error if it is in use, and then it stays complete: Windows does not rename a folder with a running program."""
+        folder = self.folder / _FOLDERS[card and card.kind]
+        gone = folder.with_name("deleted")
+        shutil.rmtree(gone, ignore_errors=True)
+        os.replace(folder, gone)
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- the sound of the pieces
@@ -528,7 +536,7 @@ _FROM_TO = re.compile(r"start = ([\d.]+), end = ([\d.]+)")
 
 def voiceless(book, shelf, tools, progress=lambda share: None):
     """The stretches of the book without speech, as pauses in order. None if this computer has no program for that."""
-    if not (finder := shelf.speech_finder(tools.stopped)):
+    if not (finder := shelf.speech_finder()):
         return None
     program, model = finder
     starts, done = list(range(0, max(1, int(book.duration)), pauses.PIECE)), []

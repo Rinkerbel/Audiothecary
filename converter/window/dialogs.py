@@ -397,6 +397,7 @@ class TagEditor(QDialog):
 
     fields_changed = Signal(object)
     saved = Signal(object)      # the books that were just changed
+    when_drawn = None           # what to do once the window can be seen
 
     def __init__(self, books, parent=None, fields=None, lookup=None, start="", in_list=(),
                  tools=None, volumes=(), known=()):
@@ -470,8 +471,9 @@ class TagEditor(QDialog):
             button.setFocusPolicy(Qt.TabFocus)      # a click leaves the cursor in its field
             button.setToolTip(wrap(f"Saves this book ({key})"))
             bottom.addWidget(button)
-            button.setVisible(single)
-            if single:
+            if not single:
+                button.hide()
+            else:
                 button.clicked.connect(lambda _, s=step: self.go_to(self.at + s))
                 QShortcut(QKeySequence(key), self, activated=button.click)
         bottom.addWidget(box)
@@ -489,10 +491,16 @@ class TagEditor(QDialog):
         if start in ("chapters", "listen") and self.chapters:
             self.tabs.setCurrentIndex(1)
             if start == "listen":
-                QTimer.singleShot(0, self.chapters, self.chapters.find_by_listening)
+                self.when_drawn = self.chapters.find_by_listening
         if start in self.fields:
             self.fields[start].setFocus()
             QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.fields[start]))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if then := self.when_drawn:     # a window that opens before this one is drawn leaves it white until then
+            self.when_drawn = None
+            QTimer.singleShot(0, self.chapters, then)
 
     def _fill(self):
         """Build the form with what the books have."""

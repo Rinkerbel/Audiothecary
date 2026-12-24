@@ -152,7 +152,8 @@ class MetadataDialog(QDialog):
         self.remembered.setAutoDefault(False)
         self.remembered.setToolTip(wrap("Everything that the app remembers, to search in it or to forget some of it"))
         self.remembered.clicked.connect(lambda: self._open_remembered())
-        self.remembered.setVisible(bool(of))
+        if not of:
+            self.remembered.hide()
         self.warning = QLabel(wordWrap=True)        # about chapters of another recording
         self.warning.hide()
         self.box = OkCancel(self)

@@ -121,17 +121,16 @@ class ListenToBooks(ListenDialog):
     # ---- listening
 
     def start(self):
-        if not (task := self._task()):
-            return
         if self._needed():
-            self.download(task)
+            self.manage_models()
+            return
+        if not (task := self._task()):
             return
         checks = self.checks
         to_do = [(row, book) for row, book in enumerate(self.books) if row not in self.results]
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
-            task.prepare(stopped.is_set, tell)
             for row, book in to_do:
                 def about(text, share, row=row):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)

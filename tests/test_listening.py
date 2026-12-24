@@ -539,8 +539,8 @@ print("Speech segment 1: start = 1500.00, end = 2000.00")
 """)
     program.chmod(program.stat().st_mode | stat.S_IXUSR)
     shelf = speech.Shelf(tmp_path / "speech")
-    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped=None: (
-        target.parent.mkdir(exist_ok=True), target.write_text("model")))
+    shelf.folder.mkdir()
+    (shelf.folder / speech._SILERO).write_text("model")
     monkeypatch.setattr(speech.Shelf, "program", lambda self, card=None, name="": str(program))
     return shelf
 
@@ -549,27 +549,20 @@ print("Speech segment 1: start = 1500.00, end = 2000.00")
 def test_stretches_without_speech(tmp_path, finder, monkeypatch):
     monkeypatch.setattr(speech.pauses, "PIECE", 20)
     book, shares = recording(tmp_path / "a.wav", [40]), []
+    assert speech.Shelf(finder.folder).speech_finder()
     found = speech.voiceless(book, finder, TOOLS, shares.append)
     assert [(part.start, part.end) for part in found] == [(5, 15), (25, 35)] and shares[-1] == 1
     (finder.folder / speech._SILERO).write_text("broken")
     with pytest.raises(speech.SpeechFailed, match="failed to detect"):
         speech.voiceless(book, finder, TOOLS)
     monkeypatch.setattr(speech.Shelf, "program", lambda self, card=None, name="": "")
-    monkeypatch.setattr(speech.sys, "platform", "linux")
     assert speech.voiceless(book, finder, TOOLS) is None
 
 
-def test_windows_gets_what_finds_speech(tmp_path, monkeypatch):
-    fetched, packed = [], io.BytesIO()
-    with zipfile.ZipFile(packed, "w") as file:
-        file.writestr("Release/whisper-vad-speech-segments.exe", "x")
+def test_nothing_is_downloaded_while_listening(tmp_path, monkeypatch):
     monkeypatch.setattr(speech.sys, "platform", "win32")
-    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped: (
-        target.parent.mkdir(exist_ok=True), fetched.append(download), target.write_bytes(packed.getvalue())))
-    program, model = speech.Shelf(tmp_path / "speech").speech_finder()
-    assert program.endswith("segments.exe") and model.exists() and fetched == [speech.PROGRAM, speech.VOICES]
-    speech.Shelf(tmp_path / "speech").speech_finder()
-    assert len(fetched) == 2
+    monkeypatch.setattr(speech, "fetch", lambda *_: pytest.fail("a download"))
+    assert speech.Shelf(tmp_path / "speech").speech_finder() is None
 
 
 def test_what_was_heard_is_kept():
@@ -807,7 +800,7 @@ def test_windows_also_gets_the_program(tmp_path, monkeypatch):
         target.parent.mkdir(exist_ok=True),
         target.write_bytes(packed.getvalue() if download is speech.PROGRAM else b"model"), progress(1)))
     shelf, model, shares = speech.Shelf(tmp_path / "speech"), speech.MODELS[1], []
-    assert [name for _, name in shelf.needed(model)] == ["program.zip", model.file_name, model.english_name]
+    assert [name for _, name in shelf.needed(model)] == ["program.zip", model.file_name]
     shelf.get(model, progress=shares.append)
     assert shelf.program().endswith("whisper-cli.exe") and shelf.model(model) and not shelf.needed(model)
     assert shares[-1] == 1 and not (shelf.folder / "program.zip").exists()
@@ -816,7 +809,10 @@ def test_windows_also_gets_the_program(tmp_path, monkeypatch):
     shelf.get(model, card=graphics.CUDA)
     assert "program-gpu" in shelf.program(graphics.CUDA) and "program-gpu" not in shelf.program()
     shelf.remove(model)
-    assert not shelf.program() and not shelf.program(graphics.CUDA) and shelf.needed(model)
+    assert shelf.needed(model) and shelf.program()
+    assert shelf.program_size(graphics.CUDA) > 0
+    shelf.remove_program(graphics.CUDA)
+    assert shelf.program() and not shelf.program(graphics.CUDA) and not list(shelf.folder.glob("deleted*"))
 
 
 # ---------------------------------------------------------------- the window
@@ -894,9 +890,9 @@ def test_window_tells_what_the_computer_needs(listener, monkeypatch):
     assert f"Memory: {needs:.1f}" in listener.told() and "A first guess" in listener.told()
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
-    assert listener.go.text() == "Download 8 MB" and listener.go.isEnabled()
-    listener.show_cards([graphics.CUDA])        # its program is a larger download
-    assert listener.go.text() == "Download 671 MB" and listener.go.isEnabled()
+    assert listener.go.text().startswith("Choose") and listener.go.isEnabled() and "Get the program" in listener.told()
+    listener.show_cards([graphics.CUDA])
+    assert "NVIDIA graphics card (CUDA)" in listener.told()
     listener.show_cards([])
     listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
     listener._refresh()
@@ -904,15 +900,15 @@ def test_window_tells_what_the_computer_needs(listener, monkeypatch):
 
 
 def test_window_with_the_graphics_card(listener, monkeypatch):
-    assert listener.runs_on.isHidden()
+    assert listener.runs_on.currentText() == "Processor"
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener.show_cards([graphics.CUDA])
     listener._refresh()
     assert not listener.runs_on.isHidden() and "Graphics memory" in listener.told()
-    # Without a model, each of them gets the recommended one. Small comes with the one for only English.
-    assert listener.go.text() == "Download 1.2 GB" and "Large turbo" in listener.local_model.currentText()
+    # Without a model, each of them gets the recommended one.
+    assert "Get the model" in listener.told() and "Large turbo" in listener.local_model.currentText()
     listener.runs_on.setCurrentIndex(1)
-    assert listener.go.text() == "Download 370 MB" and "Small" in listener.local_model.currentText()
+    assert "Small" in listener.local_model.currentText()
     assert "The processor" in listener.told()
 
 
@@ -1187,13 +1183,14 @@ def test_the_window_tests_the_speed(listener, monkeypatch):
     assert listen_dialog._number("pace_reading") > 0 and not listener.testing
 
 
-def test_after_a_download_it_waits(listener, monkeypatch):
+def test_the_button_goes_to_the_models(listener, monkeypatch):
+    opened = []
     monkeypatch.setattr(speech.sys, "platform", "win32")
-    monkeypatch.setattr(speech.Shelf, "get", lambda *_: None)
+    monkeypatch.setattr(listen_dialog.ModelsWindow, "exec", lambda dialog: (opened.append(dialog.listener), dialog.done(0)))
     listener._refresh()
-    listener.start()
-    wait(lambda: not listener.work.busy)
-    assert "complete" in listener.note.text() and not listener.result() and not listener.go.isHidden()
+    listener.go.click()
+    listener.manage.click()
+    assert opened == [listener] * 2 and not listener.work.busy
 
 
 def test_tiles(listener):
@@ -1336,17 +1333,19 @@ def missing_ways(dialog):
 
 def test_ways_to_look_for_missing_chapters(listener):
     assert listener.way == "same" and "more per hour" in listener.told()
-    assert len(missing_ways(listener)) == 3 and "to download" in missing_ways(listener)[2]
+    assert len(missing_ways(listener)) == 2
+    downloaded(listener, speech.USUAL, speech.BETTER)       # only what is there is a choice
+    listener._fill_local(speech.USUAL)
+    listener._refresh()
+    assert missing_ways(listener)[2:] == ["Search it with Whisper Large turbo"]
     listener.missing.setCurrentIndex(2)
     listener.missing.activated.emit(2)
-    small, better = listener.local_model.currentData(), listener.better
-    assert better.key == speech.BETTER
-    sizes = sum(download.size for download, _ in listener.shelf.needed(small)) + better.download_size
-    assert room.text(sizes) in listener.go.text()
+    assert listener.better.key == speech.BETTER
     listener._keep()
     assert ListenDialog(listener.book, TOOLS).better.key == speech.BETTER
     downloaded(listener, "large-v3-q5_0")       # nothing is better than this one
-    listener.look_again()
+    listener._fill_local("large-v3-q5_0")
+    listener._refresh()
     assert len(missing_ways(listener)) == 2 and not listener.better
     choose(listener, "groq")
     assert len(missing_ways(listener)) == 2 and "150 requests more per hour" in listener.told()
@@ -1462,13 +1461,12 @@ def test_windows_gets_the_part_for_vulkan(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "fetch", lambda download, target, stopped, progress: (
         target.parent.mkdir(exist_ok=True), target.write_bytes(files.get(download, b"model"))))
     shelf, model = speech.Shelf(tmp_path / "speech"), speech.MODELS[1]
-    assert [download for download, _ in shelf.needed(model, RADEON)] == [
-        speech.PROGRAM, speech.VULKAN, model.file, model.english]
+    assert [download for download, _ in shelf.needed(model, RADEON)] == [speech.PROGRAM, speech.VULKAN, model.file]
     shelf.get(model, card=RADEON)
     program = speech.Path(shelf.program(RADEON))
     assert program.with_name("ggml-vulkan.dll").read_text() == "ggml-vulkan.dll" and not shelf.needed(model, RADEON)
     assert sorted(path.name for path in program.parent.iterdir()) == ["ggml-vulkan.dll", "whisper-cli.exe"]
-    assert not shelf.program() and not list(shelf.folder.glob("*.zip"))
+    assert not list(shelf.folder.glob("*.zip"))
     program.with_name("ggml-vulkan.dll").unlink()       # as if it stopped halfway
     assert not shelf.program(RADEON) and len(shelf.needed(model, RADEON)) == 2
     files[speech.VULKAN] = packed("something else")
@@ -1490,6 +1488,6 @@ def test_models_that_are_deleted_by_hand(listener):
     small.unlink()
     listener._refresh()             # before the window knows
     listener.event(QEvent(QEvent.WindowActivate))
-    assert listener.local_model.currentText() == "Whisper Small (362 MB to download)"
-    assert "No longer in the folder: small-q5_1, mine." in listener.note.text() and "Download" in listener.go.text()
+    assert listener.local_model.currentText() == "Whisper Small (not downloaded yet)"
+    assert "No longer in the folder: small-q5_1, mine." in listener.note.text()
     listener.look_again()
