@@ -31,6 +31,7 @@ from converter.audio.joining import JoinStore
 from converter.books import book_list, checks, data_folder, fill, settings, suggestions
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
+from converter.books.history import History
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
 from converter.online import lookup, source_files
@@ -149,10 +150,14 @@ class Window(QMainWindow):
         self.model = BookModel()
         self.model.set_columns(settings.load_columns(self.store))
         self.model.edited.connect(lambda row: self._edited([row]))
+        self.history = History(self.model.rows)
+        for keys, redo in (("Ctrl+Z", False), ("Ctrl+Y", True), ("Ctrl+Shift+Z", True)):
+            QShortcut(QKeySequence(keys), self, lambda redo=redo: self.undo(redo))
         for changed in (self.model.rowsInserted, self.model.modelReset):
             changed.connect(lambda *_: self.saving.start())
         self.job, self.tools = [], None
         self.updating, self.not_converted, self.no_edits, self.outcome = False, 0, 0, {}
+        self.old_covers = {}        # row: what was in a file that is written again, see History
         self.was_stopped, self.grown = False, 0
         self.reading, self.running = 0, False
         self.stop, self.closing = threading.Event(), threading.Event()
@@ -646,10 +651,10 @@ class Window(QMainWindow):
 
     def _list_loaded(self, books, bad):
         known = self._originals()
-        rows = [Row(book) for book in books
-                if not known & {engine.real(path) for path in book.originals}]
-        for row in rows:
-            self.edits.apply(row.book)
+        books = [book for book in books if not known & {engine.real(path) for path in book.originals}]
+        for book in books:
+            self.edits.apply(book)
+        rows = list(map(Row, books))
         self.restoring = False
         self.model.add(*rows)
         self.saving.start()
@@ -729,7 +734,8 @@ class Window(QMainWindow):
                 continue        # it was removed, or is something else now
             if new:
                 self.edits.apply(new)
-                row.book, different = new, True
+                row.use(new)
+                different = True
                 self.saving.start()
             different |= self._mark(row, gone)
         if different:
@@ -773,9 +779,7 @@ class Window(QMainWindow):
 
     def _remove_missing(self):
         if not self.running:
-            self.model.remove([row for row in self.rows if row.status == MISSING])
-            self._selection_changed()
-            self._refresh()
+            self._take_out([row for row in self.rows if row.status == MISSING])
 
     def _reading_done(self, found):
         self.reading -= 1
@@ -787,18 +791,22 @@ class Window(QMainWindow):
 
     def _remove_selected(self):
         if not self.running:
-            self.model.remove(self.table.selected_rows())
-            self._selection_changed()
-            self._refresh()
+            self._take_out(self.table.selected_rows())
 
     def _clear(self):
-        self.model.remove(list(self.rows))
+        self._take_out(list(self.rows))
+
+    def _take_out(self, rows):
+        self.history.removed(rows)
+        self.model.remove(rows)
         self._selection_changed()
         self._refresh()
 
     # ---- editing
 
     def _edited(self, rows):
+        """Every edit of books ends up here, so this is also where it can be undone from."""
+        self.history.edited(rows)
         self.look_again.start()
         try:
             self.edits.remember([row.book for row in rows])
@@ -814,6 +822,30 @@ class Window(QMainWindow):
                 row.status, row.detail = "Done", ""
         self.model.refresh()
         self._selection_changed()
+
+    def undo(self, redo=False):
+        """One step back, or forth again. Nothing in a file changes."""
+        if self.running or self.reading and self.restoring:
+            return
+        step = self.history.go(redo)
+        if not step:
+            self.left.setText(f"There is nothing to {'redo' if redo else 'undo'}.")
+            return
+        rows = [row for row, *_ in step.changed]
+        if step.removed and redo:
+            self.model.remove([row for _, row in step.removed])
+        elif step.removed:
+            there = self._originals()       # one may have been added again in the meantime
+            back = [(place, row) for place, row in step.removed
+                    if not there & {engine.real(path) for path in row.book.originals}]
+            self.model.restore(back)
+            rows = [row for _, row in back]
+        self.table.show_row(rows[0]) if len(rows) == 1 else self.table.select_rows(rows)
+        self._edited(rows)
+        self._refresh()
+        if step.removed and not redo:
+            self.check_files()
+        self.left.setText(f"{'Redone' if redo else 'Undone'}: {step}.")
 
     # ---- several files as one book
 
@@ -855,6 +887,7 @@ class Window(QMainWindow):
 
     def _exchange(self, rows, books):
         """Other rows for the same files."""
+        self.history.forget(rows)
         self.model.remove(rows)
         new = [Row(book) for book in books]
         for row in new:
@@ -1091,7 +1124,8 @@ class Window(QMainWindow):
                 rows[number].book.set_cover(choice.cover)
                 self._edited([rows[number]])
             dialog.taken.connect(use)
-            dialog.exec()
+            with self.history.together():
+                dialog.exec()
             self._remember_lookup()
 
     def set_fields(self, fields):
@@ -1193,6 +1227,11 @@ class Window(QMainWindow):
             if applies:
                 menu.addAction(text, action).setEnabled(ready)
 
+        for redo, name, keys in ((False, "Undo", "Ctrl+Z"), (True, "Redo", "Ctrl+Y")):
+            step = self.history.next(redo)
+            add(f"{name} {step}\t{keys}", lambda redo=redo: self.undo(redo), step)
+        if not menu.isEmpty():
+            menu.addSeparator()
         add("Edit book…" if one else "Edit books…", lambda: self.edit_tags(), there)
         add("Fill in from files…", self.fill_in, there)
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
@@ -1591,6 +1630,8 @@ class Window(QMainWindow):
                     self.signals.finished.emit(row, MISSING, about)
                     return
                 stage = lambda text: self.signals.stage.emit(row, text)
+                if replacing or update and target == row.book.path:
+                    covers[row] = self.history.cover_in_file(row, tools)
                 same_file = row.made and row.made[0] == target
                 # Not for what follows once a finished file is in its place.
                 can_stop = tools.until(self.stop, log)
@@ -1671,6 +1712,7 @@ class Window(QMainWindow):
 
         # All encoding goes through one queue, so there are never more processes than asked for. Each
         # book waits for its turn to join it, so they are converted in the order of the list.
+        covers = self.old_covers
         turns = [threading.Event() for _ in range(len(job) + 1)]
         turns[0].set()
         with ThreadPoolExecutor(processes) as parts_pool:
@@ -1752,7 +1794,9 @@ class Window(QMainWindow):
         self.covers.forget()
         if row.book.files:
             self._remember_joins(self.joins.forget, row.book)
-        row.book = book
+        written = row.book.new_cover
+        row.use(book)
+        self.history.rewritten(row, self.old_covers.pop(row, None), written)
         self.saving.start()
 
     def _finished(self, row, status, detail):

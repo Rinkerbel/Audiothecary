@@ -1216,12 +1216,14 @@ def test_the_menu_only_has_what_applies(window, m4b, tmp_path):
     window.running = True
     assert menu()[0][0] == "Edit books…*" and menu()[1] == ["Join into one book…*"]
     window.running = False
+    window._edited(window.rows)
     next(a for a in window._book_menu().actions() if a.text() == "Discard all edits").trigger()
-    assert not any(row.book.is_edited() for row in window.rows) and "Discard all edits" not in menu()[0]
+    assert not any(row.book.is_edited() for row in window.rows) 
+    assert menu()[:2] == [["Undo author and narrator of 2 books\tCtrl+Z"], ["Edit books…", *editing[:2], "Swap author and narrator"]]
     # Several books can get one cover with a click on it.
     assert next(a for a in window._cover_menu().actions() if a.text() == "Choose another cover…").isEnabled()
     window.table.clearSelection()
-    assert menu() == [[], [], [], []]
+    assert menu()[1:] == [[], [], [], []]
 
 
 def test_show_converted_file_only_with_one(window, m4b, monkeypatch):

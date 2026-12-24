@@ -93,12 +93,15 @@ the list, right-click it and choose **Remove missing books**.
 - **Chapters** in the tag editor of one book changes their names and when they start, see below.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,
   converting it again only updates its tags, cover and chapters.
+- **Ctrl+Z** undoes the last edit, also of many books at once and also **Remove from list**, and **Ctrl+Y** or
+  **Ctrl+Shift+Z** brings it back. It goes back up to 100 steps, until you close the app. Joining and separating cannot
+  be undone that way. Files do not change: if the tags were written already, press **Update tags** again.
 - **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
   selected (Ctrl+A selects all). If a book has a converted file, that one is updated, and the original is not touched. Use it once for
   books that an older version converted, so that they get the tags described below.
 - If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
-  `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. As in other
-  tag editors, this cannot be undone. Other kinds of files are skipped.
+  `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. No copy of the
+  old tags is kept, so only **Ctrl+Z** and then **Update tags** brings them back, until you close the app. Other kinds of files are skipped.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only

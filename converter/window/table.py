@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from converter.audio import engine
 from converter.books.fields import INFO, STORED_AS, default_columns, info_column
+from converter.books.history import State
 from converter.books.sizes import size_text
 from converter.window import look, widgets
 from converter.window.widgets import PADDING, Header, NumberBox, column_line, line_color, paint_sheets, wrap
@@ -42,6 +43,14 @@ class Row:
     there: bool = False         # whether it has a converted file
     remarks: tuple = ()         # what Check books says about it
     colored: str = ""           # the status that the list shows
+    known: object = None        # what the book had after the last edit, see history.py
+
+    def __post_init__(self):
+        self.use(self.book)
+
+    def use(self, book):
+        """Show this book, which was read from the file again."""
+        self.book, self.known = book, State.of(book)
 
     @property
     def running(self):
@@ -310,6 +319,14 @@ class BookModel(QAbstractTableModel):
             self.beginInsertRows(QModelIndex(), len(self.rows), len(self.rows) + len(rows) - 1)
             self.rows.extend(rows)
             self.endInsertRows()
+
+    def restore(self, entries):
+        """Put rows back that were removed, as (place, row)."""
+        self.beginResetModel()
+        for place, row in entries:
+            self.rows.insert(place, row)
+        self.cells.clear()
+        self.endResetModel()
 
     def remove(self, rows):
         self.beginResetModel()
