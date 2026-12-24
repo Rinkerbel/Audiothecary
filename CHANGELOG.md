@@ -146,7 +146,8 @@ The text under a version becomes the text of its release on GitHub.
   **Copied books** on the desktop as proposal, and you can change it after a drop. Before, they could be in the folder for
   temporary files, where Windows can delete them. Such books in the list are moved at the next start, with your edits. The
   app cannot change files on the device itself, and says so: copy them back when you are done.
-- The line at the bottom has the progress of everything, and takes no room when there is nothing to say.
+  You can drop more while it copies: each book is in the list as soon as it is there, and you can skip one or stop all.
+- One line at the bottom has the progress of everything, with the text beside its bar. Nothing moves when it comes or goes.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the

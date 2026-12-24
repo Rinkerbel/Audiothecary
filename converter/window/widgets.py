@@ -407,7 +407,7 @@ class OneLine(QLabel):
 
     def __init__(self, side=Qt.ElideRight):
         super().__init__(textFormat=Qt.PlainText)
-        self.whole, self.side = "", side
+        self.whole, self.side, self.tip = "", side, ""       # tip can be another tooltip
         self.setMinimumWidth(80)
 
     def text(self):
@@ -424,7 +424,7 @@ class OneLine(QLabel):
     def _fit(self):
         line = self.fontMetrics().elidedText(self.whole, self.side, self.width())
         super().setText(line)
-        self.setToolTip(wrap(self.whole) if line != self.whole else "")
+        self.setToolTip(wrap(self.tip or (self.whole if line != self.whole else "")))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

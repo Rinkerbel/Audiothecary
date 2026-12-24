@@ -9,16 +9,16 @@ import ctypes
 import filecmp
 import os
 import re
-import shutil
 import struct
 import sys
 import tempfile
 import uuid
+from contextlib import contextmanager
 from ctypes import POINTER, byref, c_uint32, c_uint64, c_void_p, c_wchar_p
 from dataclasses import dataclass
 from pathlib import Path
 
-from converter.audio.engine import EXTENSIONS, OUTPUT_FOLDER, Cancelled, real
+from converter.audio.engine import EXTENSIONS, OUTPUT_FOLDER, real
 
 FORMAT = 'application/x-qt-windows-mime;value="Shell IDList Array"'       # what Qt calls it
 VIRTUAL = 'application/x-qt-windows-mime;value="FileGroupDescriptorW"'
@@ -40,6 +40,7 @@ class Found:
     item: object = None         # on a phone
     path: Path | None = None    # or a file of this computer
     held: bool = False          # whether that is a link which only hold() made
+    key: object = None          # tells it from all other files, if that is known
 
     def chunks(self):
         if self.path:
@@ -183,7 +184,7 @@ def _find(item, subfolder, found, go_on):
             for inside in item.items():
                 _find(inside, subfolder / _clean(name), found, go_on)
     elif _is_wanted(name, subfolder):
-        found.append(Found(_clean(name), subfolder, item.size(), item))
+        found.append(Found(_clean(name), subfolder, item.size(), item, key=item.text(5, c_uint32(0x80028000)) or None))
 
 
 def _place(folder, name, number):
@@ -236,7 +237,7 @@ def _give_name(source, folder, name, only_link):
     raise CannotCopy("There is no free name for it.")
 
 
-def _keep_one(one, folder, tell, go_on):
+def keep_one(one, folder, tell, go_on):
     """The path of the copy, which only gets its name once it is complete."""
     folder = folder / one.subfolder
     folder.mkdir(parents=True, exist_ok=True)
@@ -259,62 +260,43 @@ def _keep_one(one, folder, tell, go_on):
         part.unlink(missing_ok=True)
 
 
-def _quiet(*_):
-    pass
-
-
-def keep(found, folder, tell=_quiet, go_on=_quiet):
-    """Brings what was found into the folder, in the same order. Gives the paths, and what went wrong as text.
-
-    go_on() can raise Cancelled, which only removes the unfinished copy. tell(number, count, name, bytes, all bytes) hears
-    how far it is.
-    """
-    paths, name = [], ""
+@contextmanager
+def connected():
+    """Windows wants to know in which way a thread uses it. What look() finds can only be used in here."""
+    started = ctypes.windll.ole32.CoInitializeEx(None, 2 | 4) >= 0      # one thread, and nothing from the time of Windows 3
     try:
-        folder = Path(folder)
-        folder.mkdir(parents=True, exist_ok=True)
-        disk = os.stat(folder).st_dev
-        wanted = sum(one.size for one in found if not one.path or os.stat(one.path).st_dev != disk)
-        free = shutil.disk_usage(folder).free
-        if wanted and wanted + SPARE > free:
-            raise CannotCopy(f"There is not enough space in {folder}: {wanted / 1e9:.1f} GB are needed, and {free / 1e9:.1f} GB "
-                             "are free.")
-        for number, one in enumerate(found, 1):
-            go_on()
-            name = one.name
-            say = lambda done, number=number, one=one: tell(number, len(found), one.name, done, one.size)
-            say(0)
-            paths.append(_keep_one(one, folder, say, go_on))
-        return paths, ""
-    except Cancelled:
-        return paths, ""
-    except CannotCopy as error:
-        return paths, f"{name}: {error}" if name else str(error)
-    except OSError as error:            # the disk is full, or the folder cannot be written to
-        return paths, f"{name}: {error.strerror or error}" if name else str(error)
+        yield
     finally:
-        release(found)
-
-
-def copy(data, folder, tell=_quiet, go_on=_quiet):
-    """keep() for what was dropped from a phone, in a thread of its own."""
-    ole, shell, found = ctypes.windll.ole32, ctypes.windll.shell32, []
-    started = ole.CoInitializeEx(None, 2 | 4) >= 0      # one thread, and nothing from the time of Windows 3
-    try:
-        for number in _ids(data):
-            item = c_void_p()
-            _check(shell.SHCreateItemFromIDList(number, _ITEM, byref(item)))
-            _find(_Com(item), Path(), found, go_on)
-        return keep(found, folder, tell, go_on)
-    except Cancelled:
-        return [], ""
-    except CannotCopy as error:
-        return [], str(error)
-    finally:
-        found.clear()
-        item = None
         if started:
-            ole.CoUninitialize()
+            ctypes.windll.ole32.CoUninitialize()
+
+
+def count(data):
+    """How many things were dropped, without asking anybody."""
+    return len(_ids(data))
+
+
+def names(data):
+    """What they are called. Windows mostly knows that without asking the device."""
+    found = []
+    for number in _ids(data):
+        name = c_wchar_p()
+        if ctypes.windll.shell32.SHGetNameFromIDList(number, 0, byref(name)) >= 0:
+            found.append(name.value or "")
+            ctypes.windll.ole32.CoTaskMemFree(name)
+        else:
+            found.append("")
+    return found
+
+
+def look(data, go_on):
+    """Found for all books in what was dropped."""
+    found = []
+    for number in _ids(data):
+        item = c_void_p()
+        _check(ctypes.windll.shell32.SHCreateItemFromIDList(number, _ITEM, byref(item)))
+        _find(_Com(item), Path(), found, go_on)
+    return found
 
 
 # ---------------------------------------------------------------- the folder for temporary files
@@ -367,18 +349,20 @@ def hold(paths):
 
 def hold_file(path, subfolder, temporary, found, gone):
     try:
-        size = path.stat().st_size
+        facts = path.stat()
     except OSError:
         gone.append(path.name)
         return
+    one = Found(path.name, subfolder, facts.st_size, path=path, key=(str(path), facts.st_size, facts.st_mtime_ns))
+    found.append(one)
     try:
         if not temporary:
             raise OSError("It is not in danger")
         link = Path(temporary) / f"voice-converter-{uuid.uuid4().hex}{path.suffix}"
         os.link(path, link)
-        found.append(Found(path.name, subfolder, size, path=link, held=True))
+        one.path, one.held = link, True
     except OSError:
-        found.append(Found(path.name, subfolder, size, path=path))
+        pass                    # then it has to be copied from where it is
 
 
 def release(found):

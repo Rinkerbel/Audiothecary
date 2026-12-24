@@ -2,9 +2,9 @@
 
 import time
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QWidget
 
 from converter.window.widgets import OneLine
 
@@ -73,46 +73,50 @@ class ProgressBar(QWidget):
 
 
 class BottomLine(QWidget):
-    """What the app does now, with a bar while it takes long, or what came of it. Without any of that, it takes no room.
+    """What the app does now, with a bar while it takes long, or what came of it.
 
-    It stays for LEAST seconds, so that short work does not make it flicker.
+    It is always one line high, also without a text, so that nothing in the window moves for it. What was shown stays for LEAST
+    seconds, so that short work does not make it flicker.
     """
     LEAST = 1.0
 
     def __init__(self):
         super().__init__()
-        self.line, self.message = OneLine(), QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.bar, self.percent = ProgressBar(10), QLabel()
+        self.line, self.bar, self.percent = OneLine(), ProgressBar(10), QLabel()
         self.bar.setFixedWidth(260)
-        font = self.percent.font()
-        font.setBold(True)
-        self.percent.setFont(font)
-        self.percent.setFixedWidth(self.percent.fontMetrics().horizontalAdvance("100%") + 8)
-        self.percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.cancel = QToolButton(text="Cancel", autoRaise=True)
-        self.cancel.setFixedHeight(self.line.fontMetrics().height() + 4)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.line, 1)
-        layout.addWidget(self.message, 1)
-        for widget in (self.bar, self.percent, self.cancel):
+        layout.setSpacing(10)
+        # The text comes last, so that nothing moves when it changes, and it is beside its bar in the widest window.
+        for widget in (self.bar, self.cancel, self.percent):
             layout.addWidget(widget)
-        policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        policy.setHeightForWidth(True)
-        self.setSizePolicy(policy)
-        self.said, self.shown, self.later = "", 0, QTimer(self, singleShot=True)
+        layout.addWidget(self.line, 1)
+        self.said, self.tip, self.shown, self.later = "", "", None, QTimer(self, singleShot=True)
         self.later.timeout.connect(self._show)
+        self._measure()
         self._show()
 
-    def minimumSizeHint(self):
-        """No height, so that a small window does not grow when this appears."""
-        return QSize(300, 0)
+    def _measure(self):
+        font = self.font()
+        font.setBold(True)
+        self.percent.setFont(font)
+        self.percent.setFixedWidth(self.percent.fontMetrics().horizontalAdvance("100%") + 2)
+        height = self.fontMetrics().height()
+        self.cancel.setFixedHeight(height)
+        self.setFixedHeight(height)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange and hasattr(self, "later"):
+            self._measure()
 
     def text(self):
         return self.said
 
-    def setText(self, text):
-        self.said = text
+    def setText(self, text, tip=""):
+        """tip is a longer text for the tooltip."""
+        self.said, self.tip = text, tip
         self._changed()
 
     def show_parts(self, parts, percent=True):
@@ -126,8 +130,7 @@ class BottomLine(QWidget):
         self._changed()
 
     def _changed(self):
-        left = self.shown + self.LEAST - time.monotonic()
-        if not self.said and not self.bar.parts and not self.isHidden() and left > 0:
+        if not self.said and not self.bar.parts and self.shown and (left := self.shown + self.LEAST - time.monotonic()) > 0:
             self.cancel.hide()
             self.later.start(round(left * 1000))
             return
@@ -136,12 +139,8 @@ class BottomLine(QWidget):
 
     def _show(self):
         runs = bool(self.bar.parts)
-        if self.isHidden() and (self.said or runs):
-            self.shown = time.monotonic()
-        # What came of it can be long, and then it gets more lines.
-        for widget, on in ((self.line, runs), (self.message, not runs)):
-            widget.setText(self.said if on else "")
-            widget.setVisible(on)
+        self.shown = (self.shown or time.monotonic()) if self.said or runs else None
+        self.line.tip = self.tip
+        self.line.setText(self.said)
         self.bar.setVisible(runs)
         self.percent.setVisible(runs and bool(self.percent.text()))
-        self.setVisible(bool(self.said or runs))

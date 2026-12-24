@@ -15,7 +15,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent
 
 from converter.audio.engine import Cancelled
 from converter.audio import joining
-from converter.books import library, phone
+from converter.books import copying, library, phone
 from converter.window import app
 from converter.window.widgets import MessageBox
 from test_app import drop, wait, window  # noqa: F401  (fixture)
@@ -46,13 +46,22 @@ def ids(*paths):
     return listed(folder, own)
 
 
-def in_thread(*given, **more):
-    """As in the app, because Windows wants to be told in which way a thread uses it."""
-    found = []
-    thread = threading.Thread(target=lambda: found.append(phone.copy(*given, **more)))
+def in_thread(data, folder, tell=lambda *_: None, go_on=lambda: None):
+    """Everything in this data as one drop, in a thread. Gives the paths, and what went wrong as text."""
+    queue, paths = copying.Queue(), []
+    drop = copying.Drop(lambda go_on: phone.look(data, go_on), phone.count(data), lambda: phone.names(data), True, phone.connected)
+    drop.folder = str(folder)
+    drop.known.set()
+
+    def news(_):
+        if state := queue.state():
+            tell(state.number, state.count, state.entry.name, state.entry.done, state.entry.size)
+    queue.changed = news
+    thread = threading.Thread(target=drop.run, args=(queue, go_on, lambda group, entry, path: path and paths.append(path)))
     thread.start()
     thread.join()
-    return found[0]
+    assert not queue.entries
+    return paths, "\n".join(drop.problems)
 
 
 @pytest.fixture
@@ -79,7 +88,7 @@ def test_files_and_folders(device, tmp_path):
     assert not problem and files(out) == [os.path.join("Tales", "CD 1", "a.mp3"), "one.m4b"]
     assert paths == [out / "one.m4b", out / "Tales" / "CD 1" / "a.mp3"]
     assert (out / "one.m4b").read_bytes() == before[device / "one.m4b"]
-    assert heard[0] == (1, 2, "one.m4b", 0, 3_500_000) and (1, 2, "one.m4b", 3_500_000, 3_500_000) in heard
+    assert (1, 2, "one.m4b", 0, 3_500_000) in heard and (1, 2, "one.m4b", 3_500_000, 3_500_000) in heard
     assert before == {path: path.read_bytes() for path in device.rglob("*") if path.is_file()}
     # Again: the same content is not kept twice, and another file is never replaced.
     assert in_thread(data, out)[0] == paths and len(files(out)) == 2
@@ -106,7 +115,7 @@ def test_cancel_removes_only_the_unfinished_copy(device, tmp_path):
 def test_what_can_go_wrong(device, tmp_path, monkeypatch):
     data, out = ids(device / "one.m4b"), tmp_path / "out"
     with monkeypatch.context() as patch:
-        patch.setattr(phone.shutil, "disk_usage", lambda _: SimpleNamespace(free=1000))
+        patch.setattr(copying.shutil, "disk_usage", lambda _: SimpleNamespace(free=1000))
         assert "not enough space" in in_thread(data, out)[1]
     with monkeypatch.context() as patch:            # another program filled the disk in the meantime
         def full(*_):
@@ -183,7 +192,7 @@ def test_cancel_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(phone._Com, "read", slow)
     window.adding_soon.setInterval(0)
     window._from_phone(ids(m4b))
-    wait(lambda: window.left.text().startswith("Copying 1 of 1: " + m4b.name))
+    wait(lambda: window.left.text().startswith("Copying 1 of 1: " + m4b.stem))
     window.cancel_adding.click()
     waiting.set()
     wait(lambda: not window.reading)

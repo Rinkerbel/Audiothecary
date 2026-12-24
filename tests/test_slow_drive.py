@@ -103,7 +103,7 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
     assert any(text.startswith("Looking for audiobooks") for text in said)
     assert any(text.startswith("Reading 2 of 3: b1") for text in said), said
     assert not window.left.text() and window.cancel_adding.isHidden()
-    wait(window.left.isHidden)
+    wait(lambda: not window.total.isVisible())
     assert window.height() == height
     assert len(window.rows) == len(books) and window.output.text() == str(slow / "Converted")
     # Everything that somebody does with them afterwards.
@@ -209,36 +209,49 @@ def test_only_the_newest_question_counts(window):  # noqa: F811
     assert got == [2] and not soon.busy
 
 
-def test_the_line_at_the_bottom(window):  # noqa: F811
-    """It takes no room without anything to say, stays for a moment, and never makes the window larger."""
-    line = window.left
+@pytest.mark.parametrize("size", [9, 12, 16])
+def test_the_line_at_the_bottom(window, size):  # noqa: F811
+    """Nothing in the window moves when it comes, changes or goes, and it stays for a moment."""
+    line, font = window.left, window.font()
+    font.setPointSize(size)
+    window.setFont(font)
+    line.setFont(font)
     QApplication.processEvents()
-    without = window.books.height()
-    window.resize(window.width(), window.minimumSizeHint().height())
-    QApplication.processEvents()
-    small = window.height()
-    assert line.isHidden()
+    window.resize(max(1180, window.minimumSizeHint().width()), 900)
+
+    def places():
+        QApplication.processEvents()
+        assert line.cancel.height() == line.height() >= line.line.fontMetrics().height()
+        return [(widget.mapTo(window, widget.rect().topLeft()).toTuple(), widget.size().toTuple())
+                for widget in (window, window.books, window.summary, line, window.start_button)]
+    idle = places()
+    if size == 9:
+        above, below = window.summary.mapTo(window, window.summary.rect().bottomLeft()).y(), idle[-1][0][1]
+        assert 24 <= below - above <= 34        # the text of the row above is not as high as its buttons
     line.setText("Reading 3 of 12: " + "a long name " * 60)
     line.show_parts([(2, 12)], False)
-    QApplication.processEvents()
-    assert window.height() == small and line.bar.isVisible() and not line.percent.isVisible()
+    line.cancel.show()
+    assert places() == idle and line.bar.isVisible() and not line.percent.isVisible()
     assert line.text().startswith("Reading 3") and line.line.toolTip()
-    window.resize(window.width(), 900)
-    QApplication.processEvents()
-    height, width = window.books.height(), window.width()
+    line.setText("Copying 1 of 2: b")
+    line.show_parts([(2, 12)])
+    assert places() == idle and line.percent.isVisible()
+    line.cancel.hide()
+    line.setText("1 of 2 books finished")       # converting
+    line.show_parts([(2, 12), (3, 12)])
+    assert places() == idle
     line.setText("")
     line.show_parts([])
-    assert not line.text() and not line.isHidden() and line.bar.isVisible()     # not for the blink of an eye
+    assert not line.text() and line.bar.isVisible()     # not for the blink of an eye
     line.setText("Reading 4 of 12: b")
     line.show_parts([(3, 12)], False)
     assert not line.later.isActive()
     line.setText("")
     line.show_parts([])
-    wait(line.isHidden)
-    QApplication.processEvents()
-    assert window.books.height() > height and window.size().toTuple() == (width, 900)
-    line.setText("What came of it")
-    assert line.message.isVisible() and not line.bar.isVisible() and without
+    wait(lambda: not line.bar.isVisible())
+    assert places() == idle and not line.line.text()
+    line.setText("What came of it. " * 40)
+    assert places() == idle and not line.bar.isVisible() and line.line.toolTip()
 
 
 def test_a_long_start_says_so(window, monkeypatch):  # noqa: F811
