@@ -69,8 +69,10 @@ def test_cells_only_show_one_when_they_are_cut(window):  # noqa: F811
     assert [is_hidden(column) for column in range(3)] == [True, False, False]
 
 
-def test_every_tooltip_can_wrap(window, tmp_path):  # noqa: F811
+def test_every_tooltip_can_wrap(window, tmp_path, monkeypatch):  # noqa: F811
     """Only formatted ones wrap by themselves."""
+    for source in test_lookup.DEFAULTS:         # the window of the lookup starts to search by itself
+        monkeypatch.setattr(type(source), "search", lambda *_: [])
     book = Book(tmp_path / "x.m4b", duration=100, chapters=[(0, "One")])
     dialogs = [OpusDialog(OpusSettings()), TagEditor([book]), TagEditor([book, replace(book)]),
                LookupDialog([book, replace(book)], default_fields(), Online(sources={

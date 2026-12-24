@@ -510,6 +510,7 @@ def listener(window, tmp_path, monkeypatch):  # noqa: F811
         return [next(text for time, text in said.items() if abs(spot.mark - time) < 1) for spot in spots]
     monkeypatch.setattr(speech.Cloud, "hear", hear)
     monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
+    monkeypatch.setattr(speech, "has_nvidia", lambda: False)        # whatever this computer has
     dialog = ListenDialog(book, TOOLS)
     dialog.said = said
     yield dialog
@@ -560,6 +561,10 @@ def test_window_tells_what_the_computer_needs(listener, monkeypatch):
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
     assert listener.go.text() == "Download 555 MB and start" and listener.go.isEnabled()
+    listener.can_gpu = True         # its program is a larger download
+    listener._refresh()
+    assert listener.go.text() == "Download 1218 MB and start" and listener.go.isEnabled()
+    listener.can_gpu = False
     listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
     listener._refresh()
     assert "going by the last time" in listener.about.text()

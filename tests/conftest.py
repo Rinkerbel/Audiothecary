@@ -1,5 +1,6 @@
 """Fixtures for all tests."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,36 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 from converter.online import source_files
 from converter.window import widgets
+
+OWN_COMPUTER = ("", "localhost", "127.0.0.1", "::1", "0.0.0.0", "::")
+reached = []        # where the tests wanted to connect to, as text
+
+
+def _no_real_sites(event, given):
+    """Python calls this for everything that it does. Also in threads, whose errors no test would see."""
+    if event == "socket.getaddrinfo":
+        host = given[0]
+    elif event in ("socket.connect", "socket.sendto") and isinstance(given[1], tuple):
+        host = given[1][0]
+    else:
+        return
+    host = host.decode() if isinstance(host, bytes) else host or ""
+    if host not in OWN_COMPUTER:
+        reached.append(f"{host}, in {os.environ.get('PYTEST_CURRENT_TEST', 'no test')}")
+        raise OSError(f"Tests may only connect to this computer, not to {host}")
+
+
+sys.addaudithook(_no_real_sites)
+
+
+@pytest.fixture(autouse=True)
+def no_real_sites():
+    """A test that connects to a real site fails, even if the app handles that there is no answer."""
+    yield
+    if reached:
+        places = "\n".join(dict.fromkeys(reached))
+        reached.clear()
+        pytest.fail("Tests may only connect to this computer. Something wanted to connect to:\n" + places)
 
 
 @pytest.fixture
