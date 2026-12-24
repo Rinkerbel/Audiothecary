@@ -120,6 +120,7 @@ def cancel(window, monkeypatch, choice):  # noqa: F811
 def test_skipping_one(window, device, monkeypatch):  # noqa: F811
     a, b = device.file("A"), device.file("B")
     device.drop(a)
+    says(window, "Copying 1 of 1: A")
     device.drop(b)
     says(window, "Copying 1 of 2: A. Waiting: B")
     assert cancel(window, monkeypatch, "Skip this one") == ["Skip this one", "Stop all"]
@@ -134,6 +135,7 @@ def test_stopping_all(window, device, monkeypatch):  # noqa: F811
     a, b, c = map(device.file, "ABC")
     a.go.set()
     device.drop(a, b)
+    says(window, "Copying 2 of 2: B")
     device.drop(c)
     says(window, "Copying 2 of 3: B. Waiting: C")
     cancel(window, monkeypatch, "Stop all")
@@ -174,6 +176,7 @@ def test_an_error_in_the_first(window, device, monkeypatch):  # noqa: F811
     monkeypatch.setattr(MessageBox, "warning", lambda *given: said.append(given[2]))
     a, never, b = device.file("A", lost=True), device.file("Never"), device.file("B")
     device.drop(a, never)
+    says(window, "Copying 1 of 2: A. Waiting: Never")
     device.drop(b)
     says(window, "Copying 1 of 3: A. Waiting: Never, B")
     a.go.set()
@@ -227,6 +230,7 @@ def test_space_for_everything_that_waits(window, device, monkeypatch):  # noqa: 
 
 def test_closing_leaves_no_unfinished_copy(window, device):  # noqa: F811
     device.drop(device.file("A"))
+    says(window, "Copying 1 of 1: A")
     device.drop(device.file("B"))
     says(window, "Copying 1 of 2: A. Waiting: B")
     wait(lambda: files(device.folder))
