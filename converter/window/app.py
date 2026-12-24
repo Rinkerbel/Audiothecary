@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -58,7 +58,7 @@ from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
 from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import MessageBox, Notice, Splitter
-from converter.window.work import Work
+from converter.window.work import Soon, Work
 
 NAME = "Voice Audiobook Converter"
 TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
@@ -121,6 +121,24 @@ class Signals(QObject):
     list_loaded = Signal(object, int)
     files_checked = Signal(object)
     remarks = Signal(int, object)
+    adding = Signal(str, object)        # see Window._added_news
+
+
+@dataclass
+class Adding:
+    """Everything that is being added now, also if it was dropped at several times."""
+    stop: threading.Event = field(default_factory=threading.Event)
+    began: float = field(default_factory=time.monotonic)
+    searching: int = 0          # how many drops are still looked through
+    found: int = 0
+    done: int = 0
+    name: str = ""
+    shown: bool = False
+
+    def text(self):
+        if self.searching and self.done == self.found or not self.found:
+            return f"Looking for audiobooks… {self.found} found"
+        return f"Reading {min(self.done + 1, self.found)} of {self.found}: {self.name}"
 
 
 class _NoWheel(QComboBox):
@@ -149,6 +167,13 @@ class Window(QMainWindow):
         self.offered, self.refused = [], set()      # see _look_in_library
         self.newly_read, self.just_seen = [], []
         self.library_work = ThreadPoolExecutor(1)
+        # What the window asks of the disk, each kind by itself.
+        self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
+        self.places = {}            # row: engine.Place, as of the last look
+        self.adding = None          # see Adding
+        self.refreshing = False     # whether the answer about the targets came at once
+        self.adding_soon = QTimer(self, singleShot=True, interval=500)      # shorter work is not shown at all
+        self.adding_soon.timeout.connect(self._show_adding_now)
         self.exporting = Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
@@ -188,6 +213,7 @@ class Window(QMainWindow):
         self.signals.replaced.connect(self._replaced)
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
+        self.signals.adding.connect(self._added_news)
         self.signals.sources_checked.connect(self._sources_checked)
         self.signals.list_loaded.connect(self._list_loaded)
         self.signals.files_checked.connect(self._files_checked)
@@ -406,6 +432,16 @@ class Window(QMainWindow):
         said = QHBoxLayout()
         said.addWidget(self.total_percent)
         said.addWidget(self.left, 1)
+        self.cancel_adding = QToolButton(text="Cancel", autoRaise=True)
+        self.cancel_adding.setToolTip(widgets.wrap("Books that were read already stay in the list."))
+        self.cancel_adding.clicked.connect(self._cancel_adding)
+        self.cancel_adding.setFixedHeight(self.left.sizeHint().height() + 4)
+        self.cancel_adding.hide()
+        said.addWidget(self.cancel_adding)
+        for widget in (self.cancel_adding, self.total):     # so that nothing moves when they appear
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            widget.setSizePolicy(policy)
         self.start_button = QPushButton("Convert all")
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
@@ -608,52 +644,145 @@ class Window(QMainWindow):
         self.add_paths([folder] if folder else [])
 
     def add_paths(self, paths):
+        """Nothing here asks the disk, because the files can be on a slow drive."""
         if not paths or not self.tools:
             return
-        first = Path(paths[0])
-        if not self.output.text().strip():
-            folder = first if first.is_dir() else first.parent
-            self.output.setText(str(folder / engine.OUTPUT_FOLDER))
-        known = self._originals()
         if not self.reading:
             self.batch = object()       # what is added until everything is read is one step
+        if not self.adding:
+            self.adding = Adding()
+            self.adding_soon.start()
+        self.adding.searching += 1
         journal.say(f"Reading {journal.listed(paths, 5)}", True)
         self.reading += 1
         self._refresh()
-        threading.Thread(target=self._read, daemon=True,
-                         args=(paths, self.output.text().strip(), known, self.tools)).start()
+        threading.Thread(target=self._read, daemon=True, args=(
+            paths, self.output.text().strip(), self._originals(), self.tools, self.adding.stop)).start()
+
+    def _added_news(self, kind, value):
+        """What the threads that read files say."""
+        adding = self.adding
+        if kind == "output" and not self.output.text().strip():
+            self.output.setText(value)
+        if not adding:
+            return
+        if kind == "found":
+            adding.found += value
+        elif kind == "searched":
+            adding.searching -= 1
+        elif kind == "file":
+            adding.name = value
+        elif kind == "read":
+            adding.done += 1
+        self._show_adding()
+
+    def _show_adding_now(self):
+        if self.adding and self.reading:
+            self.adding.shown = True
+            self._show_adding()
+            self._refresh(look=False)
+
+    def _show_adding(self):
+        if self.adding and self.adding.shown and not self.adding.stop.is_set():
+            self.left.setText(self.left.fontMetrics().elidedText(
+                self.adding.text(), Qt.ElideRight, max(200, self.left.width())))
+            self._show_total([(self.adding.done, self.adding.found)])
+            self.cancel_adding.show()
+
+    def _cancel_adding(self):
+        if self.adding:
+            self.adding.stop.set()
+            self.cancel_adding.hide()
+            self.left.setText("Stopping…")
+
+    def _adding_ended(self):
+        """All drops were read. Says what came of it, and gives the line back."""
+        adding, self.adding = self.adding, None
+        self.adding_soon.stop()
+        if not adding:
+            return
+        took = f"{time.monotonic() - adding.began:.1f} s"
+        if self.just_added:
+            journal.say(f"Added {journal.books(len(self.just_added))} in {took}: "
+                        + journal.listed([book.title or book.path.stem for book in self.just_added]))
+        else:
+            journal.say(f"Added nothing. Looked at {adding.found} audiobook{'' if adding.found == 1 else 's'} in {took}")
+        if adding.stop.is_set():
+            self.left.setText(f"Cancelled. {journal.books(len(self.just_added)).capitalize()} "
+                              f"{'was' if len(self.just_added) == 1 else 'were'} added.")
+            journal.say("Adding was cancelled")
+        elif adding.shown:
+            self.left.setText("")
+        self.cancel_adding.hide()
+        if adding.shown:
+            self._show_total([])
 
     def _originals(self):
         return {engine.real(path) for row in self.rows for path in row.book.originals}
 
-    def _read(self, paths, output, known, tools):
-        found, folder, waiting = 0, None, []
+    def _read(self, paths, output, known, tools, stop):
+        """In a thread of its own. Every step in here can take long on a slow drive."""
+        found, folder, waiting, counted = 0, None, [], 0
+        say, tools = self.signals.adding.emit, tools.until(stop)
 
         def show():
             """The files of a folder that could be one book are shown once all of them are known."""
             for book in self.joins.arrange(waiting):
                 self.signals.book_read.emit(book)
             waiting.clear()
-        for path, subfolder in engine.find_books(paths, output):
-            if path.parent != folder:
-                show()
-                folder = path.parent
-            if self.closing.is_set():
-                return
-            found += 1
-            if engine.real(path) in known:
-                continue
-            known.add(engine.real(path))
-            try:
-                book = engine.read_book(path, tools, subfolder)
-            except Exception as error:
-                self.signals.read_failed.emit(path.name, str(error))
-                continue
-            if self.joins.waits(book):
-                waiting.append(book)
-            else:
-                self.signals.book_read.emit(book)
-        show()
+
+        def tell(count):
+            nonlocal counted
+            if count > counted:
+                say("found", count - counted)
+                counted = count
+            tools.go_on()
+        books, searched = [], False
+        try:
+            if not output:
+                first = Path(paths[0])
+                output = str((first if first.is_dir() else first.parent) / engine.OUTPUT_FOLDER)
+                say("output", output)
+            books = engine.find_books(paths, output, tell)
+            say("searched", None)
+            searched = True
+            for path, subfolder in books:
+                if path.parent != folder:
+                    show()
+                    folder = path.parent
+                if self.closing.is_set():
+                    return
+                tools.go_on()
+                say("file", path.name)
+                found += 1
+                began, took = time.monotonic(), {}
+                try:
+                    if engine.real(path) in known:
+                        continue
+                    known.add(engine.real(path))
+                    took["its place"] = time.monotonic() - began
+                    book = engine.read_book(path, tools, subfolder, took)
+                except engine.Cancelled:
+                    raise
+                except Exception as error:
+                    self.signals.read_failed.emit(path.name, str(error))
+                    continue
+                finally:
+                    say("read", None)
+                journal.say(f"Read {path.name} in {time.monotonic() - began:.2f} s, most of it for "
+                            f"{max(took, key=took.get)}", True)
+                if self.joins.waits(book):
+                    waiting.append(book)
+                else:
+                    self.signals.book_read.emit(book)
+            show()
+        except engine.Cancelled:
+            found = max(found, 1)       # a part of a book in several files is not shown as if it were all of it
+        except Exception as error:      # such as a drive that was taken out
+            self.signals.read_failed.emit(Path(paths[0]).name, str(error))
+            found = max(found, 1)
+        if not searched:
+            say("searched", None)
         self.signals.reading_done.emit(found)
 
     def _book_read(self, book):
@@ -824,13 +953,11 @@ class Window(QMainWindow):
 
     def _reading_done(self, found):
         self.reading -= 1
-        self._refresh()
         self.check_files()      # one that was missing may be among them
         if not self.reading:
-            if self.just_added:
-                journal.say(f"Added {journal.books(len(self.just_added))}: "
-                            + journal.listed([book.title or book.path.stem for book in self.just_added]))
-                self.just_added = []
+            self._adding_ended()
+            self.just_added = []
+            self._refresh()             # the converted files are looked at now, if that was slow before
             self.arrows.refresh()
             seen, self.just_seen = self.just_seen, []
             self._remember_seen(seen)
@@ -936,12 +1063,18 @@ class Window(QMainWindow):
                             old.chapters_from if old else "", self)
         if not dialog.exec():
             return
-        book = (joining.change(old, dialog.files, dialog.chapters_from) if old
-                else joining.join(dialog.files, dialog.chapters_from))
-        if book is old:
-            return
-        text = "order of the files" if old else f"joining {len(files)} files"
-        self._exchange(rows, [book], text, lambda: self._remember_joins(self.joins.join, book))
+        chosen, chapters_from = dialog.files, dialog.chapters_from
+
+        def then(book, problem):
+            if problem:
+                raise problem
+            if book is old or self.running or not set(rows) <= set(self.rows):
+                return
+            text = "order of the files" if old else f"joining {len(files)} files"
+            self._exchange(rows, [book], text, lambda: self._remember_joins(self.joins.join, book))
+        # It also looks for a picture next to the files.
+        self.fetching.ask(lambda: joining.change(old, chosen, chapters_from) if old
+                          else joining.join(chosen, chapters_from), then)
 
     def separate_books(self):
         rows = [row for row in self._editable_rows() if row.book.files]
@@ -1425,36 +1558,54 @@ class Window(QMainWindow):
             self, "Choose a cover", str(self._editable_rows()[0].book.path.parent),
             "Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.gif)")
         if path:
-            self._offer_cover(Path(path).read_bytes())
+            self._fetch_cover(Path(path).read_bytes, "Chosen")
 
     def compress_cover(self):
         rows = self._editable_rows()
-        data = engine.read_cover(rows[0].book, self.tools) if len(rows) == 1 else None
-        if data:
-            self._offer_cover(data, "Shrunk or converted")
+        if len(rows) == 1:
+            book = copy.copy(rows[0].book)
+            self._fetch_cover(lambda: engine.read_cover(book, self.tools), "Shrunk or converted")
 
-    def _offer_cover(self, data, why="Chosen"):
+    def _fetch_cover(self, read, why):
+        """The picture can be on a slow drive, and it is for the books that are selected now."""
+        rows = self._editable_rows()
+
+        def then(data, problem):
+            if problem:
+                MessageBox.warning(self, NAME, f"This picture could not be read.\n\n{problem}")
+            elif data:
+                self._offer_cover(data, why, rows)
+        self.fetching.ask(read, then)
+
+    def _offer_cover(self, data, why="Chosen", rows=None):
         if QImage.fromData(data).isNull():
             MessageBox.warning(self, NAME, "This picture could not be read.")
             return
         dialog = CoverDialog(data, self)
         if dialog.exec():
-            self.set_cover(dialog.data, why)
+            self.set_cover(dialog.data, why, rows)
 
-    def set_cover(self, data, why=""):
-        rows = self._editable_rows()
+    def set_cover(self, data, why="", rows=None):
+        there = set(self.rows)
+        rows = self._editable_rows() if rows is None else [row for row in rows if row in there and not self.running]
         for row in rows:
             row.book.set_cover(data)
         self._edited(rows, why or ("Chosen" if data else "Removed"))
 
     def save_cover(self):
         book = self.table.selected_rows()[0].book
-        data = engine.read_cover(book, self.tools)
-        ending = ".png" if data.startswith(b"\x89PNG") else ".jpg"
-        path, _ = QFileDialog.getSaveFileName(self, "Save the cover", book.path.stem + ending)
-        if path:
-            Path(path).write_bytes(data)
-            journal.say(f"Saved the cover of {book.title or book.path.stem} as {path}")
+
+        def then(data, problem):
+            if problem or not data:
+                MessageBox.warning(self, NAME, f"The cover could not be read.\n\n{problem or ''}")
+                return
+            ending = ".png" if data.startswith(b"\x89PNG") else ".jpg"
+            path, _ = QFileDialog.getSaveFileName(self, "Save the cover", book.path.stem + ending)
+            if path:
+                self.fetching.ask(lambda: Path(path).write_bytes(data), lambda _, wrong: journal.say(
+                    f"The cover could not be saved: {wrong}" if wrong else
+                    f"Saved the cover of {book.title or book.path.stem} as {path}"))
+        self.fetching.ask(lambda: engine.read_cover(book, self.tools), then)
 
     # ---- menus
 
@@ -1504,9 +1655,9 @@ class Window(QMainWindow):
         menu.addSeparator()
         add("Show in Explorer" if sys.platform == "win32" else "Show in folder",
             lambda: self._reveal(rows[0].book.originals[0]), one and there, True)
-        target = self._targets().get(rows[0]) if one and not self.output_away else None
-        add("Show converted file", lambda: self._reveal(target),
-            target and target.is_file() and engine.real(target) not in self._originals(), True)
+        place = self.places.get(rows[0]) if one and not self.output_away else None
+        add("Show converted file", lambda: self._reveal(place.target),
+            place and place.size and not place.is_original, True)
         menu.addSeparator()
         add("Remove from list\tDel", self._remove_selected, rows)
         add("Remove missing books", self._remove_missing, any(row.status == MISSING for row in self.rows))
@@ -1529,11 +1680,13 @@ class Window(QMainWindow):
         """The size that this book would get with these settings."""
         return chosen.estimate(self._work(row), row.book.cover_size, row.book.sample_rate, row.book.channels)
 
-    def _refresh(self):
+    def _refresh(self, _=None, look=True):
         self.look_again.start()
         self.summary.show_text(self.settings.summary())
-        if not self.running:
+        if not self.running and look:
+            self.refreshing = True
             self._look_at_targets()
+            self.refreshing = False
         size = new = 0
         for row in self.rows:
             row.estimate = self._estimate(row, self.settings)
@@ -1543,7 +1696,7 @@ class Window(QMainWindow):
         if self.rows:
             text += (f", {clock(sum(r.book.duration for r in self.rows))}, "
                      f"{size_text(size)} to about {size_text(new)}")
-        self.count.setText("Reading files…   " + text if self.reading else text)
+        self.count.setText("Reading files…   " + text if self.reading and (not self.adding or self.adding.shown) else text)
 
         for widget in (self.add_files, self.add_folder):
             widget.setEnabled(not self.running and self.tools is not None)
@@ -1610,16 +1763,30 @@ class Window(QMainWindow):
         """Bring every row in line with the file that it would be converted to now."""
         if self.unchecked or self.output_away:
             return              # looking could take long, for example on a network drive
-        targets = self._targets()
-        originals = self._originals()
+        if self.reading and self.targets.slow:
+            return              # once, when all of them are read
+        self.targets.ask(self._ask_targets(), self._show_targets)
+
+    def _ask_targets(self, again=None):
+        """A question for Soon. Gives {row: engine.Place}."""
+        rows, plan = self._plan(again)
+        books, originals = [row.book for row in rows], self._originals()
+        return lambda: dict(zip(rows, engine.look_at_targets(books, originals, plan)))
+
+    def _show_targets(self, places, problem):
+        if problem or self.running or self.unchecked or self.output_away:
+            return
+        late, self.places = not self.refreshing, places
         for row in self.rows:
-            target = targets.get(row)
+            place = places.get(row)
+            if late and not place and row.status != MISSING and places:
+                continue        # it was added in the meantime
+            target = place and place.target
             if row.status == MISSING and target is None:
                 row.there = False
                 continue
             in_place = self._where() == engine.REPLACE and engine.is_converted(row.book, self.settings)
-            size = (target.stat().st_size if target and target.is_file()
-                    and (in_place or target.resolve() not in originals) else 0)
+            size = place.size if place and (in_place or not place.is_original) else 0
             row.there = bool(size) and not in_place
             if row.made and row.made[0] != target:
                 row.made = row.saved = None
@@ -1632,6 +1799,9 @@ class Window(QMainWindow):
             # A file that will be replaced only tells the new size if it was made the same way.
             same = not self.replace.isChecked() or row.made == self._made_with(target)
             row.new_size = size if same else 0
+        if late:
+            self._refresh(look=False)
+            self._show_details()
 
     def _selection_changed(self):
         self._show_details()
@@ -1725,28 +1895,36 @@ class Window(QMainWindow):
 
     def _open_output(self):
         folder = Path(self.output.text().strip())
-        if self.output.text().strip() and folder.is_dir():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+        def then(there, _):
+            if there:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+            else:
+                self.left.setText("The output folder does not exist yet. It is made when you start.")
+        if self.output.text().strip():
+            self.fetching.ask(folder.is_dir, then)
         else:
-            self.left.setText("The output folder does not exist yet. It is made when you start.")
+            then(False, None)
 
     # ---- converting
 
-    def _targets(self, again=None):
-        """Where each book goes. Always planned for the whole list, so that names stay the same.
+    def _plan(self, again=None):
+        """(rows, a function that gives where each of them goes). It asks the disk, so it is for another thread.
+
+        Always planned for the whole list, so that names stay the same.
 
         again says whether books are encoded again that are converted already.
         """
         again = self.replace.isChecked() if again is None else again
         output = Path(self.output.text().strip()).expanduser()
         if self._where() == engine.FOLDER and not output.is_absolute():
-            return {}
+            return [], list
         # Next to a file that is gone, there is nothing to find.
         rows = [row for row in self.rows
                 if row.status != MISSING or self._where() == engine.FOLDER]
-        return dict(zip(rows, engine.plan_targets(
-            [row.book for row in rows], output, self.settings, self._where(),
-            self.keep_folders.isChecked(), self.made, again)))
+        about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
+                 self.made, again)
+        return rows, lambda: engine.plan_targets(*about)
 
     def convert_selected(self):
         if not self.running:
@@ -1768,19 +1946,41 @@ class Window(QMainWindow):
 
     def _start(self, rows, chosen=False, update=False):
         """chosen says that the user selected just these books. With update, only tags are written."""
-        targets = self._targets(again=False if update else None)
+        if self.starting.busy:
+            return
+
+        def then(places, problem):
+            if problem:
+                self.left.setText(f"The files could not be looked at. {problem}")
+            elif self._is_ready():
+                if self._choices() != choices:
+                    self._start(rows, chosen, update)       # something else was chosen while the drive was slow
+                else:
+                    there = set(self.rows)
+                    self._start_with([row for row in rows if row in there], places, chosen, update)
+        choices = self._choices()
+        self.starting.ask(self._ask_targets(False if update else None), then)
+        if self.starting.busy:
+            self.left.setText("Looking at the files…")
+
+    def _choices(self):
+        return (self.settings, self.output.text(), self._where(), self.keep_folders.isChecked(), self.replace.isChecked(),
+                [row.status == MISSING for row in self.rows], [id(row.book) for row in self.rows])
+
+    def _start_with(self, rows, places, chosen, update):
+        """places has what is where the books would go."""
+        targets = {row: place.target for row, place in places.items()}
         replacing = self._where() == engine.REPLACE and not update
         if not update and not targets and any(row.status != MISSING for row in rows):
             MessageBox.information(self, NAME, "Choose an output folder first.")
             return
-        originals = self._originals()
         self.job, self.left_out, self.updating = [], 0, update
         self.not_converted = self.no_edits = 0
         self.outcome = {}
         for row in rows:
-            target = targets.get(row)
+            target, place = targets.get(row), places.get(row)
             if update and row.status != MISSING:
-                if not (target and target.is_file() and target.resolve() not in originals):
+                if not (place and place.size and not place.is_original):
                     # There is no converted file, so it is about the file of the book itself.
                     target = row.book.path if self._has_own_edits(row) else None
                 if target:
@@ -1794,19 +1994,19 @@ class Window(QMainWindow):
                     self.not_converted += 1
                 continue
             finished = (row.status == "Done" and row.made == self._made_with(target)
-                        and not row.has_unsaved_edits() and target.exists())
+                        and not row.has_unsaved_edits() and place.there)
             if finished and (replacing or self.was_stopped and not chosen):
                 continue        # nothing would change, so go on with the others
             if row.status == MISSING:
                 self.left_out += 1
                 continue
             row.seconds, row.started, row.detail, row.parts, row.share = 0, 0, "", None, 0
-            if not replacing and target.resolve() in originals:
+            if not replacing and place.is_original:
                 row.status = "Not converted"
                 row.detail = "The output would replace an original. Choose another output folder."
                 continue
             # An original that will be replaced is there too, but is not converted yet.
-            there = target.exists() and (not replacing or engine.is_converted(row.book, self.settings))
+            there = place.there and (not replacing or engine.is_converted(row.book, self.settings))
             if there and not self.replace.isChecked() and not row.has_unsaved_edits():
                 row.status, row.detail = "Already converted", f"Already there: {target}"
             else:

@@ -61,7 +61,7 @@ class JoinDialog(QDialog):
             about = (f"{inside} of the {len(files)} files {'has' if inside == 1 else 'have'} chapters of "
                      f"{'its' if inside == 1 else 'their'} own. When they are merged, each of the "
                      "others is one chapter.")
-        usual = chapters or joining.join(self.files).chapters_from
+        usual = chapters or joining.join(self.files, picture=(None, 0)).chapters_from
         self.chapters.setCurrentIndex(max(0, self.chapters.findData(usual)))
         row = QHBoxLayout()
         row.addWidget(QLabel("Chapters:"))

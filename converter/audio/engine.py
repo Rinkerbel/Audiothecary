@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -824,16 +825,23 @@ def is_known_as(path, place):
     _real.setdefault(str(path), Path(place))
 
 
-def read_book(path, tools, subfolder=Path()):
-    path = Path(path)
+def read_book(path, tools, subfolder=Path(), took=None):
+    """took gets how many seconds each step needed, for the debug log."""
+    path, began, took = Path(path), time.monotonic(), {} if took is None else took
+
+    def step(name):
+        nonlocal began
+        took[name], began = time.monotonic() - began, time.monotonic()
     info = json.loads(_run([tools.ffprobe, "-v", "error", "-of", "json", "-show_format",
                             "-show_streams", "-show_chapters", str(path)], tools, f"Reading {path}"))
     streams = info.get("streams", [])
+    step("opening it with ffprobe")
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if audio is None:
         raise ConversionError("There is no audio in this file.")
     start = float(info["format"].get("start_time") or 0)
     facts = path.stat()
+    step("its size and date")
     book = Book(
         path=path, subfolder=subfolder, size=facts.st_size, modified=facts.st_mtime_ns,
         duration=float(info["format"].get("duration") or audio.get("duration") or 0),
@@ -873,6 +881,7 @@ def read_book(path, tools, subfolder=Path()):
     else:
         book.file_tags = from_ffprobe
         book.has_cover = any(s.get("disposition", {}).get("attached_pic") for s in streams)
+    step("its tags")
     book.file_has_cover = book.has_cover
     book.tags = {name: list(values) for name, values in book.file_tags.items()}
     _fill_in(book)
@@ -908,8 +917,9 @@ def read_cover(book, tools):
                 tools, f"Reading the cover of {book.path}")
 
 
-def find_books(paths, output_dir=None):
-    """Turn dropped files and folders into (file, subfolder) pairs.
+def find_books(paths, output_dir=None, tell=lambda count: None):
+    """Turn dropped files and folders into (file, subfolder) pairs. tell(count) hears how many there are so far, and can
+    raise Cancelled.
 
     Folders are searched all the way down. The output folder and any folder called Converted are
     left out, so that finished books are not converted a second time.
@@ -920,8 +930,10 @@ def find_books(paths, output_dir=None):
         if path.is_file():
             if path.suffix.lower() in EXTENSIONS:
                 found.append((path, Path()))
+            tell(len(found))
             continue
         for folder, subfolders, names in os.walk(path):
+            tell(len(found))
             subfolders[:] = sorted(
                 s for s in subfolders
                 if s.lower() != OUTPUT_FOLDER.lower()
@@ -931,6 +943,29 @@ def find_books(paths, output_dir=None):
                 if (file.suffix.lower() in EXTENSIONS and not name.startswith(".")
                         and not _made_beside(file, names)):
                     found.append((file, Path(folder).relative_to(path)))
+        tell(len(found))
+    return found
+
+
+@dataclass
+class Place:
+    """What is at the place where a book would be converted to."""
+    target: Path
+    size: int           # 0 if there is no file
+    there: bool
+    is_original: bool   # of one of the books
+
+
+def look_at_targets(books, originals, plan):
+    """A Place for each book. plan() gives the targets. This asks the disk a lot, so not in the thread of the window."""
+    found = []
+    for target in plan():
+        try:
+            facts = target.stat()
+        except (OSError, ValueError):
+            found.append(Place(target, 0, False, False))
+            continue
+        found.append(Place(target, facts.st_size if stat.S_ISREG(facts.st_mode) else 0, True, target.resolve() in originals))
     return found
 
 

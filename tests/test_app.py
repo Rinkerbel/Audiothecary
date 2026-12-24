@@ -773,7 +773,7 @@ def test_where_the_books_go(window, m4b, tmp_path):
     out = tmp_path / "in" / "Converted"
 
     def targets():
-        return list(window._targets().values())
+        return [window.places[row].target for row in window.rows]
 
     assert targets() == [out / "Book.m4b", out / "Book (2).m4b"]
     window.keep_folders.setChecked(True)
@@ -848,7 +848,7 @@ def test_after_a_stop(window, m4b, tmp_path):
     assert not window.total.parts and not window.total.isVisible()
     assert not window.total_percent.text()
     assert "1 of 2 books are finished and 1 not" in window.left.text()
-    first = window._targets()[window.rows[0]]
+    first = window.places[window.rows[0]].target
     made = first.stat().st_mtime_ns
     window.start_button.click()     # only the other one, although Replace is ticked
     assert finish(window) == ["Done", "Done"] and first.stat().st_mtime_ns == made

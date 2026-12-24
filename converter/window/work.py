@@ -1,6 +1,7 @@
 """Runs what takes long outside the window, and gives the answer to it."""
 
 import threading
+import time
 
 from PySide6.QtCore import QObject, Signal
 
@@ -54,3 +55,58 @@ class Work(QObject):
     def stop(self):
         self.stopped.set()
         self.then = None
+
+
+class Soon(QObject):
+    """Asks something of the disk in a thread, and waits so shortly for the answer that nobody notices.
+
+    A fast disk answers in that time, and then everything is as if it had been asked here. A slow one answers later.
+    Only the newest question counts, so one that waits for another is replaced.
+    """
+    PATIENCE = 0.05         # seconds. Less than what a person sees as waiting.
+    ready = Signal(object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.asked, self.waiting, self.slow = None, None, False
+        self.ready.connect(self._answer)
+
+    @property
+    def busy(self):
+        return self.asked is not None
+
+    def ask(self, job, then):
+        """job() runs in the thread, then(result, problem) here."""
+        if self.asked:
+            self.waiting = job, then
+            return
+        self.asked = one = {"then": then, "result": None, "problem": None, "done": threading.Event()}
+
+        def work():
+            began = time.monotonic()
+            try:
+                one["result"] = job()
+            except Exception as error:
+                one["problem"] = error
+            one["took"] = time.monotonic() - began
+            one["done"].set()
+            try:
+                self.ready.emit(one)
+            except RuntimeError:
+                pass            # the window is gone
+        threading.Thread(target=work, daemon=True).start()
+        # After a slow answer, the next one is not waited for either.
+        if not self.slow and one["done"].wait(self.PATIENCE):
+            self._answer(one)
+        else:
+            self.slow = True
+
+    def _answer(self, one):
+        if one is not self.asked:
+            return              # it was in time
+        self.asked, self.slow = None, one["took"] > self.PATIENCE
+        if self.waiting:
+            (job, then), self.waiting = self.waiting, None
+            self.ask(job, then)
+        else:
+            one["then"](one["result"], one["problem"])

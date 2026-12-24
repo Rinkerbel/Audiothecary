@@ -10,7 +10,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from converter.audio.engine import Book, _fill_in, real
+from converter.audio.engine import Book, _fill_in, is_known_as, real
 
 # Where the chapters of the book come from.
 CHAPTERS = {"files": "Merge the chapters of the files", "each": "One chapter for each file",
@@ -96,6 +96,8 @@ class JoinStore:
             self.apart = [list(entry) for entry in saved["apart"]]
         except (OSError, ValueError, KeyError, TypeError):
             self.joined, self.apart = [], []
+        for path in [path for entry in self.joined for path in entry["files"]] + sum(self.apart, []):
+            is_known_as(path, path)     # they were looked up before, and a drive can be slow or gone
 
     @staticmethod
     def _keys(paths):
