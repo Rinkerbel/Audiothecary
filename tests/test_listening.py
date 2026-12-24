@@ -13,7 +13,7 @@ import time
 import zipfile
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 
 from converter.audio import graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, compare, summary
@@ -791,7 +791,7 @@ def test_windows_also_gets_the_program(tmp_path, monkeypatch):
         target.parent.mkdir(exist_ok=True),
         target.write_bytes(packed.getvalue() if download is speech.PROGRAM else b"model"), progress(1)))
     shelf, model, shares = speech.Shelf(tmp_path / "speech"), speech.MODELS[1], []
-    assert [name for _, name in shelf.needed(model)] == ["program.zip", model.file_name]
+    assert [name for _, name in shelf.needed(model)] == ["program.zip", model.file_name, model.english_name]
     shelf.get(model, progress=shares.append)
     assert shelf.program().endswith("whisper-cli.exe") and shelf.model(model) and not shelf.needed(model)
     assert shares[-1] == 1 and not (shelf.folder / "program.zip").exists()
@@ -829,6 +829,13 @@ def choose(dialog, key):
     dialog.where.setCurrentIndex(1 + [service.key for service in speech.SERVICES].index(key))
 
 
+def downloaded(dialog, *keys):
+    """As if these models were downloaded."""
+    dialog.shelf.folder.mkdir(exist_ok=True)
+    for key in keys:
+        (dialog.shelf.folder / f"ggml-{key}.bin").write_text("model")
+
+
 def test_window(listener):
     choose(listener, "groq")
     assert not listener.key_line.isHidden() and not listener.go.isEnabled()
@@ -864,47 +871,20 @@ def test_window_stops(listener, monkeypatch):
 
 
 def test_window_tells_what_the_computer_needs(listener, monkeypatch):
-    listener.local_model.setCurrentIndex(4)
-    assert "Memory: 1.7" in listener.told() and "A first guess" in listener.told()
+    downloaded(listener, "large-v3-turbo-q5_0")
+    listener._fill_local()
+    listener._refresh()
+    needs = listener.local_model.currentData().memory / 1024
+    assert f"Memory: {needs:.1f}" in listener.told() and "A first guess" in listener.told()
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
-    assert listener.go.text() == "Download 555 MB" and listener.go.isEnabled()
+    assert listener.go.text() == "Download 8 MB" and listener.go.isEnabled()
     listener.show_cards([graphics.CUDA])        # its program is a larger download
-    assert listener.go.text() == "Download 1218 MB" and listener.go.isEnabled()
+    assert listener.go.text() == "Download 671 MB" and listener.go.isEnabled()
     listener.show_cards([])
     listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
     listener._refresh()
     assert "Measured on this computer" in listener.told()
-
-
-def test_delete_a_download(listener, monkeypatch):
-    model = speech.MODELS[0]
-    listener.shelf.folder.mkdir()
-    (listener.shelf.folder / model.file_name).write_text("model")
-    listener._fill_local(model.key)
-    listener._refresh()
-    assert listener.local_model.currentText().startswith("✓") and "downloaded" in listener.local_model.currentText()
-    monkeypatch.setattr(widgets.MessageBox, "question", lambda *_: widgets.MessageBox.Yes)
-    listener.remove.click()
-    assert not listener.shelf.model(model) and "31 MB" in listener.local_model.currentText()
-
-
-def test_an_own_model(listener):
-    listener.shelf.folder.mkdir()
-    (listener.shelf.folder / "ggml-dutch.bin").write_text("model")
-    listener._fill_local("dutch")
-    listener._refresh()
-    assert "dutch" in listener.local_model.currentText() and listener.remove.isHidden()
-    assert listener.local_model.currentData() is not None and listener.told()
-    assert not listener.local_model.toolTip()
-
-
-def test_the_list_says_how_well_a_model_hears(listener):
-    box = listener.local_model
-    for row, model in enumerate(speech.MODELS):
-        box.setCurrentIndex(row)
-        assert model.about in box.currentText() and box.toolTip() == widgets.wrap(model.more)
-        assert model.more and box.itemData(row, Qt.ToolTipRole) == box.toolTip()
 
 
 def test_window_with_the_graphics_card(listener, monkeypatch):
@@ -913,9 +893,11 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     listener.show_cards([graphics.CUDA])
     listener._refresh()
     assert not listener.runs_on.isHidden() and "Graphics memory" in listener.told()
-    assert listener.go.text() == "Download 852 MB"
+    # Without a model, each of them gets the recommended one. Small comes with the one for only English.
+    assert listener.go.text() == "Download 1.2 GB" and "Large turbo" in listener.local_model.currentText()
     listener.runs_on.setCurrentIndex(1)
-    assert listener.go.text() == "Download 189 MB" and "The processor" in listener.told()
+    assert listener.go.text() == "Download 370 MB" and "Small" in listener.local_model.currentText()
+    assert "The processor" in listener.told()
 
 
 def test_window_with_names(listener, tmp_path, monkeypatch):
@@ -1152,7 +1134,7 @@ def test_more_options(listener):
 @pytest.mark.parametrize("seconds, most, text", [
     (20, False, "1 min"), (250, False, "4 min"), (250, True, "5 min"), (5400, True, "1.5 h"), (7200, False, "2 h")])
 def test_how_long(seconds, most, text):
-    assert listen_dialog.how_long(seconds, most) == text
+    assert speed.how_long(seconds, most) == text
 
 
 # ---------------------------------------------------------------- the speed
@@ -1343,11 +1325,12 @@ def test_ways_to_look_for_missing_chapters(listener):
     listener.missing.activated.emit(2)
     small, better = listener.local_model.currentData(), listener.better
     assert better.key == speech.BETTER
-    sizes = sum(download.size for download, _ in listener.shelf.needed(small)) + better.file.size
-    assert listen_dialog._megabytes(sizes) in listener.go.text()
+    sizes = sum(download.size for download, _ in listener.shelf.needed(small)) + better.download_size
+    assert room.text(sizes) in listener.go.text()
     listener._keep()
     assert ListenDialog(listener.book, TOOLS).better.key == speech.BETTER
-    listener.local_model.setCurrentIndex(listener.local_model.count() - 1)      # nothing is better than this one
+    downloaded(listener, "large-v3-q5_0")       # nothing is better than this one
+    listener.look_again()
     assert len(missing_ways(listener)) == 2 and not listener.better
     choose(listener, "groq")
     assert len(missing_ways(listener)) == 2 and "150 requests more per hour" in listener.told()
@@ -1463,7 +1446,8 @@ def test_windows_gets_the_part_for_vulkan(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "fetch", lambda download, target, stopped, progress: (
         target.parent.mkdir(exist_ok=True), target.write_bytes(files.get(download, b"model"))))
     shelf, model = speech.Shelf(tmp_path / "speech"), speech.MODELS[1]
-    assert [download for download, _ in shelf.needed(model, RADEON)] == [speech.PROGRAM, speech.VULKAN, model.file]
+    assert [download for download, _ in shelf.needed(model, RADEON)] == [
+        speech.PROGRAM, speech.VULKAN, model.file, model.english]
     shelf.get(model, card=RADEON)
     program = speech.Path(shelf.program(RADEON))
     assert program.with_name("ggml-vulkan.dll").read_text() == "ggml-vulkan.dll" and not shelf.needed(model, RADEON)
@@ -1474,3 +1458,22 @@ def test_windows_gets_the_part_for_vulkan(tmp_path, monkeypatch):
     files[speech.VULKAN] = packed("something else")
     with pytest.raises(speech.SpeechFailed, match="could not be unpacked"):
         shelf.get(model, card=RADEON)
+
+
+def test_models_that_are_deleted_by_hand(listener):
+    folder = listener.shelf.folder
+    folder.mkdir(parents=True, exist_ok=True)
+    mine, small = folder / "ggml-mine.bin", folder / "ggml-small-q5_1.bin"
+    for path in (mine, small):
+        path.write_bytes(b"x")
+    listener.look_again()
+    keys = [listener.local_model.itemData(n).key for n in range(listener.local_model.count())]
+    listener.local_model.setCurrentIndex(keys.index("mine"))
+    assert keys == ["small-q5_1", "mine"]
+    mine.unlink()
+    small.unlink()
+    listener._refresh()             # before the window knows
+    listener.event(QEvent(QEvent.WindowActivate))
+    assert listener.local_model.currentText() == "Whisper Small (362 MB to download)"
+    assert "No longer in the folder: small-q5_1, mine." in listener.note.text() and "Download" in listener.go.text()
+    listener.look_again()

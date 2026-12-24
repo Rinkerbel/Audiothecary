@@ -29,7 +29,7 @@ class Fact:
         return f"{self.name}: {' '.join(filter(None, (self.value, self.more)))}. {self.detail}".strip()
 
 
-class _Bar(QWidget):
+class Bar(QWidget):
     def __init__(self):
         super().__init__()
         self.parts = ()
@@ -37,6 +37,10 @@ class _Bar(QWidget):
 
     def sizeHint(self):
         return QSize(60, 5)
+
+    def show_parts(self, parts):
+        self.parts = parts
+        self.update()
 
     def paintEvent(self, _):
         painter, area, colours = QPainter(self), QRectF(self.rect()), {
@@ -60,7 +64,7 @@ class _Tile(QFrame):
         self.setObjectName("tile")
         self.setStyleSheet("#tile { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
         self.picture, self.name, self.value, self.more = QLabel(), QLabel(), QLabel(), QLabel()
-        self.detail, self.bar = QLabel(wordWrap=True), _Bar()
+        self.detail, self.bar = QLabel(wordWrap=True), Bar()
         self.link = QLabel(openExternalLinks=True, textInteractionFlags=Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
         font = self.font()
         font.setPointSizeF(font.pointSizeF() * 1.15)
@@ -108,8 +112,7 @@ class _Tile(QFrame):
         self.detail.setVisible(bool(fact.detail))
         self.link.setVisible(bool(fact.link and fact.link[1]))
         self.bar.setVisible(bool(fact.bar))
-        self.bar.parts = fact.bar
-        self.bar.update()
+        self.bar.show_parts(fact.bar)
         self.setToolTip(wrap(fact.tip))
 
 

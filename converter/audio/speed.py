@@ -73,3 +73,9 @@ def usual_places(few, most, share):
 def learned(before, now):
     """A value that follows what happens, without jumping because of one book."""
     return now if before is None else (2 * before + now) / 3
+
+
+def how_long(seconds, most=False):
+    """Such as "4 min" or "1.5 h". The most is rounded up."""
+    whole = max(1, math.ceil(seconds / 60) if most else round(seconds / 60))
+    return f"{whole} min" if whole < 90 else f"{whole / 60:.1f} h".replace(".0 ", " ")

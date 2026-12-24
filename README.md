@@ -212,14 +212,15 @@ the list, right-click it and choose **Remove missing books**.
   is probably the first sentence of the chapter.
   Chapters that it is less sure of get a warning sign. Hover over the sign to see why. These remarks stay with the
   book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
-  - **On this computer,** free and private. You download one of the [Whisper](https://github.com/openai/whisper) models
-    once, from tiny (31 MB) to large-v3-turbo (1.5 GB), and the app runs it with
-    [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer, but
-    with a graphics card large-v3-turbo is quicker than medium. The list says how many words each of them got wrong in
-    OpenAI's own tests with English audiobooks. Hover over a model for more about it. A long book can
-    take from minutes to more than an hour, and the processor is busy all that time. Another model for whisper.cpp also
-    appears in the list if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`. A
-    graphics card can do the work, which is much quicker. **Runs on** shows what your computer has: an NVIDIA card with
+  - **On this computer,** free and private. The app runs one of the [Whisper](https://github.com/openai/whisper) models
+    with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). **Manage models…** opens a window where you download,
+    choose and delete them. It shows for each one how many words it got wrong in OpenAI's own test in the language of the
+    book, how long this book takes, and how much memory it needs. A star marks the one that suits your computer: Large turbo
+    with a graphics card, and Small without one. English books use the version of Tiny, Base or Small that only knows
+    English, because it hears that better. It comes along with the download. A long book can take from minutes to more than
+    an hour, and without a graphics card the processor is busy all that time. Another model for whisper.cpp also appears
+    there if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`.
+    **Runs on** shows which graphics cards can do the work: an NVIDIA card with
     CUDA, which needs another version of whisper.cpp of 671 MB, or any card whose driver has Vulkan 1.2, such as those of
     AMD, Intel and NVIDIA, which needs 34 MB more. On Linux, install whisper.cpp yourself first, with support for your card.
   - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a

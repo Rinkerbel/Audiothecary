@@ -1,0 +1,414 @@
+"""The window with the speech models: what each of them can do, and which ones are on this computer."""
+
+import html
+
+from PySide6.QtCore import QEvent, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
+from PySide6.QtWidgets import (
+    QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+    QPushButton, QVBoxLayout, QWidget,
+)
+
+from converter import journal
+from converter.audio import heard_right, room, speech, speed
+from converter.books.languages import LANGUAGES
+from converter.window import look
+from converter.window.theme import follow
+from converter.window.tiles import FULL, SOFT, Bar, Fact, Tiles
+from converter.window.widgets import MessageBox, wrap
+from converter.window.work import Work
+
+SOURCE = "https://github.com/openai/whisper#available-models-and-languages"
+
+
+def _name_of(language):
+    return next(next(word for word in names.split() if len(word) > 3).capitalize()
+                for code, names in LANGUAGES.items() if speech.language_of(code) == language)
+
+
+def _label(text="", small=False, bold=False, wraps=False):
+    label = QLabel(text, wordWrap=wraps, textFormat=Qt.PlainText)
+    font = label.font()
+    font.setBold(bold)
+    if small:
+        font.setPointSizeF(font.pointSizeF() * 0.92)
+        label.setForegroundRole(QPalette.PlaceholderText)
+    label.setFont(font)
+    return label
+
+
+def _star():
+    label = QLabel(accessibleName="Recommended")
+    label.setToolTip("Recommended for this computer")
+    label.setFixedWidth(18)
+    follow(label, lambda: label.setPixmap(look.icon("star", look.tone(label.palette(), "odd")).pixmap(16, 16)))
+    return label
+
+
+class _Meter(QWidget):
+    """A name with a value, and a bar below them."""
+
+    def __init__(self, name):
+        super().__init__()
+        self.setFixedWidth(142)
+        self.value, self.bar = _label(small=True), Bar()
+        self.value.setForegroundRole(QPalette.Text)
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setVerticalSpacing(3)
+        layout.addWidget(_label(name, small=True), 0, 0)
+        layout.addWidget(self.value, 0, 1, Qt.AlignRight)
+        layout.addWidget(self.bar, 1, 0, 1, 2)
+
+    def show_value(self, text, share, kind=FULL):
+        self.value.setText(text)
+        self.bar.show_parts(((kind, 0, share),) if share else ())
+
+
+class _Row(QAbstractButton):
+    """One model. The arrow keys go to the others."""
+
+    def __init__(self, model, wrong):
+        super().__init__(checkable=True)
+        self.model = model
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(model.name or model.key)
+        self.star, self.state = _star(), _label(small=True)
+        self.wrong, self.time = _Meter(wrong), _Meter("This book")
+        first = QHBoxLayout()
+        first.addWidget(_label(model.name or model.key, bold=True))
+        first.addWidget(self.star)
+        first.addStretch()
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.addLayout(first)
+        text.addWidget(self.state)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(14)
+        layout.addLayout(text, 1)
+        layout.addWidget(self.wrong)
+        layout.addWidget(self.time)
+        for part in self.findChildren(QWidget):
+            part.setAttribute(Qt.WA_TransparentForMouseEvents, part is not self.star)
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Up: -1, Qt.Key_Down: 1}.get(event.key())
+        if step is None:
+            super().keyPressEvent(event)
+        elif other := self.group().button(self.group().id(self) + step):
+            other.setFocus()
+            other.click()
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def minimumSizeHint(self):
+        return self.layout().minimumSize()
+
+    def paintEvent(self, _):
+        painter, palette = QPainter(self), self.palette()
+        painter.setRenderHint(QPainter.Antialiasing)
+        chosen = self.isChecked()
+        thick = 2 if chosen else 1
+        painter.setPen(QPen(look.working(palette) if chosen or self.hasFocus() else palette.color(QPalette.Midlight), thick))
+        painter.setBrush(palette.color(QPalette.Base))
+        inside = self.rect().toRectF().adjusted(thick / 2, thick / 2, -thick / 2, -thick / 2)
+        painter.drawRoundedRect(inside, 6, 6)
+
+
+class _Languages(QFrame):
+    """How many words a model got wrong in the language of the book and in some that many people speak."""
+
+    def __init__(self):
+        super().__init__(objectName="languages")
+        self.setStyleSheet("#languages { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
+        self.grid, self.cells = QGridLayout(self), []
+        self.grid.setContentsMargins(12, 8, 12, 10)
+        self.grid.setVerticalSpacing(4)
+        self.grid.setHorizontalSpacing(10)
+        self.grid.setColumnStretch(1, 1)
+        self.grid.setColumnStretch(4, 1)
+        self.title = _label(small=True)
+        self.grid.addWidget(self.title, 0, 0, 1, 6)
+
+    def show_model(self, model, language):
+        known = {other: heard_right.wrong(model.size, other, bool(model.english))
+                 for other in dict.fromkeys((language, *heard_right.WELL_KNOWN))}
+        known = sorted(((other, share) for other, share in known.items() if share is not None), key=lambda pair: pair[1])[:10]
+        while len(self.cells) < len(known):
+            place = len(self.cells)
+            cell = QLabel(), Bar(), QLabel()
+            for column, part in enumerate(cell):
+                self.grid.addWidget(part, 1 + place // 2, column + 3 * (place % 2))
+            self.cells.append(cell)
+        most = max(20, *(share for _, share in known)) if known else 20
+        for number, (name, bar, value) in enumerate(self.cells):
+            for part in (name, bar, value):
+                part.setVisible(number < len(known))
+            if number >= len(known):
+                continue
+            other, share = known[number]
+            name.setText(_name_of(other))
+            value.setText(f"{share:.0f}")
+            bar.show_parts(((FULL if other == language else SOFT, 0, share / most),))
+            for part in (name, value):
+                font = self.font()
+                font.setPointSizeF(font.pointSizeF() * 0.92)
+                font.setBold(other == language)
+                part.setFont(font)
+        self.title.setText(f"Words {'or signs ' if language in heard_right.SIGNS else ''}wrong of 100, when people read "
+                           "sentences aloud")
+        self.setVisible(bool(known))
+
+
+class ModelsWindow(QDialog):
+    """Belongs to the window for listening, which knows the book, the graphics card and what is chosen."""
+
+    share = Signal(float)
+
+    def __init__(self, listener):
+        super().__init__(listener)
+        self.setWindowTitle("Speech models")
+        self.listener, self.shelf, self.work = listener, listener.shelf, Work(self)
+        spoken = next(iter(listener.languages()), "")
+        self.language = spoken if heard_right.wrong("small", spoken) is not None else "en"
+        self.problem, self.rows, self.keys = "", [], None
+        self.group = QButtonGroup(self)
+        self.group.idToggled.connect(lambda _, on: on and self.show_model())
+        self.list = QVBoxLayout()
+        self.list.setSpacing(6)
+        left = QVBoxLayout()
+        left.addLayout(self.list)
+        hint = QHBoxLayout()
+        hint.setSpacing(6)
+        hint.addWidget(_star())
+        hint.addWidget(_label("Recommended for this computer", small=True))
+        hint.addStretch()
+        left.addLayout(hint)
+        left.addStretch()
+
+        self.name, self.star, self.about = _label(bold=True), _star(), _label(wraps=True)
+        font = self.name.font()
+        font.setPointSizeF(font.pointSizeF() * 1.3)
+        self.name.setFont(font)
+        self.here, self.stated, self.languages = Tiles(), Tiles(), _Languages()
+        self.source = _label(wraps=True, small=True)
+        self.source.setTextFormat(Qt.RichText)
+        self.source.setOpenExternalLinks(True)
+        follow(self.source, self._show_source)
+        title = QHBoxLayout()
+        title.addWidget(self.name)
+        title.addWidget(self.star)
+        title.addStretch()
+        right = QVBoxLayout()
+        right.setSpacing(8)
+        right.addLayout(title)
+        right.addWidget(self.about)
+        right.addWidget(_label("On this computer", bold=True))
+        right.addWidget(self.here)
+        self.stated_title = _label("What OpenAI says", bold=True)
+        for part in (self.stated_title, self.stated, self.languages, self.source):
+            right.addWidget(part)
+        right.addStretch()
+        both = QHBoxLayout()
+        both.setSpacing(16)
+        both.addLayout(left, 10)
+        both.addLayout(right, 11)
+
+        self.total, self.bar, self.note = _label(small=True), QProgressBar(maximum=1000), QLabel(wordWrap=True)
+        self.share.connect(lambda share: self.bar.setValue(round(share * 1000)))
+        self.open = self._button("Open folder", self._open_folder)
+        self.remove = self._button("Delete download", self._remove)
+        self.use, self.close_button = self._button("", self._use), self._button("Close", self.reject)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.total)
+        bottom.addWidget(self.open)
+        bottom.addStretch()
+        for button in (self.remove, self.use, self.close_button):
+            bottom.addWidget(button)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.addLayout(both, 1)
+        layout.addWidget(self.bar)
+        layout.addWidget(self.note)
+        layout.addLayout(bottom)
+        listener.refreshed.connect(self.refresh)
+        self.refresh()
+        self.resize(980, self.sizeHint().height())
+
+    @staticmethod
+    def _button(text, action):
+        button = QPushButton(text)
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: action())
+        return button
+
+    def _show_source(self):
+        colour = look.working(self.palette()).name()
+        turbo = self.rows and self.model.size == "large-v3-turbo"
+        self.source.setText("Clear recordings usually do better. "
+                            + ("OpenAI gives no numbers for turbo. It says that it hears about as well as large-v2, which has "
+                               "these. " if turbo else "")
+                            + f'<a href="{html.escape(SOURCE)}" style="color: {colour}">More about the models</a>')
+
+    @property
+    def model(self):
+        return self.rows[self.group.checkedId()].model
+
+    def refresh(self):
+        """Everything again, with other rows if the user added or deleted files."""
+        models = self.shelf.models()
+        keys = [model.key for model in models]
+        if keys != self.keys:
+            chosen = self.model.key if self.rows else self.listener.local_model.currentData().key
+            self._make_rows(models)
+            self.keys = keys
+            self.rows[keys.index(chosen) if chosen in keys else 0].setChecked(True)
+        times = [self.listener._time(row.model) for row in self.rows]
+        longest = max((usual for usual, *_ in times), default=0) or 1
+        most = max(heard_right.wrong(model.size, self.language, bool(model.english)) or 0 for model in models)
+        for row, (usual, _, about) in zip(self.rows, times):
+            model, there = row.model, self.shelf.model(row.model)
+            row.star.setVisible(model.key == self.listener.recommended().key)
+            row.state.setText("Your own file" if not model.file else "✓ Downloaded" if there else
+                              room.text(model.download_size))
+            wrong = heard_right.wrong(model.size, self.language, bool(model.english))
+            row.wrong.show_value("Not known" if wrong is None else f"{wrong:.0f} of 100", (wrong or 0) / most)
+            measured = about.startswith("Measured")
+            row.time.show_value(("" if measured else "maybe ") + speed.how_long(usual) if usual else "Not known",
+                                usual / longest, FULL if measured else SOFT)
+        self.show_model()
+
+    def _make_rows(self, models):
+        for row in self.rows:
+            self.group.removeButton(row)
+            self.list.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        wrong = "Signs wrong" if self.language in heard_right.SIGNS else "Words wrong"
+        self.rows = [_Row(model, wrong) for model in models]
+        for number, row in enumerate(self.rows):
+            self.group.addButton(row, number)
+            self.list.addWidget(row)
+
+    def show_model(self):
+        """What there is to know about the selected one, and what can be done with it."""
+        if self.keys is None:
+            return
+        model, listener, busy = self.model, self.listener, self.work.busy
+        there, best = self.shelf.model(model), model.key == listener.recommended().key
+        self.name.setText(str(model))
+        self.star.setVisible(best)
+        self.about.setText(self._reason() if best else model.about or "A file that you put in the folder yourself.")
+        self.here.show_facts([listener._time_fact(model), listener._memory_fact(model)])
+        large = speech.MODELS[-1]
+        if model.parameters:
+            self.stated.show_facts([
+                Fact("start", "Speed", "The slowest" if model.quickness == 1 else f"{model.quickness} times as quick",
+                     "" if model.quickness == 1 else "as Large", "In English, on a graphics card for servers",
+                     ((FULL, 0, model.quickness / 10),)),
+                Fact("about", "Size of the model", f"{model.parameters} million", "parameters",
+                     f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),))])
+        for part in (self.stated_title, self.stated, self.source):
+            part.setVisible(bool(model.parameters))
+        self._show_source()
+        self.languages.show_model(model, self.language)
+
+        ours = [other for other in self.shelf.models() if self.shelf.model(other)]
+        free = room.disk(self.shelf.folder)
+        self.total.setText((f"{len(ours)} model{'' if len(ours) == 1 else 's'}, "
+                            f"{room.text(sum(map(self.shelf.size, ours)))}. " if ours else "No models yet. ")
+                           + (f"{free.free / room.GB:.0f} GB free on the disk." if free else ""))
+        needed = sum(download.size for download, _ in self.shelf.needed(model, listener.card))
+        possible = not self.shelf.must_install
+        self.remove.setVisible(bool(there and model.file) and not busy)
+        self.use.setVisible(not busy)
+        self.use.setText("Use this model" if there else f"Download {room.text(needed)}")
+        self.use.setEnabled(bool(there) or possible)
+        self.use.setToolTip("" if there or possible else wrap("Install whisper.cpp first."))
+        self.close_button.setText("Stop" if busy else "Close")
+        self.bar.setVisible(busy)
+        self.note.setText(self.problem)
+        self.note.setVisible(bool(self.problem))
+        for row in self.rows:
+            row.setEnabled(not busy)
+
+    def _reason(self):
+        if self.listener.card and self.model.key == speech.BETTER:
+            return ("Recommended, because your graphics card is quick enough for it. Only Large makes fewer mistakes, and "
+                    "that takes much longer.")
+        return "Recommended, because it hears most chapters and does not take too long on this computer."
+
+    # ---- what the buttons do
+
+    def _use(self):
+        if self.shelf.model(self.model):
+            self.listener.choose_model(self.model)
+            self.accept()
+        else:
+            self._download()
+
+    def _download(self):
+        model, card = self.model, self.listener.card
+        none_before = not self.listener.on_disk
+        journal.say(f"Downloading {model}")
+
+        def job(stopped, progress):
+            self.shelf.get(model, stopped.is_set, self._teller(stopped), card)
+
+        def then(_, problem):
+            journal.say(f"The download failed: {problem}" if problem else "The download is complete")
+            self.problem = str(problem or "")
+            self._changed(model if none_before else None)
+        self.problem = ""
+        self.bar.setValue(0)
+        self.work.start(job, then)
+        self.show_model()
+
+    def _teller(self, stopped):
+        def tell(share):
+            if not stopped.is_set():
+                self.share.emit(share)
+        return tell
+
+    def _changed(self, model=None):
+        """Lets the other window see it, which then refreshes this one."""
+        self.listener.choose_model(model or self.listener.local_model.currentData())
+
+    def _remove(self):
+        model = self.model
+        if MessageBox.question(self, "Delete download", f"Delete the download of {model}?",
+                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.problem = ""
+        try:
+            self.shelf.remove(model)
+            journal.say(f"Deleted the speech model {model}")
+        except OSError as error:
+            self.problem = f"It could not be deleted: {error}"
+        self._changed()
+
+    def _open_folder(self):
+        self.shelf.folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.shelf.folder)))
+
+    def event(self, event):
+        if event.type() == QEvent.WindowActivate and not self.work.busy:
+            self.listener.look_again()
+            self.refresh()
+        return super().event(event)
+
+    def reject(self):
+        """The button stops a download first, and closes the window the next time."""
+        if not self.work.busy:
+            super().reject()
+            return
+        self.work.stop()
+        journal.say("Stopped the download")
+        self.problem = "Stopped."
+        self._changed()
+
+    def done(self, result):
+        self.listener.refreshed.disconnect(self.refresh)
+        super().done(result)

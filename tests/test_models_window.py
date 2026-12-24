@@ -1,0 +1,244 @@
+"""The speech models: which ones there are, which one is used, and the window for them."""
+
+import threading
+
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMessageBox
+
+from converter.audio import graphics, heard_right, room, speech
+from converter.audio.engine import Book, Cancelled
+from converter.books.languages import LANGUAGES
+from converter.window import listen_dialog, models_window
+from converter.window.models_window import ModelsWindow
+from test_app import wait, window  # noqa: F401
+from test_listening import downloaded, listener  # noqa: F401
+
+MODELS = {model.key: model for model in speech.MODELS}
+SMALL, MEDIUM, TURBO = MODELS["small-q5_1"], MODELS["medium-q5_0"], MODELS["large-v3-turbo-q5_0"]
+
+
+@pytest.fixture
+def shelf(tmp_path):
+    (tmp_path / "speech").mkdir()
+    return speech.Shelf(tmp_path / "speech")
+
+
+def put(shelf, *names):
+    for name in names:
+        (shelf.folder / name).write_text("model")
+
+
+# ---------------------------------------------------------------- the files
+
+def test_english_books_get_the_model_for_only_english(shelf):
+    put(shelf, SMALL.file_name)
+    assert shelf.model(SMALL, "en").name == "ggml-small-q5_1.bin"       # as long as the other one is not there
+    put(shelf, SMALL.english_name)
+    assert shelf.model(SMALL, "en").name == "ggml-small.en-q5_1.bin"
+    assert shelf.model(SMALL, "nl") == shelf.model(SMALL, "") == shelf.model(SMALL)
+    english, dutch = speech.Local(shelf, SMALL, "en"), speech.Local(shelf, SMALL, "nl")
+    assert (english.timed, dutch.timed) == ("small.en", "small") and english.name != dutch.name
+    shelf.remove(SMALL)
+    assert not list(shelf.folder.iterdir())
+
+
+def test_the_model_for_only_english_comes_along(shelf, monkeypatch):
+    got = []
+
+    def fetch(download, target, stopped, progress):
+        if download is MODELS["base-q5_1"].english:
+            raise speech.SpeechFailed("no internet")
+        got.append(target.name)
+        target.write_text("model")
+    monkeypatch.setattr(speech, "fetch", fetch)
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    shelf.get(SMALL)
+    assert got == [SMALL.file_name, SMALL.english_name]
+    # Who has the normal one from an earlier version gets the other one with the first English book.
+    (shelf.folder / SMALL.english_name).unlink()
+    assert not shelf.needed(SMALL)
+    shelf.get(SMALL)
+    assert not (shelf.folder / SMALL.english_name).exists()
+    shelf.get(SMALL, english=True)
+    assert (shelf.folder / SMALL.english_name).exists()
+    put(shelf, "ggml-base-q5_1.bin")
+    shelf.get(MODELS["base-q5_1"], english=True)        # and it goes on without it if that does not work
+
+
+def test_the_uncompressed_model_is_only_there_for_who_has_it(shelf):
+    assert shelf.models() == speech.MODELS
+    put(shelf, "ggml-large-v3-turbo.bin", "ggml-dutch.bin", "ggml-tiny.en-q5_1.bin")
+    former, *own = shelf.models()[len(speech.MODELS):]
+    assert former is speech.FORMER[0] and [model.key for model in own] == ["dutch", "tiny.en-q5_1"]
+    put(shelf, "ggml-tiny-q5_1.bin")
+    assert "tiny.en-q5_1" not in [model.key for model in shelf.models()]
+
+
+def test_names_of_the_files():
+    assert [model.english_name for model in speech.MODELS if model.english] == [
+        "ggml-tiny.en-q5_1.bin", "ggml-base.en-q5_1.bin", "ggml-small.en-q5_1.bin"]
+    for model in speech.MODELS + speech.FORMER:
+        assert all(file.address.endswith("/" + name) for file, name in model.downloads)
+
+
+# ---------------------------------------------------------------- which one
+
+def test_the_recommended_model():
+    built_in = graphics.Card("vulkan", "Intel", built_in=True)
+    assert speech.recommended() is speech.recommended(built_in) is SMALL
+    assert speech.recommended(graphics.CUDA) is speech.recommended(graphics.CUDA, 8 << 30) is TURBO
+    assert speech.recommended(graphics.CUDA, 1 << 30) is SMALL
+
+
+def test_the_model_that_is_used(shelf, monkeypatch):
+    kept = {}
+    monkeypatch.setattr(listen_dialog, "_saved", lambda name, usual="": kept.get(name, usual))
+    assert listen_dialog.chosen_model(shelf) is None
+    put(shelf, MEDIUM.file_name, TURBO.file_name)
+    assert listen_dialog.chosen_model(shelf) is TURBO
+    put(shelf, SMALL.file_name)
+    assert listen_dialog.chosen_model(shelf) is SMALL and listen_dialog.chosen_model(shelf, graphics.CUDA) is TURBO
+    kept["model"] = MEDIUM.key
+    assert listen_dialog.chosen_model(shelf) is MEDIUM
+
+
+def test_how_well_they_hear():
+    for language in heard_right._WRONG:
+        assert any(speech.language_of(code) == language for code in LANGUAGES), language
+        known = [heard_right.wrong(model.size, language) for model in speech.MODELS]
+        assert len(known) == 6 and known[0] > known[2] > known[4]
+    assert heard_right.wrong("small", "en") == 6.1 and heard_right.wrong("small", "en", True) == 5.3
+    assert heard_right.wrong("small", "nl", True) == 16.4 and heard_right.wrong("small", "la") is None
+    assert heard_right.wrong("", "en") is None
+    assert heard_right.wrong("large-v3", "ja") == heard_right.wrong("large-v3-turbo", "ja")
+
+
+# ---------------------------------------------------------------- the window
+
+@pytest.fixture
+def models(listener, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech.Local, "hear", lambda *_: [])
+    listener.tools = None               # no test of the speed
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    yield dialog
+    dialog.work.stop()
+    if dialog.isVisible():
+        dialog.done(0)
+
+
+def pick(dialog, key):
+    dialog.rows[dialog.keys.index(key)].click()
+
+
+def test_the_window_with_the_models(models):
+    assert models.model is SMALL and models.keys == list(MODELS)
+    assert [row.model.key for row in models.rows if row.star.isVisibleTo(row)] == [SMALL.key]
+    assert models.about.text().startswith("Recommended") and models.use.text() == "Download 362 MB"
+    assert models.remove.isHidden() and models.total.text().startswith("No models yet.")
+    QTest.keyClick(models.rows[2], Qt.Key_Down)
+    assert models.model is MEDIUM and models.name.text() == "Whisper Medium" and models.star.isHidden()
+    pick(models, TURBO.key)
+    assert "large-v2" in models.source.text() and models.stated.isVisible()
+    assert "7 of 100" not in models.rows[2].wrong.value.text()
+
+
+@pytest.mark.parametrize("code, language, said", [("nld", "nl", "16 of 100"), ("", "en", "5 of 100"),
+                                                  ("eng", "en", "5 of 100"), ("lat", "en", "5 of 100")])
+def test_the_numbers_are_for_the_language_of_the_book(listener, code, language, said):  # noqa: F811
+    listener.language.setCurrentIndex(max(0, listener.language.findData(speech.language_of(code))))
+    dialog = ModelsWindow(listener)
+    assert dialog.language == language and dialog.rows[2].wrong.value.text() == said
+    bold = [name.text() for name, _, _ in dialog.languages.cells if name.font().bold()]
+    assert bold == ["Dutch" if language == "nl" else "English"]
+
+
+def test_download_use_and_delete(models, monkeypatch):
+    listener, folder = models.listener, models.shelf.folder  # noqa: F811
+
+    def get(shelf, model, stopped, progress, card):
+        folder.mkdir(exist_ok=True)
+        progress(0.5)
+        put(shelf, *(name for _, name in model.downloads))
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    pick(models, MEDIUM.key)
+    models.use.click()
+    assert models.close_button.text() == "Stop" and not models.rows[0].isEnabled()
+    wait(lambda: not models.work.busy)
+    assert models.use.text() == "Use this model" and models.remove.isVisible() and models.total.text().startswith("1 model,")
+    assert listener.local_model.currentData() is MEDIUM         # because it is the only one
+    pick(models, SMALL.key)
+    models.use.click()
+    wait(lambda: not models.work.busy)
+    assert listener.local_model.currentData() is MEDIUM and listener.local_model.count() == 2
+    models.use.click()
+    assert not models.isVisible() and listener.local_model.currentData() is SMALL
+    again = ModelsWindow(listener)
+    assert again.model is SMALL
+    monkeypatch.setattr(models_window.MessageBox, "question", lambda *_: QMessageBox.Yes)
+    again.remove.click()
+    assert not models.shelf.model(SMALL) and listener.local_model.currentData() is MEDIUM
+    assert again.use.text().startswith("Download")
+
+
+def test_stop_and_a_failed_download(models, monkeypatch):
+    began, answers = threading.Event(), []
+
+    def get(shelf, model, stopped, *_):
+        began.set()
+        if answers:
+            raise answers.pop()
+        while not stopped():
+            pass
+        raise Cancelled()
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    models.use.click()
+    began.wait(5)
+    models.close_button.click()
+    assert models.isVisible() and models.note.text() == "Stopped." and models.use.isEnabled()
+    answers.append(speech.SpeechFailed("There is not enough space."))
+    models.use.click()
+    wait(lambda: not models.work.busy)
+    assert models.note.text() == "There is not enough space." and models.use.text().startswith("Download")
+
+
+def test_files_that_change_while_it_is_open(models):
+    downloaded(models.listener, "dutch", SMALL.key)
+    models.event(QEvent(QEvent.WindowActivate))
+    assert models.keys[-1] == "dutch" and models.rows[2].state.text() == "✓ Downloaded"
+    pick(models, "dutch")
+    assert models.remove.isHidden() and models.languages.isHidden() and models.stated.isHidden()
+    assert "yourself" in models.about.text() and models.use.text() == "Use this model"
+    (models.shelf.folder / "ggml-dutch.bin").unlink()
+    models.event(QEvent(QEvent.WindowActivate))
+    assert "dutch" not in models.keys and models.listener.local_model.count() == 1
+
+
+def test_a_card_with_little_memory(listener, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(room, "card_memory", lambda card: room.Room(1 << 30, 1 << 30))
+    listener.show_cards([graphics.CUDA])
+    assert "Large turbo" in listener.local_model.currentText()
+    wait(lambda: listener.rooms.get(graphics.CUDA))
+    assert "Small" in listener.local_model.currentText()
+
+
+def test_which_books_are_english(listener, tmp_path):  # noqa: F811
+    from converter.window.listen_books import ListenToBooks
+    dutch, english = Book(tmp_path / "a.wav", duration=100), Book(tmp_path / "b.wav", duration=100)
+    dutch.track_language, english.track_language = "nld", "eng"
+    dialog = ListenToBooks([dutch, english], None)
+    assert dialog.languages() == ["nl", "en"] and dialog._task().english
+    dialog.language.setCurrentIndex(dialog.language.findData("nl"))
+    assert dialog.languages() == ["nl"] and not dialog._task().english
+
+
+def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
+    before = listener.speed(MEDIUM)[0].each
+    listen_dialog._save("pace_small-q5_1", "1 0.5")
+    usual, slow, measured = listener.speed(MEDIUM)
+    assert usual.each == pytest.approx(1.5) != before and slow.each == pytest.approx(3) and not measured
+    listener.show_cards([graphics.CUDA])
+    assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each

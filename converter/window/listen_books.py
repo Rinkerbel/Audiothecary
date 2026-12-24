@@ -79,6 +79,9 @@ class ListenToBooks(ListenDialog):
 
     # ---- what it takes
 
+    def _books(self):
+        return self.books
+
     def _length(self):
         return sum(book.duration for book in self.books)
 

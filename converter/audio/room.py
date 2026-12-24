@@ -12,6 +12,14 @@ from converter.audio import graphics
 from converter.audio.engine import IN_BACKGROUND
 
 
+GB = 1 << 30
+
+
+def text(size):
+    """Such as "181 MB" or "1.2 GB"."""
+    return f"{size / (1 << 20):.0f} MB" if size < 1000 << 20 else f"{size / GB:.1f} GB"
+
+
 @dataclass(frozen=True)
 class Room:
     """In bytes. free is None if only the total is known."""

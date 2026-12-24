@@ -138,53 +138,87 @@ class Download:
 class Model:
     """effort is how many seconds an ordinary processor with 4 cores needs for one piece, which is an estimate."""
     key: str                # the name that whisper.cpp has for it
-    about: str
-    file: Download | None = None        # None for a file that the user put there
-    memory: int = 0         # MB
+    name: str = ""          # for the user. Empty for a file that the user put there
+    file: Download | None = None
+    english: Download | None = None     # the same size for only English, which hears that better
+    memory: int = 0         # MB, when the processor does the work
+    graphics: int = 0       # MB of graphics memory, when a card does it
     effort: float = 0
-    more: str = ""          # than about, for a tooltip
+    size: str = ""          # as in heard_right.py
+    parameters: int = 0     # millions
+    quickness: int = 0      # how many times as quick as large, says OpenAI
+    about: str = ""
+
+    def __str__(self):
+        return f"Whisper {self.name}" if self.name else self.key
 
     @property
     def file_name(self):
         return f"ggml-{self.key}.bin"
 
+    @property
+    def english_name(self):
+        return self.file_name.replace(self.size, self.size + ".en", 1)
 
-def _model(key, about, size, check, memory, effort, more):
-    return Model(key, about, Download(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{key}.bin",
-                                      size << 20, "sha1", check), memory, effort, more)
+    @property
+    def downloads(self):
+        """[(Download, name)] of all that belongs to it."""
+        return [(file, name) for file, name in ((self.file, self.file_name), (self.english, self.english_name)) if file]
+
+    @property
+    def download_size(self):
+        """Bytes, about."""
+        return sum(file.size for file, _ in self.downloads)
 
 
-def _wrong(english, dutch):
-    return (f"In OpenAI's own test with audiobooks, it got about {english} of 100 words wrong in English and {dutch} in "
-            "Dutch. It counts every difference, so a clear recording usually does better.")
+def _whisper(key, size, check):
+    return Download(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{key}.bin", size << 20, "sha1", check)
 
 
 # The sizes and checks are those of https://huggingface.co/ggerganov/whisper.cpp. A q in the name says that it is
-# compressed, which makes it smaller and a little quicker, and hardly worse.
-# The mistakes are those of the first Whisper models in audiobooks (MLS) in table 10 of https://arxiv.org/abs/2212.04356,
-# without compression. That is older than v3 and turbo. OpenAI compares those with large-v2, which has 6.2 and 9.3 there:
-# https://github.com/openai/whisper/discussions/2363 for turbo, and 1762 for v3.
+# compressed, which makes it smaller and a little quicker, and hardly worse. The memory is the most that whisper.cpp took
+# with them on a PC with Windows and CUDA. For Large, and for Large turbo without a card, it is a guess from the others.
+# OpenAI names more, because its own program does not compress them. The parameters and how quick they are come from
+# https://github.com/openai/whisper. There is no medium for only English, because in OpenAI's test it was not better.
 MODELS = [
-    _model("tiny-q5_1", "quickest, 16 of 100 words wrong", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51", 280, 0.5,
-           _wrong(16, 39)),
-    _model("base-q5_1", "quick, 12 of 100 words wrong", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7", 400, 1,
-           _wrong(12, 28)),
-    _model("small-q5_1", "recommended, 8 of 100 words wrong", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771", 900, 3,
-           _wrong(8, 17)),
-    _model("medium-q5_0", "7 of 100 words wrong, slower", 514, "7718d4c1ec62ca96998f058114db98236937490e", 1600, 9,
-           _wrong(7, 12) + " With a graphics card, large-v3-turbo is quicker and usually better."),
-    _model("large-v3-turbo-q5_0", "6 of 100 words wrong, for graphics cards", 547,
-           "e050f7970618a659205450ad97eb95a18d69c9ee", 1700, 14,
-           "OpenAI says that it hears about as well as large-v2, which got about 6 of 100 words wrong in English audiobooks "
-           "and 9 in Dutch ones. It writes the words down with a much smaller part than the other large models. So it is "
-           "quicker than medium with a graphics card. Without one, medium is probably quicker."),
-    _model("large-v3-turbo", "the same without compression", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941", 2500, 16,
-           "The same model as large-v3-turbo-q5_0, but not compressed. It needs more memory, and hardly hears better."),
-    _model("large-v3-q5_0", "fewest mistakes, slowest", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de", 2500, 20,
-           "OpenAI says that it makes 10 to 20% fewer mistakes than large-v2 in many languages. Large-v2 got about 6 of 100 "
-           "words wrong in English audiobooks and 9 in Dutch ones.")]
+    Model("tiny-q5_1", "Tiny", _whisper("tiny-q5_1", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51"),
+          _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.5, "tiny", 39, 10,
+          "The quickest one. It often mishears names and numbers."),
+    Model("base-q5_1", "Base", _whisper("base-q5_1", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7"),
+          _whisper("base.en-q5_1", 57, "d26d7ce5a1b6e57bea5d0431b9c20ae49423c94a"), 255, 815, 1, "base", 74, 7,
+          "For a slow computer. It hears better than Tiny and is still quick."),
+    Model("small-q5_1", "Small", _whisper("small-q5_1", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771"),
+          _whisper("small.en-q5_1", 181, "20f54878d608f94e4a8ee3ae56016571d47cba34"), 525, 1220, 3, "small", 244, 4,
+          "Hears most chapters, also without a graphics card."),
+    Model("medium-q5_0", "Medium", _whisper("medium-q5_0", 514, "7718d4c1ec62ca96998f058114db98236937490e"),
+          None, 1180, 1900, 9, "medium", 769, 2,
+          "Hears better than Small, but takes about three times as long. With a graphics card, Large turbo is quicker and "
+          "better."),
+    Model("large-v3-turbo-q5_0", "Large turbo",
+          _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 14,
+          "large-v3-turbo", 809, 8,
+          "Hears almost as well as Large and is much quicker. It is made for graphics cards. Without one, it is slower than "
+          "Medium."),
+    Model("large-v3-q5_0", "Large", _whisper("large-v3-q5_0", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de"),
+          None, 2000, 2400, 20, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.")]
+# Is not offered any more, because it hardly hears better than the compressed one. Who has it can go on with it.
+FORMER = [
+    Model("large-v3-turbo", "Large turbo, not compressed",
+          _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 16,
+          "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.")]
 USUAL = "small-q5_1"
-BETTER = "large-v3-turbo-q5_0"      # is offered for what the chosen one did not hear
+BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
+
+
+def recommended(card=None, memory=None):
+    """The Model that is best for most books with this Card, or without one. memory is that of the card in bytes, if it is
+    known. The language is no part of it, because the order of the models is almost the same in every one."""
+    better = next(model for model in MODELS if model.key == BETTER)
+    if card and not card.built_in and (memory is None or memory > 1.5 * (better.graphics << 20)):
+        return better
+    return next(model for model in MODELS if model.key == USUAL)
+
+
 # Its checksum is the one that Scoop uses, https://github.com/ScoopInstaller/Versions (whisper.cpp-cuda).
 GPU_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/"
                        "whisper-bin-win-cuda-12.4.0-x64.zip", 671 << 20, "sha256",
@@ -345,6 +379,11 @@ class Shelf:
                          if folder != "program-vulkan" or path.with_name(_VULKAN).is_file()), "")
         return shutil.which(name) or ""
 
+    @property
+    def must_install(self):
+        """Whether the program is missing and the app cannot download it."""
+        return sys.platform != "win32" and not self.program()
+
     def speech_finder(self, stopped=lambda: False):
         """(program, its model) after downloading what is not there, or None if that is impossible."""
         model = self.folder / _SILERO
@@ -358,19 +397,30 @@ class Shelf:
             fetch(VOICES, model, stopped)
         return program, model
 
-    def model(self, model):
+    def model(self, model, language=""):
+        """Its file, or None. That for only English is used for English, if it is there."""
+        if language == "en" and model.english and (path := self.folder / model.english_name).is_file():
+            return path
         path = self.folder / model.file_name
         return path if path.is_file() else None
 
+    def size(self, model):
+        """Bytes on the disk."""
+        paths = [self.folder / name for name in (model.file_name, *(name for _, name in model.downloads[1:]))]
+        return sum(path.stat().st_size for path in paths if path.is_file())
+
     def models(self):
         """Those that can be downloaded, and others that the user put in the folder."""
-        known = {model.file_name for model in MODELS}
-        own = sorted(path for path in self.folder.glob("ggml-*.bin") if path.name not in known)
-        return MODELS + [Model(path.stem.removeprefix("ggml-"), "your own file") for path in own]
+        known = MODELS + [model for model in FORMER if self.model(model)]
+        # One for only English counts as an own file, if the model that it belongs to is not there.
+        names = {name for model in known for _, name in model.downloads if name == model.file_name or self.model(model)}
+        own = sorted(path for path in self.folder.glob("ggml-*.bin") if path.name not in names)
+        return known + [Model(path.stem.removeprefix("ggml-")) for path in own]
 
     def needed(self, model, card=None):
         """[(Download, name)] that is not there yet."""
-        needed = [] if self.model(model) else [(model.file, model.file_name)]
+        needed = [(file, name) for file, name in model.downloads
+                  if not (self.folder / name).is_file()] if not self.model(model) else []
         if sys.platform == "win32" and not self.program(card):
             folder = _FOLDERS[card and card.kind]
             needed.insert(0, (GPU_PROGRAM if folder == "program-gpu" else PROGRAM, folder + ".zip"))
@@ -378,7 +428,8 @@ class Shelf:
                 needed.insert(1, (VULKAN, "vulkan.zip"))
         return needed
 
-    def get(self, model, stopped=lambda: False, progress=lambda share: None, card=None):
+    def get(self, model, stopped=lambda: False, progress=lambda share: None, card=None, english=False):
+        """With english, also what is only for that and is not there yet. It goes on without that if it has to."""
         needed = self.needed(model, card)
         total, before = sum(download.size for download, _ in needed), 0
         for download, name in needed:
@@ -389,6 +440,11 @@ class Shelf:
             elif name.endswith(".zip"):
                 self._unpack(self.folder / name)
             before += download.size
+        if english and model.english and not (self.folder / model.english_name).is_file():
+            try:
+                fetch(model.english, self.folder / model.english_name, stopped, progress)
+            except SpeechFailed:
+                pass
 
     def _unpack(self, file):
         """First under another name, so that a program that is there is also complete."""
@@ -421,7 +477,8 @@ class Shelf:
 
     def remove(self, model):
         """Also the program, if no model is left that needs it."""
-        (self.folder / model.file_name).unlink(missing_ok=True)
+        for name in {model.file_name, *(name for _, name in model.downloads)}:
+            (self.folder / name).unlink(missing_ok=True)
         if not any(self.model(other) for other in self.models()):
             (self.folder / _SILERO).unlink(missing_ok=True)
             for name in _FOLDERS.values():
@@ -492,11 +549,12 @@ class Local:
     together = TOGETHER
 
     def __init__(self, shelf, model, language="", card=None):
-        self.program, self.model, self.language = shelf.program(card), shelf.model(model), language
+        self.program, self.model, self.language = shelf.program(card), shelf.model(model, language), language
         self.card, self.used_card = card, None
-        self.timed = _TIMED.get(re.sub(r"-q\d\w*$", "", model.key))
+        key = self.model.stem.removeprefix("ggml-") if self.model else model.key
+        self.timed = _TIMED.get(re.sub(r"-q\d\w*$", "", key))
         self.tells_times = True         # until the program turns out to be too old for that
-        self.name = f"{model.key} {language}"
+        self.name = f"{key} {language}"
 
     def hear(self, book, spots, tools, progress=lambda share: None):
         """What was Heard at every spot."""
