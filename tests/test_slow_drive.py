@@ -94,7 +94,7 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
     data.setUrls([QUrl.fromLocalFile(str(slow))])
     window.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
     assert time.perf_counter() - began < 0.4 and not window.left.text()
-    place = window.table.mapTo(window, window.table.rect().bottomLeft()).y()
+    height = window.height()
 
     def ready():
         said.add(window.left.text())
@@ -102,8 +102,9 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
     wait(ready)
     assert any(text.startswith("Looking for audiobooks") for text in said)
     assert any(text.startswith("Reading 2 of 3: b1") for text in said), said
-    assert window.table.mapTo(window, window.table.rect().bottomLeft()).y() == place
-    assert not window.left.text() and window.cancel_adding.isHidden() and not window.total.isVisible()
+    assert not window.left.text() and window.cancel_adding.isHidden()
+    wait(window.left.isHidden)
+    assert window.height() == height
     assert len(window.rows) == len(books) and window.output.text() == str(slow / "Converted")
     # Everything that somebody does with them afterwards.
     window.table.selectRow(1)
@@ -206,3 +207,47 @@ def test_only_the_newest_question_counts(window):  # noqa: F811
     go.set()
     wait(lambda: got)
     assert got == [2] and not soon.busy
+
+
+def test_the_line_at_the_bottom(window):  # noqa: F811
+    """It takes no room without anything to say, stays for a moment, and never makes the window larger."""
+    line = window.left
+    QApplication.processEvents()
+    without = window.books.height()
+    window.resize(window.width(), window.minimumSizeHint().height())
+    QApplication.processEvents()
+    small = window.height()
+    assert line.isHidden()
+    line.setText("Reading 3 of 12: " + "a long name " * 60)
+    line.show_parts([(2, 12)], False)
+    QApplication.processEvents()
+    assert window.height() == small and line.bar.isVisible() and not line.percent.isVisible()
+    assert line.text().startswith("Reading 3") and line.line.toolTip()
+    window.resize(window.width(), 900)
+    QApplication.processEvents()
+    height, width = window.books.height(), window.width()
+    line.setText("")
+    line.show_parts([])
+    assert not line.text() and not line.isHidden() and line.bar.isVisible()     # not for the blink of an eye
+    line.setText("Reading 4 of 12: b")
+    line.show_parts([(3, 12)], False)
+    assert not line.later.isActive()
+    line.setText("")
+    line.show_parts([])
+    wait(line.isHidden)
+    QApplication.processEvents()
+    assert window.books.height() > height and window.size().toTuple() == (width, 900)
+    line.setText("What came of it")
+    assert line.message.isVisible() and not line.bar.isVisible() and without
+
+
+def test_a_long_start_says_so(window, monkeypatch):  # noqa: F811
+    go = threading.Event()
+    monkeypatch.setattr(window.list, "load", lambda: go.wait(20) and ([], 0))
+    window.loading_soon.setInterval(10)
+    window.restore_list()
+    wait(lambda: window.left.text() == "Loading the list…")
+    assert window.count.text() == "0 books"
+    go.set()
+    wait(lambda: not window.reading)
+    assert not window.left.text()

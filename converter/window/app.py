@@ -50,7 +50,7 @@ from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.metadata_dialog import MetadataDialog
-from converter.window.progress import ProgressBar
+from converter.window.progress import BottomLine
 from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
 from converter.window.source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
@@ -143,8 +143,7 @@ class Adding:
     def text(self):
         if self.copying:
             number, count, name, done, size = self.copying
-            return (f"Copying {number} of {count} to this computer: {name}, "
-                    + (f"{done / size:.0%}" if size else size_text(done)))
+            return f"Copying {number} of {count}: {name}" + ("" if size else f", {size_text(done)}")
         if self.searching and self.done == self.found or not self.found:
             return f"Looking for audiobooks… {self.found} found"
         return f"Reading {min(self.done + 1, self.found)} of {self.found}: {self.name}"
@@ -189,6 +188,9 @@ class Window(QMainWindow):
         self.refreshing = False     # whether the answer about the targets came at once
         self.adding_soon = QTimer(self, singleShot=True, interval=500)      # shorter work is not shown at all
         self.adding_soon.timeout.connect(self._show_adding_now)
+        self.loading_soon = QTimer(self, singleShot=True, interval=500)
+        self.loading_soon.timeout.connect(self._say_loading)
+        self.loading_said = ""
         self.exporting = Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
@@ -394,20 +396,6 @@ class Window(QMainWindow):
         saving.addWidget(self.browse)
         saving.addWidget(self.open_output)
         saving.addWidget(self.about_place, 1)
-        # Where copies of files from a phone and such go. Only there once such a folder was chosen.
-        self.copies = QLineEdit(readOnly=True)
-        self.copies.setAccessibleName("Copied books")
-        self.copies.setToolTip(widgets.wrap("The app cannot change files on a phone or media device, so it copies them here. Another "
-                                            "folder only counts for new copies."))
-        self.about_copies, self.select_copies = QLabel("Copied books:"), QPushButton("Select…")
-        self.open_copies = QPushButton("Open")
-        give_icon(self.open_copies, "folder")
-        self.select_copies.clicked.connect(self._change_copies)
-        self.open_copies.clicked.connect(self._open_copies)
-        copies = QHBoxLayout()
-        for widget in (self.copies, self.select_copies, self.open_copies):
-            copies.addWidget(widget, widget is self.copies)
-        self._show_copies()
         self.keep_folders = QCheckBox("Keep folder structure")
         self.keep_folders.setChecked(self.store.value("Conversion/keep_folders", False, bool))
         self.keep_folders.toggled.connect(
@@ -458,25 +446,11 @@ class Window(QMainWindow):
         encoder.addWidget(self.encoder_button)
 
         # For everything together. Each book has its own bar in the list. Without work, there is none.
-        self.total, self.total_percent, self.left = ProgressBar(12), QLabel(), QLabel()
-        font = self.total_percent.font()
-        font.setBold(True)
-        self.total_percent.setFont(font)
-        self.total_percent.setFixedWidth(self.total_percent.fontMetrics().horizontalAdvance("100%") + 8)
-        self._show_total([])
-        said = QHBoxLayout()
-        said.addWidget(self.total_percent)
-        said.addWidget(self.left, 1)
-        self.cancel_adding = QToolButton(text="Cancel", autoRaise=True)
+        self.left = BottomLine()
+        self.total, self.total_percent, self.cancel_adding = self.left.bar, self.left.percent, self.left.cancel
         self.cancel_adding.setToolTip(widgets.wrap("Books that were read already stay in the list."))
         self.cancel_adding.clicked.connect(self._cancel_adding)
-        self.cancel_adding.setFixedHeight(self.left.sizeHint().height() + 4)
         self.cancel_adding.hide()
-        said.addWidget(self.cancel_adding)
-        for widget in (self.cancel_adding, self.total):     # so that nothing moves when they appear
-            policy = widget.sizePolicy()
-            policy.setRetainSizeWhenHidden(True)
-            widget.setSizePolicy(policy)
         self.start_button = QPushButton("Convert all")
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
@@ -516,8 +490,8 @@ class Window(QMainWindow):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         for row, (text, line) in enumerate((
-                ("Save to:", saving), (self.about_copies, copies), ("", options), ("Encoder:", encoder))):
-            grid.addWidget(QLabel(text) if isinstance(text, str) else text, row, 0)
+                ("Save to:", saving), ("", options), ("Encoder:", encoder))):
+            grid.addWidget(QLabel(text), row, 0)
             grid.addLayout(line, row, 1)
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
@@ -540,8 +514,7 @@ class Window(QMainWindow):
         layout.addWidget(self.only_copies)
         layout.addWidget(self.books, 1)
         layout.addLayout(grid)
-        layout.addLayout(said)
-        layout.addWidget(self.total)
+        layout.addWidget(self.left)
         layout.addLayout(buttons)
         # The line above the log can be dragged.
         self.splitter = QSplitter(Qt.Vertical, childrenCollapsible=False)
@@ -750,30 +723,23 @@ class Window(QMainWindow):
             else:
                 self.store.setValue("Adding/phone_folder", folder)
                 journal.say(f"Copied books go to {folder}")
-                self._show_copies()
+                if not self.phone_jobs:
+                    self.left.setText(f"New copies go to {folder}. Those from before stay where they are.")
             self._copy_waiting(folder)
         self.checking_copies.ask(lambda: phone.why_not(folder), then)
 
-    def _show_copies(self):
+    def _copies_folder(self):
         folder = self.store.value("Adding/phone_folder", "", str)
-        self.copies.setText(str(Path(folder)) if folder else "")
-        for widget in (self.about_copies, self.copies, self.select_copies, self.open_copies):
-            widget.setVisible(bool(folder))
+        return str(Path(folder)) if folder else ""
 
     def _change_copies(self):
-        folder = QFileDialog.getExistingDirectory(self, "Where should copied books go?", self.copies.text())
-        if not folder or str(Path(folder)) == self.copies.text():
+        folder = QFileDialog.getExistingDirectory(self, "Where should copied books go?", self._copies_folder())
+        if not folder or str(Path(folder)) == self._copies_folder():
             return
         if phone.is_synchronized(folder) and MessageBox.question(
                 self, NAME, f"{UPLOADED} Use it anyway?", MessageBox.Yes | MessageBox.No, MessageBox.No) != MessageBox.Yes:
             return
         self._use_for_copies(folder)
-
-    def _open_copies(self):
-        folder = self.copies.text()
-        self.fetching.ask(Path(folder).is_dir, lambda there, _: (
-            QDesktopServices.openUrl(QUrl.fromLocalFile(folder)) if there else
-            self.left.setText("The folder for copied books is not there now.")))
 
     def _copy_waiting(self, folder):
         """The books that waited for a folder."""
@@ -797,7 +763,7 @@ class Window(QMainWindow):
                          f"These files come from a {PHONE[False]}, and the app cannot change them there. ")
                          + "It works on a copy on this computer.\n\n"
                          f"Copy them to {usual}?" + (f" {UPLOADED}" if phone.is_synchronized(usual) else "")
-                         + "\n\nLater ones go to the same folder. You can change this later at Save to.",
+                         + "\n\nLater ones go to the same folder. You can change this later, after adding books from there.",
                          MessageBox.Cancel, self)
         here, other = box.addButton("Copy", MessageBox.AcceptRole), box.addButton("Another folder…", MessageBox.ActionRole)
         box.setDefaultButton(here)
@@ -924,7 +890,7 @@ class Window(QMainWindow):
         # Before each copy was remembered, all books in the folder for them were copies.
         folder = next((folder for folder in noted("Adding/phone_folders") if phone.is_in(path, folder)), None)
         if not folder and is_in("Adding/copies"):
-            folder = next((one for one in [self.copies.text()] if one and phone.is_in(path, one)), book.originals[0].parent)
+            folder = next((one for one in [self._copies_folder()] if one and phone.is_in(path, one)), book.originals[0].parent)
         return folder and (str(Path(folder)), is_in("Adding/direct_copies"))
 
     def _about_copy(self, book):
@@ -1017,9 +983,11 @@ class Window(QMainWindow):
 
     def _show_adding(self):
         if self.adding and self.adding.shown and not self.adding.stop.is_set():
-            self.left.setText(self.left.fontMetrics().elidedText(
-                self.adding.text(), Qt.ElideRight, max(200, self.left.width())))
-            self._show_total([self.adding.copying[3:] if self.adding.copying else (self.adding.done, self.adding.found)])
+            self.left.setText(self.adding.text())
+            if self.adding.copying:
+                self.left.show_parts([self.adding.copying[3:]])
+            else:                   # the text has the numbers already
+                self.left.show_parts([(self.adding.done, self.adding.found)], False)
             self.cancel_adding.show()
 
     def _cancel_adding(self):
@@ -1048,7 +1016,7 @@ class Window(QMainWindow):
             self.left.setText("")
         self.cancel_adding.hide()
         if adding.shown:
-            self._show_total([])
+            self.left.show_parts([])
 
     def _originals(self):
         return {engine.real(path) for row in self.rows for path in row.book.originals}
@@ -1141,6 +1109,7 @@ class Window(QMainWindow):
     def restore_list(self):
         """Show the books of the last time at once, and then look whether their files are there."""
         self.restoring = self.unchecked = True
+        self.loading_soon.start()
         self.reading += 1
         self._refresh()
 
@@ -1180,8 +1149,19 @@ class Window(QMainWindow):
         else:
             self.unchecked = False
             self.thumbs.tidy([])
+        self._say_loading()
         if held:
             self._move_books(held)
+
+    def _say_loading(self):
+        """At the start, if it takes long."""
+        if self.loading_soon.isActive() and self.unchecked:
+            return
+        self.loading_soon.stop()
+        text = "Loading the list…" if self.restoring else "Looking whether the books are still there…" if self.unchecked else ""
+        if text and not self.left.text() or self.loading_said and self.left.text() == self.loading_said:
+            self.left.setText(text)
+            self.loading_said = text
 
     def _save_list(self):
         self.saving.stop()
@@ -1236,6 +1216,7 @@ class Window(QMainWindow):
         rows, different = set(self.rows), away != self.output_away
         self.output_away = away
         self.unchecked = self.unchecked and not first
+        self._say_loading()
         for row, book, gone, new in found:
             if row not in rows or row.book is not book or self.running:
                 continue        # it was removed, or is something else now
@@ -2061,14 +2042,14 @@ class Window(QMainWindow):
         if self.rows:
             text += (f", {clock(sum(r.book.duration for r in self.rows))}, "
                      f"{size_text(size)} to about {size_text(new)}")
-        self.count.setText("Reading files…   " + text if self.reading and (not self.adding or self.adding.shown) else text)
+        self.count.setText(text)
 
         for widget in (self.add_files, self.add_folder):
             widget.setEnabled(not self.running and self.tools is not None)
         self.clear.setEnabled(not self.running and bool(self.rows))
         self.check.setEnabled(not self.running and bool(self.rows))
         for widget in (self.encoder_button, self.replace, self.split, self.processes, self.place,
-                       self.output, self.browse, self.select_copies, self.change_copies):
+                       self.output, self.browse, self.change_copies):
             widget.setEnabled(not self.running)
         self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
         self.start_button.setText("Stop" if self.running else "Convert all")
@@ -2573,23 +2554,17 @@ class Window(QMainWindow):
         if self.running and not (self.updating and time.monotonic() - self.started < 1):
             self.outside.show(self.total.share(), any(row.status == "Failed" for row, _, _ in self.job))
 
-    def _show_total(self, parts):
-        self.total.show_parts(parts)
-        self.total_percent.setText(f"{self.total.share():.0%}" if self.total.parts else "")
-        for widget in (self.total, self.total_percent):
-            widget.setVisible(bool(self.total.parts))
-
     def _show_progress(self):
         if self.updating:
             done = sum(row.status not in ("Waiting", *engine.STAGES) for row, _, _ in self.job)
-            self._show_total([(done, len(self.job))])
+            self.left.show_parts([(done, len(self.job))])
             if done:
                 self.left.setText(f"{done} of {len(self.job)} books looked at.")
             self._show_outside()
             return
         work = [(row, self._work(row)) for row, _, only_tags in self.job if not only_tags]
         everything = sum(seconds for _, seconds in work)
-        self._show_total([(sum(row.seconds for row, _ in work), everything)])
+        self.left.show_parts([(sum(row.seconds for row, _ in work), everything)])
         self._show_outside()
 
     def _show_stage(self, row, stage):
@@ -2689,7 +2664,7 @@ class Window(QMainWindow):
         self.left_out += gone
         if self.updating:
             self.left.setText(self._say_updated())
-            self._show_total([])
+            self.left.show_parts([])
             self._refresh()
             return
         text = f"{good} of {len(self.job)} books converted and checked."
@@ -2706,7 +2681,7 @@ class Window(QMainWindow):
                     + (f", {bad} failed" if bad else "")
                     + (f" and {left} not. Convert all starts those from the beginning."
                        if left else "."))
-            self._show_total([])
+            self.left.show_parts([])
         text += self._say_left_out()
         done = [row for row, _, _ in self.job if row.status == "Done"]
         if self.remove_done.isChecked() and done:

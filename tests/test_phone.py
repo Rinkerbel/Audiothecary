@@ -183,7 +183,7 @@ def test_cancel_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(phone._Com, "read", slow)
     window.adding_soon.setInterval(0)
     window._from_phone(ids(m4b))
-    wait(lambda: window.left.text().startswith("Copying 1 of 1 to this computer: " + m4b.name))
+    wait(lambda: window.left.text().startswith("Copying 1 of 1: " + m4b.name))
     window.cancel_adding.click()
     waiting.set()
     wait(lambda: not window.reading)
@@ -414,37 +414,37 @@ def test_the_question(window, monkeypatch, direct, begins):  # noqa: F811
     asked = []
     monkeypatch.setattr(MessageBox, "exec", lambda box: asked.append(box.text()))
     assert window._ask_phone_folder("X", direct) == "" and asked[0].startswith(begins)
-    assert "You can change this later at Save to." in asked[0]
+    assert "You can change this later, after adding books from there." in asked[0]
 
 
 def test_another_folder_for_copies(window, m4b, temp, tmp_path, monkeypatch):  # noqa: F811
     """Only new copies go there, and those from before are still known as copies."""
     first, second, said = tmp_path / "From phone", tmp_path / "Books", []
-    assert window.copies.isHidden() and window.about_copies.isHidden()
+    assert not window._copies_folder()
     shutil.copyfile(m4b, temp / "a.m4b")
     drop(window, temp / "a.m4b")
-    assert window.copies.text() == str(first) and not window.select_copies.isHidden()
+    assert window._copies_folder() == str(first) and not window.change_copies.isHidden()
     second.mkdir()
     shutil.copyfile(m4b, second / "mine.m4b")
     monkeypatch.setattr(MessageBox, "warning", lambda *given: said.append(given[2]))
     monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(temp))
-    window.select_copies.click()
+    window.change_copies.click()
     wait(lambda: said)
-    assert "temporary files" in said[0] and window.copies.text() == str(first)
+    assert "temporary files" in said[0] and window._copies_folder() == str(first)
     (tmp_path / "file").write_bytes(b"")
     monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path / "file"))
-    window.select_copies.click()
+    window.change_copies.click()
     wait(lambda: len(said) == 2)
-    assert "cannot write" in said[1] and window.copies.text() == str(first)
+    assert "cannot write" in said[1] and window._copies_folder() == str(first)
     monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(second))
     window.change_copies.click()
-    wait(lambda: window.copies.text() == str(second))
+    wait(lambda: window._copies_folder() == str(second))
     (temp / "b.m4b").write_bytes(m4b.read_bytes() + b"\0" * 8)
     drop(window, temp / "b.m4b")
     drop(window, second / "mine.m4b")
     assert files(first) == ["a.m4b"] and files(second) == ["b.m4b", "mine.m4b"]
     again = app.Window(window.store)
-    assert again.copies.text() == str(second)
+    assert again._copies_folder() == str(second)
     copies = {row.book.path.name: again._copy_of(row.book) for row in window.rows}
     assert copies == {"a.m4b": (str(first), False), "b.m4b": (str(second), False), "mine.m4b": None}
     close(again)
@@ -454,7 +454,7 @@ def test_another_folder_for_copies(window, m4b, temp, tmp_path, monkeypatch):  #
     monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda *_: asked.append(1) or str(first))
     (temp / "c.m4b").write_bytes(m4b.read_bytes() + b"\0" * 16)
     drop(window, temp / "c.m4b")
-    assert asked and files(first) == ["a.m4b", "c.m4b"] and window.copies.text() == str(first)
+    assert asked and files(first) == ["a.m4b", "c.m4b"] and window._copies_folder() == str(first)
 
 
 def test_a_folder_that_was_chosen_before_stays(window, m4b, tmp_path):  # noqa: F811
@@ -467,7 +467,7 @@ def test_a_folder_that_was_chosen_before_stays(window, m4b, tmp_path):  # noqa: 
     again = app.Window(window.store)
     again.show()
     drop(again, folder / "a.m4b")
-    assert again.copies.text() == str(folder) and again._copy_of(again.rows[0].book)[0] == str(folder)
+    assert again._copies_folder() == str(folder) and again._copy_of(again.rows[0].book)[0] == str(folder)
     close(again)
 
 
@@ -503,6 +503,6 @@ def test_a_folder_in_onedrive(window, tmp_path, monkeypatch):  # noqa: F811
     answers = iter([MessageBox.No, MessageBox.Yes])
     monkeypatch.setattr(MessageBox, "question", lambda *_: next(answers))
     window._change_copies()
-    assert not window.copies.text()
+    assert not window._copies_folder()
     window._change_copies()
-    wait(lambda: window.copies.text() == str(cloud / "Books"))
+    wait(lambda: window._copies_folder() == str(cloud / "Books"))

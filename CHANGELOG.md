@@ -142,9 +142,10 @@ The text under a version becomes the text of its release on GitHub.
 - **Adding books from a slow drive no longer stops the window.** It says how many books it found and which one it reads,
   and you can cancel. What was read already stays.
 - **Books dropped from a phone or media device are copied to a folder that stays,** on Windows. The app asks where, with
-  **Copied books** on the desktop as proposal, and you can change it later below **Save to**. Before, they could be in the folder for temporary files, where Windows can delete
-  them. Such books in the list are moved at the next start, with your edits. The app cannot change files on the device
-  itself, and says so: copy them back when you are done. Reading straight from it was not tested with a real phone yet.
+  **Copied books** on the desktop as proposal, and you can change it after a drop. Before, they could be in the folder for
+  temporary files, where Windows can delete them. Such books in the list are moved at the next start, with your edits. The
+  app cannot change files on the device itself, and says so: copy them back when you are done.
+- The line at the bottom has the progress of everything, and takes no room when there is nothing to say.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the

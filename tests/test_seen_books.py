@@ -1,5 +1,6 @@
 """What the app knows of books that it only read, and offering it for a copy that has less."""
 
+import re
 import shutil
 import sqlite3
 import time
@@ -453,3 +454,39 @@ def test_the_cleanup_happens_once(tmp_path):
     known.flush()
     assert count(known) == 2 and count(known, "copies") == 199 and count(known, "books") == 1
     assert known.size() < before / 2 and len(known.known()) == 3
+
+
+def test_many_known_books_share_one_notice(window, tmp_path, monkeypatch):  # noqa: F811
+    """60 books in several drops, read one by one, and 40 of them are known."""
+    name = lambda n: f"Tale number {n:02}"
+    window.library.see([seen(make(tmp_path / "before", f"{n}", length=20000 + 100 * n, chapters=9, title=name(n), author="Ann",
+                                  series="Tales", part=str(n), narrator="Bob")) for n in range(40)])
+    books = [make(tmp_path / "new", f"{n}", length=20000 + 100 * n, title=name(n)) for n in range(60)]
+    notice, shown, texts = window.known_before, [], []
+    usual = notice.setVisible
+    monkeypatch.setattr(notice, "show", lambda: (shown.append(notice.isHidden()), usual(True)))
+    for start in range(0, 60, 15):
+        window._begin_adding()
+        for book in books[start:start + 15]:
+            window._book_read(book)
+            QApplication.processEvents()
+            assert not start or not notice.isHidden()       # it does not come and go
+        window._reading_done(15)
+        wait(lambda: not window.looking.busy)
+        texts.append(notice.text.text())
+    assert shown.count(True) == 1 and len(window.offered) == 40
+    counts = [int(re.search(r"\d+", text)[0]) for text in texts]
+    assert counts == [15, 30, 40, 40], texts
+    window.only_copies.tell("These are copies. " * 30)
+    window.resize(900, 800)
+    QApplication.processEvents()
+    line = notice.fontMetrics().height()
+    assert notice.height() + window.only_copies.height() < 2 * 2.6 * line
+    asked = []
+    monkeypatch.setattr(MetadataDialog, "exec", lambda dialog: asked.append(dialog) or False)
+    notice.action.click()
+    wait(lambda: asked)
+    [dialog] = asked
+    chosen = dialog.chosen()
+    assert len(dialog.books) == len(chosen) == 40 and notice.isHidden()
+    assert all({*kinds} >= {library.CHAPTERS, library.PEOPLE, library.SERIES} for _, _, kinds in chosen)

@@ -402,6 +402,35 @@ class OkCancel(QDialogButtonBox):
         quiet(self)
 
 
+class OneLine(QLabel):
+    """A text that is shortened to the room that it has. text() is always the whole one, and so is the tooltip then."""
+
+    def __init__(self, side=Qt.ElideRight):
+        super().__init__(textFormat=Qt.PlainText)
+        self.whole, self.side = "", side
+        self.setMinimumWidth(80)
+
+    def text(self):
+        return self.whole
+
+    def setText(self, text):
+        self.whole = text
+        self._fit()
+        self.updateGeometry()
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.whole) + 4, super().sizeHint().height())
+
+    def _fit(self):
+        line = self.fontMetrics().elidedText(self.whole, self.side, self.width())
+        super().setText(line)
+        self.setToolTip(wrap(self.whole) if line != self.whole else "")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+
 class Notice(QFrame):
     """A line above the list with one or more buttons, which stays until it is used or closed."""
 
@@ -410,7 +439,7 @@ class Notice(QFrame):
     def __init__(self, action, *others):
         super().__init__()
         self.setFrameShape(QFrame.StyledPanel)
-        self.text, self.action, self.close_button = QLabel(wordWrap=True), QPushButton(action), QToolButton(text="✕")
+        self.text, self.action, self.close_button = OneLine(Qt.ElideMiddle), QPushButton(action), QToolButton(text="✕")
         self.close_button.setAutoRaise(True)
         self.close_button.setAccessibleName("Close")
         self.action.clicked.connect(self.clicked)
