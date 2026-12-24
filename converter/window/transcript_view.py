@@ -65,7 +65,11 @@ def _run(items, run, tags, first, last, begin, end, final):
 
 
 def _gap(items, before, after, tags, place, duration, first, last, busy, ready):
-    """What is between two runs. Either can be None, at an end of the book."""
+    """What is between two runs. Either can be None, at an end of the book.
+
+    Of the chapters that start here, only the current one is shown, and those right beside the words. The others would
+    be loose tags in a part of which nothing is known.
+    """
     start = before.end if before else 0
     end = after.start if after else duration or max(place, start) + AT_ONCE
     size, found = end - start, []
@@ -85,14 +89,19 @@ def _gap(items, before, after, tags, place, duration, first, last, busy, ready):
         add(HERE, place, end - place)
     if busy and start <= busy[1] <= end and all((pill.kind, pill.at) != busy for _, _, pill in found):
         add(busy[0], busy[1], AT_ONCE)
-    found += [(tag.time, 2, tag) for tag in tags if start <= tag.time < end or tag.time == end and not after]
+    words = before and before.end > first or after and after.start < last       # whether any are in view beside it
+    alone = not words and start <= place <= end         # then the current chapter is there, however long ago it started
+    found += [(tag.time, 2, tag) for tag in tags if alone and tag.main and tag.time <= end
+              or (start <= tag.time < end or tag.time == end and not after)
+              and (tag.main or before and tag.time - start < 1 or after and end - tag.time < QUIET)]
     found.sort(key=lambda entry: entry[:2])
-    since, told = start, ready and size <= AT_ONCE      # the button already says how much is missing
+    # The button already says how much is missing. Without words there is nothing that it would be missing between.
+    since, told = start, ready and size <= AT_ONCE or not words
     for at, _, item in found:
-        if not first <= at <= last:
+        if not first <= at <= last and not (alone and isinstance(item, Tag)):
             continue
         away = at - since
-        if away >= 1 and not told and not (isinstance(item, Pill) and item.kind == BEFORE and item.seconds >= round(away)):
+        if away >= 1 and not told and not (isinstance(item, Tag) and not before) and not (isinstance(item, Pill) and item.kind == BEFORE and item.seconds >= round(away)):
             if since >= first or before is None and start == 0 and first <= 0:
                 items.append(Gap(since, f"~ {about(away)} not transcribed"))
         items.append(item)

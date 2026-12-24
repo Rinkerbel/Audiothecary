@@ -143,6 +143,7 @@ class TranscriptBar(QAbstractScrollArea):
     """
 
     sought = Signal(float)
+    opened = Signal(int)                    # the row of the chapter whose tag was clicked
     named = Signal(str, bool)
     divided = Signal(str, float)
     wanted = Signal(str, float)
@@ -506,7 +507,7 @@ class TranscriptBar(QAbstractScrollArea):
             if pressed is None:
                 self.tag_dropped.emit()
             else:
-                self.sought.emit(doing.time)
+                self.opened.emit(doing.row)
         elif doing == "word":
             self.choose(None)
             self.sought.emit(max(0, self.times[self.fixed] - ONSET))

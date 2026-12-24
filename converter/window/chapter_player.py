@@ -3,7 +3,7 @@
 from bisect import bisect_right
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPainterPath, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from converter.window.look import accent, faint, is_dark, mix, paint_icon, shares, tone, working
@@ -14,6 +14,7 @@ SPAN = 60                   # seconds that the close-up shows
 CLOSEST, WIDEST = 10, 600   # and what it can be made to show
 LEAD = 20                   # of those before the start of a chapter
 SNAP = 9                    # pixels in which a flag jumps to a pause
+GRIP = 4                    # pixels that the mouse moves before a flag comes along
 QUICK, CALM = 130, 260      # milliseconds of a change that is not a jump
 
 
@@ -398,6 +399,7 @@ class CloseUp(_Line):
     flag_moved = Signal(int, float)         # the row of the chapter and where it starts now
     flag_dragged = Signal(int, float)       # the same on the way there
     flag_menu = Signal(int, object)         # the row, and the point on the screen
+    flag_clicked = Signal(int)
     turned = Signal()                       # it shows another part of the book
 
     def __init__(self):
@@ -405,6 +407,7 @@ class CloseUp(_Line):
         self.setFixedHeight(58)
         self.flags, self.selected, self.over = [], None, None
         self.holds = None       # (row, time) of the flag that is dragged
+        self.pressed = None     # (row, x) of the flag below the mouse button, which is not dragged yet
         self.grabbed = None     # (x, begin) while the middle button is down
         self.known, self.pauses = [], []        # the parts that were listened to, as (start, end), and all their pauses
         self.duration, self.span, self.movable = 0, SPAN, False
@@ -533,9 +536,8 @@ class CloseUp(_Line):
             self.setCursor(Qt.ClosedHandCursor)
             return
         row = self.flag_at(event.position())
-        if event.button() == Qt.LeftButton and self.movable and row:       # not the first one
-            self.holds = row, self.flags[row][0]
-            self.update()
+        if event.button() == Qt.LeftButton and row is not None:
+            self.pressed = row, event.position().x()
         elif event.button() == Qt.RightButton and row is not None:
             self.flag_menu.emit(row, event.globalPosition().toPoint())
         else:
@@ -547,6 +549,10 @@ class CloseUp(_Line):
         if self.grabbed:
             pixels = max(1, self.width() - 2 * self.EDGE)
             self.show_from(self.grabbed[1] - (x - self.grabbed[0]) * self.span / pixels, smoothly=False)
+            return
+        if self.pressed and self.movable and self.pressed[0] and abs(x - self.pressed[1]) >= GRIP:     # not the first one
+            self.holds, self.pressed = (self.pressed[0], self.flags[self.pressed[0]][0]), None
+        if self.pressed:
             return
         if self.holds:
             row = self.holds[0]
@@ -561,7 +567,8 @@ class CloseUp(_Line):
         if over != self.over:
             self.over = over
             self.update()
-        self.setCursor(Qt.SizeHorCursor if over and self.movable else Qt.ArrowCursor)
+        self.setCursor(Qt.ArrowCursor if over is None else Qt.SizeHorCursor if over and self.movable else
+                       Qt.PointingHandCursor)
         if over is None:
             super().mouseMoveEvent(event)
         else:
@@ -571,6 +578,10 @@ class CloseUp(_Line):
         if event.button() == Qt.MiddleButton and self.grabbed:
             self.grabbed = None
             self.setCursor(Qt.ArrowCursor)
+        elif event.button() == Qt.LeftButton and self.pressed:
+            (row, _), self.pressed = self.pressed, None
+            if row < len(self.flags):
+                self.flag_clicked.emit(row)
         elif event.button() == Qt.LeftButton and self.holds:
             (row, time), self.holds = self.holds, None
             self.flag_moved.emit(row, time)
@@ -650,12 +661,13 @@ class CloseUp(_Line):
         (row, text, place, x), palette = label, self.palette()
         odd, back = tone(palette, "odd"), palette.color(QPalette.Window)
         main = row == self.selected or bool(self.holds and self.holds[0] == row)
-        color = odd if main or row == self.over else mix(odd, back, 0.6)
-        painter.setPen(QPen(color, 2))
-        painter.drawLine(QPointF(x, 2), QPointF(x, bottom))
+        over = row == self.over
+        tag, stem = QPainterPath(), QPainterPath()      # one shape, so that nothing of the stem shows behind the tag
+        tag.addRoundedRect(place, 3, 3)
+        stem.addRect(QRectF(x - 1, place.center().y(), 2, bottom - place.center().y()))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(color if main else mix(odd, back, 0.28))
-        painter.drawRoundedRect(place, 3, 3)
+        painter.setBrush((odd.lighter(108) if over else odd) if main else mix(odd, back, 0.6 if over else 0.4))
+        painter.drawPath(tag.united(stem))
         painter.setPen((Qt.black if is_dark(palette) else Qt.white) if main else palette.color(QPalette.WindowText))
         painter.drawText(place, Qt.AlignCenter, text)
 

@@ -221,6 +221,7 @@ class ChapterEditor(QWidget):
         self.close_up.duration = self.duration
         for line in (self.bar, self.close_up):
             line.sought.connect(self.go_to)
+        self.close_up.flag_clicked.connect(self.open_chapter)
         self.close_up.flag_dragged.connect(self._drag)
         self.close_up.flag_moved.connect(self._drop)
         self.close_up.flag_menu.connect(self._chapter_menu)
@@ -231,6 +232,7 @@ class ChapterEditor(QWidget):
         handle.moved.connect(lambda by: self._set_words_height(self.words.height() - by))
         handle.released.connect(lambda: widgets.save(WORDS_HEIGHT, self.words.height()))
         self.words.sought.connect(self.go_to)
+        self.words.opened.connect(self.open_chapter)
         self.words.named.connect(self._name_from_words)
         self.words.divided.connect(lambda text, time: self.divide(self._start_before(time), text))
         self.words.wanted.connect(self.transcribe)
@@ -743,6 +745,7 @@ class ChapterEditor(QWidget):
         self.following, self.staying = True, stay
         self.table.selectRow(row)
         self.following = self.staying = False
+        self.table.scrollTo(self.table.model().index(row, 0))       # also if it was selected already
 
     def _chose(self):
         """Another chapter was selected. If it is playing, it goes on there."""
@@ -838,6 +841,12 @@ class ChapterEditor(QWidget):
             self._select(row)
             self.go_to(self.chapters[row][0], show_start=True)
 
+    def open_chapter(self, row):
+        """Its flag or tag was clicked, so what is shown stays where it is if its start is in view."""
+        if 0 <= row < len(self.chapters):
+            self._select(row)
+            self.go_to(self.chapters[row][0])
+
     def play(self):
         if self.sound.playing:
             self.stop_playing()
@@ -862,8 +871,10 @@ class ChapterEditor(QWidget):
             return
         start, end = self._bounds(row)
         now = sum(first <= self.place + 0.001 for first, _ in self.chapters) - 1
-        # A little before a chapter still belongs to it, because its start may have to move there.
-        if now >= 0 and (self.place >= end or self.place < start - LEAD) and now != row:
+        # A little before a chapter still belongs to it, because its start may have to move there. But the beginning of the
+        # chapter before never does, also if that is very short.
+        lead = min(LEAD, (start - self.chapters[row - 1][0]) / 2) if row else 0
+        if now >= 0 and (self.place >= end or self.place < start - lead) and now != row:
             self._select(now, stay=True)
 
     def _ended(self, problem):

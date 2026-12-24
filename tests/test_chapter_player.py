@@ -268,18 +268,25 @@ def shown(runs, chapters, place, row=0, duration=1000, **more):
 def test_what_the_transcript_shows():
     book = [(0, "Opening"), (40, "One"), (500, "Two")]
     # At the very start there is nothing before it.
-    assert shown([], book, 0) == ["[Opening]", "here 30", "~ 40s not transcribed", "[One]"]
+    assert shown([], book, 0) == ["[Opening]", "here 30"]
     # At the start of any other chapter there is.
     assert shown([], book, 500, 2) == ["before 30", "[Two]", "here 30"]
     run = Run(0, 35, [(1, "It"), (30, "was.")])
-    assert shown([run], book, 5) == ["[Opening]", "It", "~ 29s without words", "was.", "more 30", "~ 5s not transcribed",
-                                     "[One]"]
+    assert shown([run], book, 5) == ["[Opening]", "It", "~ 29s without words", "was.", "more 30"]
     # Far away from what is known, and between two pieces that are close to each other.
-    assert shown([run], book, 130) == ["~ 20s without words", "was.", "more 30", "~ 5s not transcribed", "[One]",
-                                       "~ 1 min 30s not transcribed", "before 30", "here 30"]
+    assert shown([run], book, 130, 1) == ["~ 20s without words", "was.", "more 30", "~ 5s not transcribed", "[One]",
+                                          "~ 1 min 30s not transcribed", "before 30", "here 30"]
     two = Run(47, 60, [(47, "Then"), (59, "he")])
     assert shown([run, two], book, 45, 1) == ["[Opening]", "It", "~ 29s without words", "was.", "more 12", "[One]", "Then",
                                               "~ 12s without words", "he", "more 30"]
+    # Without words, only the current chapter is there, also a little before it and long after its start.
+    assert shown([], book, 64, 1) == ["[One]", "before 30", "here 30"]
+    assert shown([], book, 400, 1) == ["[One]", "before 30", "here 30"]
+    assert shown([], book, 35, 1) == ["before 30", "here 30", "[One]"]
+    assert shown([run], book, 400, 1) == ["[One]", "before 30", "here 30"]
+    # A chapter that starts right before words has its tag there.
+    assert shown([Run(43, 60, [(43, "Then")])], book, 5) == ["[Opening]", "before 5", "here 30", "[One]",
+                                                              "before 30", "Then", "~ 17s without words", "more 30"]
     # The silent end of a book, with nothing left to transcribe.
     end = Run(990, 1000, [(991, "end.")])
     assert shown([end], book, 998, 2) == ["before 30", "end.", "~ 9s without words"]
@@ -339,6 +346,40 @@ def test_the_list_follows(editor, played):  # noqa: F811
     assert "before the start" in editor.time.text()
     editor.play_button.click()
     assert editor.play_button.text() == "Play" and editor.place == pytest.approx(starts[4] - 10)
+
+
+def test_a_click_on_a_flag_or_tag_opens_its_chapter(editor, played):  # noqa: F811
+    editor.resize(900, 700)
+    editor.show()
+    editor.show_chapters([(0, "Opening"), (18, "One"), *((60 + 10 * n, f"Name {n}") for n in range(40))], 1)
+    flags, words, chapters = editor.close_up, editor.words, list(editor.chapters)
+    flags.show_from(0, smoothly=False)
+
+    def click(row):
+        [place] = [place for number, _, place, _ in flags.labels() if number == row]
+        QTest.mouseClick(flags, Qt.LeftButton, Qt.NoModifier, place.center().toPoint())
+
+    def is_open(row):
+        rows = [item.row for item in words.items if isinstance(item, Tag) and item.main]
+        return (editor._row() == flags.selected == row and rows == [row] and editor.place == editor.chapters[row][0]
+                and "before" not in editor.time.text())
+    for row in (0, 1, 0):
+        click(row)
+        assert is_open(row) and editor.chapters == chapters
+    editor.table.selectRow(1)
+    words.opened.emit(0)
+    assert is_open(0)
+    # The list comes along, also if the chapter was selected already.
+    editor.table.scrollToBottom()
+    click(0)
+    assert editor.table.verticalScrollBar().value() == 0
+    # A click at the beginning of a short chapter before the selected one is not just before that.
+    editor.table.selectRow(1)
+    editor.go_to(0)
+    assert is_open(0)
+    editor.table.selectRow(1)
+    editor.go_to(15)
+    assert editor._row() == 1 and "before the start" in editor.time.text()
 
 
 def test_where_the_player_is(editor, played):  # noqa: F811
