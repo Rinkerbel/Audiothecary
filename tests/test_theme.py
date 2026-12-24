@@ -66,6 +66,7 @@ def test_main_window(switch, tmp_path, view):
             made.model.add(Row(make_book(**tags), status=status))
         made.table.selectRow(1)
         made.as_series.setChecked(view == "series")
+        made.look_again.stop()      # its warning signs would come in the middle on a slow computer
         made.puzzle.show_states([State("x.py", "X", 1, broken=len(count) > 100)])
         return made
     same_after_a_switch(switch, make)

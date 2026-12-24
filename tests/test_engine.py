@@ -631,3 +631,9 @@ def test_replacing_an_original(tmp_path):
     assert original.read_bytes() == b"old"
     assert (tmp_path / "a (Opus).m4b").read_bytes() == b"new"
     assert (tmp_path / "b (Opus).m4b").read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("seconds, text", [
+    (2.34, "2.3 s"), (59.9, "59.9 s"), (59.97, "1 min 00 s"), (125, "2 min 05 s"), (3900, "1 h 05 min")])
+def test_time_for_the_log(seconds, text):
+    assert engine.time_text(seconds) == text

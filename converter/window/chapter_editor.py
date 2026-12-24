@@ -604,8 +604,7 @@ class ChapterEditor(QWidget):
     def find_by_listening(self):
         self.finish()
         self.stop_playing()
-        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self,
-                              [name for _, name in self.chapters if name.strip()])
+        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters)
         found = dialog.exec()
         self.pauses = dialog.pauses
         if found:
@@ -613,4 +612,6 @@ class ChapterEditor(QWidget):
             say = result.note
             if result.doubtful:
                 say += " Listen to those with a warning sign."
-            self.show_chapters(result.chapters, say=say, locked=(), doubtful=result.doubtful)
+            if result.right:
+                say += " The right ones are locked now, so Fit to recording leaves them alone."
+            self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful)

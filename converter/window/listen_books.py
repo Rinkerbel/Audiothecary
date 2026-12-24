@@ -12,6 +12,10 @@ from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
 TICK, BOOK, NOW, FOUND, REMARK = range(5)
 
 
+def _has_chapters(book):
+    return len(book.chapters) > 1
+
+
 class ListenToBooks(ListenDialog):
     """After exec(), taken() has (book, chapters) for the results that were ticked."""
 
@@ -24,7 +28,8 @@ class ListenToBooks(ListenDialog):
         super().__init__(books[0], tools, parent=parent)
         self.setWindowTitle(f"Find the chapters of {len(books)} books by listening")
         self.listened.connect(self._show_book)
-        self.form.setRowVisible(self.names, False)
+        self.what.setItemText(0, "Find the chapters of all books")
+        self.what.setItemText(1, "Check the books that have chapters, find those of the others")
         self.language.insertItem(0, "That of each book", None)
         self.language.setCurrentIndex(0)
         self.table = QTableWidget(len(books), 5)
@@ -72,8 +77,17 @@ class ListenToBooks(ListenDialog):
     def _what(self):
         return f"These {len(self.books)} books of {clock(sum(book.duration for book in self.books))} together have"
 
+    @property
+    def can_check(self):
+        return any(map(_has_chapters, self.books))
+
+    @property
+    def finds(self):
+        return not self.checks or not all(map(_has_chapters, self.books))
+
     def _places(self):
-        few, most = zip(*(listening.expected(book.duration) for book in self.books))
+        few, most = zip(*((len(book.chapters), 5 * len(book.chapters)) if self.checks and _has_chapters(book)
+                          else listening.expected(book.duration) for book in self.books))
         return sum(few), sum(most)
 
     def _refresh(self):
@@ -93,6 +107,7 @@ class ListenToBooks(ListenDialog):
     def start(self):
         if not (task := self._task()):
             return
+        checks = self.checks
         to_do = [(row, book) for row, book in enumerate(self.books) if row not in self.results]
 
         def job(stopped, _):
@@ -102,7 +117,8 @@ class ListenToBooks(ListenDialog):
                 def about(text, share, row=row):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:
-                    answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, about)
+                    answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, about,
+                                         check=book.chapters if checks and _has_chapters(book) else ())
                 except (speech.ConversionError, OSError) as error:      # a file that cannot be read
                     answer = None, None, error
                 if not stopped.is_set():
@@ -115,8 +131,9 @@ class ListenToBooks(ListenDialog):
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
             found = sum(bool(result.chapters) for result in self.results.values())
-            self._tell(str(problem) if problem else f"Chapters were found in {found} of {len(self.books)} books. "
-                       "Books that had chapters already are not ticked.")
+            self._tell(str(problem) if problem else f"Chapters were heard in {found} of {len(self.books)} books. " +
+                       ("Books where nothing changed are not ticked." if checks else
+                        "Books that had chapters already are not ticked."))
         self._begin(job, then)
 
     def _show_book(self, row, answer):
@@ -127,11 +144,13 @@ class ListenToBooks(ListenDialog):
         self.results[row] = result
         if result.chapters:
             unsure = [name for start, name in result.chapters if start in result.doubtful]
-            remark = result.note.partition(". ")[2]
+            checked, now = bool(result.right), list(self.books[row].chapters)
+            remark = result.note if checked else result.note.partition(". ")[2]
             if unsure:
                 more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
                 remark = f"Not sure about {', '.join(unsure[:6])}{more}. {remark}".strip()
-            self._fill(row, str(len(result.chapters)), remark, len(self.books[row].chapters) < 2)
+            self._fill(row, str(len(result.chapters)), remark,
+                       result.chapters != now if checked else len(now) < 2)
         else:
             self._fill(row, "None", result.note)
         self.table.scrollToItem(self.table.item(row, BOOK))

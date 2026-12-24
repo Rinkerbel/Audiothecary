@@ -1658,7 +1658,7 @@ class Window(QMainWindow):
                 if not only_tags:
                     rate = (row.new_size - cover_size) / 125 / max(length, 1)
                     facts += f", {rate:.1f} kbps, {length / took:.0f}x speed"
-                log(f"Done in {took:.1f} s: {facts}, saved as {target}")
+                log(f"Done in {engine.time_text(took)}: {facts}, saved as {target}")
                 self.outcome[row] = UPDATED
                 self.signals.finished.emit(
                     row, "Done", f"All tags, chapters and the cover were checked. "

@@ -1203,7 +1203,7 @@ class _Job:
         started = time.monotonic()
         yield
         if self.debugging:
-            self.log(f"{name} took {time.monotonic() - started:.1f} s")
+            self.log(f"{name} took {time_text(time.monotonic() - started)}")
 
     @property
     def length(self):
@@ -1284,7 +1284,7 @@ def _encode(job, part):
         command = [*sound, *chapters, *wanted, *_encoder_args(job)]
         _ffmpeg(job, command + _container_args(job, part), "",
                 lambda seconds: job.progress([(min(seconds, job.length), job.length)]))
-    job.log(f"Encoded {_clock(job.length)} in {time.monotonic() - started:.1f} s")
+    job.log(f"Encoded {_clock(job.length)} in {time_text(time.monotonic() - started)}")
 
 
 # A track in the original has no time scale of its own, so ffmpeg takes that of the file.
@@ -1343,6 +1343,14 @@ def _ffmpeg(job, args, name, progress=lambda seconds: None, failed=lambda: False
         job.log(f"{name}ffmpeg says: {said}")
     if code:
         raise ConversionError(_last_lines(messages) or f"ffmpeg stopped with code {code}.")
+
+
+def time_text(seconds):
+    """How long something took, for the log."""
+    if seconds < 59.95:
+        return f"{seconds:.1f} s"
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min {seconds:02} s"
 
 
 def _clock(seconds):
@@ -1642,7 +1650,7 @@ def _encode_in_parts(job, target, count, pool, queued):
             progress(early + length)
             if job.debugging:
                 took = time.monotonic() - began
-                job.log(f"Part {index + 1} of {count} finished: {_clock(length)} in {took:.1f} s, "
+                job.log(f"Part {index + 1} of {count} finished: {_clock(length)} in {time_text(took)}, "
                         f"{length / took:.0f}x speed")
             return path
 

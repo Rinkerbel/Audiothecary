@@ -7,11 +7,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_import, listening, pauses, speech
+from converter.audio import chapter_import, graphics, listening, pauses, speech
 from converter.audio.engine import audio_language, processors
 from converter.books import settings
 from converter.books.languages import LANGUAGES
@@ -48,48 +48,70 @@ def time_left(spent, share):
     if spent < 3 or not 0.05 <= share < 1:
         return ""
     left = spent * (1 - share) / share
-    if left >= 90:
-        return f"About {round(left / 60)} minutes left."
-    return f"About {max(5, 5 * round(left / 5))} seconds left."
+    seconds, whole = max(5, 5 * round(left / 5)), round(left / 60)
+    if seconds < 60:
+        return f"About {seconds} seconds left."
+    if whole < 60:
+        return f"About {whole} minute{'s' if whole > 1 else ''} left."
+    return f"About {whole // 60} h {whole % 60:02} min left."
 
 
 class _Task:
     """Listens to one book after another with the same settings, outside the window. Without cloud, it does so on this
-    computer. The language can be None, for that of each book."""
+    computer. The language can be None, for that of each book. missing is how chapters that are missing are looked for:
+    empty for not at all, "same" for the same model, or the Model for that."""
 
-    def __init__(self, shelf, model, cloud, gpu, language, words, pace_name):
-        self.shelf, self.model, self.cloud, self.gpu, self.language = shelf, model, cloud, gpu, language
-        self.words, self.pace_name, self.seconds, self.places = words, pace_name, 0, 0
+    def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
+        self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
+        self.words, self.missing, self.pace_name, self.seconds, self.places = words, missing, pace_name, 0, 0
+
+    @property
+    def better(self):
+        return self.missing if isinstance(self.missing, speech.Model) else None
 
     def prepare(self, stopped, tell):
         if not self.cloud:
-            self.shelf.get(self.model, stopped, lambda share: tell(f"Downloading {self.model.key}", share), self.gpu)
+            for model in filter(None, (self.model, self.better)):
+                self.shelf.get(model, stopped, lambda share, name=model.key: tell(f"Downloading {name}", share), self.card)
 
-    def _engine(self, book):
+    def _engine(self, book, model):
         language = speech.language_of(audio_language(book)) if self.language is None else self.language
-        return self.cloud.with_language(language) if self.cloud else speech.Local(
-            self.shelf, self.model, language, self.gpu)
+        return self.cloud.with_language(language) if self.cloud else speech.Local(self.shelf, model, language, self.card)
 
-    def listen(self, book, known, memory, tools, tell, names=()):
-        """(pauses, result, problem). The pauses are there even if the listening went wrong."""
-        engine = self._engine(book)
-        remembering, found = speech.Remembering(engine, memory), known
+    def listen(self, book, known, memory, tools, tell, names=(), check=()):
+        """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
+        (start, name), it only looks whether those are right."""
+        engine, found = self._engine(book, self.model), known
         if found is None:
             text = "Reading the book to find its pauses"
             tell(text, 0)
             found = pauses.everywhere(book, tools, lambda share: tell(text, share))
 
-        def hear(spots, progress):
-            new, began = sum(spot not in remembering.memory for spot in spots), time.monotonic()
-            said = remembering.hear(book, spots, tools, progress)
-            self.seconds += time.monotonic() - began
-            self.places += new
-            return said
+        def hearing(engine):
+            remembering = speech.Remembering(engine, memory)
+
+            def hear(spots, progress):
+                new, began = sum(spot not in remembering.memory for spot in spots), time.monotonic()
+                said = remembering.hear(book, spots, tools, progress)
+                if engine is usual and all(spot.length == listening.CLIP for spot in spots):
+                    self.seconds += time.monotonic() - began
+                    self.places += new
+                return said
+            return hear
+
+        def voiceless(progress):
+            if memory.get("voiceless") is None:
+                memory["voiceless"] = speech.voiceless(book, self.shelf, tools, progress)
+            return memory["voiceless"]
+        usual, thorough = engine, None
+        if self.missing:
+            thorough = listening.Thorough(hearing(self._engine(book, self.better)) if self.better else None, voiceless)
         try:
-            result = listening.find(found, book.duration, hear, tell, self.words, names)
+            result = (listening.check(found, book.duration, check, hearing(usual), tell, self.words) if check else
+                      listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
-        if self.gpu and engine.used_gpu is False:
+        if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
         return found, result, None
 
@@ -101,23 +123,26 @@ class _Task:
 
 class ListenDialog(QDialog):
     """After exec(), result_ has the chapters and pauses those of the whole book. memory is a dict with what was
-    heard in this book before, for the next time that this window opens. names are those that the chapters have now."""
+    heard in this book before, for the next time that this window opens. chapters are those that the book has now."""
 
     stage = Signal(str, float)
 
-    def __init__(self, book, tools, known=None, memory=None, parent=None, names=()):
+    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=()):
         super().__init__(parent)
         self.setWindowTitle("Find chapters by listening")
         self.book, self.tools, self.pauses = book, tools, known
         self.memory, self.result_ = {} if memory is None else memory, None
         self.shelf, self.work = speech.Shelf(folder), Work(self)
-        self.can_gpu = speech.has_nvidia()
+        self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
         self.asking = False         # whether the work is only the list of models
         self.stage.connect(self._show_stage)
         intro = QLabel("The app listens to a few seconds after every long pause, and makes a chapter where the reader "
                        "says something like “Chapter 5”. If the reader never does that, this finds nothing.",
                        wordWrap=True)
         self.settings = QWidget()
+        self.what = QComboBox()
+        self.what.addItem("Find the chapters", False)
+        self.what.addItem(f"Check the {len(chapters)} chapters that the book has", True)
         self.where = QComboBox()
         self.where.addItem("This computer, free (Whisper)", None)
         for service in speech.SERVICES:
@@ -141,15 +166,16 @@ class ListenDialog(QDialog):
                 self.language.addItem(name, short)
         self.language.setCurrentIndex(max(0, self.language.findData(speech.language_of(audio_language(book)))))
         self.form = QFormLayout(fieldGrowthPolicy=QFormLayout.AllNonFixedFieldsGrow)
+        self.form.addRow("What to do:", self.what)
         self.form.addRow("Listen with:", self.where)
         self.address_line = self._line("Address:", self.address)
         self.local_line = self._line("Model:", self.local_model, self.remove)
         self.model_line = self._line("Model:", self.model, self.get_list)
         self.key_line = self._line("Your key:", self.key, self.get_key)
         self.form.addRow("Requests a minute:", self.per_minute)
-        self.gpu = QCheckBox("Use the NVIDIA graphics card, which is much quicker")
-        self.gpu.setChecked(_saved("gpu", "yes") == "yes")
-        self.form.addRow("", self.gpu)
+        self.runs_on = QComboBox()
+        self.form.addRow("Runs on:", self.runs_on)
+        self.show_cards(graphics.cards())
         self.form.addRow("Language of the book:", self.language)
         self.words = QLineEdit(_saved("words"), placeholderText="Such as: Letter, Canto, Author's note")
         self.form.addRow("Also listen for:", self.words)
@@ -160,6 +186,8 @@ class ListenDialog(QDialog):
         self.names.addItem("From a file… (e-book, list, CSV)", None)
         self.names.activated.connect(self._chose_names)
         self.form.addRow("Chapter names:", self.names)
+        self.missing = QComboBox()
+        self.form.addRow("If some are missing:", self.missing)
         self.about = QLabel(wordWrap=True)
         inside = QVBoxLayout(self.settings)
         inside.setContentsMargins(0, 0, 0, 0)
@@ -190,7 +218,8 @@ class ListenDialog(QDialog):
                                                 if self.where.itemData(n).key == _saved("with")), 0)))
         self.where.currentIndexChanged.connect(self._chose)
         self.local_model.currentIndexChanged.connect(self._refresh)
-        self.gpu.toggled.connect(self._refresh)
+        for change in (self.runs_on.currentIndexChanged, self.what.currentIndexChanged, self.missing.activated):
+            change.connect(self._refresh)
         self.per_minute.valueChanged.connect(self._refresh)
         for change in (self.key.textChanged, self.model.editTextChanged, self.address.textChanged):
             change.connect(self._refresh)
@@ -230,6 +259,54 @@ class ListenDialog(QDialog):
         self.local_model.setCurrentIndex(keys.index(chosen if chosen in keys else speech.USUAL))
         self.local_model.blockSignals(False)
 
+    def _fill_missing(self):
+        """The ways to look for missing chapters, of which some need a model that is better than the chosen one."""
+        chosen = self.missing.currentData() if self.missing.count() else _saved("missing", "same").replace("no", "")
+        chosen, model = getattr(chosen, "key", chosen), self.local_model.currentData()
+        self.missing.blockSignals(True)
+        self.missing.clear()
+        self.missing.addItem("Only say which ones", "")
+        self.missing.addItem("Search that whole part of the book", "same")
+        for other in speech.MODELS if self.is_local and model.effort else ():
+            there = self.shelf.model(other)
+            if other.effort > model.effort and (there or other.key == speech.BETTER):
+                self.missing.addItem(f"Search it with Whisper {other.key}"
+                                     + ("" if there else f" ({_megabytes(other.file.size)} to download)"), other)
+        keys = [getattr(self.missing.itemData(n), "key", self.missing.itemData(n)) for n in range(self.missing.count())]
+        self.missing.setCurrentIndex(keys.index(chosen) if chosen in keys else 1)
+        self.missing.blockSignals(False)
+
+    @property
+    def can_check(self):
+        return len(self.chapters) > 1
+
+    @property
+    def checks(self):
+        """Whether it only looks if the chapters that there are, are right."""
+        return self.what.currentData()
+
+    @property
+    def finds(self):
+        """Whether it looks for chapters, and not only at those that there are."""
+        return not self.checks
+
+    @property
+    def way(self):
+        """How it looks for chapters that are missing, as for _Task."""
+        return self.missing.currentData() if self.finds else ""
+
+    @property
+    def better(self):
+        """The other model for the missing chapters, or None."""
+        return self.way if isinstance(self.way, speech.Model) else None
+
+    def _needed(self):
+        """What has to be downloaded first."""
+        needed = {}
+        for model in filter(None, (self.local_model.currentData(), self.better)) if self.is_local else ():
+            needed |= {name: download for download, name in self.shelf.needed(model, self.card)}
+        return needed.values()
+
     def _chose_names(self, row):
         """The last entry asks for a file, whose names become an entry of their own."""
         if self.names.itemData(row) is not None:
@@ -251,8 +328,19 @@ class ListenDialog(QDialog):
             self.names.setCurrentIndex(row)
 
     @property
-    def with_gpu(self):
-        return self.can_gpu and self.gpu.isChecked()
+    def card(self):
+        """The graphics card that does the work, or None for the processor."""
+        return self.runs_on.currentData()
+
+    def show_cards(self, cards):
+        """The choice of the last time, and otherwise the best card that is not a part of the processor."""
+        self.runs_on.clear()
+        for card in cards:
+            self.runs_on.addItem(f"{card.name} ({'CUDA' if card.kind == 'cuda' else 'Vulkan'})", card)
+        self.runs_on.addItem("Processor", None)
+        saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is from version 1.7-rc2
+        best = next((place for place, card in enumerate(cards) if not card.built_in), len(cards))
+        self.runs_on.setCurrentIndex(self.runs_on.findText(saved) if self.runs_on.findText(saved) >= 0 else best)
 
     @property
     def service(self):
@@ -289,8 +377,10 @@ class ListenDialog(QDialog):
         service = self.service
         _save("with", service.key if service else "")
         _save("words", self.words.text().strip())
-        if self.can_gpu:
-            _save("gpu", "yes" if self.gpu.isChecked() else "no")
+        chosen = self.missing.currentData()
+        _save("missing", getattr(chosen, "key", chosen) or "no")
+        if self.runs_on.count() > 1:
+            _save("runs_on", self.runs_on.currentText())
         if service is None:
             _save("model", self.local_model.currentData().key)
             return
@@ -336,7 +426,8 @@ class ListenDialog(QDialog):
     # ---- what it takes
 
     def _pace_name(self, model):
-        return f"pace_{'gpu_' if self.with_gpu else ''}{model.key}"
+        kind = {"cuda": "gpu_", "vulkan": "vulkan_"}[self.card.kind] if self.card else ""
+        return f"pace_{kind}{model.key}"
 
     def pace(self, model):
         """(low, high) seconds for one place, and whether that was measured on this computer."""
@@ -344,8 +435,8 @@ class ListenDialog(QDialog):
             measured = float(_saved(self._pace_name(model)))
             return measured * 0.8, measured * 1.3, True
         except ValueError:
-            if self.with_gpu:
-                return 0.1, 1.5, False
+            if self.card:
+                return 0.1, 8 if self.card.built_in else 1.5 if self.card.kind == "cuda" else 3, False
             usual = model.effort * 4 / min(8, processors())
             return usual * 0.7, usual * 3, False
 
@@ -356,7 +447,24 @@ class ListenDialog(QDialog):
         return f"This book of {clock(self.book.duration)} has"
 
     def _places(self):
-        return listening.expected(self.book.duration)
+        return (len(self.chapters), 5 * len(self.chapters)) if self.checks else listening.expected(self.book.duration)
+
+    def _describe_missing(self):
+        """How long the search takes for an hour of the book."""
+        if not (way := self.way):
+            return ""
+        pieces = 3600 / listening.STEP
+        if self.is_local:
+            model = self.better or self.local_model.currentData()
+            low, high, _ = self.pace(model)
+            twice = 1 if self.card else 2       # a long piece takes longer without a graphics card
+            how = f" That takes {minutes(pieces * low * twice, pieces * high * twice)} for every hour of it." \
+                if model.effort else ""
+        else:
+            how = f" That sends all of it to the service, so {pieces:.0f} requests for every hour."
+        return ("If chapters are missing, it searches the whole part where they should be"
+                + ("" if way == "same" else " with the other model") + f".{how} If it finds none at all, it looks for "
+                "music between the chapters. That may download up to 9 MB more.")
 
     def _describe(self):
         few, most = self._places()
@@ -368,7 +476,7 @@ class ListenDialog(QDialog):
                 lines[0] += (f" With this model that takes {minutes(few * low, most * high)}"
                              + (", going by the last time." if measured else ". That is a guess until you have done "
                                                                              "it once."))
-            busy = ("The graphics card does the work" if self.with_gpu else "The processor is busy during that time")
+            busy = ("The graphics card does the work" if self.card else "The processor is busy during that time")
             memory = f" and about {model.memory} MB of memory is used" if model.memory else ""
             lines.append("It runs Whisper, the open speech model of OpenAI, with the program whisper.cpp. Nothing leaves "
                          f"this computer. {busy}{memory}.")
@@ -388,6 +496,7 @@ class ListenDialog(QDialog):
             lines.append(f"{cost} {service.remark}".strip())
             lines.append(f"Up to {sent:.0f} minutes of sound in short pieces are sent to {name}, without "
                          "the title. The key is kept as plain text in settings.ini, and given to nobody else.")
+        lines.append(self._describe_missing())
         if self.pauses is None:
             lines.append(self.READS)
         return "\n\n".join(line for line in lines if line)
@@ -396,6 +505,10 @@ class ListenDialog(QDialog):
         busy, service, local = self.work.busy, self.service, self.is_local
         listening_now = busy and not self.asking
         model = self.local_model.currentData()
+        self._fill_missing()
+        self.form.setRowVisible(self.what, self.what.count() > 1 and self.can_check)
+        self.form.setRowVisible(self.names, self.finds)
+        self.form.setRowVisible(self.missing, self.finds)
         self.remove.setVisible(bool(model.file and self.shelf.model(model)))
         self.settings.setVisible(not listening_now)
         self.settings.setEnabled(not busy)
@@ -404,15 +517,15 @@ class ListenDialog(QDialog):
         self.form.setRowVisible(self.address_line, not local and not service.base)
         self.form.setRowVisible(self.key_line, not local)
         self.form.setRowVisible(self.per_minute, not local)
-        self.form.setRowVisible(self.gpu, local and self.can_gpu)
+        self.form.setRowVisible(self.runs_on, local and self.runs_on.count() > 1)
         self.form.setRowVisible(self.language, local or service.kind != "deepseek")
         self.about.setText(self._describe())
         self.bar.setVisible(listening_now)
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
-        needed = self.shelf.needed(model, self.with_gpu) if local else []
-        self.go.setText(f"Download {_megabytes(sum(d.size for d, _ in needed))} and start" if needed else "Start")
+        needed = self._needed()
+        self.go.setText(f"Download {_megabytes(sum(d.size for d in needed))} and start" if needed else "Start")
         if local:
             ready = not _must_install(self.shelf)
         else:
@@ -439,11 +552,12 @@ class ListenDialog(QDialog):
         if not (task := self._task()):
             return
         known, book, memory, names = self.pauses, self.book, self.memory, self.names.currentData() or []
+        check = self.chapters if self.checks else ()
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             task.prepare(stopped.is_set, tell)
-            return task.listen(book, known, memory, tools, tell, names)
+            return task.listen(book, known, memory, tools, tell, names, check)
 
         def then(answer, problem):
             if answer:
@@ -471,8 +585,9 @@ class ListenDialog(QDialog):
             return None
         self._keep()
         model = self.local_model.currentData()
-        return _Task(self.shelf, model, cloud, self.is_local and self.with_gpu, self.language.currentData(),
-                     self.words.text().split(","), self._pace_name(model))
+        return _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
+                     self.words.text().split(","), self.way,
+                     self._pace_name(model))
 
     def _teller(self, stopped):
         def tell(text, share):

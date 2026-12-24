@@ -33,10 +33,14 @@ from converter.books.languages import LANGUAGES
 from converter.online.lookup import _security
 
 RATE = 16000                # what the models were made for
-WHISPER = "whisper-cli"
+WHISPER, SPEECH_FINDER = "whisper-cli", "whisper-vad-speech-segments"
 TOGETHER = 40               # pieces for one start of the program, because a command can only be so long
 SOUND = 768                 # of 1500: how much of its 30 seconds the model looks at. This is 15 seconds
 _BLOCK = 1 << 18
+_SILERO = "silero-v6.2.0.bin"
+_VULKAN = "ggml-vulkan.dll"
+# The folder of the program for every kind of graphics card, and without one.
+_FOLDERS = {None: "program", "cuda": "program-gpu", "vulkan": "program-vulkan"}
 
 
 class SpeechFailed(ConversionError):
@@ -84,12 +88,21 @@ MODELS = [
            "4af2b29d7ec73d781377bfd1758ca957a807e941", 2500, 16),
     _model("large-v3-q5_0", "the best and slowest", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de", 2500, 20)]
 USUAL = "small-q5_1"
+BETTER = "large-v3-turbo-q5_0"      # is offered for what the chosen one did not hear
 # Its checksum is the one that Scoop uses, https://github.com/ScoopInstaller/Versions (whisper.cpp-cuda).
 GPU_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/"
                        "whisper-bin-win-cuda-12.4.0-x64.zip", 671 << 20, "sha256",
                        "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039")
+# The part for Vulkan is from llama.cpp, which is made by the same people. This version of it has exactly the same source as
+# the one inside whisper.cpp 1.9.2, so they have to be renewed together. See sync-ggml.last and sync-llama.last there.
+VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-win-vulkan-x64.zip",
+                  34126452, "sha256", "c70f45e43742ce21e1f58cb3b616ced02468f3bffb3fd029e6c5bfb2589d7959")
 PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip", 8 << 20,
                    "sha256", "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a")
+
+# Silero VAD, which tells speech from music and silence. It is in the source of whisper.cpp for its own tests.
+VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/models/for-tests-silero-v6.2.0-ggml.bin",
+                  885098, "sha256", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
 
 
 @dataclass(frozen=True)
@@ -159,13 +172,6 @@ def _is_near(host):
         return host == "localhost" or "." not in host or host.endswith((".local", ".lan", ".home.arpa"))
 
 
-def has_nvidia():
-    """Whether this computer has the driver of an NVIDIA card, which the program for it needs."""
-    if sys.platform == "win32":
-        return (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvcuda.dll").exists()
-    return Path("/proc/driver/nvidia/version").exists()
-
-
 def language_of(code):
     """The two letters that speech recognition wants, for a code from languages.py."""
     short = LANGUAGES.get(code, "").split(" ")[0]
@@ -223,12 +229,26 @@ class Shelf:
     def __init__(self, folder):
         self.folder = Path(folder)
 
-    def program(self, gpu=False):
+    def program(self, card=None, name=WHISPER):
         """The path of the program, or an empty text."""
         if sys.platform == "win32":
-            folder = "program-gpu" if gpu else "program"
-            return next((str(path) for path in sorted(self.folder.glob(f"{folder}/**/{WHISPER}.exe"))), "")
-        return shutil.which(WHISPER) or ""
+            folder = _FOLDERS[card and card.kind]
+            return next((str(path) for path in sorted(self.folder.glob(f"{folder}/**/{name}.exe"))
+                         if folder != "program-vulkan" or path.with_name(_VULKAN).is_file()), "")
+        return shutil.which(name) or ""
+
+    def speech_finder(self, stopped=lambda: False):
+        """(program, its model) after downloading what is not there, or None if that is impossible."""
+        model = self.folder / _SILERO
+        if sys.platform == "win32" and not self.program(name=SPEECH_FINDER):
+            fetch(PROGRAM, self.folder / "program.zip", stopped)
+            self._unpack(self.folder / "program.zip")
+        program = self.program(name=SPEECH_FINDER)
+        if not program:
+            return None
+        if not model.is_file():
+            fetch(VOICES, model, stopped)
+        return program, model
 
     def model(self, model):
         path = self.folder / model.file_name
@@ -240,20 +260,25 @@ class Shelf:
         own = sorted(path for path in self.folder.glob("ggml-*.bin") if path.name not in known)
         return MODELS + [Model(path.stem.removeprefix("ggml-"), "your own file") for path in own]
 
-    def needed(self, model, gpu=False):
+    def needed(self, model, card=None):
         """[(Download, name)] that is not there yet."""
         needed = [] if self.model(model) else [(model.file, model.file_name)]
-        if sys.platform == "win32" and not self.program(gpu):
-            needed.insert(0, (GPU_PROGRAM, "program-gpu.zip") if gpu else (PROGRAM, "program.zip"))
+        if sys.platform == "win32" and not self.program(card):
+            folder = _FOLDERS[card and card.kind]
+            needed.insert(0, (GPU_PROGRAM if folder == "program-gpu" else PROGRAM, folder + ".zip"))
+            if folder == "program-vulkan":
+                needed.insert(1, (VULKAN, "vulkan.zip"))
         return needed
 
-    def get(self, model, stopped=lambda: False, progress=lambda share: None, gpu=False):
-        needed = self.needed(model, gpu)
+    def get(self, model, stopped=lambda: False, progress=lambda share: None, card=None):
+        needed = self.needed(model, card)
         total, before = sum(download.size for download, _ in needed), 0
         for download, name in needed:
             fetch(download, self.folder / name, stopped,
                   lambda share: progress((before + share * download.size) / total))
-            if name.endswith(".zip"):
+            if name == "vulkan.zip":
+                self._add_vulkan(self.folder / name)
+            elif name.endswith(".zip"):
                 self._unpack(self.folder / name)
             before += download.size
 
@@ -272,11 +297,26 @@ class Shelf:
             file.unlink(missing_ok=True)
             shutil.rmtree(new, ignore_errors=True)
 
+    def _add_vulkan(self, file):
+        """Next to the program, which looks there by itself for what it can work with."""
+        program = next(self.folder.glob(f"program-vulkan/**/{WHISPER}.exe"))
+        part = program.with_name(_VULKAN + ".part")
+        try:
+            with zipfile.ZipFile(file) as packed, packed.open(_VULKAN) as source, open(part, "wb") as target:
+                shutil.copyfileobj(source, target)
+            os.replace(part, program.with_name(_VULKAN))
+        except (OSError, KeyError, zipfile.BadZipFile) as error:
+            raise SpeechFailed(f"The part for Vulkan could not be unpacked: {error}") from None
+        finally:
+            file.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
+
     def remove(self, model):
         """Also the program, if no model is left that needs it."""
         (self.folder / model.file_name).unlink(missing_ok=True)
         if not any(self.model(other) for other in self.models()):
-            for name in ("program", "program-gpu"):
+            (self.folder / _SILERO).unlink(missing_ok=True)
+            for name in _FOLDERS.values():
                 shutil.rmtree(self.folder / name, ignore_errors=True)
 
 
@@ -284,7 +324,10 @@ class Shelf:
 
 def piece(book, spot, tools):
     """The content of a .wav file."""
-    samples = pauses.sound(book, spot.listen, spot.listen + CLIP + 0.4, tools, RATE)
+    return _wav(pauses.sound(book, spot.listen, spot.listen + spot.length + 0.4, tools, RATE))
+
+
+def _wav(samples):
     if len(samples) < RATE * 1.1:           # less than a second is refused
         samples.extend([0] * (round(RATE * 1.1) - len(samples)))
     content = io.BytesIO()
@@ -292,6 +335,38 @@ def piece(book, spot, tools):
         file.setparams((1, 2, RATE, 0, "NONE", ""))
         file.writeframes(samples.tobytes())
     return content.getvalue()
+
+
+_FROM_TO = re.compile(r"start = ([\d.]+), end = ([\d.]+)")
+
+
+def voiceless(book, shelf, tools, progress=lambda share: None):
+    """The stretches of the book without speech, as pauses in order. None if this computer has no program for that."""
+    if not (finder := shelf.speech_finder(tools.stopped)):
+        return None
+    program, model = finder
+    starts, done = list(range(0, max(1, int(book.duration)), pauses.PIECE)), []
+
+    def some(start):
+        with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+            sound = Path(folder) / "sound.wav"
+            sound.write_bytes(_wav(pauses.sound(book, start, start + pauses.PIECE, tools, RATE)))
+            try:
+                code, output, messages = _execute([program, "-np", "-t", "1", "-vm", str(model), "-f", str(sound)], tools,
+                                                  "Looking for speech", options=IN_BACKGROUND)
+            except OSError as error:
+                raise SpeechFailed(f"The speech program could not start: {error}") from None
+        if code:
+            raise SpeechFailed(f"The speech program did not work. {_last_lines(messages) or f'error {code}'}")
+        done.append(start)
+        progress(len(done) / len(starts))
+        # It gives hundredths of a second.
+        return [(start + float(one) / 100, start + float(two) / 100)
+                for one, two in _FROM_TO.findall(output.decode("utf-8", "replace"))]
+    with ThreadPoolExecutor(max(1, processors() // 2)) as pool:
+        spoken = [part for parts in pool.map(some, starts) for part in parts]
+    ends, begins = [0, *(end for _, end in spoken)], [*(begin for begin, _ in spoken), book.duration]
+    return [pauses.Pause(end, begin) for end, begin in zip(ends, begins) if begin - end > pauses.SHORTEST]
 
 
 # ---------------------------------------------------------------- on this computer
@@ -304,13 +379,13 @@ _CANNOT_START = {
 
 
 class Local:
-    """With gpu, the graphics card does the work. used_gpu says afterwards whether it did."""
+    """With a Card, that does the work. used_card says afterwards whether it did."""
 
     together = TOGETHER
 
-    def __init__(self, shelf, model, language="", gpu=False):
-        self.program, self.model, self.language = shelf.program(gpu), shelf.model(model), language
-        self.gpu, self.used_gpu = gpu, None
+    def __init__(self, shelf, model, language="", card=None):
+        self.program, self.model, self.language = shelf.program(card), shelf.model(model), language
+        self.card, self.used_card = card, None
         self.name = f"{model.key} {language}"
 
     def hear(self, book, spots, tools, progress=lambda share: None):
@@ -333,24 +408,29 @@ class Local:
             command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-nt", "-otxt",
                        "-t", str(max(1, min(8, processors() - 1)))]
             # A graphics card is quick enough to let the model look at all it can, which is a little better.
-            command += [] if self.gpu else ["-ac", str(SOUND), "-ng"]
+            if not self.card:
+                command += ["-ng"] if any(spot.length > CLIP for spot in spots) else ["-ac", str(SOUND), "-ng"]
             for path in sounds:
                 command += ["-f", str(path), "-of", str(path.with_suffix(""))]
+
+            options = dict(IN_BACKGROUND)
+            if self.card and self.card.kind == "vulkan":
+                options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(self.card.place)}
 
             def look():
                 progress(sum(path.exists() for path in texts))
                 return tools.stopped()
             try:
                 code, _, messages = _execute(command, replace(tools, stopped=look), "Speech recognition",
-                                             options=IN_BACKGROUND)
+                                             options=options)
             except OSError as error:
                 raise SpeechFailed(f"The speech program could not start: {error}") from None
             if code or not texts[0].exists():
                 why = _CANNOT_START.get(code & 0xFFFFFFFF) or _last_lines(messages) or f"error {code}"
-                hint = " Try it without the graphics card." if self.gpu else ""
+                hint = " Try it without the graphics card." if self.card else ""
                 raise SpeechFailed(f"The speech program did not work. {why}{hint}")
-            if self.gpu:
-                self.used_gpu = self.used_gpu is not False and b"using CUDA" in messages
+            if self.card:
+                self.used_card = self.used_card is not False and f"using {self.card.kind}".encode() in messages.lower()
             progress(len(spots))
             return [path.read_text("utf-8", "replace") if path.exists() else "" for path in texts]
 

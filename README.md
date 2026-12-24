@@ -146,9 +146,10 @@ the list, right-click it and choose **Remove missing books**.
     once, from tiny (31 MB) to large-v3-turbo (1.5 GB), and the app runs it with
     [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer. A long book can
     take from minutes to more than an hour, and the processor is busy all that time. Another model for whisper.cpp also
-    appears in the list if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`. With
-    an NVIDIA graphics card, that can do the work, which is much quicker. On Windows this needs another version of
-    whisper.cpp, of 671 MB. On Linux, install whisper.cpp yourself first.
+    appears in the list if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`. A
+    graphics card can do the work, which is much quicker. **Runs on** shows what your computer has: an NVIDIA card with
+    CUDA, which needs another version of whisper.cpp of 671 MB, or any card whose driver has Vulkan 1.2, such as those of
+    AMD, Intel and NVIDIA, which needs 34 MB more. On Linux, install whisper.cpp yourself first, with support for your card.
   - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a
     slow computer, and usually costs a few cents. Short pieces of the book are sent there. The key is kept as plain
     text in `settings.ini`. Claude is not among them, because it does not take sound.
@@ -157,6 +158,16 @@ the list, right-click it and choose **Remove missing books**.
   **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
   give it the names of the chapters, for example from an e-book. It then also finds chapters where the reader only
   says the name, and writes the names as they are in the list.
+
+  **If some are missing** chooses what happens when numbers are skipped, or when the last chapter is much longer than the
+  others. The app can only say which ones, or search the whole part of the book where they should be, also with a larger
+  model than the usual one. That finds chapters without a pause before them. If it hears no chapters at all, it looks for
+  the places where speech begins again after music, with [Silero VAD](https://github.com/snakers4/silero-vad), and listens
+  there. On Linux this needs `whisper-vad-speech-segments`, which is part of whisper.cpp.
+
+  **What to do** can also check the chapters that a book already has. The app listens where each of them starts. If the
+  reader says the name a little earlier or later, up to a minute away, the chapter moves there. Those that are right get
+  locked, those that it could not hear get a warning sign, and names never change. If too few are heard, nothing changes.
 
   Near the end of the book it listens for words such as "This concludes" or "You have been listening to", and starts a
   chapter "End credits" there. It cannot find credits with only music.

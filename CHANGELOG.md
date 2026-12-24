@@ -46,10 +46,13 @@ The text under a version becomes the text of its release on GitHub.
   a preview.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
-  computer with a Whisper model that you choose and download first, also on an NVIDIA graphics card, or online with your own key at Groq, OpenAI, Google
+  computer with a Whisper model that you choose and download first, also on a graphics card with CUDA or Vulkan, or online with your own key at Groq, OpenAI, Google
   Gemini, DeepSeek, OpenRouter or any address that works like OpenAI. The window says how long it takes, what it costs
   and what leaves your computer before you start. It can also listen for your own words, and for the names in a list,
   and it looks for the place where the last chapter ends and the credits begin.
+- **If chapters are missing, it can search that whole part of the book,** also with a larger model. It also finds chapters
+  that start after music without a pause.
+- **It can check the chapters that a book already has,** and moves those that start a little too early or too late.
 - **Find chapters by listening…** in the menu of the list does that for all selected books, one after another. You see
   what was found for each book and choose what to keep.
 - Undo and Redo for every step.

@@ -15,9 +15,9 @@ import zipfile
 import pytest
 from PySide6.QtCore import Qt
 
-from converter.audio import listening, speech
+from converter.audio import graphics, listening, speech
 from converter.audio.engine import Book, Cancelled
-from converter.audio.listening import Heading, Spot, chain_of, find, heading, result_of
+from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
 from converter.books import settings
 from converter.window import chapter_editor, listen_dialog, widgets
@@ -213,6 +213,162 @@ def test_end_of_the_last_chapter(said, name):
         assert abs(result.chapters[-1][0] - 5100) < 2
 
 
+# ---------------------------------------------------------------- chapters that the pauses do not give
+
+class Reader:
+    """A book of words with their times. Every chapter is (start, what is said there, whether a pause comes before it)."""
+
+    def __init__(self, chapters, duration, deaf=(), whole=False):
+        self.words, self.pauses, self.asked, self.deaf = [], [], [], set(deaf)
+        self.duration = duration
+        ends = [start for start, *_ in chapters[1:]] + [duration]
+        for (start, said, pause), end in zip(chapters, ends):
+            time = start
+            for number, word in enumerate([*said.split(), *("Then he walked on to the town.".split() * 2000)]):
+                if time > end - 4 and (not whole or word == "Then"):
+                    break
+                self.words.append((time, word))
+                time += 0.4
+                if number > len(said.split()) and word == "town." and int(time) % 5 == 0:
+                    self.pauses.append(Pause(time, time + 0.65))       # between sentences
+                    time += 0.65
+            if pause:
+                self.pauses.append(Pause(start - 3, start))
+        self.pauses.sort(key=lambda pause: pause.end)
+
+    def hear(self, spots, progress, deaf=None):
+        self.asked.extend(spots)
+        deaf = self.deaf if deaf is None else deaf
+        return [" ".join("Mumble," if word.strip(".") in deaf else word for time, word in self.words
+                         if spot.listen - 0.05 <= time < spot.listen + spot.length) for spot in spots]
+
+    def better(self, spots, progress):
+        return self.hear(spots, progress, ())
+
+    def find(self, **more):
+        return find(self.pauses, self.duration, self.hear, **more)
+
+
+def book(without=(), count=10, long=400):
+    return [(n * long + 3, f"Chapter {n + 1}. The Road.", n + 1 not in without) for n in range(count)]
+
+
+@pytest.mark.parametrize("without", [(4,), (4, 5), (1, 8), (9, 10)])
+def test_chapters_without_a_pause(without):
+    reader = Reader(book(without), 4000)
+    short = reader.find()
+    assert set(without) <= {*short.missing, 1, 9, 10} and len(short.chapters) < 11
+    found = reader.find(thorough=Thorough())
+    names = [name for _, name in found.chapters if name != "Opening"]
+    assert names == [f"Chapter {n}: The Road" for n in range(1, 11)] and not found.missing
+    for start, name in found.chapters[-10:]:
+        real = (int(name.split(":")[0].split()[1]) - 1) * 400 + 3
+        assert -3.1 < start - real <= 0.1, name
+
+
+def test_another_model_for_misheard_chapters():
+    """Chapter 6 has a pause, so no long search is needed. The first model never understands its number."""
+    reader = Reader(book(), 4000, deaf={"6"})
+    assert reader.find(thorough=Thorough()).missing == [6]
+    reader.asked.clear()
+    found = reader.find(thorough=Thorough(reader.better))
+    assert not found.missing and len(found.chapters) == 10
+    assert all(spot.length == listening.CLIP for spot in reader.asked)
+
+
+def test_only_the_missing_part_is_searched():
+    reader = Reader(book((5,)), 4000)
+    reader.find(thorough=Thorough())
+    long = [spot.listen for spot in reader.asked if spot.length == listening.LONG]
+    assert long and min(long) > 1200 and max(long) < 2003
+
+
+def test_a_very_long_part_is_not_searched():
+    reader = Reader([(3, "Chapter 1.", True), (300, "Chapter 2.", True), (600, "Chapter 3.", True),
+                     (30000, "Chapter 9.", True)], 30300)
+    assert reader.find(thorough=Thorough()).missing == [4, 5, 6, 7, 8]
+    assert not any(spot.length == listening.LONG for spot in reader.asked)
+
+
+def test_a_longer_last_chapter_is_searched():
+    reader = Reader(book((9, 10)), 4000)
+    assert [part[2] for part in listening.after_last(
+        [(n * 400, Heading("", n + 1)) for n in range(8)], 4000)] == [[9, 10]]
+    assert not listening.after_last([(n * 400, Heading("", n + 1)) for n in range(8)], 3300)
+    assert reader.find().chapters[-1][1] == "Chapter 8: The Road"
+
+
+def test_all_chapters_start_after_music():
+    """The music follows the speech at once, so the only pauses are those between sentences."""
+    reader = Reader(book(range(1, 11)), 4000)
+    asked = []
+
+    def voiceless(progress):
+        asked.append(1)
+        return [Pause(max(0, start - 4), start) for start, *_ in book()] + [Pause(50, 50.8)]
+    assert not reader.find().chapters
+    found = reader.find(thorough=Thorough(None, voiceless))
+    assert [name for _, name in found.chapters if name != "Opening"] == [f"Chapter {n}: The Road" for n in range(1, 11)]
+    assert not reader.find(thorough=Thorough(None, lambda progress: None)).chapters
+    reader = Reader(book(), 4000)
+    asked.clear()
+    reader.find(thorough=Thorough(None, voiceless))
+    assert not asked        # not needed
+
+
+def test_names_of_missing_chapters():
+    names = ["The Hill", "The Boy", "The Mill", "The Lake", "The Storm", "The Return"]
+    reader = Reader([(n * 400 + 3, f"{name}.", n != 3) for n, name in enumerate(names)], 2400, whole=True)
+    found = reader.find(names=names, thorough=Thorough())
+    assert [name for _, name in found.chapters if name != "Opening"] == names and not found.missing
+
+
+@pytest.mark.parametrize("text, found", [
+    ("he went home. Chapter 7. The Lake. It was cold", [7]), ("In chapter 3 we saw that. Then he left", []),
+    ("Chapter Two. It was. He read. Chapter Three. And", [2, 3]), ("it was dark. Then twelve men came", [])])
+def test_headings_inside_a_text(text, found):
+    assert [head.number for _, head in listening.inside(text, heading)] == found
+
+
+# ---------------------------------------------------------------- the chapters that a book has
+
+def checked(starts, names=None, **more):
+    reader = Reader(book(), 4000)
+    names = names or [f"Chapter {n + 1}" for n in range(10)]
+    return listening.check(reader.pauses, 4000, list(zip(starts, names)), reader.hear, **more)
+
+
+def test_check_right_chapters():
+    starts = [n * 400 + 3 for n in range(10)]
+    result = checked(starts)
+    assert result.chapters == [(start, f"Chapter {n + 1}") for n, start in enumerate(starts)]
+    assert result.right == starts and not result.doubtful and result.note == "10 chapters are right."
+
+
+def test_check_moves_what_is_near():
+    starts = [n * 400 + 3 for n in range(10)]
+    starts[3] += 25
+    starts[5] -= 40
+    starts[7] += 150        # too far
+    result = checked(starts)
+    assert abs(result.chapters[3][0] - 1203) < 0.5 and abs(result.chapters[5][0] - 2003) < 0.5
+    assert result.doubtful == [starts[7]] == [result.chapters[7][0]] and len(result.right) == 9
+    assert result.note == "7 chapters are right. 2 got a better start. 1 could not be heard."
+
+
+def test_check_names_without_numbers():
+    names = ["Opening", *["The Road"] * 8, "End credits"]
+    result = checked([0, *(n * 400 + 3 for n in range(1, 10))], names)
+    assert len(result.right) == 8       # the reader says the number of the place in the list
+    result = checked([n * 400 + 3 for n in range(10)], ["Opening", *(f"{n + 1}" for n in range(1, 9)), "End credits"])
+    assert len(result.right) == 8 and not result.doubtful
+
+
+def test_check_another_reading():
+    result = checked([n * 400 + 200 for n in range(10)])
+    assert not result.chapters and "nothing was changed" in result.note and result.heard
+
+
 # ---------------------------------------------------------------- the program on this computer
 
 @pytest.fixture
@@ -260,17 +416,17 @@ def test_local(tmp_path, fake, monkeypatch):
 @needs_scripts
 def test_graphics_card(tmp_path, fake):
     book = recording(tmp_path / "a.wav", [20])
-    engine = speech.Local(fake, speech.MODELS[0], gpu=True)
+    engine = speech.Local(fake, speech.MODELS[0], card=graphics.CUDA)
     engine.hear(book, [Spot(0, 0)], TOOLS)
-    assert engine.used_gpu is False         # the made-up program does not say that it did
+    assert engine.used_card is False         # the made-up program does not say that it did
     speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
     with_card, without = (tmp_path / "asked").read_text().splitlines()
     assert "'-ng'" not in with_card and "'-ng'" in without
     program = tmp_path / "bin" / "whisper-cli"
     program.write_text(program.read_text() + "\nprint('init_gpu: using CUDA0 backend', file=sys.stderr)\n")
-    engine.used_gpu = None
+    engine.used_card = None
     engine.hear(book, [Spot(0, 0)], TOOLS)
-    assert engine.used_gpu
+    assert engine.used_card
 
 
 @needs_scripts
@@ -283,6 +439,60 @@ def test_local_problem_and_stop(tmp_path, fake):
     stop.set()
     with pytest.raises(Cancelled):
         speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS.until(stop))
+
+
+@needs_scripts
+def test_long_pieces(tmp_path, fake):
+    """The model has to look at all of them, so the option for a short look is left out."""
+    said = speech.Local(fake, speech.MODELS[0]).hear(recording(tmp_path / "a.wav", [60]), [Spot(5, 5, 28)], TOOLS)
+    assert said[0].strip() == "28 seconds" and "'-ac'" not in (tmp_path / "asked").read_text()
+
+
+@pytest.fixture
+def finder(tmp_path, monkeypatch):
+    """A program that says there is speech in the first 5 seconds of every piece, and in seconds 15 to 20."""
+    program = tmp_path / "bin" / "finder"
+    program.parent.mkdir(exist_ok=True)
+    program.write_text(f"""#!{sys.executable}
+import sys
+if "broken" in open(sys.argv[sys.argv.index("-vm") + 1]).read():
+    sys.exit("error: failed to detect speech")
+print("Speech segment 0: start = 0.00, end = 500.00")
+print("Speech segment 1: start = 1500.00, end = 2000.00")
+""")
+    program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    shelf = speech.Shelf(tmp_path / "speech")
+    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped=None: (
+        target.parent.mkdir(exist_ok=True), target.write_text("model")))
+    monkeypatch.setattr(speech.Shelf, "program", lambda self, card=None, name="": str(program))
+    return shelf
+
+
+@needs_scripts
+def test_stretches_without_speech(tmp_path, finder, monkeypatch):
+    monkeypatch.setattr(speech.pauses, "PIECE", 20)
+    book, shares = recording(tmp_path / "a.wav", [40]), []
+    found = speech.voiceless(book, finder, TOOLS, shares.append)
+    assert [(part.start, part.end) for part in found] == [(5, 15), (25, 35)] and shares[-1] == 1
+    (finder.folder / speech._SILERO).write_text("broken")
+    with pytest.raises(speech.SpeechFailed, match="failed to detect"):
+        speech.voiceless(book, finder, TOOLS)
+    monkeypatch.setattr(speech.Shelf, "program", lambda self, card=None, name="": "")
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    assert speech.voiceless(book, finder, TOOLS) is None
+
+
+def test_windows_gets_what_finds_speech(tmp_path, monkeypatch):
+    fetched, packed = [], io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as file:
+        file.writestr("Release/whisper-vad-speech-segments.exe", "x")
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped: (
+        target.parent.mkdir(exist_ok=True), fetched.append(download), target.write_bytes(packed.getvalue())))
+    program, model = speech.Shelf(tmp_path / "speech").speech_finder()
+    assert program.endswith("segments.exe") and model.exists() and fetched == [speech.PROGRAM, speech.VOICES]
+    speech.Shelf(tmp_path / "speech").speech_finder()
+    assert len(fetched) == 2
 
 
 def test_what_was_heard_is_kept():
@@ -489,12 +699,12 @@ def test_windows_also_gets_the_program(tmp_path, monkeypatch):
     shelf.get(model, progress=shares.append)
     assert shelf.program().endswith("whisper-cli.exe") and shelf.model(model) and not shelf.needed(model)
     assert shares[-1] == 1 and not (shelf.folder / "program.zip").exists()
-    assert [download for download, _ in shelf.needed(model, gpu=True)] == [speech.GPU_PROGRAM]
+    assert [download for download, _ in shelf.needed(model, graphics.CUDA)] == [speech.GPU_PROGRAM]
     monkeypatch.setattr(speech, "PROGRAM", speech.GPU_PROGRAM)
-    shelf.get(model, gpu=True)
-    assert "program-gpu" in shelf.program(gpu=True) and "program-gpu" not in shelf.program()
+    shelf.get(model, card=graphics.CUDA)
+    assert "program-gpu" in shelf.program(graphics.CUDA) and "program-gpu" not in shelf.program()
     shelf.remove(model)
-    assert not shelf.program() and not shelf.program(gpu=True) and shelf.needed(model)
+    assert not shelf.program() and not shelf.program(graphics.CUDA) and shelf.needed(model)
 
 
 # ---------------------------------------------------------------- the window
@@ -507,10 +717,10 @@ def listener(window, tmp_path, monkeypatch):  # noqa: F811
     said = {0: "Chapter 1.", 22: "Chapter 2. The Boy. And", 43: "Then he", 65: "Chapter 3.", 87: "Chapter 4."}
 
     def hear(self, book, spots, tools, progress):
-        return [next(text for time, text in said.items() if abs(spot.mark - time) < 1) for spot in spots]
+        return [next((text for time, text in said.items() if abs(spot.mark - time) < 1), "Then he") for spot in spots]
     monkeypatch.setattr(speech.Cloud, "hear", hear)
     monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
-    monkeypatch.setattr(speech, "has_nvidia", lambda: False)        # whatever this computer has
+    monkeypatch.setattr(graphics, "cards", list)        # whatever this computer has
     dialog = ListenDialog(book, TOOLS)
     dialog.said = said
     yield dialog
@@ -561,10 +771,9 @@ def test_window_tells_what_the_computer_needs(listener, monkeypatch):
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
     assert listener.go.text() == "Download 555 MB and start" and listener.go.isEnabled()
-    listener.can_gpu = True         # its program is a larger download
-    listener._refresh()
+    listener.show_cards([graphics.CUDA])        # its program is a larger download
     assert listener.go.text() == "Download 1218 MB and start" and listener.go.isEnabled()
-    listener.can_gpu = False
+    listener.show_cards([])
     listen_dialog._save("pace_large-v3-turbo-q5_0", "2.000")
     listener._refresh()
     assert "going by the last time" in listener.about.text()
@@ -592,13 +801,13 @@ def test_an_own_model(listener):
 
 
 def test_window_with_the_graphics_card(listener, monkeypatch):
-    assert listener.gpu.isHidden() == (not listener.can_gpu)
+    assert listener.runs_on.isHidden()
     monkeypatch.setattr(speech.sys, "platform", "win32")
-    listener.can_gpu = True
+    listener.show_cards([graphics.CUDA])
     listener._refresh()
-    assert not listener.gpu.isHidden() and "graphics card does the work" in listener.about.text()
+    assert not listener.runs_on.isHidden() and "graphics card does the work" in listener.about.text()
     assert listener.go.text() == "Download 852 MB and start"
-    listener.gpu.setChecked(False)
+    listener.runs_on.setCurrentIndex(1)
     assert listener.go.text() == "Download 189 MB and start" and "processor is busy" in listener.about.text()
 
 
@@ -620,13 +829,14 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
 
 
 def test_names_of_the_book(listener):
-    dialog = ListenDialog(listener.book, TOOLS, names=["One", "Two", "Three"])
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (20, "Two"), (40, "Three")])
     assert dialog.names.itemData(1) == ["One", "Two", "Three"] and listener.names.count() == 2
 
 
 @pytest.mark.parametrize("spent, share, text", [
     (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, "About 10 seconds left."), (60, 0.2, "About 4 minutes left."),
-    (60, 1, "")])
+    (60, 1, ""), (75, 0.5, "About 1 minute left."), (58, 0.5, "About 1 minute left."),
+    (54, 0.5, "About 55 seconds left."), (95, 0.5, "About 2 minutes left."), (4500, 0.5, "About 1 h 15 min left.")])
 def test_time_left(spent, share, text):
     assert listen_dialog.time_left(spent, share) == text
 
@@ -789,3 +999,148 @@ def test_chapters_of_the_selected_books(window, m4b, tmp_path, monkeypatch):  # 
     window.find_chapters()
     assert len(books) == 2 and books[1].chapters == [(0, "One"), (5, "Two")] and books[1].is_edited()
     assert not books[0].is_edited()
+
+
+# ---------------------------------------------------------------- missing chapters and checking, in the window
+
+def missing_ways(dialog):
+    return [dialog.missing.itemText(n) for n in range(dialog.missing.count())]
+
+
+def test_ways_to_look_for_missing_chapters(listener):
+    assert listener.way == "same" and "every hour of it" in listener.about.text()
+    assert len(missing_ways(listener)) == 3 and "to download" in missing_ways(listener)[2]
+    listener.missing.setCurrentIndex(2)
+    listener.missing.activated.emit(2)
+    small, better = listener.local_model.currentData(), listener.better
+    assert better.key == speech.BETTER
+    sizes = sum(download.size for download, _ in listener.shelf.needed(small)) + better.file.size
+    assert listen_dialog._megabytes(sizes) in listener.go.text() and "the other model" in listener.about.text()
+    listener._keep()
+    assert ListenDialog(listener.book, TOOLS).better.key == speech.BETTER
+    listener.local_model.setCurrentIndex(listener.local_model.count() - 1)      # nothing is better than this one
+    assert len(missing_ways(listener)) == 2 and not listener.better
+    choose(listener, "groq")
+    assert len(missing_ways(listener)) == 2 and "150 requests" in listener.about.text()
+    listener.missing.setCurrentIndex(0)
+    listener._refresh()
+    assert not listener.way and "whole part" not in listener.about.text()
+    listener._keep()
+    assert ListenDialog(listener.book, TOOLS).way == ""
+
+
+def test_check_in_the_editor(listener, monkeypatch):
+    book = listener.book
+    book.chapters = [(0, "Chapter 1"), (24.5, "Chapter 2"), (65, "Chapter 3"), (87, "Chapter 4")]
+    editor = ChapterEditor(book, TOOLS)
+
+    def run(dialog):
+        assert dialog.what.currentData() is False and not dialog.what.isHidden()
+        choose(dialog, "groq")
+        dialog.key.setText("made-up")
+        dialog.what.setCurrentIndex(1)
+        assert dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog.about.text()
+        dialog.start()
+        wait(lambda: not dialog.work.busy, 20)
+        return dialog.result()
+    monkeypatch.setattr(ListenDialog, "exec", run)
+    editor.find_by_listening()
+    starts = [start for start, _ in editor.chapters]
+    assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= set(starts[1:])
+    editor.go_back()
+    assert editor.chapters[1][0] == 24.5
+
+
+def test_only_one_chapter_cannot_be_checked(listener):
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "All")])
+    assert dialog.what.isHidden() and not dialog.checks
+
+
+def test_check_several_books(several):
+    several.books[2].chapters = [(0, "Chapter 1"), (24.5, "Chapter 2"), (65, "Chapter 3"), (87, "Chapter 4")]
+    several.what.setCurrentIndex(1)
+    assert not several.missing.isHidden()       # for the books without chapters
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert "1 got a better start" in cells(several, 4)[2] and "nothing changed" in several.note.text()
+    assert [len(chapters) for _, chapters in several.taken()] == [4, 4]
+
+
+# ---------------------------------------------------------------- graphics cards
+
+RADEON, INTEL = graphics.Card("vulkan", "Radeon", 1), graphics.Card("vulkan", "Intel", 0, True)
+
+
+def test_which_cards_can_be_used():
+    new, old = 1 << 22 | 3 << 12, 1 << 22 | 1 << 12
+    found = graphics._sorted([(new, 1, "Intel"), (new, 2, "Radeon"), (old, 2, "Old"), (new, 4, "llvmpipe")])
+    assert found == [RADEON, INTEL]
+
+
+def test_no_vulkan_here(monkeypatch):
+    def missing():
+        raise OSError("not there")
+    monkeypatch.setattr(graphics, "_library", missing)
+    graphics.vulkan_cards.cache_clear()
+    assert graphics.vulkan_cards() == []
+    graphics.vulkan_cards.cache_clear()
+
+
+def test_which_card_is_chosen(listener):
+    listener.show_cards([graphics.CUDA, RADEON, INTEL])
+    assert [listener.runs_on.itemText(n) for n in range(4)] == [
+        "NVIDIA graphics card (CUDA)", "Radeon (Vulkan)", "Intel (Vulkan)", "Processor"] and listener.card == graphics.CUDA
+    listener.show_cards([RADEON, INTEL])
+    assert listener.card == RADEON
+    listener.show_cards([INTEL])
+    assert listener.card is None        # often not quicker, so the user has to choose it
+    listener.runs_on.setCurrentIndex(0)
+    listener._keep()
+    listener.show_cards([RADEON, INTEL])
+    assert listener.card == INTEL
+    listener.show_cards([graphics.CUDA])
+    assert listener.card == graphics.CUDA
+
+
+def test_choice_of_an_older_version(listener):
+    listen_dialog._save("gpu", "no")
+    listener.show_cards([graphics.CUDA])
+    assert listener.card is None
+
+
+@needs_scripts
+def test_vulkan(tmp_path, fake):
+    program = tmp_path / "bin" / "whisper-cli"
+    program.write_text(program.read_text() + "\nimport os\nprint('using Vulkan0 backend', file=sys.stderr)\n"
+                       f"print(os.environ['GGML_VK_VISIBLE_DEVICES'], file=open({str(tmp_path / 'asked')!r}, 'a'))\n")
+    engine = speech.Local(fake, speech.MODELS[0], card=RADEON)
+    engine.hear(recording(tmp_path / "a.wav", [20]), [Spot(0, 0)], TOOLS)
+    given, place = (tmp_path / "asked").read_text().splitlines()
+    assert engine.used_card and place == "1" and "'-ng'" not in given
+
+
+def packed(*names):
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as file:
+        for name in names:
+            file.writestr(name, name)
+    return content.getvalue()
+
+
+def test_windows_gets_the_part_for_vulkan(tmp_path, monkeypatch):
+    files = {speech.PROGRAM: packed("Release/whisper-cli.exe"), speech.VULKAN: packed("ggml-vulkan.dll", "llama.exe")}
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped, progress: (
+        target.parent.mkdir(exist_ok=True), target.write_bytes(files.get(download, b"model"))))
+    shelf, model = speech.Shelf(tmp_path / "speech"), speech.MODELS[1]
+    assert [download for download, _ in shelf.needed(model, RADEON)] == [speech.PROGRAM, speech.VULKAN, model.file]
+    shelf.get(model, card=RADEON)
+    program = speech.Path(shelf.program(RADEON))
+    assert program.with_name("ggml-vulkan.dll").read_text() == "ggml-vulkan.dll" and not shelf.needed(model, RADEON)
+    assert sorted(path.name for path in program.parent.iterdir()) == ["ggml-vulkan.dll", "whisper-cli.exe"]
+    assert not shelf.program() and not list(shelf.folder.glob("*.zip"))
+    program.with_name("ggml-vulkan.dll").unlink()       # as if it stopped halfway
+    assert not shelf.program(RADEON) and len(shelf.needed(model, RADEON)) == 2
+    files[speech.VULKAN] = packed("something else")
+    with pytest.raises(speech.SpeechFailed, match="could not be unpacked"):
+        shelf.get(model, card=RADEON)
