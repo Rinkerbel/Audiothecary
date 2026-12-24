@@ -147,6 +147,7 @@ The text under a version becomes the text of its release on GitHub.
   temporary files, where Windows can delete them. Such books in the list are moved at the next start, with your edits. The
   app cannot change files on the device itself, and says so: copy them back when you are done.
   You can drop more while it copies: each book is in the list as soon as it is there, and you can skip one or stop all.
+- The icon of a book that is being converted turns, unless Windows is set to show no animations.
 - One line at the bottom has the progress of everything, with the text beside its bar. Nothing moves when it comes or goes.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.

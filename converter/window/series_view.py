@@ -370,6 +370,8 @@ class SeriesView(QAbstractScrollArea):
         return (length if length >= 260 else None), (size if size >= 260 else None), status
 
     def paintEvent(self, event):
+        if self.table.turning.paint(self.viewport(), event):
+            return
         painter, view = QPainter(self.viewport()), self.viewport().rect()
         if not self.places:
             painter.setPen(self.palette().placeholderText().color())
@@ -468,8 +470,11 @@ class SeriesView(QAbstractScrollArea):
             look.paint_size(painter, QRectF(size, rect.top(), status - size - 22, rect.height()), sizes(row), row,
                             palette, self.font(), small)
         painter.setFont(self.font())
+        ground = palette.color(QPalette.Active if self.isActiveWindow() else QPalette.Inactive,
+                               QPalette.Highlight if selected else QPalette.Base)
         look.paint_status(painter, QRectF(status, rect.top(), rect.width() - status - PADDING, rect.height()), row,
-                          palette, self.font(), small)
+                          palette, self.font(), small,
+                          lambda place, color: self.table.turning.seen(self.viewport(), place, color, ground))
 
     def _paint_title(self, painter, rect, row, strong, weak, small):
         """The part, the title, and the number of files of a joined book."""

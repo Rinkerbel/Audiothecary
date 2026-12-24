@@ -14,6 +14,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath,
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from converter.window.drawing import draw
+from converter.window.frames import Turning, is_calm
 from converter.window.progress import sections
 from converter.window.theme import follow
 from converter.window.widgets import wrap
@@ -64,8 +65,12 @@ def _paint(painter, name, color):
             _circle(painter, 12, 12, 9)
             painter.setBrush(color)
             painter.drawRect(QRectF(9.5, 9.5, 5, 5))
+        case "busy" if is_calm():       # not like something that should turn
+            _circle(painter, 12, 12, 9)
+            painter.setBrush(color)
+            painter.drawPolygon([QPointF(10, 8.3), QPointF(16, 12), QPointF(10, 15.7)])
         case "busy":
-            painter.drawArc(QRectF(3, 3, 18, 18), 90 * 16, -230 * 16)
+            _arc(painter, Turning.angle())
         case "add file":
             _line(painter, 13, 3, 6, 3, 6, 21, 18, 21, 18, 8, 13, 3, 13, 8, 18, 8)
             _line(painter, 12, 11.5, 12, 17.5)
@@ -185,6 +190,21 @@ def _paint(painter, name, color):
             for y in (9, 16):
                 painter.drawRect(QRectF(3.5, y, 4.5, 4.5))
                 _line(painter, 12, y + 2.2, 20.5, y + 2.2)
+
+
+def _arc(painter, degrees):
+    painter.drawArc(QRectF(3, 3, 18, 18), round((90 - degrees) * 16), -230 * 16)
+
+
+def paint_turning(painter, rect, color, degrees):
+    """The icon for a book that is worked on, see Turning."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.translate(rect.topLeft())
+    painter.scale(rect.width() / 24, rect.height() / 24)
+    painter.setPen(QPen(color, 2.0, Qt.SolidLine, Qt.RoundCap))
+    _arc(painter, degrees)
+    painter.restore()
 
 
 def paint_icon(painter, name, rect, color, thick=2.0):
@@ -373,15 +393,19 @@ def halves(rect, metrics):
             QRectF(rect.left(), top + height + 1, rect.width(), height))
 
 
-def paint_status(painter, rect, row, palette, font, small):
-    """An icon with a word. Books in work have a bar, and those that failed say why."""
+def paint_status(painter, rect, row, palette, font, small, seen=lambda place, color: None):
+    """An icon with a word. Books in work have a bar, and those that failed say why. seen(place, color) hears where an icon is
+    that has to turn."""
     kind, metrics = "attention" if needs_attention(row) else status_icon(row), painter.fontMetrics()
     strong = palette.color(QPalette.Active, QPalette.Text)
     weak = faint(palette, 0.68)
     color = {"good": tone(palette, "good"), "bad": tone(palette, "bad"), "busy": working(palette),
              "attention": tone(palette, "odd")}.get(kind, weak)
     side = 18
-    paint_icon(painter, kind, QRectF(rect.left(), rect.top() + (rect.height() - side) / 2, side, side), color)
+    place = QRectF(rect.left(), rect.top() + (rect.height() - side) / 2, side, side)
+    paint_icon(painter, kind, place, color)
+    if kind == "busy":
+        seen(place, color)
     room = QRectF(rect).adjusted(side + 8, 0, 0, 0)
     if row.running:
         first, second = halves(room, metrics)

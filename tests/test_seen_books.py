@@ -472,7 +472,7 @@ def test_many_known_books_share_one_notice(window, tmp_path, monkeypatch):  # no
             QApplication.processEvents()
             assert not start or not notice.isHidden()       # it does not come and go
         window._reading_done(15)
-        wait(lambda: not window.looking.busy)
+        wait(lambda: not window.looking.busy and len(window.offered) == min(40, start + 15))
         texts.append(notice.text.text())
     assert shown.count(True) == 1 and len(window.offered) == 40
     counts = [int(re.search(r"\d+", text)[0]) for text in texts]

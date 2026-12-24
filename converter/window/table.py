@@ -19,6 +19,7 @@ from converter.books.fields import INFO, STORED_AS, default_columns, info_column
 from converter.books.history import State
 from converter.books.sizes import size_text
 from converter.window import look, widgets
+from converter.window.frames import Turning
 from converter.window.widgets import (
     PADDING, Header, NumberBox, column_line, line_color, paint_sheets, row_line, wrap)
 
@@ -597,8 +598,15 @@ class TintedDelegate(QStyledItemDelegate):
         painter.save()
         painter.setFont(option.font)
         look.paint_status(painter, option.rect.adjusted(PADDING, 0, -PADDING, 0), row, option.palette,
-                          option.font, self._small(option.font))
+                          option.font, self._small(option.font), lambda place, color: self._turns(option, place, color))
         painter.restore()
+
+    def _turns(self, option, place, color):
+        group = QPalette.Active if option.state & QStyle.State_Active else QPalette.Inactive
+        chosen = option.state & QStyle.State_Selected
+        table = self.parent()
+        table.turning.seen(table.viewport(), place, color, option.palette.color(
+            group, QPalette.Highlight if chosen else QPalette.Base))
 
     def _paint_size(self, painter, option, row):
         painter.save()
@@ -628,6 +636,7 @@ class BookTable(QTableView):
         super().__init__()
         self.books = model
         self.thumbs = look.Thumbs(lambda book: None, self)      # see show_covers
+        self.turning = Turning(self, look.paint_turning)        # for both views
         self.first = 0
         self.sorter = Sorter()
         self.sorter.setSourceModel(model)
@@ -817,7 +826,13 @@ class BookTable(QTableView):
             QItemSelectionModel.NoUpdate)
         self.scrollTo(self.currentIndex())
 
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self.turning.scrolled(self.viewport())
+
     def paintEvent(self, event):
+        if self.turning.paint(self.viewport(), event):
+            return
         super().paintEvent(event)
         if not self.books.rows:
             painter = QPainter(self.viewport())
