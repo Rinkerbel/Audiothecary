@@ -490,6 +490,14 @@ def test_where_a_word_begins(tmp_path):
     assert speech._begun([(0, 0.2, "a"), (0.2, 0.4, "狼")], tmp_path / "a.wav")
 
 
+def test_two_words_that_got_one_moment(tmp_path):
+    """As in 'by Terry': the first was put where the second begins, but it is softer where it really begins."""
+    hum = [round((500 if any(abs(n / 16000 - at) < 0.02 for at in (0.9, 1.12)) else 9000) * math.sin(n / 9)) for n in range(32000)]
+    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
+    found = speech._begun([(0.4, 0.8, "1,"), (1.09, 1.09, "by"), (1.09, 1.4, "Terry")], tmp_path / "a.wav")
+    assert [start for start, *_ in found][1:] == pytest.approx([0.9, 1.12], abs=0.03)
+
+
 def test_a_word_after_a_pause(tmp_path, monkeypatch):
     """The pause is only in the sound here. The word begins at its end, and not somewhere in the word."""
     hum = [0 if 0.8 <= n / 16000 < 1.1 else round(9000 * math.sin(n / 9)) for n in range(32000)]

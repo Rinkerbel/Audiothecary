@@ -31,6 +31,7 @@ from pathlib import Path
 from converter.audio import pauses
 from converter.audio.engine import IN_BACKGROUND, Cancelled, ConversionError, _execute, _last_lines, processors
 from converter.audio.listening import CLIP
+from converter.audio.transcript import SHORT
 from converter.audio.word_start import start_of
 from converter.books.languages import LANGUAGES
 from converter.online.lookup import _security
@@ -129,11 +130,19 @@ def _quiet(samples):
     return found
 
 
+def _quietest(samples, start, end, otherwise):
+    """The middle of the quietest 40 ms from start to end, because a voice swings. otherwise is for if there is no room."""
+    step, first = RATE // 200, max(0, round(start * RATE))
+    loud = [sum(map(abs, samples[at:at + step])) for at in range(first, min(len(samples) - step, round(end * RATE)), step)]
+    around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]
+    return first / RATE + (around.index(min(around)) + 4) / 200 if around else otherwise
+
+
 def _begun(words, sound, late=0):
     """The words with the moment when each really begins. sound is the .wav file, and late what their times are behind."""
     with wave.open(str(sound), "rb") as file:
         samples = array("h", file.readframes(file.getnframes()))
-    step, found, quiet = RATE // 200, [], _quiet(samples)
+    found, quiet = [], _quiet(samples)
     words = [(max(0, start - late), end - late, word) for start, end, word in words]        # as early as those of the others
     for number, (start, end, word) in enumerate(words):
         begins, _, before = words[number - 1] if number else (start, start, "")
@@ -144,13 +153,15 @@ def _begun(words, sound, late=0):
             until = words[number + 1][0] - start if number + 1 < len(words) else 0.3
             start = max(found[-1][0], start_of(samples, start, start - begins, until, before, word))
         else:
-            first = max(0, round((start - 0.02) * RATE))
-            last = min(len(samples) - step, round((start + QUIET + 0.02) * RATE))
-            loud = [sum(map(abs, samples[at:at + step])) for at in range(first, last, step)]
-            around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]     # of 40 ms, because a voice swings
-            if around:
-                start = first / RATE + (around.index(min(around)) + 4) / 200
+            start = _quietest(samples, start - 0.02, start + QUIET + 0.02, start)
         found.append((round(start, 3), max(end, start), word))
+    # Two words at one moment: the first got the place where it ends, so it begins at a quiet moment before that.
+    for number in range(len(found) - 1, 0, -1):
+        start, end, word = found[number - 1]
+        if (after := found[number][0]) - start < SHORT:
+            before = found[number - 2][0] if number > 1 else 0
+            begin = _quietest(samples, max(before + SHORT, after - 0.3), after - SHORT, (before + after) / 2)
+            found[number - 1] = round(begin, 3), end, word
     return found
 
 

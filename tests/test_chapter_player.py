@@ -939,6 +939,22 @@ def test_a_higher_transcript(window, tmp_path, monkeypatch):  # noqa: F811
     assert again.words.height() == high + 80
 
 
+def test_no_two_words_at_one_moment(tmp_path, monkeypatch):
+    by = [(4.53, "1,"), (5.12, "by"), (5.12, "Terry"), (5.43, "Goodkind.")]
+    assert transcript.apart(by) == [(4.53, "1,"), (4.97, "by"), (5.12, "Terry"), (5.43, "Goodkind.")]
+    # With a pause right before them, the next one moves instead.
+    assert transcript.apart(by, [Pause(4.8, 5.12)])[1:3] == [(5.12, "by"), (5.27, "Terry")]
+    crowd = [(1, "a"), (1.1, "b"), (1.1, "c"), (1.12, "d"), (1.13, "e"), (1.2, "f"), (1.2, "g")]
+    for known in (crowd, [(0, "a"), (0, "b")], [(3, "a"), (3, "b"), (3, "c")], [(5, "a")], []):
+        times = [time for time, _ in transcript.apart(known)]
+        assert len(times) == len(known) and all(one < two for one, two in zip(times, times[1:]))
+    # Those in a transcript of before are put right too.
+    monkeypatch.setattr(transcripts, "folder", tmp_path)
+    book = Book(path=tmp_path / "a.m4b")
+    transcripts.save(book, Transcript([Run(0, 9, by)]))
+    assert [time for time, _ in transcripts.load(book).runs[0].words] == [4.53, 4.97, 5.12, 5.43]
+
+
 def test_other_words_for_a_stretch():
     words = [(n, f"w{n}") for n in range(1, 20)]
     known = Transcript([Run(0, 12, words[:11]), Run(12.5, 20, words[12:])])

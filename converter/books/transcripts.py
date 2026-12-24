@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 
-from converter.audio.transcript import Transcript
+from converter.audio.transcript import Transcript, apart
 from converter.books.edits import EditStore
 
 VERSION = 3         # in 2 the times of the words were a little early, and before that estimates
@@ -31,6 +31,8 @@ def load(book):
                         times = [time for time, _ in run.words]
                         run.words = [(round(time + EARLY, 2) if 0 < time - before < 0.6 else time, word)
                                      for before, (time, word) in zip([-9, *times], run.words)]
+                for run in heard.runs:
+                    run.words = apart(run.words)        # there were words at the same moment for a while
                 return heard
         except (OSError, ValueError, KeyError, TypeError):
             pass

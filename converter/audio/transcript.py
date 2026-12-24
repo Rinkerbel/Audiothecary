@@ -15,6 +15,7 @@ EDGE = 0.3, 1.2     # seconds. A word that begins so close to the start or the e
 HOLE = 4            # seconds of sound without a word, after which it is worth to listen there again
 FEW = 3             # words. If there are less in such a place, it was music
 LEAST = 0.3         # seconds of sound. In less nobody says anything
+SHORT = 0.05        # seconds. No word is shorter, so if two begin as close as this, one of the times is wrong
 
 
 @dataclass
@@ -70,6 +71,25 @@ def spoken(words):
     return kept
 
 
+def apart(words, pauses=()):
+    """(time, word) for words, but none begins at the same moment as the next, because then it could not be chosen. Mostly the
+    time of the first one is wrong: it was put where it ends. So it moves back, or the next one on if there is no room."""
+    times, first = [time for time, _ in words], 0
+    while first < len(times):
+        last = first
+        while last + 1 < len(times) and times[last + 1] - times[last] < SHORT:
+            last += 1
+        if count := last - first:
+            low = times[first - 1] if first else max(0, times[last] - 1)
+            low = max([low, *(pause.end for pause in pauses or () if low < pause.end <= times[last] + 0.01)])
+            high = times[last + 1] if last + 1 < len(times) else times[last] + 1
+            back, on = (min(0.15, room / (count + 1)) for room in (times[last] - low, high - times[first]))
+            begin, step = (times[last] - count * back, back) if back >= min(SHORT, on) else (times[first], on)
+            times[first:last + 1] = [round(begin + n * step, 2) for n in range(count + 1)]
+        first = last + 1
+    return [(time, word) for time, (_, word) in zip(times, words)]
+
+
 def fitted(words, start, pauses):
     """(time, word) for the words of a piece that begins at start, with (start, end of the first part, word) for each.
     No word begins inside a pause. What seems to be said in the middle of a long one is left out: Whisper makes up a word
@@ -88,7 +108,7 @@ def fitted(words, start, pauses):
         else:
             last = max(last, one)
             found.append((round(last, 2), word))
-    return found
+    return apart(found, pauses)
 
 
 def sound_in(start, end, pauses):
