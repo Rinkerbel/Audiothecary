@@ -132,7 +132,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Copy metadata from…** brings the title, names, series, chapters, cover or other tags of one book to another file, for one
   or many books. The app remembers every book that you edited, and offers its metadata if you add the same recording from
   another place. It also offers what a book in the list has and a new file lacks. If a long file does not say what it is,
-  the app finds it by its length, and says that it only may be the same. **Export metadata…** writes it into a file.
+  the app finds it by its length, and says that it only may be the same. It also finds another version of the same book, with
+  another name or length, and then only fills what is empty. **Export metadata…** writes it into a file.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the

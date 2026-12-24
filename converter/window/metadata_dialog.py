@@ -28,8 +28,17 @@ def _why_not(record, book, kind, looking=False):
     if not library.has(record, kind):
         return f"The source has no {MISSING[kind]}"
     if kind == library.CHAPTERS and library.chapters_do_not_fit(record, book):
-        return "The chapters do not fit the length of this book"
+        late = sum(start >= book.duration for start, _ in record.chapters)
+        return (f"{late} of the {len(record.chapters)} chapters would be after the end of this book" if late else
+                "The chapters do not fit the length of this book")
     return "Already the same"
+
+
+def _apart(record, book):
+    """Such as "14 seconds" or "3 minutes", for two lengths."""
+    seconds = round(abs(record.duration - book.duration))
+    count, unit = (seconds, "second") if seconds < 100 else (round(seconds / 60), "minute")
+    return f"{count} {unit}{'' if count == 1 else 's'}"
 
 
 def _shown(text, most=150):
@@ -78,6 +87,8 @@ class MetadataDialog(QDialog):
         self.add.setAutoDefault(False)
         self.add.setToolTip(wrap("Metadata that was exported, or another audiobook"))
         self.add.clicked.connect(self.choose_file)
+        self.warning = QLabel(wordWrap=True)        # about chapters of another recording
+        self.warning.hide()
         self.box = OkCancel(self)
         bottom = QHBoxLayout()
         bottom.addWidget(self.add)
@@ -86,6 +97,7 @@ class MetadataDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(about)
         layout.addWidget(self.table, 1)
+        layout.addWidget(self.warning)
         layout.addLayout(bottom)
         for row, book in enumerate(books):
             item = QTableWidgetItem(book.title or book.path.name)
@@ -103,13 +115,14 @@ class MetadataDialog(QDialog):
         self._count()
 
     def _fill(self, row, chosen=None):
-        """The sources of one book, those that seem to be the same recording first."""
+        """The sources of one book, those that seem to be the same recording first, or else other versions of the book."""
         book, source = self.books[row], self.sources[row]
         own = {str(path) for path in book.originals}
         others = [record for record in self.records if record.place not in own or record in self.from_file]
         like = ([record for record in others if record.fits(book)]
-                or [record for record in others if record.may_fit(book)])
-        rest = sorted((record for record in others if record not in like),
+                or [record for record in others if record.may_fit(book)] or library.versions(book, others))
+        ones = {id(record) for record in like}
+        rest = sorted((record for record in others if id(record) not in ones),
                       key=lambda record: (abs(record.duration - book.duration), record.title))
         source.clear()
         source.addItem(NOTHING, None)
@@ -128,22 +141,20 @@ class MetadataDialog(QDialog):
 
     def _show(self, row):
         book, record = self.books[row], self.sources[row].currentData()
-        changes = library.differences(record, book) if record else {}
+        changes, good = library.advised(record, book) if record else ({}, ())
         if record and record.cover is None and record.place in self.covers:
             self._look_for_covers()
-        same = bool(record) and abs(record.duration - book.duration) <= library.SAME_LENGTH
         self.table.blockSignals(True)
         for column, kind in enumerate(KINDS, FIRST):
             item = QTableWidgetItem()
             item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if kind in changes:
                 item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                # Another recording has its chapters at other times.
-                item.setCheckState(Qt.Checked if same or kind != library.CHAPTERS else Qt.Unchecked)
+                item.setCheckState(Qt.Checked if kind in good else Qt.Unchecked)
                 tip = "\n".join(f"{name.capitalize()}: {_shown(now) or 'nothing'} → {_shown(new)}"
                                 for name, now, new in changes[kind][:12])
-                if kind == library.CHAPTERS and not same:
-                    tip += "\nThe other recording has another length, so the times may be wrong."
+                if kind == library.CHAPTERS and kind not in good:
+                    tip += f"\nThe lengths differ by {_apart(record, book)}, so the times are probably wrong."
                 item.setToolTip(wrap(tip))
             elif record:
                 item.setToolTip(wrap(_why_not(record, book, kind, record.place in self.covers)))
@@ -218,7 +229,27 @@ class MetadataDialog(QDialog):
                 found.append((book, self.sources[row].currentData(), kinds))
         return found
 
+    def _warn(self):
+        """What to know about chapters of a recording that is a little longer or shorter."""
+        lines, column = [], FIRST + KINDS.index(library.CHAPTERS)
+        for row, (book, source) in enumerate(zip(self.books, self.sources)):
+            record, item = source.currentData(), self.table.item(row, column)
+            if not record or not item or len(record.chapters) < 2:
+                continue
+            name = f"{book.title or book.path.stem}: " if len(self.books) > 1 else ""
+            if library.chapters_do_not_fit(record, book):
+                lines.append(f"{name}{_why_not(record, book, library.CHAPTERS)}, so they cannot be copied.")
+            elif item.checkState() == Qt.Checked and abs(record.duration - book.duration) > library.SAME_LENGTH:
+                lines.append(f"{name}The lengths differ by {_apart(record, book)}, so check the chapters with "
+                             "Snap all to pauses afterwards.")
+            elif item.flags() & Qt.ItemIsUserCheckable and library.apart(record, book) > library.CLOSE:
+                lines.append(f"{name}The lengths differ by {_apart(record, book)}, so the chapters are not ticked.")
+        more = [f"And {len(lines) - 3} more books like that."] if len(lines) > 4 else []
+        self.warning.setText("\n".join(lines[:3] + more if more else lines))
+        self.warning.setVisible(bool(lines))
+
     def _count(self):
+        self._warn()
         count = len(self.chosen())
         self.box.button(self.box.StandardButton.Ok).setEnabled(bool(count))
         self.note.setText(f"{count} book{' gets' if count == 1 else 's get'} new metadata." if count else

@@ -122,6 +122,10 @@ the list, right-click it and choose **Remove missing books**.
   list has a title, names, a series, a cover or chapters that the new file lacks. A long file without a title and an
   author is recognized by its length alone, and then the app says that it may be the same. Nothing is copied before you
   looked at it.
+- It also finds **another version of the same book,** with another name or length: "Wizard's First Rule" and "Sword of Truth
+  01 - Wizard's First Rule (Unabridged)". That version only fills what is empty. Its chapters are ticked if the lengths
+  differ by no more than 1 %, and **Snap all to pauses** then moves them to the right places. If you expected an offer and
+  got none, the **debug log** says why, as long as it was on when you added the book.
 - **Export metadata…** writes everything about the selected books, with their covers, into one `.json` file.
 - If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
   `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. No copy of the

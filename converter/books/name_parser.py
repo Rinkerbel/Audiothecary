@@ -95,7 +95,7 @@ def with_pattern(book, pattern):
 
 # ---------------------------------------------------------------- without one
 
-def _take_marks(text, found):
+def take_marks(text, found):
     """Takes everything out of a name that is easy to know, such as [B0…], {Narrator} and (2012)."""
     def person(match):
         if not re.search(r"\d", match[1]):
@@ -135,7 +135,7 @@ def guess(book, people=()):
     *folders, name = levels(book)
     if folders and (_NOISE.fullmatch(_tidy(name)) or _simple(name) in _NO_NAMES):
         name = folders.pop()
-    pieces = [piece for piece in re.split(r"\s+[-–—]\s+", _take_marks(name, found)) if piece]
+    pieces = [piece for piece in re.split(r"\s+[-–—]\s+", take_marks(name, found)) if piece]
     pieces = [re.sub(r"^[(\[]([^()\[\]]+)[)\]]$", r"\1", piece) for piece in pieces]
     rest = []
     for piece in pieces:
@@ -179,7 +179,7 @@ def guess(book, people=()):
         elif "series" not in found and "part" not in found and (match := _VOLUME.fullmatch(title)):
             found["series"], found["part"] = _tidy(match[1]), match[2]      # it stays in the title too
         found["title"] = _tidy(title)
-    _from_folders([_take_marks(folder, {}) for folder in folders], found, known)
+    _from_folders([take_marks(folder, {}) for folder in folders], found, known)
     return _checked(found)
 
 

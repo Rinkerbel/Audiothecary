@@ -226,6 +226,13 @@ def test_tags_and_chapters_in_their_order(editor):
     assert editor.chapters.chapters == [(0, "first")] and editor.fields["title"].text() == "Better"
 
 
+def test_steps_of_chapters_have_their_names(editor):
+    editor.tabs.setCurrentIndex(1)
+    editor.chapters.table.item(1, 0).setText("0:11:00")
+    editor.chapters.table.item(1, 2).setText("Better")
+    assert editor._steps(False) == ["name of chapter 2", "start of chapter 2"]
+
+
 def test_undo_all_chapters_is_a_step(editor):
     editor.chapters.set_names(["first"])
     editor.chapters.undo()

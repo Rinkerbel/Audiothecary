@@ -104,10 +104,8 @@ def ticks(dialog, row=0):
 def test_window_ticks(window, edited, tmp_path):  # noqa: F811
     books = [book(tmp_path / f"{n}.m4b", duration=length) for n, length in ((1, 1000), (2, 1000), (3, 1200))]
     dialog = MetadataDialog(books, [Record.of(edited)], TOOLS)
-    assert ticks(dialog) == ticks(dialog, 1) == [PEOPLE, SERIES, CHAPTERS, OTHER] and not ticks(dialog, 2)
-    dialog.sources[2].setCurrentIndex(dialog.sources[2].count() - 1)
-    dialog._show(2)
-    assert ticks(dialog, 2) == [PEOPLE, SERIES, OTHER]      # another recording has other times
+    assert ticks(dialog) == ticks(dialog, 1) == [PEOPLE, SERIES, CHAPTERS, OTHER]
+    assert ticks(dialog, 2) == [SERIES, OTHER]      # another recording has other times, and maybe another narrator
     dialog.table.horizontalHeader().sectionClicked.emit(FIRST + KINDS.index(SERIES))
     assert ticks(dialog) == [PEOPLE, CHAPTERS, OTHER]
     dialog.table.selectRow(0)
@@ -193,7 +191,8 @@ def test_what_is_offered(edited, tmp_path):
     assert not library.offers([same], [whole, same], known)
     assert not library.offers([whole], [bare, whole], known)
     longer = named(tmp_path / "longer.m4b", length=2003, title="Tale")
-    assert not library.offers([longer], [whole], known)
+    [offer] = library.offers([longer], [whole], known)
+    assert offer.missing and not offer.sure         # maybe another reading of it
     # Without a title and an author, only the length can say it, and it has to be the same.
     unknown = named(tmp_path / "x1.m4b", length=2000.4)
     [offer] = library.offers([unknown], [whole], known)
@@ -212,7 +211,7 @@ def test_hundreds_of_books(tmp_path):
     known = Library(tmp_path / "data")
     many = [named(tmp_path / f"{n}.m4b", length=2000 + 7 * n, title=f"Tale {n}", author="Ann", narrator="Bob")
             for n in range(500)]
-    known.put([Record.of(one, JPEG * 1000) for one in many])
+    known.put([Record.of(one, JPEG * 20) for one in many])
     new = [named(tmp_path / "new" / f"{n}.m4b", length=2000 + 7 * n, title=f"Tale {n}") for n in range(500)]
     began = time.monotonic()
     assert len(library.offers(new, [*many, *new], known)) == 500

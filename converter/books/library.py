@@ -11,16 +11,20 @@ import time
 from bisect import bisect_left, bisect_right
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from converter.audio import engine
+from converter.books.same_book import Facts, difference
 from converter.books.suggestions import simple
+from converter.journal import short
 
 TITLE, PEOPLE, SERIES, CHAPTERS, COVER, OTHER = "title", "people", "series", "chapters", "cover", "other"
 KINDS = {TITLE: "Title", PEOPLE: "Author and narrator", SERIES: "Series", CHAPTERS: "Chapters", COVER: "Cover",
          OTHER: "Other tags"}
 FIELDS = {TITLE: ("title", "SUBTITLE"), PEOPLE: ("author", "narrator"), SERIES: ("series", "part")}
 SAME_LENGTH = 2             # seconds between two copies of one recording
+CLOSE = 0.01                # as part of the length: times that can be moved to the pauses nearby
 SAME_ALONE, LONG = 0.5, 30 * 60     # seconds, for a book that nothing but its length is known of
 FILE_KIND, FILE_VERSION = "audiobook metadata", 1
 MOST_BYTES = 500_000_000
@@ -119,41 +123,132 @@ def differences(record, book):
     return found
 
 
-def has_more(other, book):
-    """Whether the other book has something important that this one lacks."""
-    return (any(other.get(name) and not book.get(name) for name in ("title", "author", "narrator", "series"))
-            or other.has_cover and not book.has_cover or len(other.chapters) > 1 and not book.chapters)
+def apart(record, book):
+    """How far the lengths are from each other, as part of the longer one."""
+    return abs(record.duration - book.duration) / max(record.duration, book.duration, 1)
+
+
+def advised(record, book):
+    """({kind: changes}, the kinds that make sense). As differences(), but another recording only fills what is empty,
+    where something is. Its narrator and its chapters are for about the same length."""
+    changes = differences(record, book)
+    if abs(record.duration - book.duration) <= SAME_LENGTH:
+        return changes, set(changes)
+    close, good = apart(record, book) <= CLOSE, set()
+    for kind, some in changes.items():
+        if kind == CHAPTERS:
+            good |= {kind} if close else set()
+        elif empty := [change for change in some if not change[1] and (close or change[0] != "narrator")]:
+            changes[kind] = empty
+            good.add(kind)
+    return changes, good
+
+
+@dataclass
+class Known:
+    """A book that another one could get something from. cover says whether it has one."""
+    record: Record
+    edited: bool        # it is one that was edited before, and not one of the list
+    cover: bool
+
+    @cached_property
+    def facts(self):
+        return Facts(self.record.as_book())
+
+    @cached_property
+    def has(self):
+        """What it has, in the order in which it is told to the user."""
+        known = self.record.as_book()
+        return [*["chapters"] * (len(known.chapters) > 1), *["cover"] * bool(self.cover),
+                *(name for name in ("title", "series", "author", "narrator") if known.get(name))]
+
+
+def lacking(book):
+    """What a book does not have. One chapter for all of it is as good as none."""
+    return [*["chapters"] * (len(book.chapters) < 2), *["cover"] * (not book.has_cover),
+            *(name for name in ("title", "series", "author", "narrator") if not book.get(name))]
+
+
+def _versions(book, known):
+    """[(Known, what the book would get)] of other versions of the same book, the closest length first."""
+    facts, missing, own, found = Facts(book, book.originals[0].stem), lacking(book), {str(p) for p in book.originals}, []
+    for other in known if missing else ():
+        gets = [name for name in other.has if name in missing
+                and (name != "narrator" or apart(other.record, book) <= CLOSE)]
+        if gets and other.record.place not in own and not difference(facts, other.facts):
+            found.append((other, gets))
+    return sorted(found, key=lambda one: (abs(one[0].record.duration - book.duration), -len(one[0].has)))
+
+
+def versions(book, records):
+    """Those records that are of another version of this book and have something that it lacks, the best one first."""
+    return [other.record for other, _ in _versions(book, [Known(record, False, record.cover) for record in records])]
 
 
 @dataclass
 class Offer:
     """Where a book that was just added could get its metadata from."""
     book: engine.Book
-    title: str          # of the other one
-    sure: bool          # otherwise only the length says that it is the same recording
-    edited: bool        # it is one that was edited before, and not one of the list
+    title: str              # of the other one
+    sure: bool              # otherwise only the length says that it is the same recording
+    edited: bool            # see Known
+    missing: tuple = ()     # for another version of the book: what the new one lacks
 
 
-def offers(books, listed, library):
-    """An Offer for every one of these books that is known already: edited before, or in the list with more metadata."""
-    by_length = sorted(listed, key=lambda other: other.duration)
-    lengths, found = [other.duration for other in by_length], []
-    for book, records in library.near(books):
-        own = {str(path) for path in book.originals}
-        ways = [(record, record, True) for record in records if record.place not in own and differences(record, book)]
-        near = by_length[bisect_left(lengths, book.duration - SAME_LENGTH):
-                         bisect_right(lengths, book.duration + SAME_LENGTH)]
-        ways += [(Record.of(other), other, False) for other in near if other is not book and has_more(other, book)]
+def offers(books, listed, library, say=None):
+    """An Offer for every one of these books that is known already: edited before, or in the list with more metadata.
+
+    First the same recording, then one of the same length if nothing says what the book is, and then another version of
+    the book. say(text) hears why there is none for a book that lacks something.
+    """
+    ours = [Known(Record.of(other), False, other.has_cover) for other in listed]
+    listed_places = {known.record.place for known in ours}
+    before, found = library.known(), []
+    every = [*ours, *(known for known in before if known.record.place not in listed_places)]
+    # By their length, because there can be many. The newest of those that were edited comes first.
+    sides = [(some, [known.record.duration for known in some]) for some in
+             (sorted(side, key=lambda known: known.record.duration) for side in (before, ours))]
+    for book in books:
+        own, missing, ways = {str(path) for path in book.originals}, set(lacking(book)), []
+        for some, lengths in sides:
+            near = some[bisect_left(lengths, book.duration - SAME_LENGTH):
+                        bisect_right(lengths, book.duration + SAME_LENGTH)]
+            ways += sorted((known for known in near if known.record.place not in own and (
+                differences(known.record, book) if known.edited else missing.intersection(known.has))),
+                key=lambda known: -known.record.when if known.edited else 0)
         for fits, sure in ((Record.fits, True), (Record.may_fit, False)):
-            if good := next((way for way in ways if fits(way[0], book)), None):
-                found.append(Offer(book, good[0].title, sure, good[2]))
+            if good := next((known for known in ways if fits(known.record, book)), None):
+                found.append(Offer(book, good.record.title, sure, good.edited))
                 break
+        else:
+            if others := _versions(book, every):
+                good, gets = others[0]
+                found.append(Offer(book, good.record.title, False, good.edited, tuple(gets)))
+            elif say and missing:
+                say(_why_none(book, [known for known in every if known.record.place not in own]))
     return found
 
 
+def _why_none(book, every):
+    """For the debug log: what is most like this book, and why it is not offered."""
+    name = f"No metadata to offer for “{short(book.title or book.path.stem, 60)}”"
+    if not every:
+        return f"{name}: no other book is known"
+    facts = Facts(book, book.originals[0].stem)
+
+    def alike(known):
+        words = facts.words | known.facts.words
+        return len(facts.words & known.facts.words) / max(1, len(words)), -abs(known.record.duration - book.duration)
+    other = max(every, key=alike)
+    why = difference(facts, other.facts) or "it has nothing that is missing here"
+    seconds = other.record.duration - book.duration
+    return (f"{name}. The nearest is “{short(other.record.title, 60)}”, {abs(seconds):.1f} s "
+            f"{'longer' if seconds >= 0 else 'shorter'}, but {why}")
+
+
 def take(record, book, kinds):
-    """Puts these kinds into the book. Its file does not change."""
-    changes = differences(record, book)
+    """Puts these kinds into the book, see advised(). Its file does not change."""
+    changes, _ = advised(record, book)
     for kind in (kind for kind in KINDS if kind in kinds and kind in changes):
         if kind == CHAPTERS:
             book.set_chapters([tuple(chapter) for chapter in record.chapters])
@@ -257,18 +352,13 @@ class Library:
     def knows(self, place):
         return bool(self._read("where place = ?", (str(place),)))
 
-    def near(self, books):
-        """(book, records of about the same length, the newest first) for each of these."""
-        base = self._open() if self.file.exists() else None
-        try:
-            for book in books:
-                found = base.execute("select data from books where duration between ? and ?", (
-                    book.duration - SAME_LENGTH, book.duration + SAME_LENGTH)).fetchall() if base else []
-                records = [Record(**json.loads(data)) for data, in found]
-                yield book, sorted(records, key=lambda record: -record.when)
-        finally:
-            if base:
-                base.close()
+    def known(self):
+        """All of them as Known, without reading the covers."""
+        if not self.file.exists():
+            return []
+        with closing(self._open()) as base:
+            found = base.execute("select data, coalesce(length(cover), 0) from books").fetchall()
+        return [Known(Record(**json.loads(data)), True, bool(cover)) for data, cover in found]
 
     def forget(self, places):
         with closing(self._open()) as base, base:

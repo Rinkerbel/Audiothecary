@@ -1267,11 +1267,12 @@ class Window(QMainWindow):
 
     def _look_in_library(self):
         """Whether books that were just added are known already: edited before in another place, or also in the list
-        with more metadata. This only offers it."""
+        with more metadata, maybe as another version. This only offers it."""
         books, self.newly_read = [book for book in self.newly_read if not book.is_edited()
                                   and str(book.originals[0]) not in self.refused], []
         try:
-            found = offers(books, [row.book for row in self.rows if row.status != MISSING], self.library)
+            found = offers(books, [row.book for row in self.rows if row.status != MISSING], self.library,
+                           (lambda text: journal.say(text, True)) if self.debugging.is_set() else None)
         except Exception as error:
             self._log(f"The library of metadata could not be read: {error}")
             return
@@ -1282,7 +1283,14 @@ class Window(QMainWindow):
             found = [offer for offer in self.offered if id(offer.book) in there and not offer.book.is_edited()
                      and all(offer.book is not new.book for new in found)] + found
         self.offered, count, one = found, len(found), found[0]
-        if not all(offer.sure for offer in found):
+        if versions := [offer for offer in found if offer.missing]:
+            has = [name for name in ("chapters", "cover", "title", "series", "author", "narrator")
+                   if any(name in offer.missing for offer in versions)]
+            has = " and ".join(filter(None, [", ".join(has[:-1]), has[-1]]))
+            text = (f"You have another version of {one.title} with {has}." if count == 1 else
+                    f"You have other versions of {count} of the new books, with {has}." if len(versions) == count else
+                    f"{count} of the new books are known already, {len(versions)} of them as another version.")
+        elif not all(offer.sure for offer in found):
             text = (f"This may be the same recording as {one.title}." if count == 1 else
                     f"{count} of the new books may be the same recordings as others that the app knows.")
         elif not all(offer.edited for offer in found):
