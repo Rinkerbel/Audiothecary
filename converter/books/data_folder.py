@@ -5,11 +5,13 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 NAME = ("Voice Audiobook Converter data" if sys.platform == "win32"
         else "voice-audiobook-converter-data")
 # What older versions put next to the app, without a folder.
+CHOSEN = "VOICE_CONVERTER_DATA"         # in the environment: another folder than the one next to the app
 LOOSE = re.compile(r"settings\.ini|settings-old\.ini|edits\.json|converted\.json|converter\.log(\.1)?|"
                    r"cover-[0-9a-f]{24}|lookup-cache|check-window|sources")
 
@@ -73,3 +75,55 @@ def find(app_folder, other, packed=hasattr(sys, "_MEIPASS")):
             said.append(f"The sources could not be copied: {problem}")
         return other, said
     return folder, [_move(path, folder) for path in _loose(app_folder, packed)]
+
+
+def chosen():
+    """The folder that the environment names, which is made if only itself is missing, or None."""
+    if not (place := os.environ.get(CHOSEN)):
+        return None
+    folder = Path(place).resolve()
+    folder.mkdir(exist_ok=True)
+    tempfile.TemporaryFile(dir=folder).close()
+    return folder
+
+
+def in_use(folder):
+    """Whether an app has its log in this folder open. That also finds versions that do not know take()."""
+    log = Path(folder) / "converter.log"
+    if sys.platform != "win32" or not log.is_file():
+        return False
+    import ctypes
+    from ctypes import wintypes
+    system = ctypes.WinDLL("kernel32", use_last_error=True)
+    system.CreateFileW.restype = wintypes.HANDLE
+    system.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                   wintypes.DWORD, wintypes.HANDLE]
+    system.CloseHandle.argtypes = [wintypes.HANDLE]
+    for _ in range(4):          # a virus scanner can have it open for a moment
+        # To read it, while nobody else has it open.
+        handle = system.CreateFileW(str(log), 0x80000000, 0, None, 3, 0, None)
+        if handle != wintypes.HANDLE(-1).value:
+            system.CloseHandle(handle)
+            return False
+        if ctypes.get_last_error() != 32:       # not that another program has it open
+            return False
+        time.sleep(0.15)
+    return True
+
+
+_lock = None
+
+
+def take(folder):
+    """Keep the folder for this app until it ends. False if another one has it, because both would write their own
+    list and edits into the same files."""
+    global _lock
+    from PySide6.QtCore import QLockFile
+    if in_use(folder):
+        return False
+    lock = QLockFile(str(Path(folder) / "app.lock"))
+    lock.setStaleLockTime(0)        # only one of an app that is gone does not count
+    if not lock.tryLock(100) and lock.error() == QLockFile.LockFailedError:
+        return False
+    _lock = lock
+    return True

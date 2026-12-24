@@ -1003,7 +1003,7 @@ def update(window, tmp_path, monkeypatch, own_modules):  # noqa: F811
     (folder / "x.py").write_bytes(made(1, "X"))
     window.sources = folder
 
-    def check(place, known, problems, online, debug):
+    def check(place, known, problems, online, debug, newer):
         update.calls += 1
         debug("only for the debug log")
         return update.states, "", {**known, "x.py": [1, ""]}

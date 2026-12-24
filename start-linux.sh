@@ -1,5 +1,6 @@
 #!/bin/sh
 # Starts the converter. The first time, this also downloads what it needs into the .venv folder.
+# To use another data folder than the one next to the app: VOICE_CONVERTER_DATA=/some/folder ./start-linux.sh
 set -e
 here=$(dirname "$(readlink -f "$0")")
 if [ ! -e "$here/.venv/ready-2" ]; then

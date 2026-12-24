@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from converter import ROOT
+from converter import NEWEST, NOTE, ROOT
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import book_list, checks, data_folder, fill, settings, suggestions, transcripts
@@ -59,6 +59,7 @@ from converter.window.widgets import MessageBox, Notice, Splitter
 from converter.window.work import Work
 
 NAME = "Voice Audiobook Converter"
+TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
 TAGS_UPDATED = "Tags updated"       # in the file of the book itself
@@ -70,6 +71,9 @@ def open_store(app_folder=engine.APP_DIR, old=None):
 
     The first versions kept them in the settings folder of the user, so they are copied from there.
     """
+    if folder := data_folder.chosen():
+        file = folder / "settings.ini"
+        return QSettings(str(file), QSettings.IniFormat), [f"Settings: {file}"]
     old = old or QSettings(QSettings.IniFormat, QSettings.UserScope, "VoiceConverter",
                            "VoiceConverter")
     before = Path(old.fileName())
@@ -129,7 +133,7 @@ class Window(QMainWindow):
 
     def __init__(self, store):
         super().__init__()
-        self.setWindowTitle(NAME)
+        self.setWindowTitle(TITLE)
         self.setAcceptDrops(True)
         self.store = settings.store = store
         note = settings.update(store)
@@ -188,9 +192,9 @@ class Window(QMainWindow):
         self.covers = Covers(lambda book: engine.read_cover(book, self.tools), self)
         self.covers.ready.connect(lambda _, image, about: self.info.show_cover(image, about))
         # Only the debug log says that it does not work, because nothing is lost by it.
-        self.outside = RunProgress(self, NAME, lambda text: self.debugging.is_set() and self._log(text))
+        self.outside = RunProgress(self, TITLE, lambda text: self.debugging.is_set() and self._log(text))
         self._build()
-        self._log(f"{NAME} {engine.VERSION}")
+        self._log(f"{NAME} {engine.VERSION}" + (f" newest ({NEWEST})" if NEWEST else ""))
         if note:
             self._log(note)
         if moved := self.edits.moved:
@@ -1030,8 +1034,12 @@ class Window(QMainWindow):
 
     def _load_sources(self):
         source_files.forget()
-        self.source_problems = {}
-        found = source_files.load(self.sources, self._log, self.source_problems)
+        self.source_problems, self.newer_sources = {}, {}
+        if NEWEST:
+            known = self._stored("known_files")
+            self.newer_sources = source_files.newer(self.sources, ROOT / "sources", known, self._log)
+            self.store.setValue("Lookup/known_files", json.dumps(known))
+        found = source_files.load(self.sources, self._log, self.source_problems, self.newer_sources)
         for source in found.values():
             source.set_to = {option.name: self.store.value(self._option_key(source, option.name), "", str)
                              for option in source.options}
@@ -1054,14 +1062,14 @@ class Window(QMainWindow):
         """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
         known, problems = self._stored("known_files"), dict(self.source_problems)
         self.source_check += 1
-        number = self.source_check
+        number, newer = self.source_check, self.newer_sources
 
         def debug(text):
             if self.debugging.is_set():
                 self.signals.log.emit(text)
 
         def work():
-            found = source_files.check(self.sources, known, problems, online, debug)
+            found = source_files.check(self.sources, known, problems, online, debug, newer)
             if not self.closing.is_set():
                 self.signals.sources_checked.emit(number, found)
 
@@ -2030,11 +2038,22 @@ def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
-    store, notes = open_store()
+    try:
+        store, notes = open_store()
+    except OSError as error:
+        MessageBox.critical(None, NAME, f"The data folder cannot be used. {error}")
+        sys.exit(1)
     use_style(app, store.value("Window/theme", "auto", str))
+    if not data_folder.take(Path(store.fileName()).parent):
+        MessageBox.information(None, NAME, "The app is open already, with the same list of books. Close it first, then "
+                                           "start this one again.")
+        sys.exit()
     window = Window(store)
     for note in notes:
         window._log(note)
+    if NOTE:
+        window._log(NOTE)
+        window.left.setText(NOTE)
 
     def crashed(kind, error, trace):
         text = "".join(traceback.format_exception(kind, error, trace))

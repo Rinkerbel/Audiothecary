@@ -45,6 +45,8 @@ The text under a version becomes the text of its release on GitHub.
 - **The right-click menu is tidier.** It only shows what applies to the selected books. **Edit tags…** is now **Edit
   book…**, and **Undo all edits** is **Discard all edits**. A cover is changed with a click on it, and the buttons for
   converting and for updating tags are at the bottom of the window.
+- **Starting the app a second time with the same data folder is no longer possible,** because both would write their own list
+  and edits.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
 - The lines between the headings of the list are exactly above those between its columns.
 - **The whole app has rounded corners:** buttons, fields, lists, tabs, menus and tooltips, in the light and the dark

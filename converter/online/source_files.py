@@ -46,6 +46,7 @@ class _Loader(importlib.machinery.SourceFileLoader):
 class _Finder:
     """Finds sources and sources.name in the folder, also for a source that builds on another one."""
     folder = ROOT / "sources"
+    newer = {}          # name of the file: the one that is used instead, see newer()
 
     @classmethod
     def find_spec(cls, name, path=None, target=None):
@@ -53,7 +54,8 @@ class _Finder:
             spec = importlib.machinery.ModuleSpec(name, None, is_package=True)
             spec.submodule_search_locations = [str(cls.folder)]
             return spec
-        file = cls.folder / (name.removeprefix("sources.") + ".py")
+        file = name.removeprefix("sources.") + ".py"
+        file = cls.newer.get(file, cls.folder / file)
         if name.startswith("sources.") and file.is_file():
             return importlib.util.spec_from_file_location(name, file,
                                                           loader=_Loader(name, str(file)))
@@ -82,16 +84,47 @@ def _read(path):
     return source
 
 
-def load(folder, log=lambda text: None, problems=None):
+def newer(folder, others, known, log=lambda text: None):
+    """The files in the folder others, which came with the app, that are used instead of those in the folder of the
+    user, as {name: path}. Nothing in either folder changes.
+
+    What the user changed, deleted or has in a newer version always counts. known is as in check, and learns which
+    files are as their makers wrote them.
+    """
+    found = {}
+    for path in sorted(Path(others).resolve().glob("*.py")):
+        mine, name = Path(folder) / path.name, path.name
+        if not mine.is_file():
+            if name in known:
+                log(f"The lookup source {name} is not used, because you deleted it")
+            else:
+                found[name] = path
+            continue
+        old, new = mine.read_bytes(), path.read_bytes()
+        now, seen = about(old), known.get(name, [0, ""])
+        if _sha256(old) == _sha256(new):
+            known[name] = [now.version, _sha256(new)]
+        elif about(new).version > now.version and seen == [now.version, _sha256(old)]:
+            found[name] = path
+        else:
+            log(f"The lookup source {name} is the one in your data folder, because it is newer or was changed")
+    return found
+
+
+def load(folder, log=lambda text: None, problems=None, newer=None):
     """The sources in the files of a folder, by name. The log says why one is left out.
 
-    problems gets that too, as name of the file: text.
+    problems gets that too, as name of the file: text. newer has files to use instead, see newer().
     """
     folder, found = Path(folder).resolve(), {}
+    if _Finder.newer != (newer or {}):
+        forget()
+        _Finder.newer = newer or {}
     if folder != _Finder.folder:
         forget()
         _Finder.folder = folder
-    for path in sorted(folder.glob("*.py")):
+    files = {path.name: path for path in folder.glob("*.py")} | _Finder.newer
+    for _, path in sorted(files.items()):
         try:
             source = _read(path)
         except (Exception, SystemExit) as error:
@@ -238,7 +271,7 @@ def _is_changed(seen, now, data):
     return bool(seen[1]) and seen[0] == now.version and seen[1] != _sha256(data)
 
 
-def check(folder, known, problems, online=True, debug=lambda text: None):
+def check(folder, known, problems, online=True, debug=lambda text: None, newer=None):
     """The State of every file in the folder and of the default ones that are not there.
 
     known has the version and sha256 of files as their makers wrote them. Gives the states, a remark
@@ -246,7 +279,12 @@ def check(folder, known, problems, online=True, debug=lambda text: None):
     Nothing is changed.
     """
     states, texts, known, remark = [], {}, dict(known), ""
+    for name, path in sorted((newer or {}).items()):
+        found = about(path.read_bytes())
+        states.append(State(name, found.name, found.version, status="Came with this version of the app"))
     for path in sorted(Path(folder).glob("*.py")):
+        if path.name in (newer or {}):
+            continue
         try:
             data = path.read_bytes()
         except OSError as error:
@@ -307,7 +345,7 @@ def install(folder, offer, known):
     os.replace(unfinished, path)
     try:
         forget()
-        _Finder.folder = path.parent
+        _Finder.folder, _Finder.newer = path.parent, {}
         _read(path)
     except (Exception, SystemExit) as error:
         if kept:

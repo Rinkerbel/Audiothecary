@@ -216,6 +216,8 @@ def find_tools():
     Another ffmpeg on the computer is never used, because it lacks some of the Opus options.
     """
     folders = [Path(sys._MEIPASS) / "bin"] if hasattr(sys, "_MEIPASS") else []
+    if other := os.environ.get("VOICE_CONVERTER_BIN"):      # see tools/start_newest.py
+        folders.append(Path(other))
     ending = ".exe" if sys.platform == "win32" else ""
     for folder in [*folders, APP_DIR / "bin"]:
         ffmpeg, ffprobe = (str(folder / (name + ending)) for name in ("ffmpeg", "ffprobe"))

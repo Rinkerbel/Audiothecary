@@ -19,6 +19,19 @@ Needs Python 3.10 or newer.
 The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
 next to the app.
 
+## Try the newest version
+
+On Windows, `Start newest version.bat` gets the newest `main` from GitHub and starts it, without a build. Its code goes
+into the folder `.newest`, so the folder that you work in stays as it is. It uses the `.venv` and `bin` of this folder,
+so start `Start on Windows.bat` once before. Without a connection it starts the version it has. The title of the window
+says which commit runs.
+
+Its list, edits and settings are in the data folder next to this file. To use those of another copy of the app, write the
+path of its data folder into `data-folder.txt`. Before the first start with it, the app copies the most important files
+there into `backup before newest`. Only one app at a time can use a data folder.
+
+The variable `VOICE_CONVERTER_DATA` also chooses the data folder, on Windows and on Linux.
+
 ## Run the tests
 
 They also need a normal, full ffmpeg on the PATH to make their clips. The bundled one is too small for

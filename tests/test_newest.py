@@ -1,0 +1,220 @@
+"""Starting the newest version without a build, and the data folder that it shares with other copies of the app."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from converter import ROOT
+from converter.books import data_folder
+from converter.online import source_files
+from converter.window import app
+from tools import start_newest as start
+
+SOURCE = """from lookup import Source
+class A(Source):
+    name = "{name}"
+    version = {version}
+    hosts = ["https://example.com"]
+    remark = "{remark}"
+source = A()
+"""
+
+
+def run(folder, *args):
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    """GitHub, and the folder that is worked in. pip and ffmpeg are not needed."""
+    github, work = tmp_path / "github", tmp_path / "work"
+    (github / "ffmpeg").mkdir(parents=True)
+    run(github, "init", "-q", "-b", "main")
+    (github / "app.py").write_text("one")
+    (github / "requirements.txt").write_text("nothing")
+    (github / ".gitignore").write_text("/.newest/\n/bin/\n/data-folder.txt\n/Voice*/\n/voice*/\n")
+    (github / "ffmpeg" / "build.sh").write_text("--enable-encoder=libopus,aac \\\n--enable-muxer=mp4\n")
+    run(github, "add", ".")
+    run(github, "commit", "-q", "-m", "one")
+    subprocess.run(["git", "clone", "-q", str(github), str(work)], check=True, capture_output=True)
+    shutil.copytree(ROOT / "bin", work / "bin")
+    installed = []
+    monkeypatch.setattr(start, "install", lambda root, wanted: installed.append(wanted))
+    return github, work, installed
+
+
+def publish(github, text):
+    (github / "app.py").write_text(text)
+    run(github, "commit", "-qam", text)
+
+
+def test_only_its_own_folder_changes(repos):
+    github, work, installed = repos
+    (work / "app.py").write_text("half finished")
+    (work / "new.py").write_text("x")
+    run(work, "add", "new.py")
+    run(work, "checkout", "-q", "-b", "something")
+
+    def state():
+        return [start.git(*args, root=work) for args in (("status", "--porcelain=v2", "--branch"), ("diff",),
+                                                         ("rev-parse", "main", "HEAD"))]
+    before = state()
+    new, told = start.prepare(work)
+    assert (new / "app.py").read_text() == "one" and not told["VOICE_CONVERTER_NOTE"] and installed == ["nothing"]
+    publish(github, "two")
+    (new / "app.py").write_text("damaged")
+    new, told = start.prepare(work)
+    assert (new / "app.py").read_text() == "two" and state() == before
+    assert told["VOICE_CONVERTER_NEWEST"] == start.git("rev-parse", "HEAD", root=github)[:7]
+    assert told["VOICE_CONVERTER_DATA"] == str(work / data_folder.NAME)
+    assert (work / "app.py").read_text() == "half finished"
+
+
+def test_without_a_connection(repos):
+    github, work, _ = repos
+    start.prepare(work)
+    github.rename(github.with_name("gone"))
+    new, told = start.prepare(work)
+    assert (new / "app.py").read_text() == "one"
+    assert "GitHub could not be reached" in told["VOICE_CONVERTER_NOTE"]
+    assert "so this is the version of " in told["VOICE_CONVERTER_NOTE"]
+
+
+def test_what_it_needs_cannot_be_installed(repos, monkeypatch):
+    github, work, _ = repos
+    start.prepare(work)
+    publish(github, "two")
+
+    def fails(root, wanted):
+        raise subprocess.CalledProcessError(1, "pip")
+    monkeypatch.setattr(start, "install", fails)
+    new, told = start.prepare(work)
+    assert (new / "app.py").read_text() == "one" and "The update did not work" in told["VOICE_CONVERTER_NOTE"]
+
+
+def test_install_only_if_something_changed(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(start.subprocess, "run", lambda *args, **_: calls.append(args))
+    for wanted in ("a", "a", "b", "b"):
+        start.install(tmp_path, wanted)
+    assert len(calls) == 2
+
+
+def test_an_old_or_missing_ffmpeg(repos):
+    github, work, _ = repos
+    (github / "ffmpeg" / "build.sh").write_text("--enable-encoder=libopus,aac,flac\n")
+    run(github, "commit", "-qam", "flac")
+    _, told = start.prepare(work)
+    assert "(without flac)" in told["VOICE_CONVERTER_NOTE"]
+    shutil.rmtree(work / "bin")
+    with pytest.raises(start.Problem, match="ffmpeg is missing"):
+        start.prepare(work)
+
+
+def test_the_real_ffmpeg_has_everything(repos):
+    _, work, _ = repos
+    start.prepare(work)
+    shutil.copy(ROOT / "ffmpeg" / "build.sh", work / start.FOLDER / "ffmpeg")
+    assert not start.about_ffmpeg(work)
+
+
+def test_the_data_of_another_copy(repos, tmp_path):
+    github, work, _ = repos
+    data = tmp_path / "data ä"
+    data.mkdir()
+    (data / "edits.json").write_text("first")
+    (work / "data-folder.txt").write_text(f"{data}\n", encoding="utf-8")
+    for text in ("later", "even later"):
+        _, told = start.prepare(work)
+        assert told["VOICE_CONVERTER_DATA"] == str(data)
+        assert (data / start.BACKUP / "edits.json").read_text() == "first"
+        (data / "edits.json").write_text(text)
+    data.rename(tmp_path / "moved")
+    with pytest.raises(start.Problem, match="is not there"):
+        start.prepare(work)
+
+
+# ---------------------------------------------------------------- one app for each data folder
+
+def test_the_chosen_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "mine"))
+    store, notes = app.open_store(tmp_path / "app")
+    assert Path(store.fileName()) == tmp_path / "mine" / "settings.ini" and "mine" in notes[0]
+    assert not (tmp_path / "app").exists()
+    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "no" / "such"))
+    with pytest.raises(OSError):
+        app.open_store(tmp_path / "app")
+
+
+def test_a_second_app_with_the_same_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(data_folder, "_lock", None)
+    code = ("import sys, time; from converter.books import data_folder as d; print(d.take(sys.argv[1]), flush=True); "
+            "sys.stdin.read()")
+    other = subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], cwd=ROOT, text=True, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE)
+    try:
+        assert other.stdout.readline().strip() == "True"
+        assert not data_folder.take(tmp_path)
+    finally:
+        other.kill()
+        other.communicate()
+    assert data_folder.take(tmp_path)       # it was not closed properly, but is gone
+    data_folder._lock.unlock()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a file can be locked by being open")
+def test_an_older_version_is_open(tmp_path, monkeypatch):
+    monkeypatch.setattr(data_folder, "_lock", None)
+    assert not data_folder.in_use(tmp_path)
+    log = app.open_log(tmp_path)
+    log.emit(app.logging.makeLogRecord({"msg": "x"}))
+    assert data_folder.in_use(tmp_path) and not data_folder.take(tmp_path)
+    log.close()
+    assert not data_folder.in_use(tmp_path)
+    assert os.path.getsize(tmp_path / "converter.log")
+
+
+# ---------------------------------------------------------------- lookup sources
+
+def test_which_sources_are_used(tmp_path):
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    for folder in (mine, theirs):
+        folder.mkdir()
+
+    def write(folder, name, version, remark=""):
+        (folder / f"{name}.py").write_text(SOURCE.format(name=name, version=version, remark=remark))
+    known, log = {"deleted.py": [1, ""]}, []
+    for name in ("same", "changed", "ahead"):
+        for folder in (mine, theirs):
+            write(folder, name, 1)
+    write(mine, "own", 1)
+    write(theirs, "extra", 1)
+    write(theirs, "deleted", 1)
+    assert list(source_files.newer(mine, theirs, known)) == ["extra.py"]
+    # Later, there are newer ones, and the user changed something.
+    write(mine, "changed", 1, "mine")
+    write(mine, "ahead", 3)
+    before = {path.name: path.read_bytes() for path in mine.iterdir()}
+    for name in ("same", "changed", "ahead"):
+        write(theirs, name, 2)
+    chosen = source_files.newer(mine, theirs, known, log.append)
+    assert sorted(chosen) == ["extra.py", "same.py"] and len(log) == 3
+    folder, newer = source_files._Finder.folder, source_files._Finder.newer
+    try:
+        found = source_files.load(mine, newer=chosen)
+        assert {name: source.version for name, source in found.items()} == {
+            "ahead": 3, "changed": 1, "extra": 1, "own": 1, "same": 2}
+        assert found["changed"].remark == "mine"
+        states, _, _ = source_files.check(mine, known, {}, online=False, newer=chosen)
+        assert sorted((s.file, s.version) for s in states) == [
+            ("ahead.py", 3), ("changed.py", 1), ("extra.py", 1), ("own.py", 1), ("same.py", 2)]
+    finally:
+        source_files.forget()
+        source_files._Finder.folder, source_files._Finder.newer = folder, newer
+    assert {path.name: path.read_bytes() for path in mine.iterdir()} == before
