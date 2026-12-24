@@ -34,7 +34,7 @@ from converter.books import book_list, checks, copying, data_folder, fill, phone
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
-from converter.books import library
+from converter.books import library, together
 from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
@@ -1867,10 +1867,12 @@ class Window(QMainWindow):
         if any(offer.how == library.MAYBE for offer in found):
             return (f"This may be the same recording as {one.title}." if count == 1 else
                     f"{count} of the new books may be the same recordings as others that the app knows.")
+        if count == 1 and one.copies:
+            return f"The app knows this recording of {one.title} with {what(found, one.count)}."
         if count == 1 and one.known.record.place == str(one.book.originals[0]):
-            return f"The file of {one.title} had more before: {what(found, one.known.count)}."
+            return f"The file of {one.title} had more before: {what(found, one.count)}."
         if count == 1 and one.known.how == library.SEEN:
-            return f"The app knows this recording of {one.title} with {what(found, one.known.count)}."
+            return f"The app knows this recording of {one.title} with {what(found, one.count)}."
         if not all(offer.known.how == library.EDITED for offer in found):
             return (f"{one.title} is known already, with more metadata than the new file has." if count == 1 else
                     f"{count} of the new books are known already, with more metadata than their files have.")
@@ -1913,6 +1915,8 @@ class Window(QMainWindow):
         if dialog.exec():
             chosen = dialog.chosen()
             for book, record, kinds in chosen:
+                if record.sources is not None:
+                    journal.say(f"Metadata of {book.title or book.path.stem}: {together.told(record, book, kinds)}")
                 take(record, book, kinds)
             self._edited([row for row in rows if any(row.book is book for book, *_ in chosen)],
                          "Metadata copied")

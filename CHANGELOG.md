@@ -138,7 +138,8 @@ The text under a version becomes the text of its release on GitHub.
   or many books. The app remembers every book that it read or that you edited, and offers its metadata if you add the same
   recording from another place. It also offers what a book in the list has and a new file lacks. If a long file does not say what it is,
   the app finds it by its length, and says that it only may be the same. It also finds another version of the same book, with
-  another name or length, and then only fills what is empty. **Remembered books…** in that window lets you search
+  another name or length, and then only fills what is empty. If several copies each have a part of the metadata, **All that is known** puts it
+  together, and you can choose where they disagree. **Remembered books…** in that window lets you search
   and forget them. **Export metadata…** writes it into a file.
 - **Adding books from a slow drive no longer stops the window.** It says how many books it found and which one it reads,
   and you can cancel. What was read already stays.

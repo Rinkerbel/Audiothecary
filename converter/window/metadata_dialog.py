@@ -2,15 +2,18 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QRectF, Qt
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from converter.audio import engine
 from converter.books import library, settings
-from converter.window.remembered import RememberedBooks
+from converter.books.together import MANY_COVERS, OWN, Together, is_more
+from converter.window import look, widgets
+from converter.window.remembered import FROM, RememberedBooks
 from converter.window.table import clock
 from converter.window.widgets import MessageBox, OkCancel, Ticks, WholeRows, line_up, wrap
 from converter.window.work import Work
@@ -18,6 +21,7 @@ from converter.window.work import Work
 BOOK, SOURCE, FIRST = range(3)
 KINDS = list(library.KINDS)
 NOTHING, OTHERS = "Nothing", "Another book…"
+SEVERAL = Qt.UserRole + 1       # on a tick, if what is known disagrees there
 MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library.SERIES: "series",
            library.CHAPTERS: "chapters", library.COVER: "cover", library.OTHER: "other tags"}
 
@@ -53,7 +57,14 @@ def _shown(text, most=150):
     return text if len(text) <= most else text[:most] + "…"
 
 
+def _where(known):
+    """Such as "Audible, edited", for one of several sources."""
+    return ", ".join(filter(None, (_folder_name(known.record.place), FROM[known.how].lower())))
+
+
 def _name(known):
+    if isinstance(known, Together):
+        return f"All that is known ({len(known.ones)} copies)"
     record = known.record
     return " · ".join(filter(None, (record.title, clock(record.duration), f"{known.count} chapters" * (known.count > 1),
                                     _folder_name(record.place))))
@@ -66,6 +77,32 @@ def _places(known, others=()):
         files += [other.record.place, *(place for place, _ in other.copies)]
     files = list(dict.fromkeys(files))
     return "\n".join(files[:8]) + (f"\nand {len(files) - 8} more" if len(files) > 8 else "")
+
+
+class _Choices(Ticks):
+    """Ticks with a small arrow at the right where there are several values. A click on it calls asked(row, column)."""
+
+    def __init__(self, table, asked):
+        super().__init__(table)
+        self.asked = asked
+
+    @staticmethod
+    def _arrow(rect):
+        return QRectF(rect.right() - 19, rect.center().y() - 7, 15, 15)
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        if index.data(SEVERAL):
+            look.paint_icon(painter, "open", self._arrow(option.rect), look.tone(self.parent().palette(), "odd"), 2.4)
+
+    def editorEvent(self, event, model, option, index):
+        clicks = QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick
+        if (index.data(SEVERAL) and event.type() in clicks
+                and event.position().x() >= self._arrow(option.rect).left() - 2):
+            if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                self.asked(index.row(), index.column())
+            return True
+        return super().editorEvent(event, model, option, index)
 
 
 class MetadataDialog(QDialog):
@@ -81,11 +118,13 @@ class MetadataDialog(QDialog):
         self.books, self.known, self.tools, self.of = books, list(known), tools, of
         self.listed = set(listed)
         self.whole, self.looked, self.before, self.filling = {}, set(), {}, True
+        self.together = {}      # {row: (Together, the entries as they are in known)}
         self._sort()
         self.work, self.sources = Work(self), []
         self.covers, self.looking = covers or {}, Work(self)
         about = QLabel("Choose for every book which one to copy from, and tick what it should get. A click on a "
-                       "heading ticks the whole column. With several rows selected, a tick counts for all of them.",
+                       "heading ticks the whole column. With several rows selected, a tick counts for all of them. A small "
+                       "arrow says that there are several values, and a click on it lets you choose.",
                        wordWrap=True)
         self.table = QTableWidget(len(books), FIRST + len(KINDS))
         self.table.setHorizontalHeaderLabels(["Book", "Copy from", *library.KINDS.values()])
@@ -95,7 +134,7 @@ class MetadataDialog(QDialog):
         header.setSectionResizeMode(SOURCE, QHeaderView.Stretch)
         for column in range(FIRST, FIRST + len(KINDS)):
             self.table.setColumnWidth(column, header.fontMetrics().horizontalAdvance(
-                self.table.horizontalHeaderItem(column).text()) + 26)
+                self.table.horizontalHeaderItem(column).text()) + 30)
         header.sectionClicked.connect(self._switch)
         self.table.verticalHeader().hide()
         self.table.setWordWrap(False)
@@ -103,7 +142,7 @@ class MetadataDialog(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setItemDelegate(WholeRows(self.table))
         for column in range(FIRST, FIRST + len(KINDS)):
-            self.table.setItemDelegateForColumn(column, Ticks(self.table))
+            self.table.setItemDelegateForColumn(column, _Choices(self.table, self._ask_which))
         self.note = QLabel(wordWrap=True)
         self.add = QPushButton("From a file…")
         self.add.setAutoDefault(False)
@@ -152,6 +191,9 @@ class MetadataDialog(QDialog):
         book, source = self.books[row], self.sources[row]
         how, like = self.shelf.like(book)
         like = [one for one, _ in like]
+        whole = self._put_together(row, list(like) if how == library.SAME else [])
+        if isinstance(chosen, Together):
+            chosen = whole
         if how == library.SAME:
             like += [one for one, _ in self.shelf.versions(book) if one not in like]
         like = library.grouped(like)
@@ -160,10 +202,14 @@ class MetadataDialog(QDialog):
         # A book without tags does not say its series, but the same one with tags does.
         near = self.shelf.volumes(book) or (self.shelf.volumes(like[0][0].record.as_book()) if like else [])
         volumes = [one for one in near if id(one) not in there and one not in files]
-        if chosen and all(chosen is not one for one in (*(head for head, _ in like), *files, *volumes)):
+        if chosen and all(chosen is not one for one in (whole, *(head for head, _ in like), *files, *volumes)):
             files.insert(0, chosen)
         source.clear()
         source.addItem(NOTHING, None)
+        if whole:
+            source.addItem(_name(whole), whole)
+            source.setItemData(1, wrap("The best of everything that is known about this recording:\n"
+                                       + _places(whole.ones[0], whole.ones[1:])), Qt.ToolTipRole)
         for some in (like, [(one, ()) for one in files], [(one, ()) for one in volumes]):
             if some and source.count() > 1:
                 source.insertSeparator(source.count())
@@ -174,9 +220,88 @@ class MetadataDialog(QDialog):
         source.addItem(OTHERS, OTHERS)
         useful = next((one for one, _ in like if one.gives(book)
                        or library.differences(self._whole(one).record, book)), None)
+        if not chosen and whole and is_more(whole, self._whole(useful) if useful else None, book):
+            chosen = whole
         chosen = chosen or useful
         source.setCurrentIndex(next((n for n in range(source.count()) if chosen and source.itemData(n) is chosen), 0))
         self._show(row)
+
+    def _put_together(self, row, ones):
+        """A Together of all that is known about the recording of a book, if that is more than one of them alone."""
+        before = self.together.pop(row, None)
+        if len(ones) < 2:
+            return None
+        whole = Together.made([self._whole(one) for one in ones], self.books[row], before and before[0].picks)
+        if not whole.is_useful:
+            return None
+        self.together[row] = whole, ones
+        return whole
+
+    def _entries(self, row):
+        """Those of known that what is chosen is from."""
+        one = self.sources[row].currentData()
+        if isinstance(one, Together):
+            return [entry for entry in sorted(self.together[row][1], key=lambda entry: one.ones.index(self._whole(entry)))
+                    if entry.cover][:MANY_COVERS]
+        return [one] if isinstance(one, library.Known) else []
+
+    def _ask_which(self, row, column):
+        """A menu with the values of this kind that disagree, and where each is from."""
+        kind, one, book = KINDS[column - FIRST], self.sources[row].currentData(), self.books[row]
+        several, menu = one.disagreements(kind), QMenu(self)
+        for name, choices in several.items():
+            into = menu if len(several) == 1 else menu.addMenu(name.capitalize())
+            pick = one.picks.get(name)
+            own = self._own(book, name, choices[0])
+            for choice in choices:
+                action = into.addAction(f"{self._told(name, choice)}  ({_where(choice.one)})",
+                                        lambda name=name, key=choice.key: self._pick(row, column, name, key))
+                action.setCheckable(True)
+                action.setChecked(choice.key == pick or pick != OWN and choice is self._now(one, name))
+                if name == library.COVER:
+                    picture = QPixmap()
+                    picture.loadFromData(choice.one.record.cover)
+                    action.setIcon(QIcon(picture))
+            if own:
+                into.addSeparator()
+                action = into.addAction("Keep what the book has: " + _shown(own, 60).replace("&", "&&"),
+                                        lambda name=name: self._pick(row, column, name, OWN))
+                action.setCheckable(True)
+                action.setChecked(pick == OWN)
+        rect = self.table.visualItemRect(self.table.item(row, column))
+        widgets.open_menu(menu, self.table.viewport().mapToGlobal(rect.bottomLeft()))
+
+    @staticmethod
+    def _own(book, name, choice):
+        """What the book has there itself."""
+        if name == library.COVER:
+            return f"{book.cover_size // 1000} kB" if book.has_cover else ""
+        if name == library.CHAPTERS:
+            return f"{len(book.chapters)} chapters" if book.chapters else ""
+        return ", part ".join(filter(None, map(book.get, choice.values)))
+
+    @staticmethod
+    def _now(one, name):
+        """The Choice that counts, without what the user kept of the book."""
+        choices = one.choices[name]
+        return next((choice for choice in choices if choice.key == one.picks.get(name)), choices[0])
+
+    @staticmethod
+    def _told(name, choice):
+        record = choice.one.record
+        if name == library.CHAPTERS:
+            first, last = (_shown(record.chapters[at][1], 30).replace("&", "&&") for at in (0, -1))
+            return f"{len(record.chapters)} chapters, from “{first}” to “{last}”"
+        if name == library.COVER:
+            return f"{len(record.cover) // 1000} kB"
+        return _shown(", part ".join(choice.values.values()), 60).replace("&", "&&")
+
+    def _pick(self, row, column, name, key):
+        self.sources[row].currentData().pick(name, key)
+        ticks = self._ticks(row)
+        ticks.pop(column, None)
+        self._show(row)
+        self._tick(row, ticks)
 
     def _activated(self, row):
         if self.sources[row].currentData() != OTHERS:
@@ -216,6 +341,8 @@ class MetadataDialog(QDialog):
 
     def _whole(self, one):
         """With everything that is known about it, which is only read for those that are looked at."""
+        if isinstance(one, Together):
+            return one
         if id(one) not in self.whole:
             self.whole[id(one)] = self.of.complete(one) if self.of else one
         return self.whole[id(one)]
@@ -226,10 +353,9 @@ class MetadataDialog(QDialog):
         return self._whole(one).record if isinstance(one, library.Known) else None
 
     def _can_look(self, row):
-        """Whether the cover of what is chosen there still has to be read."""
-        one = self.sources[row].currentData()
-        return (isinstance(one, library.Known) and id(one) not in self.looked and self._whole(one).record.cover is None
-                and (one.record.place in self.covers or one.how == library.SEEN and one.cover))
+        """Those entries of what is chosen there whose cover still has to be read."""
+        return [one for one in self._entries(row) if id(one) not in self.looked and self._whole(one).record.cover is None
+                and (one.record.place in self.covers or one.how == library.SEEN and one.cover)]
 
     def _show(self, row):
         book, record = self.books[row], self._record(row)
@@ -238,19 +364,26 @@ class MetadataDialog(QDialog):
         if looking := self._can_look(row):
             self._look_for_covers()
         self.table.blockSignals(True)
+        chosen = self.sources[row].currentData()
+        whole = chosen if isinstance(chosen, Together) else None
         for column, kind in enumerate(KINDS, FIRST):
             item = QTableWidgetItem()
+            several = whole.disagreements(kind) if whole else {}
+            item.setData(SEVERAL, bool(several))
+            more = "\nSeveral values are known. Click the arrow to choose." if several else ""
             item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if kind in changes:
                 item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
                 item.setCheckState(Qt.Checked if kind in good else Qt.Unchecked)
                 tip = "\n".join(f"{name.capitalize()}: {_shown(now) or 'nothing'} → {_shown(new)}"
+                                + (f" (from {_where(record.sources[name])})" if whole else "")
                                 for name, now, new in changes[kind][:12])
                 if kind == library.CHAPTERS and kind not in good:
                     tip += f"\nThe lengths differ by {_apart(record, book)}, so the times are probably wrong."
-                item.setToolTip(wrap(tip))
+                item.setToolTip(wrap(tip + more))
             elif record:
-                item.setToolTip(wrap(_why_not(record, book, kind, looking)))
+                own = whole and any(whole.picks.get(name) == OWN for name in several)
+                item.setToolTip(wrap(("The book keeps what it has" if own else _why_not(record, book, kind, looking)) + more))
             self.table.setItem(row, column, item)
         self.table.blockSignals(False)
         self._count()
@@ -259,8 +392,7 @@ class MetadataDialog(QDialog):
         """In the background, those of the books that are chosen now."""
         if self.looking.busy:
             return
-        wanted = {id(one): one for row, source in enumerate(self.sources) if self._can_look(row)
-                  and (one := source.currentData())}
+        wanted = {id(one): one for row in range(len(self.sources)) for one in self._can_look(row)}
         if not wanted:
             return
         self.looked |= set(wanted)
@@ -287,8 +419,12 @@ class MetadataDialog(QDialog):
         def then(found, _):
             for number, one in wanted.items():
                 self._whole(one).record.cover = (found or {}).get(number)
-            for row, source in enumerate(self.sources):
-                if id(source.currentData()) in wanted:
+                self._whole(one).cover = bool(self._whole(one).record.cover)
+            for whole, entries in self.together.values():
+                if any(id(entry) in wanted for entry in entries):
+                    whole.refresh()
+            for row in range(len(self.sources)):
+                if any(id(entry) in wanted for entry in self._entries(row)):
                     ticks = self._ticks(row)        # what the user changed in the meantime
                     self._show(row)
                     self._tick(row, ticks)

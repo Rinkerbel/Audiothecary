@@ -129,7 +129,9 @@ the list, right-click it and choose **Remove missing books**.
   tags of one book to another file, for one or many books at once. It can copy them from any book that the app has read or
   that you edited, from the others in the list, or with **From a file…** from another audiobook or exported metadata. You tick what each
   book gets. Each book only shows what is likely: the same recording, other versions and a few volumes of its series.
-  **Another book…** has everything else, with a search. **Remembered books…** shows all of them too, and there you can
+  If the app knows the same recording from several files that each have a part, **All that is known** puts the best of them
+  together, such as the chapters of one and the narrator of another. Where they disagree, a small arrow lets you choose, and
+  the tooltip says where each value is from. **Another book…** has everything else, with a search. **Remembered books…** shows all of them too, and there you can
   forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, and press **Update tags**.
 - The app remembers the metadata of every book that you edited, and of the newest 5000 others that it read, in `library.db`
   in the data folder, also after they are gone from the list. Of books that were only read, the cover is not kept, so it can

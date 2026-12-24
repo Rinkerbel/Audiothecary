@@ -66,6 +66,7 @@ class Record:
     cover: bytes | None = None
     when: float = 0
     how = "edited"      # where it is known from, see Known. This is not a field, so it is not written into files.
+    sources = None      # {field: Known} if it is put together from several, see together.py
 
     @classmethod
     def of(cls, book, cover=None):
@@ -145,6 +146,9 @@ def apart(record, book):
 def advised(record, book):
     """({kind: changes}, the kinds that make sense). As differences(), but another recording only fills what is empty,
     where something is, and so does one that was only read. Its narrator and chapters are for about the same length."""
+    if record.sources is not None:
+        from converter.books import together
+        return together.advised(record, book)
     changes, more = differences(record, book), len(record.chapters) > len(book.chapters)
     if abs(record.duration - book.duration) <= SAME_LENGTH and record.how != SEEN:
         return changes, {kind for kind in changes if kind != CHAPTERS or more or record.how != LISTED or len(book.chapters) < 2}
@@ -324,6 +328,8 @@ class Offer:
     known: Known
     how: str        # SAME, MAYBE or VERSION
     gets: list      # what the book lacks and would get
+    copies: int = 0     # how many entries of the same recording have that together, if one alone does not
+    count: int = 0      # of the chapters that it would get
 
     @property
     def title(self):
@@ -347,7 +353,12 @@ def offers(books, listed, library, say=None):
         if not good and how != VERSION and (ways := shelf.versions(book, without)):
             how, good = VERSION, ways[0]
         if good:
-            found.append(Offer(book, good[0], how, good[1]))
+            found.append(Offer(book, good[0], how, good[1], count=good[0].count))
+            every = [name for name in _KIND_OF if any(name in gets for _, gets in ways)]
+            if how == SAME and set(every) - set(good[1]):
+                best = max((one for one, gets in ways if "chapters" in gets), key=lambda one: (one.named, one.count),
+                           default=good[0])
+                found[-1] = Offer(book, good[0], how, every, len(ways), best.count)
         elif say and set(lacking(book)) - set(map(_plain, without)):
             say(_why_none(book, shelf, own))
     return found
