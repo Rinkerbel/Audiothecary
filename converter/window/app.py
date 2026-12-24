@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QFile, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPalette, QShortcut,
 )
@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from converter import NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
-from converter.books import book_list, checks, data_folder, fill, settings, suggestions, transcripts
+from converter.books import book_list, checks, data_folder, fill, phone, settings, suggestions, transcripts
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
@@ -64,6 +64,7 @@ NAME = "Voice Audiobook Converter"
 TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
+ONLY_A_COPY = "Changes do not reach the phone until you copy the {} back."
 TAGS_UPDATED = "Tags updated"       # in the file of the book itself
 ICON = ROOT / "converter" / "icon.ico"
 
@@ -118,7 +119,7 @@ class Signals(QObject):
     all_done = Signal()
     log = Signal(str)
     sources_checked = Signal(int, object)
-    list_loaded = Signal(object, int)
+    list_loaded = Signal(object, int, object)
     files_checked = Signal(object)
     remarks = Signal(int, object)
     adding = Signal(str, object)        # see Window._added_news
@@ -134,8 +135,13 @@ class Adding:
     done: int = 0
     name: str = ""
     shown: bool = False
+    copying: tuple = ()         # number, count, name, bytes, all bytes, for a phone
 
     def text(self):
+        if self.copying:
+            number, count, name, done, size = self.copying
+            return (f"Copying {number} of {count} from the phone: {name}, "
+                    + (f"{done / size:.0%}" if size else size_text(done)))
         if self.searching and self.done == self.found or not self.found:
             return f"Looking for audiobooks… {self.found} found"
         return f"Reading {min(self.done + 1, self.found)} of {self.found}: {self.name}"
@@ -171,6 +177,9 @@ class Window(QMainWindow):
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
         self.places = {}            # row: engine.Place, as of the last look
         self.adding = None          # see Adding
+        self.phone_jobs, self.phone_asking, self.phone_threads = [], False, []      # see _bring_over
+        self.phone_turn, self.copied_to = threading.Lock(), ""
+        self.no_direct = False      # whether Windows has to copy files from the phone
         self.refreshing = False     # whether the answer about the targets came at once
         self.adding_soon = QTimer(self, singleShot=True, interval=500)      # shorter work is not shown at all
         self.adding_soon.timeout.connect(self._show_adding_now)
@@ -305,6 +314,9 @@ class Window(QMainWindow):
         self.known_before = Notice("Copy from…")
         self.known_before.clicked.connect(self._take_known)
         self.known_before.close_button.clicked.connect(self._refuse_known)
+        self.only_copies = Notice("Open folder")
+        self.only_copies.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.only_copies.folder)))
         self.table = BookTable(self.model)
         if layout := settings.load_layout(self.store):
             self.table.restore_layout(layout)
@@ -502,6 +514,7 @@ class Window(QMainWindow):
         layout.addWidget(self.warning_bar)
         layout.addLayout(top)
         layout.addWidget(self.known_before)
+        layout.addWidget(self.only_copies)
         layout.addWidget(self.books, 1)
         layout.addLayout(grid)
         layout.addLayout(said)
@@ -625,13 +638,198 @@ class Window(QMainWindow):
     # ---- adding and removing books
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls() and self.tools and not self.running:
+        """Windows only says here what kinds of data there are, without looking at a file."""
+        what = event.mimeData()
+        if not self.tools or self.running:
+            return
+        if what.hasUrls():
             event.acceptProposedAction()
+        elif what.hasFormat(phone.FORMAT) or what.hasFormat(phone.VIRTUAL):
+            self._take_copy(event)
+
+    @staticmethod
+    def _take_copy(event):
+        """Never as moving, because then the program that it came from may remove its files."""
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
 
     def dropEvent(self, event):
+        # Before the urls, because Windows could copy whole files to make those.
+        what = event.mimeData()
+        ids = bytes(what.data(phone.FORMAT)) if sys.platform == "win32" and what.hasFormat(phone.FORMAT) else b""
+        if ids and not self.no_direct and phone.is_away(ids):
+            self._take_copy(event)
+            QTimer.singleShot(0, self, lambda: self._from_phone(ids))       # the other program does not wait for it
+            return
+        if not any(url.isLocalFile() for url in what.urls()) and what.hasFormat(phone.VIRTUAL):
+            self._take_copy(event)
+            QTimer.singleShot(0, self, lambda: MessageBox.information(
+                self, NAME, "Windows gives no direct access to these files. Copy them to this computer first."))
+            return
         paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
         event.acceptProposedAction()
         self.add_paths(paths)
+
+    # ---- from a phone, or from the folder for temporary files
+
+    def _from_phone(self, ids):
+        def copied(folder, tell, go_on):
+            paths, problem = phone.copy(ids, folder, tell, go_on)
+            if phone.GONE in problem and not paths:
+                self.no_direct = True
+                problem += "\n\nYou can drop it again. Windows then copies it first, and the app uses that copy."
+            return paths, problem
+        self._bring_over(copied)
+
+    def _bring_over(self, copied, done=None, refused=lambda: None):
+        """Copies books to the folder for that, which is asked for once, and then adds them.
+
+        copied(folder, tell, go_on) runs in a thread and gives (paths, problem). done(paths) can do something else with them.
+        """
+        self._begin_adding()
+        self.phone_jobs.append((copied, done, refused))
+        saved, say = self.store.value("Adding/phone_folder", "", str), self.signals.adding.emit
+        threading.Thread(target=lambda: say("phone_folder", saved if saved and Path(saved).is_dir() else ""),
+                         daemon=True).start()
+
+    def _phone_folder_known(self, folder):
+        if self.phone_asking:
+            return              # the answer counts for this one too
+        if not folder and self.phone_jobs:
+            output = self.output.text().strip()
+            usual = (Path(output).parent if output and not phone.looks_temporary(output)
+                     else Path(QStandardPaths.writableLocation(QStandardPaths.MusicLocation)))
+            self.phone_asking = True
+            try:
+                folder = self._ask_phone_folder(str(usual / "From phone"))
+            finally:
+                self.phone_asking = False
+            if folder and phone.looks_temporary(folder):
+                MessageBox.warning(self, NAME, "That folder is for temporary files too, so the books could disappear. Add them "
+                                               "again and choose another one.")
+                folder = ""
+            if folder:
+                self.store.setValue("Adding/phone_folder", folder)
+        jobs, self.phone_jobs = self.phone_jobs, []
+        for copied, done, refused in jobs:
+            if folder:
+                self._copy_to(folder, copied, done)
+                continue
+            refused()
+            journal.say("The files were not copied to this computer, because no folder was chosen")
+            self.left.setText("Nothing was copied to this computer.")
+            self._reading_done(1)
+
+    def _ask_phone_folder(self, usual):
+        box = MessageBox(MessageBox.Question, NAME, "What comes from a phone has to be copied to this computer first, because "
+                         "Windows only keeps it for a short time. The phone is only read.\n\n"
+                         f"Copy it to {usual}?\n\nLater ones go to the same folder, without asking.", MessageBox.Cancel, self)
+        here, other = box.addButton("Copy", MessageBox.AcceptRole), box.addButton("Another folder…", MessageBox.ActionRole)
+        box.setDefaultButton(here)
+        box.exec()
+        if box.clickedButton() is other:
+            return QFileDialog.getExistingDirectory(self, "Where to copy the files from the phone")
+        return usual if box.clickedButton() is here else ""
+
+    def _copy_to(self, folder, copied, done):
+        journal.say(f"Copying to {folder}")
+        stop, say, last = self.adding.stop, self.signals.adding.emit, 0
+
+        def go_on():
+            if stop.is_set() or self.closing.is_set():
+                raise engine.Cancelled()
+
+        def tell(*how_far):
+            nonlocal last
+            if not how_far[3] or time.monotonic() - last > 0.1:
+                last = time.monotonic()
+                say("copying", how_far)
+
+        def work():
+            with self.phone_turn:
+                try:
+                    paths, problem = copied(folder, tell, go_on)
+                except Exception as error:      # Windows can answer anything
+                    journal.say(traceback.format_exc(), True)
+                    paths, problem = [], str(error) or type(error).__name__
+            say("copied", (folder, done, paths, problem))
+        self.phone_threads = [thread for thread in self.phone_threads if thread.is_alive()]
+        self.phone_threads.append(threading.Thread(target=work, daemon=True))
+        self.phone_threads[-1].start()
+
+    def _phone_copied(self, folder, done, paths, problem):
+        self.adding.copying = ()
+        journal.say(f"Copied {len(paths)} file{'' if len(paths) == 1 else 's'} to {folder}")
+        stopped = self.adding.stop.is_set()
+        if paths:
+            self.copied_to = folder
+            output = self.output.text().strip()
+            if not output or phone.looks_temporary(output):
+                if output:
+                    self._log(f"The output folder {output} was in the folder for temporary files, so another one is used now. "
+                              "Books that were converted there can disappear.")
+                self.output.setText(str(Path(folder) / engine.OUTPUT_FOLDER))
+            if stopped:
+                self.adding.stop = threading.Event()        # those that are complete are added
+            if done:
+                done(paths)
+            else:
+                self.add_paths([str(path) for path in paths], True)
+        if problem:
+            self._read_failed("A file", problem)
+        self._reading_done(len(paths) or bool(problem) or stopped)
+
+    def _held(self, found, gone):
+        """Temporary files that were dropped, see phone.hold()."""
+        if gone:
+            self._read_failed(journal.listed(gone, 3), "It was in the folder for temporary files, and is gone already. Copy it "
+                                                       "to this computer yourself, and add it from there.")
+        if found:
+            self._bring_over(lambda *how: phone.keep(found, *how), refused=lambda: phone.release(found))
+
+    def _move_books(self, held):
+        """Books in the list that are temporary files, from before the app copied those. held has them with their Found."""
+        tools, every = self.tools, [one for _, found in held for one in found]
+
+        def copied(*how):
+            paths, problem = phone.keep(every, *how)
+            books, start = [], 0
+            for book, found in held:
+                mine, start = paths[start:start + len(found)], start + len(found)
+                if len(mine) < len(found):
+                    break
+                files = book.files or [book]
+                new = [engine.read_book(path, tools, file.subfolder) for path, file in zip(mine, files)]
+                books.append((book, joining.join(new, book.chapters_from) if book.files else new[0]))
+            return books, problem
+        self._bring_over(copied, self._books_moved, lambda: phone.release(every))
+
+    def _books_moved(self, books):
+        """Everything that is known about them goes along."""
+        for old, new in books:
+            places = dict(zip(old.originals, new.originals))
+            row = next((row for row in self.rows if row.book.originals == old.originals), None)
+            target = self.made.target(old)
+            self.edits.move(old, new)
+            self._remember_joins(self.joins.move, places)
+            self._in_library(lambda places=places: self.library.move(places))
+            if target:
+                self.made.remember(new, target)
+            self.just_seen += self._saw([new])      # with its edits
+            journal.say(f"{old.path} is now {new.path}")
+            if row:
+                row.use(new)
+                self.history.settled(row)
+                self._mark(row, [])
+        self.thumbs.forget()
+        self.covers.forget()
+        self.saving.start()
+        self._refresh()
+        self._show_details()
+
+    def _is_copy(self, book):
+        folder = self.store.value("Adding/phone_folder", "", str)
+        return bool(folder) and book.path.is_relative_to(folder)
 
     def _choose_files(self):
         pattern = " ".join("*" + e for e in sorted(engine.EXTENSIONS))
@@ -643,21 +841,47 @@ class Window(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "Add a folder of audiobooks")
         self.add_paths([folder] if folder else [])
 
-    def add_paths(self, paths):
-        """Nothing here asks the disk, because the files can be on a slow drive."""
+    def add_paths(self, paths, kept=False):
+        """Nothing here asks the disk, because the files can be on a slow drive. kept says that they are in a folder that
+        stays."""
         if not paths or not self.tools:
             return
+        self._begin_adding()
+        self.adding.searching += 1
+        journal.say(f"Reading {journal.listed(paths, 5)}", True)
+        output, known, tools, stop = self.output.text().strip(), self._originals(), self.tools, self.adding.stop
+        held = threading.Event()
+
+        def work():
+            rest, say = paths, self.signals.adding.emit
+            try:
+                if not kept:
+                    rest, found, gone = phone.hold(paths)
+                    if found or gone:
+                        say("held", (found, gone))
+            except Exception as error:
+                rest = []
+                self.signals.read_failed.emit(Path(paths[0]).name, str(error))
+            finally:
+                held.set()
+            if rest:
+                self._read(rest, output, known, tools, stop)
+            else:
+                say("searched", None)
+                self.signals.reading_done.emit(1)
+        threading.Thread(target=work, daemon=True).start()
+        if not kept and any(map(phone.looks_temporary, paths)):
+            held.wait(0.08)     # the other program can delete them as soon as the drop has ended
+
+    def _begin_adding(self):
+        """Until _reading_done, which is called once for each of these."""
         if not self.reading:
             self.batch = object()       # what is added until everything is read is one step
         if not self.adding:
             self.adding = Adding()
             self.adding_soon.start()
-        self.adding.searching += 1
-        journal.say(f"Reading {journal.listed(paths, 5)}", True)
         self.reading += 1
         self._refresh()
-        threading.Thread(target=self._read, daemon=True, args=(
-            paths, self.output.text().strip(), self._originals(), self.tools, self.adding.stop)).start()
 
     def _added_news(self, kind, value):
         """What the threads that read files say."""
@@ -666,7 +890,15 @@ class Window(QMainWindow):
             self.output.setText(value)
         if not adding:
             return
-        if kind == "found":
+        if kind == "copying":
+            adding.copying = value
+        elif kind == "phone_folder":
+            self._phone_folder_known(value)
+        elif kind == "held":
+            self._held(*value)
+        elif kind == "copied":
+            self._phone_copied(*value)
+        elif kind == "found":
             adding.found += value
         elif kind == "searched":
             adding.searching -= 1
@@ -686,7 +918,7 @@ class Window(QMainWindow):
         if self.adding and self.adding.shown and not self.adding.stop.is_set():
             self.left.setText(self.left.fontMetrics().elidedText(
                 self.adding.text(), Qt.ElideRight, max(200, self.left.width())))
-            self._show_total([(self.adding.done, self.adding.found)])
+            self._show_total([self.adding.copying[3:] if self.adding.copying else (self.adding.done, self.adding.found)])
             self.cancel_adding.show()
 
     def _cancel_adding(self):
@@ -813,11 +1045,12 @@ class Window(QMainWindow):
 
         def work():
             books, bad = self.list.load()
+            held = [(book, found) for book in books if (found := phone.hold_book(book))] if self.tools else []
             if not self.closing.is_set():
-                self.signals.list_loaded.emit(books, bad)
+                self.signals.list_loaded.emit(books, bad, held)
         threading.Thread(target=work, daemon=True).start()
 
-    def _list_loaded(self, books, bad):
+    def _list_loaded(self, books, bad, held=()):
         known = self._originals()
         books = [book for book in books if not known & {engine.real(path) for path in book.originals}]
         self._remember_seen(self._saw(books))
@@ -827,7 +1060,10 @@ class Window(QMainWindow):
         self.model.add(*rows)
         self.saving.start()
         self.reading -= 1
-        if rows and not self.output.text().strip():
+        if not held and phone.looks_temporary(self.output.text().strip() or "."):
+            self._log(f"The output folder {self.output.text()} is in the folder for temporary files, so choose another one")
+            self.output.setText("")
+        if rows and not self.output.text().strip() and not phone.looks_temporary(rows[0].book.path):
             # As when the first book was added.
             book = rows[0].book
             folder = book.path.parents[min(len(book.subfolder.parts), len(book.path.parents) - 1)]
@@ -843,6 +1079,8 @@ class Window(QMainWindow):
         else:
             self.unchecked = False
             self.thumbs.tidy([])
+        if held:
+            self._move_books(held)
 
     def _save_list(self):
         self.saving.stop()
@@ -916,6 +1154,8 @@ class Window(QMainWindow):
             self.thumbs.tidy(row.book for row in self.rows)
         if self.check_wanted:
             self.check_files()
+        if first and not self.reading and self.adding:
+            self._all_read()        # what was added in the meantime
 
     @staticmethod
     def _about_missing(book, gone):
@@ -955,16 +1195,22 @@ class Window(QMainWindow):
         self.reading -= 1
         self.check_files()      # one that was missing may be among them
         if not self.reading:
-            self._adding_ended()
-            self.just_added = []
-            self._refresh()             # the converted files are looked at now, if that was slow before
-            self.arrows.refresh()
-            seen, self.just_seen = self.just_seen, []
-            self._remember_seen(seen)
-            self._look_in_library()
+            self._all_read()
         if not found:
             self.left.setText("There were no audiobooks in what you added. Folders named Converted "
                               "are left out.")
+
+    def _all_read(self):
+        self._adding_ended()
+        self.just_added = []
+        self._refresh()             # the converted files are looked at now, if that was slow before
+        self.arrows.refresh()
+        seen, self.just_seen = self.just_seen, []
+        self._remember_seen(seen)
+        self._look_in_library()
+        if self.copied_to:
+            self.only_copies.tell(f"These are copies on this computer, in {self.copied_to}. " + ONLY_A_COPY.format("files"))
+            self.only_copies.folder, self.copied_to = self.copied_to, ""
 
     def _remove_selected(self):
         if not self.running:
@@ -2295,6 +2541,8 @@ class Window(QMainWindow):
         self.saving.start()
 
     def _finished(self, row, status, detail):
+        if self.updating and status == "Done" and self._is_copy(row.book):
+            detail += " " + ONLY_A_COPY.format("file")
         row.status, row.detail = status, detail
         if status in ("Done", "Failed", MISSING) or self.updating:
             row.seconds, row.parts = self._work(row), None
@@ -2375,6 +2623,8 @@ class Window(QMainWindow):
         QApplication.sendPostedEvents(self.signals)
         self.log_file.flush()
         self.closing.set()
+        for thread in self.phone_threads:
+            thread.join(3)          # it removes its unfinished copy
         try:
             self.library.finish()
         except Exception as error:

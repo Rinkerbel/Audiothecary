@@ -746,6 +746,24 @@ class Library:
                     base.executemany(sql, list(states))
         threading.Thread(target=self._shrink, daemon=True).start()
 
+    def move(self, places):
+        """{path before: path now} of the same files. What is known about a file at the new place already stays."""
+        places = {str(old): str(new) for old, new in places.items()}
+        self.flush()
+        with self.lock:
+            for old, new in places.items():
+                if record := self.expected.pop(old, None):
+                    self.expected.setdefault(new, replace(record, place=new))
+        if not self.file.exists():
+            return
+        with self.writing, closing(self._open()) as base, base:
+            for old, new in places.items():
+                for table in ("books", "seen"):
+                    base.execute(f"update or ignore {table} set place = ?1, data = json_set(data, '$.place', ?1) "
+                                 "where place = ?2", (new, old))
+                base.execute("update or ignore copies set place = ? where place = ?", (new, old))
+                base.execute("update copies set of = ? where of = ?", (new, old))
+
     def size(self):
         """Of the file, in bytes."""
         return self.file.stat().st_size if self.file.exists() else 0

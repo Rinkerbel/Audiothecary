@@ -11,9 +11,11 @@ ROOT = Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 from converter.online import source_files
+from converter.books import phone
 from converter.window import widgets, work
 
 work.Soon.PATIENCE = 30     # other tests run at the same time, and those about slow drives set it themselves
+phone.temporary_folders = lambda: []        # that is where the files of the tests are
 OWN_COMPUTER = ("", "localhost", "127.0.0.1", "::1", "0.0.0.0", "::")
 reached = []        # where the tests wanted to connect to, as text
 

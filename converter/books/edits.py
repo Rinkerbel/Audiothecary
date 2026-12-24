@@ -84,6 +84,12 @@ class EditStore:
     def knows(self, book):
         return self.key(book) in self.edits
 
+    def move(self, book, new):
+        """The same file is in another place now."""
+        if (edit := self.edits.pop(self.key(book), None)) is not None:
+            self.edits[self.key(new)] = edit
+            self.remember([])
+
     def forget(self, book):
         """For an original that was replaced by the converted book, which has the edits."""
         if self.edits.pop(self.key(book), None) is not None:

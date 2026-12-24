@@ -1,6 +1,7 @@
 """The window with every book that the app remembers: to choose one of them, to search, and to forget some."""
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -40,8 +41,9 @@ class _Model(QAbstractTableModel):
                 (record.title, record.author, series, clock(record.duration), str(one.count or ""), place, when),
                 (record.title.casefold(), record.author.casefold(), f"{book.series} {_number(book.part)}".casefold(),
                  record.duration, one.count, place, record.when)))
-            self.texts.append(" ".join((record.title, record.author, series, book.narrator, record.place,
-                                        *(copy for copy, _ in one.copies))).casefold())
+            self.texts.append(" ".join((record.title, record.author, series, book.narrator,
+                                        *(Path(place).name for place in (record.place, *(copy for copy, _ in one.copies))))
+                                       ).casefold())
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)

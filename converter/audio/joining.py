@@ -135,6 +135,15 @@ class JoinStore:
         self.apart += what[1]
         self._save()
 
+    def move(self, places):
+        """{path before: path now} of the same files."""
+        now = {os.path.normcase(real(old)): str(real(new)) for old, new in places.items()}
+        if not any(key in now for paths in [*(entry["files"] for entry in self.joined), *self.apart] for key in self._keys(paths)):
+            return
+        for paths in [*(entry["files"] for entry in self.joined), *self.apart]:
+            paths[:] = [now.get(os.path.normcase(real(path)), path) for path in paths]
+        self._save()
+
     def _save(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.file.with_suffix(".tmp")

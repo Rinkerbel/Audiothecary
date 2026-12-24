@@ -86,6 +86,12 @@ over a block to see which chapters are in it.
 Books on a slow drive are added in the background. The line at the bottom says how far it is, and **Cancel** there keeps
 what was read already.
 
+On Windows, books can also be dropped from a phone that has no drive letter. They are copied to this computer first, into a
+folder that you choose once, and the phone is only read. **Update tags** then changes the copy, so copy the files back
+yourself if the phone should have the changes. The same goes for everything that another program only puts into the folder
+for temporary files, because that can disappear at any time. Books from there that are already in the list are moved at the
+next start, with your edits. Reading straight from a phone was only tested with files of a computer, not with a real phone.
+
 The app remembers the list, so the books are there again at the next start. It is in `book-list.json`, in the
 data folder. **Clear list** empties it, and never touches the books themselves.
 

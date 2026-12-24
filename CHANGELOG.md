@@ -138,6 +138,10 @@ The text under a version becomes the text of its release on GitHub.
   and forget them. **Export metadata…** writes it into a file.
 - **Adding books from a slow drive no longer stops the window.** It says how many books it found and which one it reads,
   and you can cancel. What was read already stays.
+- **Books dropped from a phone without a drive letter are copied to a folder that stays,** on Windows. The app asks once
+  which one. Before, they could be in the folder for temporary files, where Windows can delete them. Such books in the list
+  are moved at the next start, with your edits. Changes do not reach the phone until you copy the files back, and the app
+  says so. Reading straight from the phone was not tested with a real phone yet.
 - **Update tags** writes the tags, cover and chapters without encoding anything. It changes the converted
   books, or a dropped `.m4b`, `.m4a`, `.mp4` or `.opus` file itself, so the app is also a tag editor.
 - **Audiobookshelf and other players understand more of the converted books:** the publisher, all genres, the
