@@ -41,6 +41,7 @@ cover, chapters and length), and one that does not match is reported as failed a
 - **Opus** is the usual choice. It sounds good for speech at 32 kbps, and Voice plays it.
 - **AAC** is for players that do not know Opus. It needs about 64 kbps. At 32 kbps, Opus sounds clearly better. AAC
   always goes into an `.m4b` file. It keeps the sample rate of the original, up to 48 kHz, and mono stays mono.
+  **Maximum bandwidth** leaves out the highest sounds, which leaves more of a low bitrate for the voice.
 
 After you change the encoder, books that have a converted file already still count as converted. Tick **Allow
 overwriting** to convert them again. The app never overwrites an `.m4b` file with AAC that it did not make itself.

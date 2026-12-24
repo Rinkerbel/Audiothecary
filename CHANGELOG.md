@@ -36,7 +36,7 @@ The text under a version becomes the text of its release on GitHub.
   the new file will get.
 - **AAC is a second encoder,** for players that do not know Opus. Choose it in **Encoder settings…**, the new name of
   Opus settings. It starts at 64 kbps and always makes `.m4b` files. Opus stays the usual choice, because it sounds
-  clearly better at 32 kbps.
+  clearly better at 32 kbps. **Maximum bandwidth** leaves out the highest sounds, which can help at 48 kbps or less.
 - The app no longer overwrites a book in the output folder that it did not make itself, also with **Allow
   overwriting**.
 - **Ctrl+Z undoes the last step, and Ctrl+Y brings it back.** That goes for everything that you change in one or many

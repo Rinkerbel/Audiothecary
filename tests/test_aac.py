@@ -70,6 +70,31 @@ def test_parts_sound_like_one_piece(tmp_path, name, codec, rate, new):
     assert_same(original[:size], two[:size], new, 0.05)
 
 
+def share_above(path, frequency):
+    """How much of the sound is above this frequency. A sample rate of twice that has only what is below."""
+    all_of_it, below = (sum(x * x for x in values) / len(values)
+                        for values in (sound(path, 44100), sound(path, 2 * frequency)))
+    return 1 - below / all_of_it
+
+
+def test_maximum_bandwidth(tmp_path):
+    assert "-cutoff" not in AacSettings().ffmpeg_args()
+    assert AacSettings(48, 8000).ffmpeg_args()[-2:] == ["-cutoff", "8000"]
+    assert AacSettings(48).summary() == "AAC in .m4b, 48 kbps"
+    assert AacSettings(48, 10000).summary() == "AAC in .m4b, 48 kbps, up to 10 kHz"
+    source = make_source(tmp_path, "a.flac", [20, 39.7123], "flac", "anoisesrc=r=44100:a=0.3:seed=1")
+    book = read_book(source, TOOLS)
+    usual = in_parts(book, tmp_path / "usual.m4b", AacSettings(128))
+    parts = in_parts(book, tmp_path / "parts.m4b", AacSettings(128, 8000))
+    whole = convert(book, tmp_path / "whole.m4b", AacSettings(128, 8000), TOOLS)
+    assert share_above(usual, 10000) > 0.3
+    assert share_above(parts, 10000) < 0.02 and share_above(whole, 10000) < 0.02
+    assert_same(sound(whole, 44100), sound(parts, 44100), 44100, most=0.1)
+    # More than the sample rate can have does no harm.
+    low = read_book(make_source(tmp_path, "low.flac", [5], "flac", "anoisesrc=r=11025:a=0.3"), TOOLS)
+    assert read_book(convert(low, tmp_path / "low.m4b", AacSettings(48, 16000), TOOLS), TOOLS).sample_rate == 11025
+
+
 def test_stereo_mono_and_more_channels(tmp_path):
     for layout, count in (("mono", 1), ("stereo", 2), ("5.1", 2)):
         source = tmp_path / f"{count}{layout}.flac"
@@ -233,7 +258,10 @@ def test_both_encoders_keep_their_settings(window):  # noqa: F811
     assert dialog.opus_options.isHidden() and not dialog.aac_options.isHidden()
     dialog.aac_bitrates[48].click()
     assert dialog.settings() == AacSettings(48) and dialog.restore.isEnabled()
+    dialog.cutoff.setCurrentIndex(dialog.cutoff.findData(10000))
+    assert dialog.settings() == AacSettings(48, 10000) and dialog.cutoff.currentText() == "10 kHz"
     dialog.restore.click()
+    assert dialog.cutoff.currentText() == "Automatic"
     assert dialog.settings() == AacSettings() and not dialog.restore.isEnabled()
     assert dialog.opus() == OpusSettings(bitrate=24, mode="music")
 
@@ -245,6 +273,10 @@ def test_saved_encoder(tmp_path):
     assert settings.load_encoders(store) == (OpusSettings(bitrate=48), AacSettings())
     settings.save_encoders(store, AacSettings(80), OpusSettings(bitrate=24), AacSettings(80))
     assert settings.load_encoders(store) == (AacSettings(80), OpusSettings(bitrate=24))
+    settings.save_encoders(store, AacSettings(48, 12000), OpusSettings(), AacSettings(48, 12000))
+    assert settings.load_encoders(store)[0] == AacSettings(48, 12000)
+    store.setValue("AAC/cutoff", "11000")
+    assert settings.load_encoders(store)[0] == AacSettings(48)
     for text in ("", "many", "7", "9999"):
         store.setValue("AAC/bitrate", text)
         assert settings.load_encoders(store)[0] == AacSettings()
@@ -259,7 +291,7 @@ def test_converting_with_aac(window, m4b, monkeypatch):  # noqa: F811
     assert window.settings == AacSettings(48) and "AAC in .m4b, 48 kbps" in window.summary.text()
     assert window.about_place.text() == "The new files get (AAC) in their names."
     [row] = window.rows
-    assert row.status == "Ready" and window._made_with(None)[1] == {"bitrate": 48}
+    assert row.status == "Ready" and window._made_with(None)[1] == {"bitrate": 48, "cutoff": 0}
     window.start_button.click()
     assert finish(window) == ["Done"]
     made = m4b.with_name(f"{m4b.stem} (AAC).m4b")

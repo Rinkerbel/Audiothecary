@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from converter import journal
 from converter.audio import engine
-from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
+from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books import settings, suggestions
 from converter.books.fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column,
@@ -60,6 +60,9 @@ class EncoderDialog(QDialog):
                              (self.container, [(".m4b", "m4b"), (".opus", "opus")])):
             for label, value in choices:
                 box.addItem(label, value)
+        self.cutoff = QComboBox()
+        for limit in AAC_CUTOFFS:
+            self.cutoff.addItem(f"{limit // 1000} kHz" if limit else "Automatic", limit)
         self.size_text = QLabel()
 
         top = QGridLayout()
@@ -81,8 +84,12 @@ class EncoderDialog(QDialog):
         self._row(aac, 0, "Bitrate:", self.aac_bitrate, aac_box)
         aac.addLayout(aac_quick, 1, 1, 1, 2)
         self._hint(aac, 2, "Recommended for speech: 64 kbps. The file type is always .m4b.")
+        about = "Lower leaves more of the bitrate for the voice, but sounds duller. Useful at 48 kbps or less."
+        self.cutoff.setAccessibleDescription(about)
+        self._row(aac, 3, "Maximum bandwidth:", self.cutoff, None)
+        self._hint(aac, 4, about)
         self._row(foot, 0, "Size:", self.size_text, None)
-        captions = max(self.fontMetrics().horizontalAdvance(text) for text in ("Encoder mode:", "Bitrate:"))
+        captions = max(self.fontMetrics().horizontalAdvance(text) for text in ("Encoder mode:", "Maximum bandwidth:"))
         for grid in (head, top, aac, foot):
             grid.setColumnMinimumWidth(0, captions)
             grid.setColumnStretch(1, 1)
@@ -159,7 +166,7 @@ class EncoderDialog(QDialog):
         self.fold.setChecked(bool(self.differences(self.NAMES)))
         self._unfold(self.fold.isChecked())
         self.encoder.currentIndexChanged.connect(self._encoder_changed)
-        for signal in (self.bitrate.valueChanged, self.aac_bitrate.valueChanged, self.mode.currentIndexChanged,
+        for signal in (self.bitrate.valueChanged, self.aac_bitrate.valueChanged, self.cutoff.currentIndexChanged, self.mode.currentIndexChanged,
                        self.container.currentIndexChanged, self.bandwidth.currentIndexChanged,
                        self.vbr.toggled, self.constrained.toggled, self.complexity.valueChanged,
                        self.frame.valueChanged, self.loss.valueChanged, self.dtx.toggled,
@@ -277,6 +284,7 @@ class EncoderDialog(QDialog):
         self._show_encoder()
         if isinstance(s, AacSettings):
             self.aac_bitrate.setValue(s.bitrate)
+            self.cutoff.setCurrentIndex(max(0, self.cutoff.findData(s.cutoff)))
             self._changed()
             return
         self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode)))
@@ -299,7 +307,7 @@ class EncoderDialog(QDialog):
         return self.aac() if self.encoder.currentData() == "aac" else self.opus()
 
     def aac(self):
-        return AacSettings(self.aac_bitrate.value())
+        return AacSettings(self.aac_bitrate.value(), self.cutoff.currentData())
 
     def opus(self):
         vbr = "off"

@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QGuiApplication
 
-from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
+from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books.fields import (
     INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, problem)
 from converter.window.table import make_column
@@ -118,11 +118,15 @@ def save_opus(store, opus):
 
 
 def load_aac(store):
-    try:
-        bitrate = int(str(store.value("AAC/bitrate", "")).strip())
-    except ValueError:
-        return AacSettings()
-    return AacSettings(bitrate) if 16 <= bitrate <= 320 else AacSettings()
+    saved = AacSettings()
+    for name, allowed in (("bitrate", range(16, 321)), ("cutoff", AAC_CUTOFFS)):
+        try:
+            value = int(str(store.value("AAC/" + name, "")).strip())
+        except ValueError:
+            continue
+        if value in allowed:
+            saved = replace(saved, **{name: value})
+    return saved
 
 
 def load_encoders(store):
@@ -134,7 +138,8 @@ def load_encoders(store):
 def save_encoders(store, chosen, opus, aac):
     store.setValue("Encoder/name", chosen.codec)
     save_opus(store, opus)
-    store.setValue("AAC/bitrate", aac.bitrate)
+    for name, value in asdict(aac).items():
+        store.setValue("AAC/" + name, value)
 
 
 # ---------------------------------------------------------------- lists

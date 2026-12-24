@@ -152,12 +152,14 @@ class OpusSettings:
 
 AAC_RATES = 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000
 AAC_FRAME = 1024        # samples in a packet. The first packet is only there to start the decoder.
+AAC_CUTOFFS = 0, 16000, 14000, 12000, 10000, 8000      # Hz, and 0 leaves it to the encoder
 AAC_RUN_UP = 30         # packets that a part starts early, see RUN_UP
 
 
 @dataclass
 class AacSettings:
     bitrate: int = 64               # kbps
+    cutoff: int = 0                 # the highest frequency that is kept, in Hz. 0 is automatic.
 
     name: ClassVar = "AAC"
     codec: ClassVar = "aac"
@@ -175,7 +177,8 @@ class AacSettings:
         return AAC_FRAME / new, step, math.ceil(AAC_RUN_UP / step) * step
 
     def ffmpeg_args(self, rate=44100):
-        return ["-c:a", "aac", "-ar", str(self.rate(rate)), "-b:a", f"{self.bitrate}k"]
+        limit = ["-cutoff", str(self.cutoff)] if self.cutoff else []
+        return ["-c:a", "aac", "-ar", str(self.rate(rate)), "-b:a", f"{self.bitrate}k", *limit]
 
     def estimate(self, seconds, cover=0, rate=44100, channels=2):
         """The size to expect in bytes: the audio, the cover and 4 bytes in a table for every packet."""
@@ -185,7 +188,7 @@ class AacSettings:
         return seconds * (bitrate / 8 + 4 * rate / AAC_FRAME) + cover
 
     def summary(self):
-        return f"AAC in .m4b, {self.bitrate} kbps"
+        return f"AAC in .m4b, {self.bitrate} kbps" + (f", up to {self.cutoff // 1000} kHz" if self.cutoff else "")
 
 
 ENCODERS = OpusSettings, AacSettings
