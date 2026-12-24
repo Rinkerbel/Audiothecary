@@ -1721,6 +1721,13 @@ def _is_mp3(path):
     return path.suffix.lower() == ".mp3"
 
 
+def jump(place):
+    """(before the input, after it) for ffmpeg, to begin at a place. It goes to a moment before it and leaves that out:
+    Opus and MP3 sound wrong right after a jump, because their packets need the ones before them."""
+    early = min(place, 0.4)
+    return (["-ss", f"{place - early:.6f}"], ["-ss", f"{early:.6f}"]) if place > 0 else ([], [])
+
+
 def can_seek(path):
     """Whether one jump leads to the exact same moment. MP3 needs more care, see _sound, and Ogg Vorbis
     is read from its start."""

@@ -1,6 +1,10 @@
 """Tests for the player below the chapters, its close-up, and the words that the reader says."""
 
+import math
+import subprocess
 import time
+import wave
+from array import array
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -43,8 +47,26 @@ def test_a_stream_begins_and_ends_exactly(tmp_path):
     book = recording(tmp_path / "a.wav", [5, 1, 4, 2, 30])
     whole = taken(Stream(book, 0, TOOLS, 8000, 1))
     assert len(whole) == round(book.duration * 8000) * 2
-    assert taken(Stream(book, 10.5, TOOLS, 8000, 1)) == whole[round(10.5 * 8000) * 2:]
-    assert taken(Stream(book, 3, TOOLS, 8000, 1, until=6)) == whole[3 * 16000:6 * 16000]
+    soft = 240          # bytes in which it gets louder
+    for start, until in ((10.5, None), (3, 6), (0.1, 2)):
+        found, there = taken(Stream(book, start, TOOLS, 8000, 1, until)), whole[round(start * 16000):until and until * 16000]
+        assert len(found) == len(there) and found[soft:] == there[soft:]
+        loud = [[abs(sample) for sample in array("h", some[:soft])] for some in (found, there)]
+        assert loud[0][0] == 0 and all(one <= two for one, two in zip(*loud)) and sum(loud[0]) > 0.3 * sum(loud[1])
+
+
+def test_opus_sounds_right_at_once(tmp_path):
+    """Its packets need the ones before them, so right after a jump the sound is another one for a moment."""
+    file, chirp = tmp_path / "a.opus", tmp_path / "a.wav"
+    with wave.open(str(chirp), "wb") as content:
+        content.setparams((1, 2, 16000, 0, "NONE", ""))
+        content.writeframes(array("h", (round(9000 * math.sin(20 * (n / 16000) ** 2 + n / 8)) for n in range(320000))).tobytes())
+    subprocess.run([TOOLS.ffmpeg, "-v", "error", "-i", str(chirp), "-c:a", "libopus", "-b:a", "32k", str(file)], check=True)
+    book = Book(file, duration=20)
+    whole = pauses.sound(book, 0, 20, TOOLS, rate=16000)
+    for start in (3.333, 7.777, 12.01):
+        found, first = pauses.sound(book, start, start + 1, TOOLS, rate=16000), round(start * 16000)
+        assert len(found) == 16000 and max(abs(found[n] - whole[first + n]) for n in range(800)) < 400
 
 
 def test_a_stream_goes_on_in_the_next_file(tmp_path):

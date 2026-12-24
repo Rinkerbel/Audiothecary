@@ -2,11 +2,13 @@
 
 import subprocess
 import threading
+from array import array
 
-from converter.audio.engine import NO_WINDOW, _last_lines
+from converter.audio.engine import NO_WINDOW, _last_lines, jump
 
 AHEAD = 4           # seconds that are read before they are needed
 PORTION = 32768     # bytes
+SOFTLY = 0.015      # seconds
 
 
 class Stream:
@@ -19,7 +21,7 @@ class Stream:
         self.book, self.start, self.tools, self.rate, self.channels = book, max(0, start), tools, rate, channels
         self.until, self.problem = until, ""
         self.second = rate * channels * 2           # bytes
-        self.samples, self.ended, self.stopped = bytearray(), False, False
+        self.samples, self.ended, self.stopped, self.begun = bytearray(), False, False, False
         self.changed, self.process = threading.Condition(), None
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -30,6 +32,13 @@ class Stream:
             del self.samples[:len(piece)]
             self.changed.notify_all()
             return piece
+
+    def _softly(self, piece):
+        """The first moment gets louder from nothing, so that what is left of the word before is hardly heard."""
+        samples, count = array("h", piece), round(SOFTLY * self.rate) * self.channels
+        for number in range(min(count, len(samples))):
+            samples[number] = samples[number] * (number // self.channels) * self.channels // count
+        return samples.tobytes()
 
     @property
     def finished(self):
@@ -60,10 +69,8 @@ class Stream:
             self.ended = True
 
     def _read(self, file, first, last):
-        command = [self.tools.ffmpeg, "-nostdin", "-v", "error"]
-        if first:
-            command += ["-ss", f"{first + file.offset:.6f}"]
-        command += ["-i", str(file.path), "-map", "0:a:0"]
+        before, after = jump(first + file.offset if first else 0)
+        command = [self.tools.ffmpeg, "-nostdin", "-v", "error", *before, "-i", str(file.path), "-map", "0:a:0", *after]
         if last is not None:
             command += ["-t", f"{last - first:.6f}"]
         command += ["-ac", str(self.channels), "-ar", str(self.rate), "-f", "s16le", "-"]
@@ -75,6 +82,9 @@ class Stream:
                                                       stderr=subprocess.PIPE, **NO_WINDOW)
         with process:
             while piece := process.stdout.read(PORTION):
+                if first and not self.begun:
+                    piece = self._softly(piece)
+                self.begun = True
                 with self.changed:
                     self.changed.wait_for(lambda: self.stopped or len(self.samples) < AHEAD * self.second)
                     if self.stopped:

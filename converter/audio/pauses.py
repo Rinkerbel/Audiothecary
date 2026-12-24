@@ -6,7 +6,7 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, processors
+from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, processors
 
 # Speech is still clear in this, and it is quick to go through. The hiss of old tapes is mostly gone.
 RATE, STEP = 2000, 40       # samples a second, and samples that are looked at together
@@ -42,12 +42,10 @@ def sound(book, start, end, tools, rate=RATE):
     for file in book.files or [book]:
         first, last = max(start, before) - before, end - before
         if first < file.duration and last > 0 or not file.duration:
-            command = [tools.ffmpeg, "-nostdin", "-v", "error"]
-            if first:
-                command += ["-ss", f"{first + file.offset:.6f}"]
+            before_it, after_it = jump(first + file.offset if first else 0)
             last = min(last, file.duration) if file.duration else last
-            command += ["-i", str(file.path), "-map", "0:a:0", "-t", f"{last - first:.6f}",
-                        "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
+            command = [tools.ffmpeg, "-nostdin", "-v", "error", *before_it, "-i", str(file.path), "-map", "0:a:0", *after_it,
+                       "-t", f"{last - first:.6f}", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
             code, output, messages = _execute(command, tools, f"Listening to {file.path}",
                                               options=IN_BACKGROUND)
             if code:
