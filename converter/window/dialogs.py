@@ -1,4 +1,4 @@
-"""The Opus settings, the tag editor and the window for a new cover."""
+"""The settings of the encoder, the tag editor and the window for a new cover."""
 
 import copy
 from dataclasses import replace
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import engine
-from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
+from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books import settings, suggestions
 from converter.books.fields import (
     COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column,
@@ -28,11 +28,12 @@ from converter.window.widgets import (
     DateButton, LongText, MessageBox, NumberBox, OkCancel, Picture, WholeRows, is_number, line_up, wrap)
 
 
-# ---------------------------------------------------------------- Opus settings
+# ---------------------------------------------------------------- encoder settings
 
-class OpusDialog(QDialog):
-    """All options of the Opus encoder. The three that matter most are always visible.
+class EncoderDialog(QDialog):
+    """Opus or AAC, with their options. The three of Opus that matter most are always visible.
 
+    chosen has the settings of one encoder, and other those of the other one, which are kept as well.
     size(settings) gives a line about the size of the books with these settings.
     """
 
@@ -40,26 +41,16 @@ class OpusDialog(QDialog):
              "frame_length": "frame length", "packet_loss": "packet loss",
              "dtx": "discontinuous transmission", "disable_phase_inversion": "phase inversion"}
 
-    def __init__(self, chosen, parent=None, size=None):
+    def __init__(self, chosen, parent=None, size=None, other=None):
         super().__init__(parent)
-        self.setWindowTitle("Opus settings")
+        self.setWindowTitle("Encoder settings")
         self.size_of = size or (lambda _: "")
 
-        self.bitrate, self.bitrate_box = QSlider(Qt.Horizontal), QSpinBox()
-        for control in (self.bitrate, self.bitrate_box):
-            control.setRange(6, 256)
-        self.bitrate_box.setSuffix(" kbps")
-        self.bitrate.valueChanged.connect(self.bitrate_box.setValue)
-        self.bitrate_box.valueChanged.connect(self.bitrate.setValue)
-        self.bitrates = {}
-        quick = QHBoxLayout()
-        for number in (24, 32, 48, 64):
-            button = QPushButton(str(number), checkable=True, autoDefault=False)
-            button.setAccessibleName(f"{number} kbps")
-            button.clicked.connect(lambda _, n=number: self._pick(n))
-            quick.addWidget(button)
-            self.bitrates[number] = button
-        quick.addStretch()
+        self.encoder = QComboBox()
+        self.encoder.addItem("Opus (recommended)", "opus")
+        self.encoder.addItem("AAC (plays everywhere)", "aac")
+        self.bitrate, self.bitrate_box, self.bitrates, quick = self._bitrates(6, 256, (24, 32, 48, 64))
+        self.aac_bitrate, aac_box, self.aac_bitrates, aac_quick = self._bitrates(16, 320, (48, 64, 96, 128))
         self.mode, self.container, self.bandwidth = QComboBox(), QComboBox(), QComboBox()
         for box, choices in ((self.mode, MODES), (self.bandwidth, BANDWIDTHS),
                              (self.container, [(".m4b", "m4b"), (".opus", "opus")])):
@@ -68,7 +59,6 @@ class OpusDialog(QDialog):
         self.size_text = QLabel()
 
         top = QGridLayout()
-        top.setColumnStretch(1, 1)
         self._row(top, 0, "Bitrate:", self.bitrate, self.bitrate_box)
         top.addLayout(quick, 1, 1, 1, 2)
         self._hint(top, 2, "Recommended for speech: 32 kbps.")
@@ -80,7 +70,18 @@ class OpusDialog(QDialog):
         self._row(top, 5, "File type:", self.container, None)
         self._hint(top, 6, "Recommended: .m4b, for the widest tag support. Use .opus for players "
                            "that cannot play Opus in m4b.")
-        self._row(top, 7, "Size:", self.size_text, None)
+
+        head, aac, foot = QGridLayout(), QGridLayout(), QGridLayout()
+        self._row(head, 0, "Encoder:", self.encoder, None)
+        self._hint(head, 1, "AAC is for players that do not know Opus. At 32 kbps, Opus sounds clearly better.")
+        self._row(aac, 0, "Bitrate:", self.aac_bitrate, aac_box)
+        aac.addLayout(aac_quick, 1, 1, 1, 2)
+        self._hint(aac, 2, "Recommended for speech: 64 kbps. The file type is always .m4b.")
+        self._row(foot, 0, "Size:", self.size_text, None)
+        captions = max(self.fontMetrics().horizontalAdvance(text) for text in ("Encoder mode:", "Bitrate:"))
+        for grid in (head, top, aac, foot):
+            grid.setColumnMinimumWidth(0, captions)
+            grid.setColumnStretch(1, 1)
 
         self.vbr = QCheckBox("Variable bitrate")
         self.constrained = QCheckBox("Constrain the bitrate")
@@ -129,20 +130,32 @@ class OpusDialog(QDialog):
         line.addWidget(self.fold)
         line.addWidget(self.changes, 1)
 
-        buttons = OkCancel(self, lambda: self.show_settings(OpusSettings()))
+        buttons = OkCancel(self, lambda: self.show_settings(type(self.settings())()))
         self.restore = buttons.restore
 
         layout = QVBoxLayout(self)
-        layout.addLayout(top)
-        layout.addLayout(line)
-        layout.addWidget(self.advanced)
+        self.opus_options, self.aac_options = QWidget(), QWidget()
+        inside = QVBoxLayout(self.opus_options)
+        inside.addLayout(top)
+        inside.addLayout(line)
+        inside.addWidget(self.advanced)
+        inside.setContentsMargins(0, 0, 0, 0)
+        aac.setContentsMargins(0, 0, 0, 0)
+        self.aac_options.setLayout(aac)
+        layout.addLayout(head)
+        layout.addWidget(self.opus_options)
+        layout.addWidget(self.aac_options)
+        layout.addLayout(foot)
         layout.addStretch()
         layout.addWidget(buttons)
         self.setMinimumWidth(500)
+        if other:
+            self.show_settings(other)
         self.show_settings(chosen)
         self.fold.setChecked(bool(self.differences(self.NAMES)))
         self._unfold(self.fold.isChecked())
-        for signal in (self.bitrate.valueChanged, self.mode.currentIndexChanged,
+        self.encoder.currentIndexChanged.connect(self._encoder_changed)
+        for signal in (self.bitrate.valueChanged, self.aac_bitrate.valueChanged, self.mode.currentIndexChanged,
                        self.container.currentIndexChanged, self.bandwidth.currentIndexChanged,
                        self.vbr.toggled, self.constrained.toggled, self.complexity.valueChanged,
                        self.frame.valueChanged, self.loss.valueChanged, self.dtx.toggled,
@@ -150,9 +163,36 @@ class OpusDialog(QDialog):
             signal.connect(self._changed)
         follow(self, self._color)
 
-    def _pick(self, bitrate):
-        self.bitrate.setValue(bitrate)
+    def _bitrates(self, low, high, numbers):
+        """A slider, a field and buttons for the same number."""
+        slider, box, buttons, quick = QSlider(Qt.Horizontal), QSpinBox(), {}, QHBoxLayout()
+        for control in (slider, box):
+            control.setRange(low, high)
+        box.setSuffix(" kbps")
+        slider.valueChanged.connect(box.setValue)
+        box.valueChanged.connect(slider.setValue)
+
+        def pick(number):
+            slider.setValue(number)
+            self._changed()
+        for number in numbers:
+            button = QPushButton(str(number), checkable=True, autoDefault=False)
+            button.setAccessibleName(f"{number} kbps")
+            button.clicked.connect(lambda _, n=number: pick(n))
+            quick.addWidget(button)
+            buttons[number] = button
+        quick.addStretch()
+        return slider, box, buttons, quick
+
+    def _encoder_changed(self):
+        self._show_encoder()
         self._changed()
+        QTimer.singleShot(0, self, self.adjustSize)
+
+    def _show_encoder(self):
+        aac = self.encoder.currentData() == "aac"
+        self.opus_options.setVisible(not aac)
+        self.aac_options.setVisible(aac)
 
     def _unfold(self, on):
         self.fold.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
@@ -162,7 +202,7 @@ class OpusDialog(QDialog):
 
     def differences(self, names):
         """What is not as in the defaults, as text."""
-        now, usual, texts = self.settings(), OpusSettings(), []
+        now, usual, texts = self.opus(), OpusSettings(), []
         for name in names:
             value = getattr(now, name)
             if value == getattr(usual, name):
@@ -183,25 +223,23 @@ class OpusDialog(QDialog):
         return texts
 
     def _color(self):
-        for number, button in self.bitrates.items():
-            chosen = number == self.bitrate.value()
+        for button in (*self.bitrates.values(), *self.aac_bitrates.values()):
             usual, palette = self.palette(), QPalette()
-            if chosen:      # a pressed button alone is hard to see on a dark background
+            if button.isChecked():      # a pressed button alone is hard to see on a dark background
                 palette.setColor(QPalette.Button, usual.color(QPalette.Active, QPalette.Highlight))
                 palette.setColor(QPalette.ButtonText,
                                  usual.color(QPalette.Active, QPalette.HighlightedText))
             button.setPalette(palette)
 
     def _changed(self, *_):
-        for number, button in self.bitrates.items():
-            button.setChecked(number == self.bitrate.value())
+        for slider, buttons in ((self.bitrate, self.bitrates), (self.aac_bitrate, self.aac_bitrates)):
+            for number, button in buttons.items():
+                button.setChecked(number == slider.value())
         self._color()
         self.size_text.setText(self.size_of(self.settings()) or "No books in the list")
         advanced = self.differences(self.NAMES)
         self.changes.setText("changed: " + ", ".join(advanced) if advanced else "all as usual")
-        everything = self.differences({"bitrate": "bitrate", "mode": "encoder mode",
-                                       "container": "file type", **self.NAMES})
-        self.restore.setEnabled(bool(everything))
+        self.restore.setEnabled(self.settings() != type(self.settings())())
 
     @staticmethod
     def _hint(grid, row, text, column=1):
@@ -230,6 +268,13 @@ class OpusDialog(QDialog):
             value.setMinimumWidth(80)
 
     def show_settings(self, s):
+        """Those of one encoder, which becomes the chosen one."""
+        self.encoder.setCurrentIndex(self.encoder.findData(s.codec))
+        self._show_encoder()
+        if isinstance(s, AacSettings):
+            self.aac_bitrate.setValue(s.bitrate)
+            self._changed()
+            return
         self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode)))
         self.bandwidth.setCurrentIndex(max(0, self.bandwidth.findData(s.bandwidth)))
         self.container.setCurrentIndex(max(0, self.container.findData(s.container)))
@@ -246,6 +291,13 @@ class OpusDialog(QDialog):
         self._changed()
 
     def settings(self):
+        """Those of the chosen encoder."""
+        return self.aac() if self.encoder.currentData() == "aac" else self.opus()
+
+    def aac(self):
+        return AacSettings(self.aac_bitrate.value())
+
+    def opus(self):
         vbr = "off"
         if self.vbr.isChecked():
             vbr = "constrained" if self.constrained.isChecked() else "on"

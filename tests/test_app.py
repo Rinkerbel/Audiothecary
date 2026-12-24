@@ -21,7 +21,7 @@ from converter.books.fields import Field, default_columns, default_fields, info_
 from converter.online import lookup, source_files
 from converter.window import app
 from converter.window.cover_options import convert
-from converter.window.dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
+from converter.window.dialogs import ColumnsDialog, CoverDialog, FieldsDialog, EncoderDialog, TagEditor
 from test_source_files import made
 from converter.books.settings import load_columns, load_fields, save_columns, save_fields
 from converter.books.sizes import size_text
@@ -111,11 +111,11 @@ def test_settings_window_gives_back_what_it_was_given(window):
             OpusSettings("opus", "auto", "superwideband", 48, "constrained", 5, 40, 5, True, True),
             OpusSettings("m4b", "voice", "wideband", 24, "off", 9, 60, 5, True),
             OpusSettings("m4b", "music", "fullband", 96, "constrained", 10, 2.5, 5, True)]:
-        assert OpusDialog(settings).settings() == settings
+        assert EncoderDialog(settings).settings() == settings
 
 
 def test_every_option_is_available_in_every_mode(window):
-    dialog = OpusDialog(OpusSettings())
+    dialog = EncoderDialog(OpusSettings())
     for index in range(dialog.mode.count()):
         dialog.mode.setCurrentIndex(index)
         assert all(w.isEnabled() for w in (dialog.constrained, dialog.loss, dialog.dtx))
@@ -125,7 +125,7 @@ def test_every_option_is_available_in_every_mode(window):
 
 def test_opus_window(window, m4b):
     sizes = []
-    dialog = OpusDialog(OpusSettings(), size=lambda s: sizes.append(s.bitrate) or f"{s.bitrate}")
+    dialog = EncoderDialog(OpusSettings(), size=lambda s: sizes.append(s.bitrate) or f"{s.bitrate}")
     dialog.show()
     assert not dialog.advanced.isVisible() and dialog.changes.text() == "all as usual"
     assert dialog.bitrates[32].isChecked() and not dialog.restore.isEnabled()
@@ -142,7 +142,7 @@ def test_opus_window(window, m4b):
     dialog.restore.click()
     assert dialog.settings() == OpusSettings() and dialog.bitrates[32].isChecked()
     dialog.reject()
-    changed = OpusDialog(OpusSettings(complexity=5))
+    changed = EncoderDialog(OpusSettings(complexity=5))
     changed.show()
     assert changed.advanced.isVisible()         # what differs is not hidden
     changed.reject()

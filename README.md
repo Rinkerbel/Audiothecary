@@ -1,6 +1,6 @@
 # Voice Audiobook Converter
 
-Converts audiobooks to Opus for the Voice player and keeps the tags, chapters and cover.
+Converts audiobooks to Opus or AAC for the Voice player and keeps the tags, chapters and cover.
 
 ## Start it
 
@@ -28,11 +28,22 @@ too. That bar turns red if a book failed, and stays until you go to the window.
 from the beginning.
 
 **Save to** also has two other places. **Next to the originals** puts every book in the folder of its original,
-with ` (Opus)` in the name. **Replace the originals** moves each original to the recycle bin, but only after its
+with ` (Opus)` or ` (AAC)` in the name. **Replace the originals** moves each original to the recycle bin, but only after its
 new file is finished. The app asks before every run, and this has to be chosen again after a restart.
 
 Otherwise, converting only reads the originals and never changes them. Every finished book is compared with its original (tags,
 cover, chapters and length), and one that does not match is reported as failed and not kept.
+
+## Opus or AAC
+
+**Encoder settings…** has both encoders, each with its own settings.
+
+- **Opus** is the usual choice. It sounds good for speech at 32 kbps, and Voice plays it.
+- **AAC** is for players that do not know Opus. It needs about 64 kbps. At 32 kbps, Opus sounds clearly better. AAC
+  always goes into an `.m4b` file. It keeps the sample rate of the original, up to 48 kHz, and mono stays mono.
+
+After you change the encoder, books that have a converted file already still count as converted. Tick **Allow
+overwriting** to convert them again. The app never overwrites an `.m4b` file with AAC that it did not make itself.
 
 ## Books in several files
 

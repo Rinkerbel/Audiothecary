@@ -39,7 +39,7 @@ from converter.window import check_window, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, Value
 from converter.window.check_dialog import CheckDialog
 from converter.window.covers import Covers
-from converter.window.dialogs import ColumnsDialog, CoverDialog, OpusDialog, TagEditor
+from converter.window.dialogs import ColumnsDialog, CoverDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.join_dialog import JoinDialog
 from converter.window.listen_books import ListenToBooks
@@ -161,7 +161,7 @@ class Window(QMainWindow):
         self.was_stopped, self.grown = False, 0
         self.reading, self.running = 0, False
         self.stop, self.closing = threading.Event(), threading.Event()
-        self.settings = settings.load_opus(self.store)
+        self.settings, _ = settings.load_encoders(self.store)
 
         self.signals = Signals()
         self.signals.book_read.connect(self._book_read)
@@ -330,9 +330,9 @@ class Window(QMainWindow):
             lambda on: self.store.setValue("Conversion/keep_folders", on))
         self.keep_folders.toggled.connect(self._refresh)
         self.summary = Value()
-        self.opus_button = QPushButton("Opus settings…")
-        self.opus_button.clicked.connect(self._edit_settings)
-        give_icon(self.opus_button, "settings")
+        self.encoder_button = QPushButton("Encoder settings…")
+        self.encoder_button.clicked.connect(self._edit_settings)
+        give_icon(self.encoder_button, "settings")
 
         self.replace = QCheckBox("Allow overwriting")
         self.replace.toggled.connect(self._refresh)
@@ -368,7 +368,7 @@ class Window(QMainWindow):
         encoder.addWidget(self.processes_label)
         encoder.addWidget(self.processes)
         encoder.addSpacing(20)
-        encoder.addWidget(self.opus_button)
+        encoder.addWidget(self.encoder_button)
 
         # For everything together. Each book has its own bar in the list. Without work, there is none.
         self.total, self.total_percent, self.left = ProgressBar(12), QLabel(), QLabel()
@@ -533,15 +533,16 @@ class Window(QMainWindow):
             if not rows:
                 return ""
             old = sum(row.book.size for row in rows)
-            new = sum(chosen.estimate(self._work(row), row.book.cover_size) for row in rows)
+            new = sum(self._estimate(row, chosen) for row in rows)
             which = ("the whole list" if len(rows) == len(self.rows) and len(rows) > 1 else
                      "the selected book" if len(rows) == 1 else f"{len(rows)} selected books")
             return f"{size_text(old)} to about {size_text(new)} for {which}"
 
-        dialog = OpusDialog(self.settings, self, size)
+        dialog = EncoderDialog(self.settings, self, size, settings.load_encoders(self.store)[1])
         if dialog.exec():
             self.settings = dialog.settings()
-            settings.save_opus(self.store, self.settings)
+            settings.save_encoders(self.store, self.settings, dialog.opus(), dialog.aac())
+            self._show_place()
             self._refresh()
 
     def _find_ffmpeg(self):
@@ -1266,6 +1267,10 @@ class Window(QMainWindow):
         """Seconds of audio to convert for this book."""
         return row.book.duration
 
+    def _estimate(self, row, chosen):
+        """The size that this book would get with these settings."""
+        return chosen.estimate(self._work(row), row.book.cover_size, row.book.sample_rate, row.book.channels)
+
     def _refresh(self):
         self.look_again.start()
         self.summary.show_text(self.settings.summary())
@@ -1273,7 +1278,7 @@ class Window(QMainWindow):
             self._look_at_targets()
         size = new = 0
         for row in self.rows:
-            row.estimate = self.settings.estimate(self._work(row), row.book.cover_size)
+            row.estimate = self._estimate(row, self.settings)
             size, new = size + row.book.size, new + (row.new_size or row.estimate)
         self.model.refresh()
         text = f"{len(self.rows)} book{'' if len(self.rows) == 1 else 's'}"
@@ -1286,7 +1291,7 @@ class Window(QMainWindow):
             widget.setEnabled(not self.running and self.tools is not None)
         self.clear.setEnabled(not self.running and bool(self.rows))
         self.check.setEnabled(not self.running and bool(self.rows))
-        for widget in (self.opus_button, self.replace, self.split, self.processes, self.place,
+        for widget in (self.encoder_button, self.replace, self.split, self.processes, self.place,
                        self.output, self.browse):
             widget.setEnabled(not self.running)
         self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
@@ -1333,7 +1338,7 @@ class Window(QMainWindow):
         for widget in (self.output, self.browse, self.open_output):
             widget.setVisible(in_folder)
         self.about_place.setVisible(not in_folder)
-        self.about_place.setText("The new files get (Opus) in their names."
+        self.about_place.setText(f"The new files get{engine.beside(self.settings)} in their names."
                                  if self._where() == engine.NEXT_TO else
                                  "The originals go to the recycle bin.")
 
@@ -1351,7 +1356,7 @@ class Window(QMainWindow):
             if row.status == MISSING and target is None:
                 row.there = False
                 continue
-            in_place = self._where() == engine.REPLACE and engine.is_converted(row.book)
+            in_place = self._where() == engine.REPLACE and engine.is_converted(row.book, self.settings)
             size = (target.stat().st_size if target and target.is_file()
                     and (in_place or target.resolve() not in originals) else 0)
             row.there = bool(size) and not in_place
@@ -1361,7 +1366,7 @@ class Window(QMainWindow):
                     row.status, row.detail = "Ready", ""
             if row.status in ("Ready", "Already converted"):
                 row.status = "Already converted" if size else "Ready"
-                row.detail = ("" if not size else "This file is Opus already." if in_place
+                row.detail = ("" if not size else f"This file is {self.settings.name} already." if in_place
                               else f"Already there: {target}")
             # A file that will be replaced only tells the new size if it was made the same way.
             same = not self.replace.isChecked() or row.made == self._made_with(target)
@@ -1461,7 +1466,7 @@ class Window(QMainWindow):
     def _targets(self, again=None):
         """Where each book goes. Always planned for the whole list, so that names stay the same.
 
-        again says whether books are encoded again that are Opus already.
+        again says whether books are encoded again that are converted already.
         """
         again = self.replace.isChecked() if again is None else again
         output = Path(self.output.text().strip()).expanduser()
@@ -1532,7 +1537,7 @@ class Window(QMainWindow):
                 row.detail = "The output would replace an original. Choose another output folder."
                 continue
             # An original that will be replaced is there too, but is not converted yet.
-            there = target.exists() and (not replacing or engine.is_converted(row.book))
+            there = target.exists() and (not replacing or engine.is_converted(row.book, self.settings))
             if there and not self.replace.isChecked() and not row.has_unsaved_edits():
                 row.status, row.detail = "Already converted", f"Already there: {target}"
             else:
@@ -1682,7 +1687,8 @@ class Window(QMainWindow):
                 if replacing:
                     stage(engine.REPLACING)
                     originals = row.book.originals
-                    engine.replace_original(originals, place, target, self._trash)
+                    engine.replace_original(originals, place, target, self._trash,
+                                            engine.beside(settings))
                     log("Moved the original to the recycle bin" if len(originals) == 1
                         else f"Moved {len(originals)} files to the recycle bin")
                     self.signals.replaced.emit(

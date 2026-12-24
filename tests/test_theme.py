@@ -12,7 +12,7 @@ from converter.audio.engine import OpusSettings
 from converter.online import lookup
 from converter.online.source_files import State
 from converter.window import app, theme
-from converter.window.dialogs import OpusDialog, TagEditor
+from converter.window.dialogs import EncoderDialog, TagEditor
 from converter.window.source_dialog import SourcesDialog
 from converter.window.table import Row
 from converter.window.widgets import Calendar, DateButton
@@ -73,7 +73,7 @@ def test_main_window(switch, tmp_path, view):
 
 
 @pytest.mark.parametrize("make", [
-    Calendar, lambda: OpusDialog(OpusSettings()), lambda: QCheckBox("x"),
+    Calendar, lambda: EncoderDialog(OpusSettings()), lambda: QCheckBox("x"),
     lambda: TagEditor([make_book(title="x", DATE="2020-01-01")])], ids="calendar opus box tags".split())
 def test_other_windows(switch, make):
     same_after_a_switch(switch, make)

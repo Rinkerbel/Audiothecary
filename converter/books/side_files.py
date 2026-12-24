@@ -141,7 +141,7 @@ def read(book):
     folder = book.originals[0].parent
     files, own = _names(folder), {path.name.casefold() for path in book.originals}
     others = [name for name, path in files.items() if path.suffix.lower() in engine.EXTENSIONS and name not in own
-              and not engine._made_beside(path.stem, [file.name for file in files.values()])]
+              and not engine._made_beside(path, [file.name for file in files.values()])]
     stem = "" if book.files else book.path.stem.casefold()
     wanted = []
     for ending in (".json", ".metadata.json", ".opf"):

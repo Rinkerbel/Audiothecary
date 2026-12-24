@@ -13,7 +13,7 @@ from converter.audio import engine
 from converter.audio.engine import Book, OpusSettings
 from converter.books.fields import default_fields
 from converter.window.book_info import Value
-from converter.window.dialogs import OpusDialog, TagEditor
+from converter.window.dialogs import EncoderDialog, TagEditor
 from converter.window.join_dialog import JoinDialog
 from converter.window.lookup_dialog import LookupDialog, Online
 from converter.window.source_dialog import SourcesDialog
@@ -24,7 +24,7 @@ from converter.window.widgets import CutTips, wrap
 
 def test_the_opus_settings_say_everything_once(window):  # noqa: F811
     # With a changed option, so that the advanced ones are open.
-    dialog = OpusDialog(OpusSettings(dtx=True, complexity=5))
+    dialog = EncoderDialog(OpusSettings(dtx=True, complexity=5))
     dialog.show()
     visible = {wrap(w.text()) for kind in (QLabel, QAbstractButton) for w in dialog.findChildren(kind)
                if w.isVisible() and w.text()}
@@ -74,7 +74,7 @@ def test_every_tooltip_can_wrap(window, tmp_path, monkeypatch):  # noqa: F811
     for source in test_lookup.DEFAULTS:         # the window of the lookup starts to search by itself
         monkeypatch.setattr(type(source), "search", lambda *_: [])
     book = Book(tmp_path / "x.m4b", duration=100, chapters=[(0, "One")])
-    dialogs = [OpusDialog(OpusSettings()), TagEditor([book]), TagEditor([book, replace(book)]),
+    dialogs = [EncoderDialog(OpusSettings()), TagEditor([book]), TagEditor([book, replace(book)]),
                LookupDialog([book, replace(book)], default_fields(), Online(sources={
                    s.name: s for s in test_lookup.DEFAULTS})), JoinDialog([book, replace(book)]), SourcesDialog()]
     for place in (window, *dialogs):
@@ -104,7 +104,7 @@ def is_highlighted(button):
 def test_no_button_is_highlighted(window, tmp_path):  # noqa: F811
     book = Book(tmp_path / "x.m4b", duration=100)
     window.show()
-    for place in (window, OpusDialog(OpusSettings()), TagEditor([book]), JoinDialog([book, replace(book)])):
+    for place in (window, EncoderDialog(OpusSettings()), TagEditor([book]), JoinDialog([book, replace(book)])):
         place.show()
         QApplication.processEvents()
         buttons = place.findChildren(QPushButton)

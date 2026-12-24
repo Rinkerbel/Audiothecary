@@ -34,6 +34,11 @@ The text under a version becomes the text of its release on GitHub.
   What you type yourself, such as an ISBN, is searched as it is and nothing else.
 - **Show converted file** is no longer offered for a book that was not converted, if its original has the name that
   the new file will get.
+- **AAC is a second encoder,** for players that do not know Opus. Choose it in **Encoder settings…**, the new name of
+  Opus settings. It starts at 64 kbps and always makes `.m4b` files. Opus stays the usual choice, because it sounds
+  clearly better at 32 kbps.
+- The app no longer overwrites a book in the output folder that it did not make itself, also with **Allow
+  overwriting**.
 - **Ctrl+Z undoes the last edit in the list, and Ctrl+Y brings it back.** That goes for everything that you change in
   one or many books, such as tags, covers and chapters, and for books that you removed from the list. It never changes
   a file, so press **Update tags** again if the old tags should be in there.

@@ -13,7 +13,7 @@ VERSION = 1
 # What reading a file gives. With it, the book can be shown without its file.
 FACTS = ("size", "modified", "duration", "codec", "bitrate", "channels", "channel_layout",
          "sample_rate", "profile", "container", "offset", "track_language", "file_tags",
-         "file_chapters", "file_has_cover", "file_cover_size")
+         "file_chapters", "file_has_cover", "file_cover_size", "made_here")
 
 
 def _save(file):
@@ -26,7 +26,8 @@ def _load(facts):
                 chapters=[(float(start), str(name)) for start, name in facts["file_chapters"]])
     for name in FACTS:
         if name != "file_chapters":
-            setattr(book, name, facts[name])
+            # Lists of version 1.6 and older do not have the last one.
+            setattr(book, name, facts.get(name, False) if name == "made_here" else facts[name])
     book.has_cover = book.file_has_cover
     book.tags = {name: list(values) for name, values in book.file_tags.items()}
     engine._fill_in(book)

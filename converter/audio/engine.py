@@ -1,4 +1,4 @@
-"""Converts audiobooks to Opus for the Voice player. No window code in here.
+"""Converts audiobooks to Opus or AAC for the Voice player. No window code in here.
 
 ffmpeg encodes the audio and writes the chapters. mutagen writes the tags and the cover, because
 ffmpeg silently drops custom tags such as SERIES when it writes m4b. Every finished book is then
@@ -22,7 +22,9 @@ from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
+from fractions import Fraction
 from pathlib import Path
+from typing import ClassVar
 
 from mutagen import MutagenError
 from mutagen.flac import Picture
@@ -37,7 +39,7 @@ from converter.books.languages import language_code
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.7-rc4"
+VERSION = "1.7-rc5"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
 
@@ -87,6 +89,9 @@ class OpusSettings:
     dtx: bool = False
     disable_phase_inversion: bool = False
 
+    name: ClassVar = "Opus"
+    codec: ClassVar = "opus"        # what ffprobe calls it
+
     @classmethod
     def from_saved(cls, saved):
         """Settings from a dictionary, also one that an older version of this app wrote."""
@@ -98,7 +103,15 @@ class OpusSettings:
         names = {f.name for f in fields(cls)}
         return cls(**{name: value for name, value in saved.items() if name in names})
 
-    def ffmpeg_args(self):
+    def cutting(self, rate):
+        """For encoding in parts: how long a packet is in seconds, at every how many of them the sound can be
+        cut, and with how many a part starts early."""
+        frame = self.frame_length / 1000
+        grid = math.lcm(20, math.ceil(self.frame_length)) / 1000 if frame >= 0.02 else 0.02
+        return frame, round(grid / frame), round(RUN_UP / frame)
+
+    def ffmpeg_args(self, rate=48000):
+        """rate is that of the original, here and in the other functions."""
         args = [
             "-c:a", "libopus",
             "-ar", "48000",
@@ -118,7 +131,7 @@ class OpusSettings:
             args += ["-dtx", "1"]
         return args
 
-    def estimate(self, seconds, cover=0):
+    def estimate(self, seconds, cover=0, rate=48000, channels=2):
         """The size to expect in bytes: the audio, the cover and what the container adds per packet."""
         # With a variable bitrate, Opus does not land exactly on the target. These are measured with
         # narration. At 32 kbps it was 0.95 to 1 for eleven long books and 0.85 to 0.93 for shorter ones.
@@ -135,6 +148,47 @@ class OpusSettings:
         mode = {"on": "VBR", "constrained": "constrained VBR", "off": "CBR"}[self.vbr]
         return (f"Opus in .{self.container}, {self.mode} mode, {self.bitrate} kbps {mode}, "
                 f"complexity {self.complexity}, {self.frame_length:g} ms frames")
+
+
+AAC_RATES = 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000
+AAC_FRAME = 1024        # samples in a packet. The first packet is only there to start the decoder.
+AAC_RUN_UP = 30         # packets that a part starts early, see RUN_UP
+
+
+@dataclass
+class AacSettings:
+    bitrate: int = 64               # kbps
+
+    name: ClassVar = "AAC"
+    codec: ClassVar = "aac"
+    container: ClassVar = "m4b"
+
+    @staticmethod
+    def rate(rate):
+        """The sample rate of the new file: that of the original, or the next one that AAC has."""
+        return next((r for r in AAC_RATES if r >= rate), AAC_RATES[-1]) if rate else 44100
+
+    def cutting(self, rate):
+        """See OpusSettings. A part has to begin at a whole sample, before and after a change of the rate."""
+        new = self.rate(rate)
+        step = Fraction(AAC_FRAME * (rate or new), new).denominator
+        return AAC_FRAME / new, step, math.ceil(AAC_RUN_UP / step) * step
+
+    def ffmpeg_args(self, rate=44100):
+        return ["-c:a", "aac", "-ar", str(self.rate(rate)), "-b:a", f"{self.bitrate}k"]
+
+    def estimate(self, seconds, cover=0, rate=44100, channels=2):
+        """The size to expect in bytes: the audio, the cover and 4 bytes in a table for every packet."""
+        rate = self.rate(rate)
+        # A packet has at most 6144 bits for every channel.
+        bitrate = min(self.bitrate * 1000, 6144 * min(channels or 2, 2) * rate / AAC_FRAME)
+        return seconds * (bitrate / 8 + 4 * rate / AAC_FRAME) + cover
+
+    def summary(self):
+        return f"AAC in .m4b, {self.bitrate} kbps"
+
+
+ENCODERS = OpusSettings, AacSettings
 
 
 # ---------------------------------------------------------------- ffmpeg
@@ -485,6 +539,7 @@ class Book:
     has_cover: bool = False
     file_has_cover: bool = False
     file_cover_size: int = 0
+    made_here: bool = False         # whether the file says that this app made it
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
     file_chapters: list = field(default_factory=list)   # as they are in the file
     # What is left to look at after finding chapters by listening, see doubts and not_heard.
@@ -797,6 +852,7 @@ def read_book(path, tools, subfolder=Path()):
         book.file_tags = _mp4_to_names(atoms) or {
             name: values for name, values in from_ffprobe.items() if name != "LANGUAGE"}
         if atoms.get("\xa9too") == [MAKER]:
+            book.made_here = True
             book.file_tags = _join_date(_without_derived(book.file_tags))
             if "GENRE" in book.file_tags:
                 book.file_tags["GENRE"] = _split_genres(book.file_tags["GENRE"])
@@ -806,6 +862,7 @@ def read_book(path, tools, subfolder=Path()):
         opus = OggOpus(path)
         book.file_tags = _keep({key.upper(): list(opus[key]) for key in opus.keys()})
         if opus.get("ENCODER") == [MAKER]:
+            book.made_here = True
             book.file_tags = _join_date(_without_derived(book.file_tags))
         book.has_cover = "metadata_block_picture" in opus
     else:
@@ -867,22 +924,34 @@ def find_books(paths, output_dir=None):
             for name in sorted(names):
                 file = Path(folder) / name
                 if (file.suffix.lower() in EXTENSIONS and not name.startswith(".")
-                        and not _made_beside(file.stem, names)):
+                        and not _made_beside(file, names)):
                     found.append((file, Path(folder).relative_to(path)))
     return found
 
 
 # What the name of a converted book ends with if it is next to its original, and while it is made.
-BESIDE, UNFINISHED = " (Opus)", " (converting)"
+UNFINISHED = " (converting)"
 
 
-def _made_beside(stem, names):
+def beside(settings):
+    return f" ({settings.name})"
+
+
+def _made_beside(file, names):
     """Whether this is a converted book next to its original, or what a crash left of one."""
-    if stem.endswith(UNFINISHED):
+    if file.stem.endswith(UNFINISHED):
         return True
-    match = re.fullmatch(r"(.+?)(?: \(first \d+ min\))?(?: \(\d+\))?" + re.escape(BESIDE), stem)
-    return bool(match) and any(
-        Path(name).stem == match[1] and Path(name).suffix.lower() in EXTENSIONS for name in names)
+    match = re.fullmatch(r"(.+?)(?: \(first \d+ min\))?(?: \(\d+\))? \((Opus|AAC)\)", file.stem)
+    if not match or not any(
+            Path(name).stem == match[1] and Path(name).suffix.lower() in EXTENSIONS for name in names):
+        return False
+    if match[2] == "Opus":
+        return True
+    # Many originals are AAC, so one of them could have such a name too.
+    try:
+        return (MP4(file).tags or {}).get("\xa9too") == [MAKER]
+    except (MutagenError, OSError):
+        return False
 
 
 # ---------------------------------------------------------------- converting
@@ -890,9 +959,14 @@ def _made_beside(stem, names):
 FOLDER, NEXT_TO, REPLACE = "folder", "next to", "replace"      # where the converted books go
 
 
-def is_converted(book):
-    """Whether this file could have been made here, so that only its tags need a change."""
-    return book.codec == "opus" and _kind(book.path) != "other"
+def _could_be_ours(book):
+    """Whether this app may have made this file. Many originals are AAC, so there it has to say so."""
+    return _kind(book.path) != "other" and (book.codec == "opus" or book.codec == "aac" and book.made_here)
+
+
+def is_converted(book, settings):
+    """Whether this file is what converting would give, so that only its tags need a change."""
+    return book.codec == settings.codec and _could_be_ours(book)
 
 
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
@@ -900,21 +974,21 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
-    and never takes the file of another book for its own. again says that books that are Opus
-    already are encoded once more.
+    and never takes the file of another book for its own. again says that books that are
+    converted already are encoded once more.
     """
     def key(path):
         return os.path.normcase(path)
 
     def candidates(book):
         ending = "." + settings.container
-        if where == REPLACE and is_converted(book) and not again:
+        if where == REPLACE and is_converted(book, settings) and not again:
             ending = book.path.suffix       # only its tags can change
         stem = book.path.stem
         folder = book.path.parent
         if where == FOLDER:
             folder = Path(output_dir) / book.subfolder if keep_folders else Path(output_dir)
-        extra = BESIDE if where == NEXT_TO else ""
+        extra = beside(settings) if where == NEXT_TO else ""
         yield folder / f"{stem}{extra}{ending}"
         for number in range(2, 100_000):
             yield folder / f"{stem} ({number}){extra}{ending}"
@@ -943,17 +1017,18 @@ def unfinished(target):
     return target.with_name(target.stem + UNFINISHED + target.suffix)
 
 
-def replace_original(originals, new, target, trash):
+def replace_original(originals, new, target, trash, extra=" (Opus)"):
     """Put the finished file new in the place of the originals, which go to the recycle bin.
 
-    trash(path) says whether that worked. At every moment there is at least one complete book.
+    trash(path) says whether that worked. extra is for the name of the new file if that is taken.
+    At every moment there is at least one complete book.
     """
     if target.exists() and not any(os.path.samefile(target, path) for path in originals):
-        _keep_both(new, target)
+        _keep_both(new, target, extra)
         raise ConversionError(f"There is another file called {target.name}, so the original stays.")
     for number, original in enumerate(originals):
         if not trash(original) or original.exists():
-            kept = _keep_both(new, target)
+            kept = _keep_both(new, target, extra)
             what = "The original" if len(originals) == 1 else original.name
             moved = f" {number} of the {len(originals)} files are there already." if number else ""
             raise ConversionError(f"{what} could not be moved to the recycle bin, so it stays.{moved} "
@@ -962,10 +1037,10 @@ def replace_original(originals, new, target, trash):
     return target
 
 
-def _keep_both(new, target):
-    number, kept = 2, target.with_name(target.stem + BESIDE + target.suffix)
+def _keep_both(new, target, extra):
+    number, kept = 2, target.with_name(target.stem + extra + target.suffix)
     while kept.exists():
-        kept = target.with_name(f"{target.stem} ({number}){BESIDE}{target.suffix}")
+        kept = target.with_name(f"{target.stem} ({number}){extra}{target.suffix}")
         number += 1
     os.replace(new, kept)
     return kept
@@ -991,6 +1066,7 @@ def convert(book, target, settings, tools, progress=None, cancelled=None,
     """
     tools = tools.until(cancelled, log)
     _refuse_originals(book, target)
+    _refuse_others(target, tools)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The final name only appears once the book is complete and checked.
     part = target.with_name(target.name + ".part")
@@ -1061,7 +1137,7 @@ class OtherLength(ConversionError):
 def _like_converted(book, target, tools):
     """The book with its exact length, as when it was converted, if it is needed."""
     result = read_book(target, tools)
-    if result.codec != "opus":
+    if not _could_be_ours(result):
         raise ConversionError("The file in the output folder was not made by this app.")
     if book.files:
         return _measured(book, tools)
@@ -1199,6 +1275,21 @@ def _refuse_originals(book, target):
         raise ConversionError("The output would replace the original. Choose another folder.")
 
 
+def _refuse_others(target, tools):
+    """Never write over a book that this app did not make, also if overwriting is allowed."""
+    if not target.is_file():
+        return
+    try:
+        ours = _could_be_ours(read_book(target, tools))
+    except Cancelled:
+        raise
+    except Exception:       # no book, or a broken one
+        return
+    if not ours:
+        raise ConversionError(f"{target.name} is in the output folder already, and this app did not make it. "
+                              "Choose another folder.")
+
+
 def _check(book, part, tools):
     problems = compare(book, part, tools)
     if problems:
@@ -1208,7 +1299,7 @@ def _check(book, part, tools):
 @dataclass
 class _Job:
     book: Book
-    settings: OpusSettings
+    settings: object        # one of ENCODERS
     tools: Tools
     on_progress: object
     log: object
@@ -1236,7 +1327,7 @@ class _Job:
 
 
 def _encoder_args(job):
-    args = job.settings.ffmpeg_args()
+    args = job.settings.ffmpeg_args(job.book.sample_rate)
     return args + ["-ac", "2"] if job.book.channels > 2 else args
 
 
@@ -1270,15 +1361,21 @@ def _chapter_args(job, target, inputs=1):
         path.unlink(missing_ok=True)
 
 
-def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND):
-    """Put finished audio into an m4b file with the chapters of the book."""
+def _copy_with_chapters(job, source, target, priority=IN_BACKGROUND, samples=0):
+    """Put finished audio into an m4b file with the chapters of the book. samples is only for an .aac file,
+    which does not say itself how long it is."""
+    rate = job.settings.rate(job.book.sample_rate) if samples else 0
+    # The first packet comes before the start.
+    early = ["-itsoffset", f"{-AAC_FRAME / rate:.6f}"] if samples else []
     with _chapter_args(job, target) as chapters:
-        command = ["-i", str(source), *chapters, "-map", "0:a:0", "-c", "copy"]
+        command = [*early, "-i", str(source), *chapters, "-map", "0:a:0", "-c", "copy"]
         # "error" hides a harmless warning about the frame size.
         _ffmpeg(job, command + _container_args(job, target), "", level="error", priority=priority)
     if job.settings.container == "m4b":
         _whole_last_packet(target)
-        if _kind(source) == "mp4":
+        if samples:
+            _start_and_end(target, samples, rate)
+        elif _kind(source) == "mp4":
             _same_end(source, target)
 
 
@@ -1555,7 +1652,7 @@ def _sound(book, start=0, end=None):
                      "-map", "[sound]"], skip)
 
 
-def _with_fewer_files(book, starts, grid):
+def _with_fewer_files(book, starts, grid, run_up):
     """More places to cut, so that no part has too many files for one command."""
     if len(book.files) <= MOST_INPUTS:
         return starts
@@ -1565,7 +1662,7 @@ def _with_fewer_files(book, starts, grid):
         if place in edges:
             count += 1
         cut = math.ceil(place / grid) * grid
-        if place in starts or count >= MOST_INPUTS - 8 and cut - found[-1] > 2 * RUN_UP:
+        if place in starts or count >= MOST_INPUTS - 8 and cut - found[-1] > 2 * run_up:
             found.append(place if place in starts else cut)
             # The run-up and the end of a part can reach into some files more.
             count = 0
@@ -1628,8 +1725,8 @@ def _encode_in_parts(job, target, count, pool, queued):
 
     The packets land exactly where they would be if the book had been encoded in one go.
     """
-    frame = job.settings.frame_length / 1000
-    grid = math.lcm(20, math.ceil(job.settings.frame_length)) / 1000 if frame >= 0.02 else 0.02
+    frame, step, run_up = job.settings.cutting(job.book.sample_rate)
+    grid, aac = step * frame, job.settings.codec == "aac"
     job.stage(SEARCHING)
     with job.step(SEARCHING):
         # Less than half the way to the next cut, so that they always stay in order.
@@ -1637,10 +1734,9 @@ def _encode_in_parts(job, target, count, pool, queued):
         moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count, reach),
                            range(1, count))
         starts = _with_fewer_files(
-            job.book, [0] + [round(moment / grid) * grid for moment in moments], grid)
+            job.book, [0] + [round(moment / grid) * grid for moment in moments], grid, run_up * frame)
         count = len(starts)
-    run_up = round(RUN_UP / frame)
-    failed, done = threading.Event(), [0.0] * count
+    failed, done, ends = threading.Event(), [0.0] * count, [0.0] * count
     lengths = [end - start for start, end in zip(starts, [*starts[1:], job.length])]
     job.progress([(0, length) for length in lengths])
     job.log(f"Encoding in {count} parts" + (
@@ -1657,13 +1753,15 @@ def _encode_in_parts(job, target, count, pool, queued):
                     *_encoder_args(job)]
             if not last:
                 args += ["-t", f"{length + early + 0.5:.6f}"]
-            path = Path(folder) / f"{index}.opus"
+            kind = "aac" if aac else "opus"
+            path = Path(folder) / f"{index}.{kind}"
 
             def progress(seconds):
+                ends[index] = seconds
                 done[index] = min(max(0, seconds - early), length)
                 job.progress(list(zip(done, lengths)))
             try:
-                _ffmpeg(job, args + ["-f", "opus", str(path)], f"Part {index + 1}: ", progress,
+                _ffmpeg(job, args + ["-f", "adts" if aac else "opus", str(path)], f"Part {index + 1}: ", progress,
                         failed.is_set)
             except BaseException:
                 failed.set()
@@ -1682,14 +1780,18 @@ def _encode_in_parts(job, target, count, pool, queued):
             raise next((e for e in errors if not isinstance(e, Cancelled)), errors[0])
         job.log("Joining the parts")
         job.stage(JOINING)
-        joined = target if job.settings.container == "opus" else Path(folder) / "joined.opus"
+        joined = target if job.settings.container == "opus" else Path(folder) / ("joined." + job.settings.codec)
+        paths, places, samples = [f.result() for f in futures], [round(s / frame) for s in starts], 0
         with job.step("Joining"):
-            _join([f.result() for f in futures], [round(s / frame) for s in starts], run_up,
-                  round(frame * 48000), joined, job.tools)
+            if aac:
+                samples = _join_aac(paths, places, run_up, round(ends[-1] * AAC_FRAME / frame),
+                                    joined, job.tools)
+            else:
+                _join(paths, places, run_up, round(frame * 48000), joined, job.tools)
         if job.settings.container == "m4b":
             # It is short, and would otherwise wait for the encoders of the next books.
             with job.step("Putting the audio into the m4b file"):
-                _copy_with_chapters(job, joined, target, NO_WINDOW)
+                _copy_with_chapters(job, joined, target, NO_WINDOW, samples)
 
 
 def _read_packets(path):
@@ -1709,6 +1811,37 @@ def _read_packets(path):
             unfinished = not page.complete
             if page.position >= 0:
                 position = page.position
+
+
+def _aac_packets(path):
+    """The packets of an .aac file, each with the header that says how long it is."""
+    data, place, packets = path.read_bytes(), 0, []
+    while place < len(data):
+        head = data[place:place + 6]
+        size = int.from_bytes(head[3:6], "big") >> 5 & 0x1FFF
+        if len(head) < 6 or head[0] != 0xFF or size < 7 or place + size > len(data):
+            raise ConversionError("A part is damaged.")
+        packets.append(data[place:place + size])
+        place += size
+    return packets
+
+
+def _join_aac(paths, first_packets, run_up, samples, target, tools):
+    """Like _join, for AAC. samples is how long the last part is, and the result how long the book is."""
+    with open(target, "wb") as out:
+        for index, path in enumerate(paths):
+            tools.go_on()
+            packets, skip = _aac_packets(path), run_up if index else 0
+            if index == len(paths) - 1:
+                # One packet comes before the start, and the last one is only filled in part.
+                if len(packets) <= skip or not 0 <= (len(packets) - 1) * AAC_FRAME - samples < AAC_FRAME:
+                    raise ConversionError(f"Part {index + 1} has another length than expected.")
+                out.write(b"".join(packets[skip:]))
+                return samples + (first_packets[index] - skip) * AAC_FRAME
+            count = first_packets[index + 1] - first_packets[index]
+            if len(packets) < skip + count:
+                raise ConversionError(f"Part {index + 1} is too short.")
+            out.write(b"".join(packets[skip:skip + count]))
 
 
 def _join(paths, first_packets, run_up, frame, target, tools):
@@ -1889,6 +2022,16 @@ def _same_end(source, target):
         place, size = there[2]
         file.seek(place)
         file.write(wanted[0].to_bytes(size, "big"))
+
+
+def _start_and_end(path, samples, rate):
+    """Say where the sound begins and ends in joined AAC packets, as when ffmpeg encodes into an m4b."""
+    with open(path, "r+b") as file:
+        if not (there := _edit(file)):
+            raise ConversionError("The m4b file does not say how long the sound is.")
+        _, scale, (place, size) = there
+        file.seek(place)
+        file.write((samples * scale // rate).to_bytes(size, "big") + AAC_FRAME.to_bytes(size, "big"))
 
 
 def _set_language(path, code):

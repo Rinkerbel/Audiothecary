@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QGuiApplication
 
-from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, OpusSettings
+from converter.audio.engine import BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books.fields import (
     INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, problem)
 from converter.window.table import make_column
@@ -92,7 +92,7 @@ def update(store):
     return "Sorted the settings into sections. The old file is settings-old.ini."
 
 
-# ---------------------------------------------------------------- Opus
+# ---------------------------------------------------------------- the encoder
 
 def load_opus(store):
     """The saved settings. What somebody wrote there and cannot be used is left out."""
@@ -115,6 +115,26 @@ def load_opus(store):
 def save_opus(store, opus):
     for name, value in asdict(opus).items():
         store.setValue("Opus/" + name, value)
+
+
+def load_aac(store):
+    try:
+        bitrate = int(str(store.value("AAC/bitrate", "")).strip())
+    except ValueError:
+        return AacSettings()
+    return AacSettings(bitrate) if 16 <= bitrate <= 320 else AacSettings()
+
+
+def load_encoders(store):
+    """The settings of the chosen encoder, and those of the other one."""
+    found = load_opus(store), load_aac(store)
+    return found[::-1] if str(store.value("Encoder/name", "")).strip().lower() == "aac" else found
+
+
+def save_encoders(store, chosen, opus, aac):
+    store.setValue("Encoder/name", chosen.codec)
+    save_opus(store, opus)
+    store.setValue("AAC/bitrate", aac.bitrate)
 
 
 # ---------------------------------------------------------------- lists

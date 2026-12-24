@@ -103,7 +103,8 @@ in. There are three differences from a normal ffmpeg:
   `-bandwidth`, which pass the encoder mode and the bandwidth on to libopus.
 - `ffmpeg/long-m4b-files.patch` changes `libavformat/movenc.c`, so that writing a long m4b file does not
   get slower and slower on Windows.
-- Only the formats that audiobooks use are enabled, which makes it about 10 MB.
+- Only the formats that audiobooks use are enabled, which makes it about 10 MB. It can make Opus and AAC, the latter
+  with ffmpeg's own encoder. If your `bin` is older than version 1.7, build it again, because it lacks AAC.
 
 It is licensed under the LGPL 2.1 or later.
 
