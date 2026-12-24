@@ -43,12 +43,17 @@ def minutes(low, high):
     return f"{low} minute{'s' if low > 1 else ''}" if low == high else f"{low} to {high} minutes"
 
 
-def time_left(spent, share):
-    """What is left of this step, going by what it took so far. Nothing if it is too early to say."""
+def time_left(spent, share, shown=False):
+    """What is left of this step, going by what it took so far. Nothing if it is too early to say, or almost done.
+
+    shown says whether there is a time already. If not, a step that ends soon does not get one any more.
+    """
     if spent < 3 or not 0.05 <= share < 1:
         return ""
     left = spent * (1 - share) / share
-    seconds, whole = max(5, 5 * round(left / 5)), round(left / 60)
+    if left < (5 if shown else 15):
+        return ""
+    seconds, whole = 5 * round(left / 5), round(left / 60)
     if seconds < 60:
         return f"About {seconds} seconds left."
     if whole < 60:
@@ -598,7 +603,7 @@ class ListenDialog(QDialog):
     def _begin(self, job, then):
         self.asking = False
         self.note.setText("")
-        self.stage_name, self.stage_began = "", 0
+        self.stage_name, self.stage_began, self.shows_left = "", 0, False
         self.work.start(job, then)
         self._show_stage("Starting", 0)
         self._refresh()
@@ -607,9 +612,10 @@ class ListenDialog(QDialog):
         if self.work.busy and not self.asking:
             now = time.monotonic()
             if text != self.stage_name:
-                self.stage_name, self.stage_began = text, now
+                self.stage_name, self.stage_began, self.shows_left = text, now, False
             self.bar.setValue(round(share * 1000))
-            left = time_left(now - self.stage_began, share)
+            left = time_left(now - self.stage_began, share, self.shows_left)
+            self.shows_left = bool(left)
             self.note.setText(f"{text}…" + (f"  {left}" if left else ""))
             self.note.show()
 

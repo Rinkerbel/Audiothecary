@@ -118,6 +118,9 @@ _SMALL = {"a", "an", "the", "of", "and", "in", "on", "at", "to", "for", "from", 
           "een", "van", "en", "der", "die", "das", "und", "le", "la", "les", "du", "des", "et", "el", "los", "y"}
 
 
+ESTIMATED = "The name was heard, but not its exact start, so this time is an estimate."
+
+
 @dataclass(frozen=True)
 class Heading:
     name: str               # how it is written
@@ -135,11 +138,16 @@ class Spot:
 @dataclass
 class Result:
     chapters: list          # (start, name)
-    doubtful: list          # their starts
+    doubtful: dict          # start: why it is not sure
     missing: list           # numbers that were not heard
     note: str = ""
     heard: list = field(default_factory=list)   # (time, text) of every place
     right: list = field(default_factory=list)   # after a check: the starts where the name was heard
+
+    @property
+    def not_heard(self):
+        """The part of the note about missing chapters, which is still useful once these chapters are in the book."""
+        return self.note[self.note.index("Not heard: "):] if self.missing and "Not heard: " in self.note else ""
 
 
 def _value(digits, letters):
@@ -395,18 +403,28 @@ def inside(text, by, only_sure=True, words=None):
     return found
 
 
+def _why(head, lost, names=()):
+    """Why a chapter is not sure. lost has the numbers that are missing before it, if there are any."""
+    why = [] if head.sure else ["Only a number was heard here, without a word such as “chapter”."]
+    if lost:
+        what = f"“{names[lost[-1] - 1]}”" if names else f"Chapter {lost[-1]}"
+        why.append(f"{what} was not heard before this one, so this may be that one.")
+    return " ".join(why)
+
+
 def result_of(hits, duration, names=()):
     """The chapters of (start, Heading) pairs. With names, the numbers are places in that list."""
     chain = chain_of(_once(hits))
     if len(chain) < FEWEST:
-        return Result([], [], [], "No chapters were heard. The reader may not announce them.")
+        return Result([], {}, [], "No chapters were heard. The reader may not announce them.")
     others = [(start, head) for start, head in hits if not head.number]
     found = sorted({start: head for start, head in [*others, *chain]}.items())
-    after_gap = {end for _, end, _ in gaps(chain, duration)}
-    doubtful = [start for start, head in found if not head.sure or start in after_gap]
+    after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
+    doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
+                if not head.sure or start in after_gap}
     chapters = [(start, head.name) for start, head in found]
     if chapters[0][0] <= OPENING:
-        doubtful = [0 if start == chapters[0][0] else start for start in doubtful]
+        doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
         chapters[0] = (0, chapters[0][1])
     else:
         chapters.insert(0, (0, "Opening"))
@@ -591,7 +609,8 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
             search.again(thorough.hear)
         search.through(thorough.hear)
     result = result_of(search.hits(search.by), duration, search.listed.names if search.with_list else ())
-    result.doubtful = sorted({*result.doubtful, *(start for start, _ in result.chapters if start in search.unsure)})
+    result.doubtful |= {start: f"{result.doubtful.get(start, '')} {ESTIMATED}".strip()
+                        for start, _ in result.chapters if start in search.unsure}
     if search.listed and not search.with_list and result.chapters:
         result.note += " They did not match the list of names, so these are as they were heard."
     if result.chapters:
@@ -662,7 +681,7 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         new[0] = chapters[0]
     lost = [row for row in rows if row not in good and row not in moved]
     if len(good) + len(moved) < max(min(FEWEST, len(rows)), len(rows) * 0.3) or not rows:
-        return Result([], [], [], f"Only {len(good) + len(moved)} of the {len(chapters)} chapters were heard where they "
+        return Result([], {}, [], f"Only {len(good) + len(moved)} of the {len(chapters)} chapters were heard where they "
                       "should be, so nothing was changed. The reader may not say them, or they belong to another "
                       "reading of the book.", sorted(texts))
     note = f"{len(good)} chapters are right."
@@ -670,5 +689,5 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         note += f" {len(moved)} got a better start."
     if lost:
         note += f" {len(lost)} could not be heard."
-    return Result(new, [new[row][0] for row in lost], [], note, sorted(texts),
+    return Result(new, {new[row][0]: "This name was not heard here." for row in lost}, [], note, sorted(texts),
                   [new[row][0] for row in rows if row not in lost])

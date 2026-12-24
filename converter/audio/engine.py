@@ -487,6 +487,9 @@ class Book:
     file_cover_size: int = 0
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
     file_chapters: list = field(default_factory=list)   # as they are in the file
+    # What is left to look at after finding chapters by listening, see doubts and not_heard.
+    unsure: dict = field(default_factory=dict)          # start of a chapter: why
+    lost: tuple = ("", 0)                               # the chapters that are missing, and how many there would be
     # Only for a book of several files, which joining.py makes. Its path is only a name in their folder.
     files: list = field(default_factory=list)           # a Book for each, in order
     cover_file: Path | None = None                      # a picture next to them
@@ -678,6 +681,23 @@ class Book:
         if problem := chapter_problem(chapters, self.duration):
             raise ValueError(problem)
         self.chapters = [(start, " ".join(name.split())) for start, name in chapters]
+        self.unsure, self.lost = {}, ("", 0)
+
+    @property
+    def doubts(self):
+        """start: why, for the chapters that are still there."""
+        return {start: self.unsure[start] for start, _ in self.chapters if start in self.unsure}
+
+    @property
+    def not_heard(self):
+        """Which chapters are missing, until there are as many as there should be."""
+        text, count = self.lost
+        return text if len(self.chapters) < count else ""
+
+    def take_heard(self, result):
+        """The chapters of a listening.Result, and what it was not sure about."""
+        self.chapters, self.unsure = list(result.chapters), dict(result.doubtful)
+        self.lost = result.not_heard, len(result.chapters) + len(result.missing)
 
     def original_tags(self):
         return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
@@ -690,6 +710,7 @@ class Book:
         self.tags = self.original_tags()
         self.has_cover, self.new_cover = self.file_has_cover, None
         self.chapters = list(self.file_chapters)
+        self.unsure, self.lost = {}, ("", 0)
 
 
 def chapter_problem(chapters, duration):

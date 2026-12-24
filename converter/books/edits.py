@@ -72,6 +72,9 @@ class EditStore:
         names = edit.get("chapters")
         if names and len(names) == len(book.chapters):
             book.set_chapter_names(names)
+        # What listening was not sure about. Older versions did not write it.
+        book.unsure = {start: why for start, why in edit.get("unsure", ())}
+        book.lost = tuple(edit.get("lost", ("", 0)))
         if edit["cover"] is not None:
             try:
                 book.set_cover(self._cover(edit["cover"]).read_bytes() if edit["cover"] else b"")
@@ -85,7 +88,7 @@ class EditStore:
 
     def remember(self, books):
         for book in books:
-            if not book.is_edited():
+            if not (book.is_edited() or book.doubts or book.not_heard):
                 self.edits.pop(self._key(book), None)
                 continue
             before = book.original_tags()
@@ -102,6 +105,7 @@ class EditStore:
                 "chapters": (book.chapter_names if same_times
                              and book.chapters != book.file_chapters else None),
                 "new_chapters": None if same_times else book.chapters,
+                "unsure": list(book.doubts.items()), "lost": book.lost if book.not_heard else ("", 0),
                 "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
                 "removed": [n for n in before if n not in book.tags]}
         self.folder.mkdir(parents=True, exist_ok=True)

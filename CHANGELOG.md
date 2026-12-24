@@ -55,6 +55,9 @@ The text under a version becomes the text of its release on GitHub.
 - **It can check the chapters that a book already has,** and moves those that start a little too early or too late.
 - **Find chapters by listening…** in the menu of the list does that for all selected books, one after another. You see
   what was found for each book and choose what to keep.
+- **Old and new chapters side by side,** before the ones that were found replace those of the book. You can play both starts.
+- **What listening was not sure about stays with the book.** The list and Check books say which chapters, and the warning
+  sign beside a chapter says why.
 - Undo and Redo for every step.
 - **Look for the printed book…** gets chapter names from Open Library, for the few books where it has them.
 

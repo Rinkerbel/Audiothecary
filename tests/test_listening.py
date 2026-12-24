@@ -16,12 +16,15 @@ import pytest
 from PySide6.QtCore import Qt
 
 from converter.audio import graphics, listening, speech
+from converter.audio.chapter_compare import Pair, compare, summary
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
-from converter.books import settings
+from converter.books import checks, settings
+from converter.books.edits import EditStore
 from converter.window import chapter_editor, listen_dialog, widgets
 from converter.window.chapter_editor import ChapterEditor
+from converter.window.compare_dialog import CompareDialog, difference
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
 from test_app import drop, wait, window  # noqa: F401
@@ -138,7 +141,7 @@ def test_missing_and_doubtful():
     result = result_of([*hits(1, 2, 4), (900, Heading("Epilogue"))], 1000)
     assert result.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4"),
                                (900, "Epilogue")]
-    assert result.missing == [3] and result.doubtful == [300] and "Not heard: 3." in result.note
+    assert result.missing == [3] and list(result.doubtful) == [300] and "Chapter 3 was" in result.doubtful[300] and "Not heard: 3." in result.note
 
 
 def test_chance_is_no_chapter():
@@ -352,7 +355,7 @@ def test_check_moves_what_is_near():
     starts[7] += 150        # too far
     result = checked(starts)
     assert abs(result.chapters[3][0] - 1203) < 0.5 and abs(result.chapters[5][0] - 2003) < 0.5
-    assert result.doubtful == [starts[7]] == [result.chapters[7][0]] and len(result.right) == 9
+    assert list(result.doubtful) == [starts[7]] == [result.chapters[7][0]] and len(result.right) == 9
     assert result.note == "7 chapters are right. 2 got a better start. 1 could not be heard."
 
 
@@ -835,11 +838,17 @@ def test_names_of_the_book(listener):
 
 
 @pytest.mark.parametrize("spent, share, text", [
-    (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, "About 10 seconds left."), (60, 0.2, "About 4 minutes left."),
+    (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, ""), (20, 0.5, "About 20 seconds left."), (60, 0.2, "About 4 minutes left."),
     (60, 1, ""), (75, 0.5, "About 1 minute left."), (58, 0.5, "About 1 minute left."),
     (54, 0.5, "About 55 seconds left."), (95, 0.5, "About 2 minutes left."), (4500, 0.5, "About 1 h 15 min left.")])
 def test_time_left(spent, share, text):
     assert listen_dialog.time_left(spent, share) == text
+
+
+def test_time_left_at_the_end():
+    """Once it is there it stays until the last seconds, but it does not appear for those."""
+    assert listen_dialog.time_left(90, 0.9) == "" and listen_dialog.time_left(90, 0.9, True) == "About 10 seconds left."
+    assert listen_dialog.time_left(96, 0.96, True) == ""
 
 
 def test_window_gets_the_models(listener, site):
@@ -901,9 +910,69 @@ def test_editor_shows_what_was_found(window, tmp_path, monkeypatch):  # noqa: F8
     monkeypatch.setattr(ListenDialog, "exec", found)
     editor.listen_button.click()
     assert [name for _, name in editor.chapters] == ["Opening", "Chapter 1", "Chapter 2", "Chapter 4"]
-    assert editor.doubtful == {300} and "Not heard: 3." in editor.note.text() and editor.pauses
+    assert list(editor.doubtful) == [300] and "Not heard: 3." in editor.note.text() and editor.pauses
     editor.go_back()
     assert editor.chapters == [(0, "All")]
+
+
+def test_what_was_not_sure_stays_with_the_book(window, tmp_path):  # noqa: F811
+    def book():
+        return Book(tmp_path / "a.m4b", size=5, duration=1000, chapters=[(0, "All")])
+    heard, store = book(), EditStore(tmp_path / "data")
+    heard.take_heard(result_of(hits(1, 2, 4), 1000))
+    store.remember([heard])
+    again = book()
+    EditStore(tmp_path / "data").apply(again)
+    assert again.doubts == heard.doubts and list(again.doubts) == [300] and again.not_heard == "Not heard: 3."
+    said = [remark.text for _, remark in checks.check([again]) if remark.kind == "chapters"]
+    assert "Not sure about Chapter 4." in said and "Chapters that were not heard: 3." in said
+    editor = ChapterEditor(again, TOOLS)
+    assert not editor.is_changed and "Not heard: 3." in editor.note.text()
+    assert "Chapter 3 was not heard" in " ".join(editor.table.item(3, chapter_editor.START).toolTip().split())
+    editor.table.item(3, chapter_editor.LOCK).setCheckState(Qt.Checked)
+    assert editor.is_changed
+    editor.apply(again)
+    assert not again.doubts
+    again.chapters = [*again.chapters[:3], (250, "Chapter 3"), *again.chapters[3:]]
+    assert not again.not_heard
+    heard.undo_edits()
+    assert not heard.doubts and not heard.not_heard
+
+
+def test_compare_chapters():
+    old = [(0, "Opening"), (100, "One"), (200, "Two"), (500, "Three"), (900, "Extra"), (2000, "Late")]
+    new = [(0, "Opening"), (100.2, "One"), (230, "Two"), (501, "Chapter 3"), (700, "Four"), (2300, "late")]
+    pairs = compare(old, new)
+    assert [(pair.old and pair.old[0], pair.new and pair.new[0]) for pair in pairs] == [
+        (0, 0), (100, 100.2), (200, 230), (500, 501), (None, 700), (900, None), (2000, 2300)]
+    assert [difference(pair) for pair in pairs] == [
+        "", "", "30.0 s later.", "1.0 s later. Another name.", "New.", "Goes away.", "5:00 min later. Another name."]
+    assert summary(pairs) == "2 the same, 3 moved, 2 with another name, 1 new, 1 gone."
+    assert compare([], new)[0] == Pair(None, new[0]) and compare(old, [])[0] == Pair(old[0], None)
+
+
+def test_compare_before_replacing(window, tmp_path, monkeypatch):  # noqa: F811
+    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=[(0, "All"), (290, "Four")]), TOOLS)
+    result, shown = result_of(hits(1, 2, 4), 1000), []
+
+    def answer(button):
+        def run(dialog):
+            shown.append(dialog)
+            dialog.only.setChecked(True)
+            getattr(dialog, button).click()
+            return dialog.result()
+        monkeypatch.setattr(CompareDialog, "exec", run)
+        editor.find_by_listening()
+
+    def found(dialog):
+        dialog.result_ = result
+        return 1
+    monkeypatch.setattr(ListenDialog, "exec", found)
+    answer("keep")
+    assert not editor.is_changed and "were kept" in editor.note.text()
+    assert "Chapter 3 was not heard" in shown[0].table.item(3, 4).text()
+    answer("use")
+    assert editor.chapters == result.chapters
 
 
 # ---------------------------------------------------------------- several books
@@ -933,13 +1002,29 @@ def test_several_books(several):
     assert "in 2 of 3 books" in several.note.text() and not several.go.isHidden()
     assert [book for book, _ in several.taken()] == [several.books[0]]
     several.table.item(2, 0).setCheckState(Qt.Checked)
-    assert [len(chapters) for _, chapters in several.taken()] == [4, 4]
+    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
     several.table.item(0, 0).setCheckState(Qt.Unchecked)
     several.table.item(2, 0).setCheckState(Qt.Unchecked)
     assert not several.use.isEnabled()
     several.use.setEnabled(True)
     several.accept()
     assert several.result() == ListenDialog.Accepted
+
+
+def test_compare_one_of_several(several, monkeypatch):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    several.table.selectRow(0)
+    assert not several.compare_button.isEnabled()       # it had no chapters
+    several.table.selectRow(2)
+    assert several.compare_button.isEnabled() and len(several.taken()) == 1
+    for button, count in (("use", 2), ("keep", 1), ("use", 2)):
+        monkeypatch.setattr(CompareDialog, "exec", lambda dialog, button=button: getattr(dialog, button).click())
+        several.compare_button.click()
+        assert len(several.taken()) == count
+    monkeypatch.setattr(CompareDialog, "exec", CompareDialog.reject)
+    several.compare()
+    assert len(several.taken()) == 2                    # only closed
 
 
 def test_a_wrong_key_stops_all_books(several, monkeypatch):
@@ -996,7 +1081,8 @@ def test_chapters_of_the_selected_books(window, m4b, tmp_path, monkeypatch):  # 
         books.extend(dialog.books)
         return True
     monkeypatch.setattr(ListenToBooks, "exec", run)
-    monkeypatch.setattr(ListenToBooks, "taken", lambda dialog: [(dialog.books[1], [(0, "One"), (5, "Two")])])
+    monkeypatch.setattr(ListenToBooks, "taken", lambda dialog: [
+        (dialog.books[1], listening.Result([(0, "One"), (5, "Two")], {}, []))])
     window.find_chapters()
     assert len(books) == 2 and books[1].chapters == [(0, "One"), (5, "Two")] and books[1].is_edited()
     assert not books[0].is_edited()
@@ -1031,6 +1117,7 @@ def test_ways_to_look_for_missing_chapters(listener):
 
 
 def test_check_in_the_editor(listener, monkeypatch):
+    monkeypatch.setattr(CompareDialog, "exec", lambda dialog: True)
     book = listener.book
     book.chapters = [(0, "Chapter 1"), (24.5, "Chapter 2"), (65, "Chapter 3"), (87, "Chapter 4")]
     editor = ChapterEditor(book, TOOLS)
@@ -1064,7 +1151,7 @@ def test_check_several_books(several):
     several.start()
     wait(lambda: not several.work.busy, 20)
     assert "1 got a better start" in cells(several, 4)[2] and "nothing changed" in several.note.text()
-    assert [len(chapters) for _, chapters in several.taken()] == [4, 4]
+    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
 
 
 # ---------------------------------------------------------------- graphics cards

@@ -906,10 +906,10 @@ class Window(QMainWindow):
             return
         dialog = ListenToBooks([row.book for row in rows], self.tools, self) if rows else None
         if dialog and dialog.exec():
-            taken = {id(book): chapters for book, chapters in dialog.taken()}
+            taken = {id(book): result for book, result in dialog.taken()}
             for row in rows:
                 if id(row.book) in taken:
-                    row.book.chapters = taken[id(row.book)]
+                    row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken])
 
     def check_books(self):

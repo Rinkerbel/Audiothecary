@@ -141,7 +141,8 @@ the list, right-click it and choose **Remove missing books**.
   probably from another reading of the book, and nothing is changed.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
   listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
-  Chapters that it is less sure of get a warning sign. There are two ways:
+  Chapters that it is less sure of get a warning sign. Hover over the sign to see why. These remarks stay with the
+  book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
   - **On this computer,** free and private. You download one of the [Whisper](https://github.com/openai/whisper) models
     once, from tiny (31 MB) to large-v3-turbo (1.5 GB), and the app runs it with
     [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer. A long book can
@@ -175,6 +176,10 @@ the list, right-click it and choose **Remove missing books**.
   For several books at once, select them in the main list and choose **Find chapters by listening…** in the menu of the
   right mouse button. They are done one after another. After that you tick the books that get their new chapters.
   **Stop** keeps the books that were done, and you can go on with the others.
+
+  If the book has chapters already, a window shows them beside those that were found, with what moves, what is new and
+  what goes away. You can play both starts, and then use the new chapters or keep the old ones. For several books, that
+  is **Compare…** or a double click on a book.
 
   **Get list** asks the service which models it has, and you can also type the name of a model. **Requests a minute** keeps
   the app under the limit of a free account.

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTab
 
 from converter.audio import listening, speech
 from converter.books import settings
+from converter.window.compare_dialog import CompareDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.table import clock
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
@@ -17,7 +18,7 @@ def _has_chapters(book):
 
 
 class ListenToBooks(ListenDialog):
-    """After exec(), taken() has (book, chapters) for the results that were ticked."""
+    """After exec(), taken() has (book, Result) for those that were ticked."""
 
     listened = Signal(int, object)
     STOPPED = "Stopped. The books that were done are kept until you close this window."
@@ -48,10 +49,16 @@ class ListenToBooks(ListenDialog):
         CutTips(self.table)
         for row in range(len(books)):
             self._fill(row)
+        self.table.itemSelectionChanged.connect(self._refresh)
+        self.table.doubleClicked.connect(lambda _: self.compare())
+        self.compare_button = self._button("Compare…", self.compare,
+                                           "The chapters of the selected book beside those that were found")
         self.use = self._button("Use the ticked chapters", self.accept)
         layout = self.layout()
         layout.insertWidget(layout.indexOf(self.heard), self.table, 1)
-        layout.itemAt(layout.count() - 1).layout().insertWidget(1, self.use)
+        bottom = layout.itemAt(layout.count() - 1).layout()
+        bottom.insertWidget(0, self.compare_button)
+        bottom.insertWidget(2, self.use)
         self.resize(820, 680)
         settings.keep_size(self, "listen_to_books")
         self._refresh()
@@ -98,6 +105,8 @@ class ListenToBooks(ListenDialog):
         self.about.setVisible(not self.results)
         self.use.setVisible(bool(self.results) and not self.work.busy)
         self.use.setEnabled(bool(self.taken()))
+        self.compare_button.setVisible(bool(self.results))
+        self.compare_button.setEnabled(self._comparable() is not None)
         self.go.setVisible(self.go.isVisibleTo(self) and len(self.results) < len(self.books))
         if self.results and self.go.text() == "Start":
             self.go.setText("Go on with the others")
@@ -155,6 +164,22 @@ class ListenToBooks(ListenDialog):
             self._fill(row, "None", result.note)
         self.table.scrollToItem(self.table.item(row, BOOK))
 
+    def _comparable(self):
+        """The row of the one selected book that has something to compare, or None."""
+        rows = [index.row() for index in self.table.selectionModel().selectedRows()]
+        good = len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].chapters
+        return rows[0] if good and self.books[rows[0]].chapters else None
+
+    def compare(self):
+        """Shows the old and the new chapters of one book. The answer is its tick."""
+        if (row := self._comparable()) is None:
+            return
+        book, result = self.books[row], self.results[row]
+        dialog = CompareDialog(book, book.chapters, result.chapters, result.doubtful, self.tools, self)
+        dialog.exec()
+        if dialog.answered:
+            self.table.item(row, TICK).setCheckState(Qt.Checked if dialog.result() else Qt.Unchecked)
+
     def taken(self):
-        return [(self.books[row], result.chapters) for row, result in sorted(self.results.items())
+        return [(self.books[row], result) for row, result in sorted(self.results.items())
                 if result.chapters and self.table.item(row, TICK).checkState() == Qt.Checked]

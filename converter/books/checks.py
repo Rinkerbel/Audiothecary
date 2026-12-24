@@ -74,6 +74,12 @@ def _alone(book):
 
 def _chapters(book):
     starts, names = [start for start, _ in book.chapters], book.chapter_names
+    if doubts := book.doubts:
+        unsure = [name for start, name in book.chapters if start in doubts]
+        more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
+        yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
+    if book.not_heard:
+        yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters")
     if len(starts) < 2:
         if book.duration > LONG_BOOK:
             yield Remark("chapters", f"It is {_clock(book.duration)} long and has no chapters.", "chapters")
