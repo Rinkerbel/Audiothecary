@@ -721,6 +721,7 @@ def listener(window, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(speech.Cloud, "hear", hear)
     monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
     monkeypatch.setattr(graphics, "cards", list)        # whatever this computer has
+    monkeypatch.setattr(speech.Shelf, "speech_finder", lambda *_: None)     # on Windows it would be downloaded
     dialog = ListenDialog(book, TOOLS)
     dialog.said = said
     yield dialog
