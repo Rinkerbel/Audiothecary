@@ -63,7 +63,7 @@ def test_places(editor):
         seen.append((editor.heading.full, editor.fields["title"].text(), editor.tabs.tabText(1)))
     assert seen == [(f"Book {n} of 3: {title}", title, "Chapters (2)")
                     for n, title in enumerate(["One", "Two", "Three"], 1)]
-    assert editor.windowTitle() == "Edit tags: Three"
+    assert editor.windowTitle() == "Edit book: Three"
     editor.back.click()
     editor.go_to(-1)
     editor.go_to(3)
@@ -84,7 +84,7 @@ def test_several_at_once_have_no_pages(window):
     editor = TagEditor(books[:2], window, in_list=books)
     editor.show()
     assert not (editor.back.isVisible() or editor.next.isVisible() or editor.heading.isVisible())
-    assert editor.tabs.count() == 1 and editor.windowTitle() == "Edit the tags of 2 books"
+    assert editor.tabs.count() == 1 and editor.windowTitle() == "Edit 2 books"
     put(editor, "GENRE", "x")
     QTest.keyClick(editor, *ALT_RIGHT)
     editor.go_to(1)

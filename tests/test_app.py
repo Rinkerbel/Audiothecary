@@ -166,14 +166,14 @@ def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
         row.saved = row.edits()
 
     def entry(text):
-        return next(a for a in window._book_menu().actions() if a.text().startswith(text))
+        return next((a for a in window._book_menu().actions() if a.text().startswith(text)), None)
 
     first, second = window.rows
     for author, narrator, changes in (("", "", False), ("Ann", "Ann", False), ("Ann", "Bob", True),
                                       ("Ann", "", True), ("", "Bob", True)):
         names(first, author, narrator)
         names(second, "", "")
-        assert entry("Swap").isEnabled() == changes, (author, narrator)
+        assert bool(entry("Swap")) == changes, (author, narrator)
     entry("Swap").trigger()         # only the narrator, and only in the first book
     assert (first.book.get("author"), first.book.get("narrator")) == ("Bob", "")
     assert second.book.get("author") == second.book.get("narrator") == ""
@@ -183,7 +183,7 @@ def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
     window.table.selected_rows()[0].book.path.unlink()
     window.check_files()
     wait(lambda: not window.checking)
-    assert not entry("Show in").isEnabled()
+    assert not entry("Show in")
 
 
 def test_the_new_size(window, m4b):
@@ -394,7 +394,7 @@ def test_edits_are_still_there_after_a_restart(window, m4b, cover, tmp_path):
     book = again.rows[0].book
     assert book.series == "" and book.new_cover == cover[::-1] and book.title
     again.table.selectRow(0)
-    again.undo_edits()
+    again.discard_edits()
     assert not book.is_edited() and book.series == "Spice and Wolf"
     assert not list(tmp_path.glob("cover-*"))
     again.deleteLater()
@@ -1193,10 +1193,41 @@ def test_messages(window, monkeypatch):
     assert text == "Sure?" and "No" in button and same
 
 
+def test_the_menu_only_has_what_applies(window, m4b, tmp_path):
+    for name in ("a.m4b", "b.m4b"):
+        shutil.copyfile(m4b, tmp_path / name)
+    drop(window, tmp_path / "a.m4b", tmp_path / "b.m4b")
+
+    def menu():
+        """The groups of entries. A star is one that has to wait."""
+        text = "|".join("/" if a.isSeparator() else a.text() + "*" * (not a.isEnabled())
+                        for a in window._book_menu().actions())
+        return [[entry for entry in group.split("|") if entry] for group in text.split("/")]
+    show = "Show in Explorer" if app.sys.platform == "win32" else "Show in folder"
+    remove = ["Remove from list\tDel"]
+    for row in window.rows:
+        row.book.set("author", "")
+        row.book.set("narrator", "")
+    window.table.selectRow(0)
+    editing = ["Fill in from files…", "Find chapters by listening…", "Discard all edits"]
+    assert menu() == [["Edit book…", *editing], [], [show], remove]
+    window.table.selectAll()
+    assert menu() == [["Edit books…", *editing], ["Join into one book…"], [], remove]
+    window.running = True
+    assert menu()[0][0] == "Edit books…*" and menu()[1] == ["Join into one book…*"]
+    window.running = False
+    next(a for a in window._book_menu().actions() if a.text() == "Discard all edits").trigger()
+    assert not any(row.book.is_edited() for row in window.rows) and "Discard all edits" not in menu()[0]
+    # Several books can get one cover with a click on it.
+    assert next(a for a in window._cover_menu().actions() if a.text() == "Choose another cover…").isEnabled()
+    window.table.clearSelection()
+    assert menu() == [[], [], [], []]
+
+
 def test_show_converted_file_only_with_one(window, m4b, monkeypatch):
     """The original itself is not the converted file, also where it has the name that this will get."""
     def is_offered():
-        return next(a for a in window._book_menu().actions() if a.text() == "Show converted file").isEnabled()
+        return "Show converted file" in [a.text() for a in window._book_menu().actions()]
 
     drop(window, m4b)
     window.table.selectRow(0)

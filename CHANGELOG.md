@@ -34,6 +34,9 @@ The text under a version becomes the text of its release on GitHub.
   What you type yourself, such as an ISBN, is searched as it is and nothing else.
 - **Show converted file** is no longer offered for a book that was not converted, if its original has the name that
   the new file will get.
+- **The right-click menu is tidier.** It only shows what applies to the selected books. **Edit tags…** is now **Edit
+  book…**, and **Undo all edits** is **Discard all edits**. A cover is changed with a click on it, and the buttons for
+  converting and for updating tags are at the bottom of the window.
 - Far fewer tooltips, and none with a very long line. No button is highlighted all the time any more.
 - The lines between the headings of the list are exactly above those between its columns.
 

@@ -112,8 +112,7 @@ def test_missing_books_are_red(window, start, m4b, tmp_path):
     action = next(a for a in after._book_menu().actions() if a.text() == "Remove missing books")
     action.trigger()
     assert len(after.rows) == 2 and by_name["Tale 1.mp3"] not in after.rows
-    assert not next(a for a in after._book_menu().actions()
-                    if a.text() == "Remove missing books").isEnabled()
+    assert "Remove missing books" not in [a.text() for a in after._book_menu().actions()]
     assert len(start().rows) == 2
 
 

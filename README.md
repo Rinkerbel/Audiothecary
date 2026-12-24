@@ -42,7 +42,7 @@ series.
 
 - To join files yourself, select them, right-click and choose **Join into one book…**. There you see the
   order and can change it, and you choose the chapters: merge those that are in the files, one for each file,
-  or none. The window says how many chapters come out. Afterwards **Edit tags…** changes them or looks them up.
+  or none. The window says how many chapters come out. Afterwards **Edit book…** changes them or looks them up.
 - A chapter that goes on in the next file, such as "Chapter 5" and "Chapter 5 (continued)", becomes one
   when chapters are merged.
 - **Order of the files…** opens that window again. **Separate again** makes single books of them. The app
@@ -79,14 +79,16 @@ and your edits are kept. Once the file is back, for example because its drive is
 is normal again. The app looks when it starts and when you return to its window. To take these books out of
 the list, right-click it and choose **Remove missing books**.
 
-## Edit tags
+## Edit a book
 
-- Double-click a book, or right-click it, for the tag editor. With several books selected, it edits
+- Double-click a book, or right-click it and choose **Edit book…**, for the tag editor. With several books selected, it edits
   all of them at once. With one book, **Next** and **Back** (Alt+Right and Alt+Left) save it and go
   through the books in the order of the list. **Cancel** only discards the changes to the book that is
   shown. Click a cell of a selected row, or press F2, to edit it in the list.
 - The arrow at the top right of the selected book collapses its details, so that a small screen has more
   room for the list. A warning sign there says if something is wrong with the book.
+- The right-click menu only has what applies to the selected books. **Discard all edits** brings back what is in the
+  files.
 - Click the cover to choose another one, look one up online, or convert, shrink, save or remove it.
 - **Chapters** in the tag editor of one book changes their names and when they start, see below.
 - Edits go into the converted book. Bold text in the list is edited. If the book is already converted,

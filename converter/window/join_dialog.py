@@ -71,7 +71,7 @@ class JoinDialog(QDialog):
         self.about = QLabel(about, wordWrap=True)
         self.about.setVisible(bool(about))
         self.note = QLabel("The files stay as they are. The names and times of the chapters can be "
-                           "changed afterwards with Edit tags, or looked up there.")
+                           "changed afterwards with Edit book, or looked up there.")
         self.note.setWordWrap(True)
         box = OkCancel(self)
         self.total = QLabel()

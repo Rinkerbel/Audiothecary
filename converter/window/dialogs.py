@@ -483,11 +483,11 @@ class TagEditor(QDialog):
 
     def _show_place(self):
         if len(self.books) > 1:
-            self.setWindowTitle(f"Edit the tags of {len(self.books)} books")
+            self.setWindowTitle(f"Edit {len(self.books)} books")
             return
         book, count = self.books[0], len(self.in_list)
         title = book.title or book.path.name
-        self.setWindowTitle(f"Edit tags: {title}")
+        self.setWindowTitle(f"Edit book: {title}")
         self.heading.show_text(f"Book {self.at + 1} of {count}: {title}")
         self.back.setEnabled(self.at > 0)
         self.next.setEnabled(self.at + 1 < count)

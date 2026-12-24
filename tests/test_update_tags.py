@@ -64,9 +64,8 @@ def test_all_converted_books(window, books, no_encoding):  # noqa: F811
     window.replace.setChecked(True)
     by_name(window)["b"].book.set("title", "Other")
     window.table.selectRow(window.table.ordered_rows().index(by_name(window)["b"]))
-    action = next(a for a in window._book_menu().actions() if a.text() == "Update tags")
-    assert action.isEnabled() and window.update_button.text() == "Update tags (1)"
-    action.trigger()
+    assert window.update_button.isEnabled() and window.update_button.text() == "Update tags (1)"
+    window.update_button.click()
     wait(lambda: not window.running)
     assert window.left.text() == "Updated 1 book."
     assert read_book(books / "Converted" / "b.m4b", TOOLS).title == "Other"

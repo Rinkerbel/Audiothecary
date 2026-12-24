@@ -1116,7 +1116,7 @@ class Window(QMainWindow):
             row.book.swap_author_and_narrator()
         self._edited(rows)
 
-    def undo_edits(self):
+    def discard_edits(self):
         rows = self._editable_rows()
         for row in rows:
             row.book.undo_edits()
@@ -1183,40 +1183,35 @@ class Window(QMainWindow):
         return menu
 
     def _book_menu(self):
+        """Only what applies to the selected books. Something is grey while it has to wait."""
         rows, menu = self.table.selected_rows(), QMenu(self)
-        free, here = bool(self._editable_rows()), all(row.status != MISSING for row in rows)
-        one = len(rows) == 1
-        menu.addAction("Edit tags…", lambda: self.edit_tags()).setEnabled(free)
-        menu.addAction("Fill in from files…", self.fill_in).setEnabled(free)
-        menu.addAction("Find chapters by listening…", self.find_chapters).setEnabled(free and here and bool(self.tools))
-        menu.addAction("Swap author and narrator", self.swap_author_and_narrator).setEnabled(
-            free and any(row.book.can_swap() for row in rows))
-        menu.addAction("Choose cover…", self.choose_cover).setEnabled(free)
-        menu.addAction("Undo all edits", self.undo_edits).setEnabled(
-            free and any(row.book.is_edited() for row in rows))
-        if len(rows) > 1:
-            menu.addAction("Join into one book…", self.join_books).setEnabled(free and here)
-        elif one and rows[0].book.files:
-            menu.addAction("Order of the files…", self.join_books).setEnabled(free)
-        if any(row.book.files for row in rows):
-            menu.addAction("Separate again", self.separate_books).setEnabled(free)
+        there = [row for row in rows if row.status != MISSING]
+        one, joined = len(rows) == 1, [row for row in rows if row.book.files]
+        free = not self.running
+
+        def add(text, action, applies, ready=free):
+            if applies:
+                menu.addAction(text, action).setEnabled(ready)
+
+        add("Edit book…" if one else "Edit books…", lambda: self.edit_tags(), there)
+        add("Fill in from files…", self.fill_in, there)
+        add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
+        add("Swap author and narrator", self.swap_author_and_narrator, any(row.book.can_swap() for row in there))
+        add("Discard all edits", self.discard_edits, any(row.book.is_edited() for row in there))
         menu.addSeparator()
-        menu.addAction("Convert selected", self.convert_selected).setEnabled(
-            free and self.start_button.isEnabled())
-        menu.addAction("Update tags", self.update_tags).setEnabled(
-            free and self._why_no_update(rows) == "")
+        # Files that are missing cannot be put in order.
+        add("Join into one book…", self.join_books, len(rows) > 1 and there == rows)
+        add("Order of the files…", self.join_books, one and joined and there)
+        add("Separate again", self.separate_books, joined and there == rows)
         menu.addSeparator()
-        menu.addAction("Show in Explorer" if sys.platform == "win32" else "Show in folder",
-                       lambda: self._reveal(rows[0].book.originals[0])).setEnabled(
-            one and here)
+        add("Show in Explorer" if sys.platform == "win32" else "Show in folder",
+            lambda: self._reveal(rows[0].book.originals[0]), one and there, True)
         target = self._targets().get(rows[0]) if one and not self.output_away else None
-        menu.addAction("Show converted file", lambda: self._reveal(target)).setEnabled(
-            bool(target and target.is_file() and engine.real(target) not in self._originals()))
+        add("Show converted file", lambda: self._reveal(target),
+            target and target.is_file() and engine.real(target) not in self._originals(), True)
         menu.addSeparator()
-        menu.addAction("Remove from list\tDel", self._remove_selected).setEnabled(
-            bool(rows) and not self.running)
-        menu.addAction("Remove missing books", self._remove_missing).setEnabled(
-            not self.running and any(row.status == MISSING for row in self.rows))
+        add("Remove from list\tDel", self._remove_selected, rows)
+        add("Remove missing books", self._remove_missing, any(row.status == MISSING for row in self.rows))
         return menu
 
     @staticmethod

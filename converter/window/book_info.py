@@ -116,7 +116,7 @@ class Description(QTextBrowser):
 
     def menu(self):
         menu = QMenu(self)
-        menu.addAction("Edit tags…", self.edit.emit)
+        menu.addAction("Edit book…", self.edit.emit)
         menu.addSeparator()
         menu.addAction("Copy", self.copy).setEnabled(self.textCursor().hasSelection())
         menu.addAction("Select all", self.selectAll)
