@@ -8,12 +8,11 @@ from PySide6.QtGui import QHelpEvent, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-import app
-import look
-from engine import Book
-from look import ChapterStrip, Thumbs
-from series_view import SeriesView, groups
-from table import Row
+from converter.audio.engine import Book
+from converter.window import app, look
+from converter.window.look import ChapterStrip, Thumbs
+from converter.window.series_view import SeriesView, groups
+from converter.window.table import Row
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover               # noqa: F401  (a fixture)
 

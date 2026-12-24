@@ -6,8 +6,8 @@ import pytest
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
 
-import engine
-from engine import OpusSettings, convert, read_book, update_tags
+from converter.audio import engine
+from converter.audio.engine import OpusSettings, convert, read_book, update_tags
 from test_engine import TOOLS, digest, make_source, m4b, cover  # noqa: F401  (fixtures)
 
 

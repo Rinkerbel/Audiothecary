@@ -9,18 +9,16 @@ import time
 import pytest
 from PySide6.QtWidgets import QLineEdit, QPushButton
 
-import app
-import combine
-import lookup
-import source_files
-from batch_dialog import BatchDialog
-from chapter_editor import ChapterEditor
-from combine import Several, same_edition
-from fields import default_fields
-from lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
-from lookup_dialog import FROM, NEW, LookupDialog, Online
-from names_online import NamesOnline
-from source_dialog import OptionsDialog, SourcesDialog
+from converter.books.fields import default_fields
+from converter.online import combine, lookup, source_files
+from converter.online.combine import Several, same_edition
+from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
+from converter.window import app
+from converter.window.batch_dialog import BatchDialog
+from converter.window.chapter_editor import ChapterEditor
+from converter.window.lookup_dialog import FROM, NEW, LookupDialog, Online
+from converter.window.names_online import NamesOnline
+from converter.window.source_dialog import OptionsDialog, SourcesDialog
 from sources import audiosilo, hardcover, openlibrary, ranobedb
 from test_app import wait, window  # noqa: F401  (a fixture)
 from test_engine import cover, m4b  # noqa: F401
@@ -321,7 +319,7 @@ def test_names_of_the_printed_book(window, monkeypatch):
         wait(lambda: self.lists)
         return True
     monkeypatch.setattr(NamesOnline, "exec", run)
-    monkeypatch.setattr("chapter_editor.NamesDialog.exec", lambda self: True)
+    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: True)
     editor.look_for_names([Paper()])
     assert [name for _, name in editor.chapters] == ["One", "Two"]
 

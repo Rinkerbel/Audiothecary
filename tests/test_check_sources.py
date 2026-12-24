@@ -1,7 +1,7 @@
 """Tests that the check of the lookup sources includes new ones, without asking any site."""
 
 import check_sources
-import lookup
+from converter.online import lookup
 
 
 class New(lookup.Source):

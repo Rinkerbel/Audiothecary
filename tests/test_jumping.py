@@ -6,9 +6,9 @@ from dataclasses import replace
 
 import pytest
 
-import engine
-from engine import COUNTED, EXACT, TIMED, OpusSettings, convert, read_book
-from joining import join
+from converter.audio import engine
+from converter.audio.engine import COUNTED, EXACT, TIMED, OpusSettings, convert, read_book
+from converter.audio.joining import join
 from test_engine import TOOLS, digest, ffmpeg
 
 # A tone that keeps rising and some noise, so that every moment is different.

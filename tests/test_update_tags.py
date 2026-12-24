@@ -8,8 +8,8 @@ from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
 from PySide6.QtWidgets import QApplication
 
-import engine
-from engine import OpusSettings, convert, read_book
+from converter.audio import engine
+from converter.audio.engine import OpusSettings, convert, read_book
 from test_app import drop, window  # noqa: F401  (fixture)
 from test_app import wait
 from test_engine import TOOLS, cover, digest, make_source  # noqa: F401  (fixture)

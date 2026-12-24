@@ -10,10 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from mutagen.id3 import APIC, ID3
 
-import app
-import engine
-import joining
-from engine import OpusSettings, convert, read_book
+from converter.audio import engine, joining
+from converter.audio.engine import OpusSettings, convert, read_book
+from converter.window import app
 from test_app import drop, finish, wait, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, cover, digest, m4b     # noqa: F401  (fixtures)
 from test_join_window import split_book

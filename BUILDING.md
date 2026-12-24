@@ -41,7 +41,7 @@ Linux:
 ## Publish a release
 
 GitHub does this. Write what is new under a heading such as `## 1.5` in [CHANGELOG.md](CHANGELOG.md), set
-the same `VERSION` in `engine.py`, and push that. Then push a tag:
+the same `VERSION` in `converter/audio/engine.py`, and push that. Then push a tag:
 
 ```sh
 git tag v1.5
@@ -64,9 +64,18 @@ PySide6-Addons has the small window in which you can show a site that you are a 
 `hooks` makes sure that only that part ends up in the exe. When you run the app from the code, it also
 works without PySide6-Addons, but then you save such a page with your browser instead.
 
-The lookup sources are not in the app. `python pack_sources.py` puts them in `dist/lookup-sources.zip`. When
+The lookup sources are not in the app. `python tools/pack_sources.py` puts them in `dist/lookup-sources.zip`. When
 you change one, raise its `version`. The app looks at the files on the `main` branch, so everyone who has the
 source is asked to update as soon as it is pushed there. A new file also has to be in `sources/index.json`.
+
+## Where things are
+
+- `app.py` only starts the app. The code is in `converter`: `audio` for converting, joining, chapters and
+  listening, `books` for tags, edits, the list and the settings, `online` for the lookup, and `window` for all
+  windows.
+- `sources` must stay where it is, because installed apps look there for newer files. A source imports what it
+  needs from `lookup`, which the app also offers under that name.
+- `tools` has the scripts for the sources, `ffmpeg` builds the bundled ffmpeg, and `hooks` is for PyInstaller.
 
 ## Build the Linux file
 
@@ -76,7 +85,7 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 ```sh
 .venv/bin/python -m pip install -r requirements-build.txt
 .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
-    --add-data "$PWD/icon.ico:." --additional-hooks-dir "$PWD/hooks" \
+    --add-data "$PWD/converter/icon.ico:converter" --additional-hooks-dir "$PWD/hooks" \
     --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \
     --name voice-audiobook-converter \
     --workpath build --specpath build --distpath dist app.py
@@ -157,6 +166,6 @@ them.
 
 ## Checking the lookup sources
 
-`python check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
+`python tools/check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
 at home, because some sites refuse the computers of clouds. New files in `sources` are
 included by themselves. Add `--ask-key` to also check those that need a key, which you then type. A book in `BOOKS` in that file makes the check of one more thorough.

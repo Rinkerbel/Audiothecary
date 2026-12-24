@@ -9,10 +9,9 @@ from pathlib import Path
 
 import pytest
 
-import engine
-import joining
-from engine import Book, ConversionError, OpusSettings, convert, read_book, update_tags
-from joining import JoinStore, belong_together, join
+from converter.audio import engine, joining
+from converter.audio.engine import Book, ConversionError, OpusSettings, convert, read_book, update_tags
+from converter.audio.joining import JoinStore, belong_together, join
 from test_engine import TOOLS, digest, ffmpeg, sound
 
 CODECS = {"mp3": "libmp3lame", "m4a": "aac", "flac": "flac", "ogg": "libvorbis", "wav": "pcm_s16le"}

@@ -3,10 +3,10 @@
 import pytest
 from PySide6.QtCore import Qt
 
-import engine
-from dialogs import TagEditor
-from edits import EditStore
-from lookup_dialog import TICK
+from converter.audio import engine
+from converter.books.edits import EditStore
+from converter.window.dialogs import TagEditor
+from converter.window.lookup_dialog import TICK
 from test_app import wait, window  # noqa: F401  (a fixture)
 from test_engine import cover  # noqa: F401  (a fixture)
 from test_lookup import HOBBIT, audnexus_chapters, make_book, server  # noqa: F401  (a fixture)

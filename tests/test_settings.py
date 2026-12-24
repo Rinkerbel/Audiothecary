@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QApplication
 
 from test_app import cell, drop, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
-import app
-import settings
-from engine import OpusSettings
-from fields import Field, default_columns, default_fields
-from table import make_column
+from converter.audio.engine import OpusSettings
+from converter.books import settings
+from converter.books.fields import Field, default_columns, default_fields
+from converter.window import app
+from converter.window.table import make_column
 
 OPUS = {"container": "opus", "mode": "music", "bandwidth": "auto", "bitrate": 48, "vbr": "off",
         "complexity": 5, "frame_length": 2.5, "packet_loss": 3, "dtx": True,

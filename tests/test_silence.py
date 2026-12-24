@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-import engine
-from engine import OpusSettings, convert, read_book
+from converter.audio import engine
+from converter.audio.engine import OpusSettings, convert, read_book
 from test_engine import TOOLS, ffmpeg
 
 # Three seconds of a changing sound, then two of silence.

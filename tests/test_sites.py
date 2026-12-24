@@ -2,7 +2,7 @@
 
 import pytest
 
-from sites import place
+from converter.online.sites import place
 
 RAW = "https://raw.githubusercontent.com/"
 

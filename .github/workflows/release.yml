@@ -26,7 +26,7 @@ jobs:
       - name: Check that the tag, engine.py and CHANGELOG.md agree
         if: github.ref_type == 'tag'
         run: |
-          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' engine.py)
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' converter/audio/engine.py)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::engine.py says $version"; exit 1; }
           grep -qx "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no $version"; exit 1; }
 
@@ -116,8 +116,8 @@ jobs:
           FILE: ${{ matrix.file }}
         run: |
           root=$(python -c "import os; print(os.getcwd())")
-          python -m PyInstaller --noconfirm --onefile --windowed --icon "$root/icon.ico" \
-            --add-data "$root/icon.ico:." --add-data "$root/bin:bin" \
+          python -m PyInstaller --noconfirm --onefile --windowed --icon "$root/converter/icon.ico" \
+            --add-data "$root/converter/icon.ico:converter" --add-data "$root/bin:bin" \
             --additional-hooks-dir "$root/hooks" --name "${FILE%.exe}" \
             --workpath build --specpath build --distpath dist app.py
       - name: Start it once
@@ -163,6 +163,6 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
           chmod +x dist/voice-audiobook-converter
-          python3 pack_sources.py
+          python3 tools/pack_sources.py
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "Voice Audiobook Converter $version" --notes-file notes.md

@@ -13,8 +13,8 @@ if not exist "bin\ffmpeg.exe" (
     exit /b 1
 )
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements-build.txt || goto failed
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\icon.ico" ^
-    --add-data "%cd%\icon.ico;." --add-data "%cd%\bin;bin" --additional-hooks-dir "%cd%\hooks" --name "Voice Audiobook Converter" ^
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\converter\icon.ico" ^
+    --add-data "%cd%\converter\icon.ico;converter" --add-data "%cd%\bin;bin" --additional-hooks-dir "%cd%\hooks" --name "Voice Audiobook Converter" ^
     --workpath build --specpath build --distpath dist app.py || goto failed
 echo.
 echo Done: %cd%\dist\Voice Audiobook Converter.exe

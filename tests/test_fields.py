@@ -10,13 +10,13 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
 from test_app import window  # noqa: F401
 from test_lookup import make_book
-import engine
-import lookup
-from dialogs import TagEditor
-from edits import EditStore
-from fields import default_columns, default_fields
-from table import Row
-from widgets import NumberBox
+from converter.audio import engine
+from converter.books.edits import EditStore
+from converter.books.fields import default_columns, default_fields
+from converter.online import lookup
+from converter.window.dialogs import TagEditor
+from converter.window.table import Row
+from converter.window.widgets import NumberBox
 from sources.audnexus import source as AUDNEXUS
 
 EDITABLE = [field.name for field in default_columns() if not field.is_info]

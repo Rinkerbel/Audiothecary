@@ -17,14 +17,14 @@ import test_lookup
 from test_lookup import (  # noqa: F401
     DEFAULTS, HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
 )
-import app
-import lookup
-from dialogs import TagEditor
-from engine import read_book
-from fields import default_fields
-from lookup_dialog import NAME, NEW, OLD, REMOVES, TICK, Choice, LookupDialog, Online
+from converter.audio.engine import read_book
+from converter.books.fields import default_fields
+from converter.online import lookup
+from converter.window import app
+from converter.window.dialogs import TagEditor
+from converter.window.lookup_dialog import NAME, NEW, OLD, REMOVES, TICK, Choice, LookupDialog, Online
 from sources import audnexus, sevenseas
-from widgets import NumberBox, picture_info, wrap
+from converter.window.widgets import NumberBox, picture_info, wrap
 
 
 @pytest.fixture
@@ -540,7 +540,7 @@ def test_sort_the_results(server, pictures, monkeypatch):
     place = dialog.found.visualItemRect(dialog.found.item(1, 0)).center()
     asked = []
     monkeypatch.setattr(dialog, "_result_menu", asked.append)
-    monkeypatch.setattr("widgets.open_menu", lambda menu, point: None)
+    monkeypatch.setattr("converter.window.widgets.open_menu", lambda menu, point: None)
     dialog._show_result_menu(place)
     assert asked == [2]
     # Another book and back: the order stays, and so does what was selected.
@@ -563,7 +563,7 @@ def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     assert "or open a saved page" in text and dialog.person.isVisible()
     assert dialog.warning.isVisible() and "color" in dialog.status.styleSheet()
     assert dialog.saved_button.isVisible()
-    monkeypatch.setattr("check_window.make_reader", lambda *_: None)
+    monkeypatch.setattr("converter.window.check_window.make_reader", lambda *_: None)
     dialog._open_check()
     assert "save it" in dialog.status.text()
     page = tmp_path / "book.html"
@@ -648,7 +648,7 @@ def test_source_with_a_mistake(server, pictures, monkeypatch):
 
 
 def test_source_that_never_answers(server, pictures, monkeypatch):
-    monkeypatch.setattr("lookup_dialog.PATIENCE", 0.1)
+    monkeypatch.setattr("converter.window.lookup_dialog.PATIENCE", 0.1)
     monkeypatch.setattr(sevenseas.source, "search", lambda *_: time.sleep(1), raising=False)
     dialog = open_dialog(make_book(title="x"), source="Seven Seas")
     search(dialog)

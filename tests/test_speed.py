@@ -10,12 +10,11 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-import app
-import engine
-import table
-from covers import Covers
-from engine import Book
-from table import Row
+from converter.audio import engine
+from converter.audio.engine import Book
+from converter.window import app, table
+from converter.window.covers import Covers
+from converter.window.table import Row
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover               # noqa: F401  (a fixture)
 

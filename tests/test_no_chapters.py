@@ -5,13 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-import app
-import engine
-import joining
-from book_info import chapters_text
-from dialogs import TagEditor
-from edits import EditStore
-from engine import OpusSettings, convert, read_book, update_tags
+from converter.audio import engine, joining
+from converter.audio.engine import OpusSettings, convert, read_book, update_tags
+from converter.books.edits import EditStore
+from converter.window import app
+from converter.window.book_info import chapters_text
+from converter.window.dialogs import TagEditor
 from test_app import drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, make_source
 from test_pages import three as edited_books

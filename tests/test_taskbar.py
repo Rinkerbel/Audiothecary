@@ -4,10 +4,9 @@ import sys
 
 import pytest
 
-import app
-import engine
-import taskbar
-from taskbar import ERROR, NORMAL, NOTHING, UNKNOWN, RunProgress
+from converter.audio import engine
+from converter.window import app, taskbar
+from converter.window.taskbar import ERROR, NORMAL, NOTHING, UNKNOWN, RunProgress
 from test_app import drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixtures)
 

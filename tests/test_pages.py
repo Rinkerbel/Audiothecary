@@ -7,17 +7,15 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
-import widgets
-import app
-import dialogs
-import engine
-from chapter_editor import ChapterEditor
-from dialogs import ColumnsDialog, FieldsDialog, TagEditor
-from edits import EditStore
-from fields import default_columns, default_fields
-from join_dialog import JoinDialog
-from lookup_dialog import Choice
-from table import MISSING
+from converter.audio import engine
+from converter.books.edits import EditStore
+from converter.books.fields import default_columns, default_fields
+from converter.window import app, dialogs, widgets
+from converter.window.chapter_editor import ChapterEditor
+from converter.window.dialogs import ColumnsDialog, FieldsDialog, TagEditor
+from converter.window.join_dialog import JoinDialog
+from converter.window.lookup_dialog import Choice
+from converter.window.table import MISSING
 from test_app import drop, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, cover, m4b      # noqa: F401  (fixtures)
 from test_lookup_dialog import make_book

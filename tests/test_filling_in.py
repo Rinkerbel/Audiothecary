@@ -7,18 +7,13 @@ import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
-import app
-import checks
-import fill
-import look
-import name_parser
-import side_files
-import suggestions
-from check_dialog import CheckDialog
-from dialogs import TagEditor
-from engine import Book
-from fill_dialog import FillDialog
-from table import Row
+from converter.audio.engine import Book
+from converter.books import checks, fill, name_parser, side_files, suggestions
+from converter.window import app, look
+from converter.window.check_dialog import CheckDialog
+from converter.window.dialogs import TagEditor
+from converter.window.fill_dialog import FillDialog
+from converter.window.table import Row
 from test_app import drop, wait, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, cover, m4b      # noqa: F401  (fixtures)
 from test_lookup_dialog import make_book

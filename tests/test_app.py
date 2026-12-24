@@ -14,23 +14,22 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOptionViewItem
 
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
-import app
-import engine
-import lookup
-from dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
-from engine import OpusSettings
-import settings
-from cover_options import convert
-from fields import Field, default_columns, default_fields, info_column, problem
-import source_files
+from converter.audio import engine
+from converter.audio.engine import OpusSettings
+from converter.books import settings
+from converter.books.fields import Field, default_columns, default_fields, info_column, problem
+from converter.online import lookup, source_files
+from converter.window import app
+from converter.window.cover_options import convert
+from converter.window.dialogs import ColumnsDialog, CoverDialog, FieldsDialog, OpusDialog, TagEditor
 from test_source_files import made
-from settings import load_columns, load_fields, save_columns, save_fields
-from progress import ProgressBar
-from sizes import size_text
-from look import status_icon
-from table import Row, by_date, by_number
-from widgets import DateButton, NumberBox, Picture, wrap
-from book_info import chapters_text
+from converter.books.settings import load_columns, load_fields, save_columns, save_fields
+from converter.books.sizes import size_text
+from converter.window.book_info import chapters_text
+from converter.window.look import status_icon
+from converter.window.progress import ProgressBar
+from converter.window.table import Row, by_date, by_number
+from converter.window.widgets import DateButton, NumberBox, Picture, wrap
 
 
 @pytest.fixture
@@ -1085,8 +1084,8 @@ def test_no_sites_to_ask(window, tmp_path, monkeypatch):
         said.append(box.text())
         next(b for b in box.buttons() if b.text() == "Open sources folder").click()
 
-    monkeypatch.setattr("lookup_dialog.MessageBox.exec", answer)
-    monkeypatch.setattr("source_dialog.QDesktopServices.openUrl", opened.append)
+    monkeypatch.setattr("converter.window.lookup_dialog.MessageBox.exec", answer)
+    monkeypatch.setattr("converter.window.source_dialog.QDesktopServices.openUrl", opened.append)
     window.lookup.sources, window.lookup.load = {}, dict
     window.lookup.folder = tmp_path / "sources"
     editor = TagEditor([engine.Book(Path("x.m4b"))], window, window.fields, window.lookup)

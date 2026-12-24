@@ -9,13 +9,13 @@ import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-import settings
-from engine import Book
-from fields import Field, default_columns
-from join_dialog import JoinDialog
-from table import OLDER_WIDTHS, WIDER, BookModel, BookTable, Row, make_column
+from converter.audio.engine import Book
+from converter.books import settings
+from converter.books.fields import Field, default_columns
+from converter.window.join_dialog import JoinDialog
+from converter.window.table import OLDER_WIDTHS, WIDER, BookModel, BookTable, Row, make_column
 from test_app import cell, window       # noqa: F401  (a fixture)
-from widgets import PADDING, NumberBox
+from converter.window.widgets import PADDING, NumberBox
 
 
 @pytest.fixture
@@ -206,11 +206,12 @@ import os, sys
 sys.path[:0] = [%r, %r]
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
-import app, tempfile
+import tempfile
 from pathlib import Path
-from engine import Book
-from table import Row
-from widgets import line_up
+from converter.audio.engine import Book
+from converter.window import app
+from converter.window.table import Row
+from converter.window.widgets import line_up
 q = QApplication([])
 app.use_style(q)
 window = app.Window(QSettings(tempfile.mkdtemp() + "/settings.ini", QSettings.IniFormat))

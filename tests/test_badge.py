@@ -7,9 +7,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
-import joining
-from engine import Book
-from table import Row
+from converter.audio import joining
+from converter.audio.engine import Book
+from converter.window.table import Row
 from test_app import cell, window       # noqa: F401  (a fixture)
 
 

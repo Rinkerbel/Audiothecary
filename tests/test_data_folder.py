@@ -7,8 +7,8 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-import app
-import data_folder
+from converter.books import data_folder
+from converter.window import app
 
 LOOSE = {"settings.ini": b"[Opus]\nbitrate=24\n", "edits.json": b"{}", "converted.json": b"{}",
          "converter.log": b"log", "converter.log.1": b"old", "cover-" + "a" * 24: b"picture",

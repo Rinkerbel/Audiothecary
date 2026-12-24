@@ -15,18 +15,15 @@ import zipfile
 import pytest
 from PySide6.QtCore import Qt
 
-import chapter_editor
-import listen_dialog
-import listening
-import settings
-import speech
-import widgets
-from chapter_editor import ChapterEditor
-from engine import Book, Cancelled
-from listen_books import ListenToBooks
-from listen_dialog import ListenDialog
-from listening import Heading, Spot, chain_of, find, heading, result_of
-from pauses import Pause
+from converter.audio import listening, speech
+from converter.audio.engine import Book, Cancelled
+from converter.audio.listening import Heading, Spot, chain_of, find, heading, result_of
+from converter.audio.pauses import Pause
+from converter.books import settings
+from converter.window import chapter_editor, listen_dialog, widgets
+from converter.window.chapter_editor import ChapterEditor
+from converter.window.listen_books import ListenToBooks
+from converter.window.listen_dialog import ListenDialog
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
 from test_engine import TOOLS, cover, m4b  # noqa: F401

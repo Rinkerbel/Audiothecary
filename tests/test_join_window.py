@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 
-import app
-import engine
-from join_dialog import JoinDialog
+from converter.audio import engine
+from converter.window import app
+from converter.window.join_dialog import JoinDialog
 from test_app import cell, drop, finish, wait, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, digest, ffmpeg
 

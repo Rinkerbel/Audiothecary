@@ -14,10 +14,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-import lookup
-import source_files
-from engine import Book
-from lookup import LookupFailed, Search
+from converter.audio.engine import Book
+from converter.online import lookup, source_files
+from converter.online.lookup import LookupFailed, Search
 from sources import audnexus, sevenseas, yenpress
 
 AUDNEXUS = audnexus.source

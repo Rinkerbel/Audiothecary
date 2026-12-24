@@ -9,15 +9,12 @@ from array import array
 import pytest
 from PySide6.QtCore import Qt
 
-import chapter_editor
-import chapter_fit
-import chapter_import
-import pauses
-import widgets
-from chapter_editor import LOCK, NAME, START, ChapterEditor, NamesDialog
-from chapter_names import change_case, cut, in_voice, move, number_all, replace_text, roman, words
-from engine import Book
-from names_dialog import ChangeNames
+from converter.audio import chapter_fit, chapter_import, pauses
+from converter.audio.chapter_names import change_case, cut, in_voice, move, number_all, replace_text, roman, words
+from converter.audio.engine import Book
+from converter.window import chapter_editor, widgets
+from converter.window.chapter_editor import LOCK, NAME, START, ChapterEditor, NamesDialog
+from converter.window.names_dialog import ChangeNames
 from test_app import wait, window  # noqa: F401
 from test_engine import TOOLS
 

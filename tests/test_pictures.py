@@ -8,13 +8,13 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer
 from PySide6.QtGui import QImage
 
-from widgets import picture_info
+from converter.window.widgets import picture_info
 
 AT_ONCE = """
 import sys, threading
 from PySide6.QtGui import QGuiApplication, QImage
-from cover_options import convert
-from widgets import picture_info
+from converter.window.cover_options import convert
+from converter.window.widgets import picture_info
 app = QGuiApplication([])
 image = QImage(60, 40, QImage.Format_RGB32)
 image.fill(0)

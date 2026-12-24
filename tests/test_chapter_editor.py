@@ -4,14 +4,14 @@ import copy
 
 import pytest
 
-import widgets
+from converter.window import widgets
 from test_app import window  # noqa: F401
 from test_lookup import AUDNEXUS, audnexus_chapters, make_book, result, server  # noqa: F401
-import lookup
-from chapter_editor import NAME, START, ChapterEditor, NamesDialog, read_time, time_text
-from dialogs import TagEditor
-from edits import EditStore
-from lookup_dialog import Choice
+from converter.books.edits import EditStore
+from converter.online import lookup
+from converter.window.chapter_editor import NAME, START, ChapterEditor, NamesDialog, read_time, time_text
+from converter.window.dialogs import TagEditor
+from converter.window.lookup_dialog import Choice
 
 
 def book_with(chapters, duration=7200):

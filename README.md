@@ -260,12 +260,12 @@ Put `; ` between several genres, such as `"GENRE": "Fantasy; Epic"`, so that oth
 
 Three more lines in the class make updates work: `version`, a whole number that goes up with every change,
 `update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in
-[lookup.py](lookup.py) that the file was written for. Write them as plain values, because the app reads them
+[lookup.py](converter/online/lookup.py) that the file was written for. Write them as plain values, because the app reads them
 without running the file. A source can build on another one with `from sources.sevenseas import SevenSeas`.
 
 A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.
 
-`Source` in [lookup.py](lookup.py) lists what else a site can have, such as details from another page or
+`Source` in [lookup.py](converter/online/lookup.py) lists what else a site can have, such as details from another page or
 chapter names. [sources/yenpress.py](sources/yenpress.py) reads a web page. The app itself sorts the
 results, keeps answers for a week, and waits between requests.
 

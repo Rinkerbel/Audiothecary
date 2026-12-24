@@ -11,10 +11,10 @@ import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
 
-import app
-import book_list
-import engine
-from table import MISSING, RED
+from converter.audio import engine
+from converter.books import book_list
+from converter.window import app
+from converter.window.table import MISSING, RED
 from test_app import cell, drop, finish, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover, ffmpeg, m4b                         # noqa: F401  (a fixture)
 from test_join_window import split_book

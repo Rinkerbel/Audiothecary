@@ -8,15 +8,14 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 from test_app import wait, window  # noqa: F401
 from test_lookup import HOBBIT, make_book, server  # noqa: F401
 from test_lookup_dialog import cover, open_dialog, pictures, search  # noqa: F401
-import app
-import lookup
-import theme
-from dialogs import OpusDialog, TagEditor
-from engine import OpusSettings
-from source_dialog import SourcesDialog
-from source_files import State
-from table import Row
-from widgets import Calendar, DateButton
+from converter.audio.engine import OpusSettings
+from converter.online import lookup
+from converter.online.source_files import State
+from converter.window import app, theme
+from converter.window.dialogs import OpusDialog, TagEditor
+from converter.window.source_dialog import SourcesDialog
+from converter.window.table import Row
+from converter.window.widgets import Calendar, DateButton
 
 LIGHT = QPalette(QColor("#f0f0f0"))
 DARK = QPalette(QColor("#3c3c3c"), QColor("#1e1e1e"))

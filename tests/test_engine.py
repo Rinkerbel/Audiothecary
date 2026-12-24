@@ -18,12 +18,11 @@ from mutagen.id3 import ID3, TXXX
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import engine
-from languages import language_code
-from made import MadeStore
-from engine import (
-    Book, OpusSettings, convert, find_books, plan_targets, read_book, update_tags,
-)
+from converter.audio import engine
+from converter.audio.engine import (
+    Book, OpusSettings, convert, find_books, plan_targets, read_book, update_tags)
+from converter.books.languages import language_code
+from converter.books.made import MadeStore
 
 TOOLS = engine.find_tools()
 FULL_FFMPEG = shutil.which("ffmpeg")

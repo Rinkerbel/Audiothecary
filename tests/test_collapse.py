@@ -7,11 +7,11 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-import app
-from engine import Book
-from table import Row
+from converter.audio.engine import Book
+from converter.window import app
+from converter.window.table import Row
 from test_app import wait, window     # noqa: F401  (a fixture)
-from widgets import wrap
+from converter.window.widgets import wrap
 
 
 def add(window, title="A title", author="An Author", narrator="A Reader", status="Ready", detail=""):

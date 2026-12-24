@@ -8,8 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from PySide6.QtWidgets import QApplication
 
-import check_window
-from lookup import NeedsPerson
+from converter.online.lookup import NeedsPerson
+from converter.window import check_window
 from test_app import wait
 
 CHECK_PAGE = b"""<title>Check</title><button onclick="document.cookie='passed=1;max-age=999';

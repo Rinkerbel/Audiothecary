@@ -11,10 +11,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-import lookup
-import source_files
+from converter.online import lookup, source_files
 from pack_sources import pack
-from source_files import INDEX, about, install
+from converter.online.source_files import INDEX, about, install
 
 OWN = Path(__file__).parents[1] / "sources"
 YEN = "yenpress.py"

@@ -9,17 +9,17 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QWidget,
 )
 
-from book_info import Value
-from dialogs import OpusDialog, TagEditor
-import engine
-from engine import Book, OpusSettings
-from fields import default_fields
-from join_dialog import JoinDialog
-from lookup_dialog import LookupDialog, Online
-from source_dialog import SourcesDialog
+from converter.audio import engine
+from converter.audio.engine import Book, OpusSettings
+from converter.books.fields import default_fields
+from converter.window.book_info import Value
+from converter.window.dialogs import OpusDialog, TagEditor
+from converter.window.join_dialog import JoinDialog
+from converter.window.lookup_dialog import LookupDialog, Online
+from converter.window.source_dialog import SourcesDialog
 import test_lookup
 from test_app import window  # noqa: F401  (a fixture)
-from widgets import CutTips, wrap
+from converter.window.widgets import CutTips, wrap
 
 
 def test_the_opus_settings_say_everything_once(window):  # noqa: F811
