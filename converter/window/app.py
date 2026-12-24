@@ -138,11 +138,11 @@ class Adding:
     done: int = 0
     name: str = ""
     shown: bool = False
-    copying: copying.State | None = None
+    queue: copying.State | None = None
 
     def text(self):
-        if self.copying:
-            return self.copying.text()
+        if self.queue:
+            return self.queue.text()
         if self.searching and self.done == self.found or not self.found:
             return f"Looking for audiobooks… {self.found} found"
         return f"Reading {min(self.done + 1, self.found)} of {self.found}: {self.name}"
@@ -1024,7 +1024,7 @@ class Window(QMainWindow):
 
     def _show_adding(self):
         if self.adding and self.adding.shown and not self.adding.stop.is_set():
-            state = self.adding.copying = self.copies.state()
+            state = self.adding.queue = self.copies.state()
             self.left.setText(self.adding.text(), state.everything() if state else "")
             if state:               # of this file, because a sum would go back at every drop
                 self.left.show_parts([(state.entry.done, state.entry.size or 1 << 60)], bool(state.entry.size))
