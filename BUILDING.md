@@ -49,7 +49,7 @@ git push origin v1.5
 ```
 
 GitHub then builds and tests both apps, which takes about 15 minutes, and publishes them as a release.
-Under **Actions** on GitHub, "Build and release" can also be started by hand to only build and test.
+Only such a tag starts anything there. Tests and builds to try out run on your own computer, see above.
 
 Before a release, `VERSION` and the name of a build to try out end with `-rc1`, `-rc2` and so on, such as
 `1.7-rc1`. Only the commit for the release itself has the plain number, because the tag must match it.

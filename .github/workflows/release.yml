@@ -1,21 +1,13 @@
-# Builds and tests the app for Windows and Linux. A tag such as v1.4 also publishes a release, with
-# the text for that version from CHANGELOG.md. It can be started by hand to only build and test.
-# A change of the ffmpeg folder on main only builds ffmpeg, because every tag can use the cache of main.
+# Only for a release: a tag such as v1.4 builds and tests the app for Windows and Linux, and publishes it with the
+# text for that version from CHANGELOG.md. Nothing else starts this. Everyday tests and builds run at home.
 name: Build and release
 
 on:
   push:
     tags: ["v*"]
-    branches: [main]
-    paths: ["ffmpeg/**"]        # does not count for tags
-  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   version:
@@ -24,7 +16,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check that the tag, engine.py and CHANGELOG.md agree
-        if: github.ref_type == 'tag'
         run: |
           version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' converter/audio/engine.py)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::engine.py says $version"; exit 1; }
@@ -68,7 +59,6 @@ jobs:
           retention-days: 1
 
   app:
-    if: github.event_name != 'push' || github.ref_type == 'tag'
     needs: ffmpeg
     strategy:
       fail-fast: false
@@ -144,7 +134,6 @@ jobs:
           retention-days: 3
 
   release:
-    if: github.ref_type == 'tag'
     needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 10
