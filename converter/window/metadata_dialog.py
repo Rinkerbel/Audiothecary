@@ -22,6 +22,12 @@ MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library
            library.CHAPTERS: "chapters", library.COVER: "cover", library.OTHER: "other tags"}
 
 
+def _folder_name(place):
+    """The folders for copies say nothing about a book, and the first one was even called "From phone"."""
+    name = Path(place).parent.name
+    return "Copied" if name in ("From phone", "Copied books") else name
+
+
 def _why_not(record, book, kind, looking=False):
     """Why there is nothing to tick."""
     if kind == library.COVER and record.cover is None:
@@ -50,7 +56,7 @@ def _shown(text, most=150):
 def _name(known):
     record = known.record
     return " · ".join(filter(None, (record.title, clock(record.duration), f"{known.count} chapters" * (known.count > 1),
-                                    str(Path(record.place).parent.name))))
+                                    _folder_name(record.place))))
 
 
 def _places(known, others=()):

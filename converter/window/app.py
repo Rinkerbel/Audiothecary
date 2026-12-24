@@ -181,6 +181,9 @@ class Window(QMainWindow):
         self.adding = None          # see Adding
         self.phone_jobs, self.phone_asking, self.phone_threads = [], False, []      # see _bring_over
         self.phone_turn, self.copied_to = threading.Lock(), None
+        self.checking_copies = Soon(self)       # whether a folder can be used for copies
+        if not store.contains("Adding/phone_folders"):      # everything in it counts as a copy, see _copy_of
+            store.setValue("Adding/phone_folders", store.value("Adding/phone_folder", "", str))
         self.no_direct = False      # whether Windows has to copy files from the phone
         self.refreshing = False     # whether the answer about the targets came at once
         self.adding_soon = QTimer(self, singleShot=True, interval=500)      # shorter work is not shown at all
@@ -316,7 +319,9 @@ class Window(QMainWindow):
         self.known_before = Notice("Copy from…")
         self.known_before.clicked.connect(self._take_known)
         self.known_before.close_button.clicked.connect(self._refuse_known)
-        self.only_copies = Notice("Open folder")
+        self.change_copies = QPushButton("Change folder…")
+        self.change_copies.clicked.connect(self._change_copies)
+        self.only_copies = Notice("Open folder", self.change_copies)
         self.only_copies.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.only_copies.folder)))
         self.table = BookTable(self.model)
@@ -388,6 +393,20 @@ class Window(QMainWindow):
         saving.addWidget(self.browse)
         saving.addWidget(self.open_output)
         saving.addWidget(self.about_place, 1)
+        # Where copies of files from a phone and such go. Only there once such a folder was chosen.
+        self.copies = QLineEdit(readOnly=True)
+        self.copies.setAccessibleName("Copied books")
+        self.copies.setToolTip(widgets.wrap("The app cannot change files on a phone or media device, so it copies them here. Another "
+                                            "folder only counts for new copies."))
+        self.about_copies, self.select_copies = QLabel("Copied books:"), QPushButton("Select…")
+        self.open_copies = QPushButton("Open")
+        give_icon(self.open_copies, "folder")
+        self.select_copies.clicked.connect(self._change_copies)
+        self.open_copies.clicked.connect(self._open_copies)
+        copies = QHBoxLayout()
+        for widget in (self.copies, self.select_copies, self.open_copies):
+            copies.addWidget(widget, widget is self.copies)
+        self._show_copies()
         self.keep_folders = QCheckBox("Keep folder structure")
         self.keep_folders.setChecked(self.store.value("Conversion/keep_folders", False, bool))
         self.keep_folders.toggled.connect(
@@ -496,8 +515,8 @@ class Window(QMainWindow):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         for row, (text, line) in enumerate((
-                ("Save to:", saving), ("", options), ("Encoder:", encoder))):
-            grid.addWidget(QLabel(text), row, 0)
+                ("Save to:", saving), (self.about_copies, copies), ("", options), ("Encoder:", encoder))):
+            grid.addWidget(QLabel(text) if isinstance(text, str) else text, row, 0)
             grid.addLayout(line, row, 1)
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
@@ -704,17 +723,49 @@ class Window(QMainWindow):
             usual = (Path(output).parent if output and not phone.looks_temporary(output)
                      else Path(QStandardPaths.writableLocation(QStandardPaths.MusicLocation)))
             self.phone_asking = True
-            try:
-                folder = self._ask_phone_folder(str(usual / "From phone"), all(job[3] for job in self.phone_jobs))
-            finally:
-                self.phone_asking = False
-            if folder and phone.looks_temporary(folder):
-                MessageBox.warning(self, NAME, "That folder is for temporary files too, so the books could disappear. Add them "
-                                               "again and choose another one.")
-                folder = ""
+            folder = self._ask_phone_folder(str(usual / "Copied books"), all(job[3] for job in self.phone_jobs))
             if folder:
+                self._use_for_copies(folder)
+                return
+            self.phone_asking = False
+        self._copy_waiting(folder)
+
+    def _use_for_copies(self, folder):
+        """From now on. Copies from before stay where they are."""
+        folder = str(Path(folder))
+
+        def then(problem, error):
+            nonlocal folder
+            self.phone_asking = False
+            if problem := problem or str(error or ""):
+                MessageBox.warning(self, NAME, f"{problem}\n\nNothing was changed. Please choose another folder.")
+                folder = ""
+            else:
                 self.store.setValue("Adding/phone_folder", folder)
-                self._note("Adding/phone_folders", folder)
+                journal.say(f"Copied books go to {folder}")
+                self._show_copies()
+            self._copy_waiting(folder)
+        self.checking_copies.ask(lambda: phone.why_not(folder), then)
+
+    def _show_copies(self):
+        folder = self.store.value("Adding/phone_folder", "", str)
+        self.copies.setText(str(Path(folder)) if folder else "")
+        for widget in (self.about_copies, self.copies, self.select_copies, self.open_copies):
+            widget.setVisible(bool(folder))
+
+    def _change_copies(self):
+        folder = QFileDialog.getExistingDirectory(self, "Where should copied books go?", self.copies.text())
+        if folder and str(Path(folder)) != self.copies.text():
+            self._use_for_copies(folder)
+
+    def _open_copies(self):
+        folder = self.copies.text()
+        self.fetching.ask(Path(folder).is_dir, lambda there, _: (
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder)) if there else
+            self.left.setText("The folder for copied books is not there now.")))
+
+    def _copy_waiting(self, folder):
+        """The books that waited for a folder."""
         jobs, self.phone_jobs = self.phone_jobs, []
         for copied, done, refused, direct in jobs:
             if folder:
@@ -733,7 +784,9 @@ class Window(QMainWindow):
     def _ask_phone_folder(self, usual, direct):
         box = MessageBox(MessageBox.Question, NAME, ("The app cannot change files on a phone or media device. " if direct else
                          f"These files come from a {PHONE[False]}, and the app cannot change them there. ")
-                         + f"It works on a copy on this computer.\n\nCopy them to {usual}?\n\nLater ones go to the same folder, without asking.", MessageBox.Cancel, self)
+                         + "It works on a copy on this computer.\n\n"
+                         f"Copy them to {usual}?\n\nLater ones go to the same folder. You can change this later at Save to.",
+                         MessageBox.Cancel, self)
         here, other = box.addButton("Copy", MessageBox.AcceptRole), box.addButton("Another folder…", MessageBox.ActionRole)
         box.setDefaultButton(here)
         box.exec()
@@ -772,6 +825,7 @@ class Window(QMainWindow):
         journal.say(f"Copied {len(paths)} file{'' if len(paths) == 1 else 's'} to {folder}")
         stopped = self.adding.stop.is_set()
         if paths:
+            self._note("Adding/copies", *paths if not done else [new.originals[0] for _, new in paths])
             self.copied_to = folder, direct and (not self.copied_to or self.copied_to[1])
             if direct:
                 self._note("Adding/direct_copies", *paths)
@@ -848,11 +902,16 @@ class Window(QMainWindow):
     def _copy_of(self, book):
         """(folder, whether it is from a phone or media device for sure) of a book that was copied from there, or nothing."""
         def noted(name):
-            return filter(None, self.store.value(name, "", str).split("|"))
-        folders = [self.store.value("Adding/phone_folder", "", str), *noted("Adding/phone_folders")]
-        folder = next((folder for folder in filter(None, folders) if phone.is_in(book.path, folder)), None)
+            return list(filter(None, self.store.value(name, "", str).split("|")))
+
+        def is_in(name):
+            return path in map(os.path.normcase, noted(name))
         path = os.path.normcase(book.originals[0])
-        return folder and (str(Path(folder)), any(os.path.normcase(one) == path for one in noted("Adding/direct_copies")))
+        # Before each copy was remembered, all books in the folder for them were copies.
+        folder = next((folder for folder in noted("Adding/phone_folders") if phone.is_in(path, folder)), None)
+        if not folder and is_in("Adding/copies"):
+            folder = next((one for one in [self.copies.text()] if one and phone.is_in(path, one)), book.originals[0].parent)
+        return folder and (str(Path(folder)), is_in("Adding/direct_copies"))
 
     def _about_copy(self, book):
         """What the details say at File, and its tooltip."""
@@ -1995,7 +2054,7 @@ class Window(QMainWindow):
         self.clear.setEnabled(not self.running and bool(self.rows))
         self.check.setEnabled(not self.running and bool(self.rows))
         for widget in (self.encoder_button, self.replace, self.split, self.processes, self.place,
-                       self.output, self.browse):
+                       self.output, self.browse, self.select_copies, self.change_copies):
             widget.setEnabled(not self.running)
         self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
         self.start_button.setText("Stop" if self.running else "Convert all")
@@ -2557,8 +2616,10 @@ class Window(QMainWindow):
 
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
-        if (copy_of := self._copy_of(row.book)) and copy_of[1]:
-            self._note("Adding/direct_copies", book.path)       # it can have another name now
+        if copy_of := self._copy_of(row.book):      # it can have another name now
+            self._note("Adding/copies", book.path)
+            if copy_of[1]:
+                self._note("Adding/direct_copies", book.path)
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)

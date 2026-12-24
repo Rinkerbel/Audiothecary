@@ -157,7 +157,7 @@ def test_a_drop_in_the_window(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     window.output.setText(str(tmp_path / "Converted"))
     dropped(window, data)
     wait(lambda: window.rows and not window.reading)
-    assert window.rows[0].book.path == tmp_path / "From phone" / m4b.name and asked == [str(tmp_path / "From phone")]
+    assert window.rows[0].book.path == tmp_path / "From phone" / m4b.name and asked == [str(tmp_path / "Copied books")]
     assert digest(m4b) == before == digest(window.rows[0].book.path)
     assert window.only_copies.text.text() == (
         f"The app cannot change files on the phone or media device. You work on copies in {tmp_path / 'From phone'}. "
@@ -290,7 +290,7 @@ def test_nothing_is_added_without_a_folder(window, m4b, temp, tmp_path, monkeypa
     assert "gone already" in said[0] and not window.rows
     monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda *_: str(temp / "From phone"))
     drop(window, temp / "a.m4b")
-    assert "temporary files too" in said[1] and not window.rows and files(temp) == ["a.m4b"]
+    assert "for temporary files" in said[1] and not window.rows and files(temp) == ["a.m4b"]
 
 
 def test_other_files_stay_where_they_are(window, m4b, temp):  # noqa: F811
@@ -414,3 +414,58 @@ def test_the_question(window, monkeypatch, direct, begins):  # noqa: F811
     asked = []
     monkeypatch.setattr(MessageBox, "exec", lambda box: asked.append(box.text()))
     assert window._ask_phone_folder("X", direct) == "" and asked[0].startswith(begins)
+    assert "You can change this later at Save to." in asked[0]
+
+
+def test_another_folder_for_copies(window, m4b, temp, tmp_path, monkeypatch):  # noqa: F811
+    """Only new copies go there, and those from before are still known as copies."""
+    first, second, said = tmp_path / "From phone", tmp_path / "Books", []
+    assert window.copies.isHidden() and window.about_copies.isHidden()
+    shutil.copyfile(m4b, temp / "a.m4b")
+    drop(window, temp / "a.m4b")
+    assert window.copies.text() == str(first) and not window.select_copies.isHidden()
+    second.mkdir()
+    shutil.copyfile(m4b, second / "mine.m4b")
+    monkeypatch.setattr(MessageBox, "warning", lambda *given: said.append(given[2]))
+    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(temp))
+    window.select_copies.click()
+    wait(lambda: said)
+    assert "temporary files" in said[0] and window.copies.text() == str(first)
+    (tmp_path / "file").write_bytes(b"")
+    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path / "file"))
+    window.select_copies.click()
+    wait(lambda: len(said) == 2)
+    assert "cannot write" in said[1] and window.copies.text() == str(first)
+    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *_: str(second))
+    window.change_copies.click()
+    wait(lambda: window.copies.text() == str(second))
+    (temp / "b.m4b").write_bytes(m4b.read_bytes() + b"\0" * 8)
+    drop(window, temp / "b.m4b")
+    drop(window, second / "mine.m4b")
+    assert files(first) == ["a.m4b"] and files(second) == ["b.m4b", "mine.m4b"]
+    again = app.Window(window.store)
+    assert again.copies.text() == str(second)
+    copies = {row.book.path.name: again._copy_of(row.book) for row in window.rows}
+    assert copies == {"a.m4b": (str(first), False), "b.m4b": (str(second), False), "mine.m4b": None}
+    close(again)
+    # A folder that is gone, such as on a drive that is not connected, is asked for again.
+    shutil.rmtree(second)
+    asked = []
+    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda *_: asked.append(1) or str(first))
+    (temp / "c.m4b").write_bytes(m4b.read_bytes() + b"\0" * 16)
+    drop(window, temp / "c.m4b")
+    assert asked and files(first) == ["a.m4b", "c.m4b"] and window.copies.text() == str(first)
+
+
+def test_a_folder_that_was_chosen_before_stays(window, m4b, tmp_path):  # noqa: F811
+    """Also one of an earlier version, which only remembered the folder."""
+    folder = tmp_path / "From phone"
+    folder.mkdir()
+    shutil.copyfile(m4b, folder / "a.m4b")
+    window.store.remove("Adding/phone_folders")
+    window.store.setValue("Adding/phone_folder", str(folder))
+    again = app.Window(window.store)
+    again.show()
+    drop(again, folder / "a.m4b")
+    assert again.copies.text() == str(folder) and again._copy_of(again.rows[0].book)[0] == str(folder)
+    close(again)

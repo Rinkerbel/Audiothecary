@@ -403,11 +403,11 @@ class OkCancel(QDialogButtonBox):
 
 
 class Notice(QFrame):
-    """A line above the list with a button, which stays until it is used or closed."""
+    """A line above the list with one or more buttons, which stays until it is used or closed."""
 
     clicked = Signal()
 
-    def __init__(self, action):
+    def __init__(self, action, *others):
         super().__init__()
         self.setFrameShape(QFrame.StyledPanel)
         self.text, self.action, self.close_button = QLabel(wordWrap=True), QPushButton(action), QToolButton(text="✕")
@@ -419,6 +419,8 @@ class Notice(QFrame):
         layout.setContentsMargins(10, 4, 4, 4)
         layout.addWidget(self.text, 1)
         layout.addWidget(self.action)
+        for button in others:
+            layout.addWidget(button)
         layout.addWidget(self.close_button)
         self.hide()
 

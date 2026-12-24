@@ -191,6 +191,18 @@ def _place(folder, name, number):
     return path if number == 1 else path.with_name(f"{path.stem} ({number}){path.suffix}")
 
 
+def why_not(folder):
+    """Why no copies can be kept in this folder, or nothing. It is made if it is not there."""
+    if _temporary(folder):
+        return "That folder is for temporary files, so the books could disappear."
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            return ""
+    except OSError as error:
+        return f"The app cannot write to {folder}. {error.strerror or error}"
+
+
 def _give_name(source, folder, name, only_link):
     """The file gets a name in the folder, but never that of another file. The same file is not kept twice. Gives the path,
     or nothing if only_link and there can be no link."""
