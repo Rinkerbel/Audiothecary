@@ -82,6 +82,7 @@ The text under a version becomes the text of its release on GitHub.
   Gemini, DeepSeek, OpenRouter or any address that works like OpenAI. The window says how long it takes, what it costs
   and what leaves your computer before you start. It can also listen for your own words, and for the names in a list,
   and it looks for the place where the last chapter ends and the credits begin.
+  The list of Whisper models says how many words each got wrong in OpenAI's own tests with audiobooks.
 - **If chapters are missing, it can search that whole part of the book,** also with a larger model. It also finds chapters
   that start after music without a pause.
 - **It can check the chapters that a book already has,** and moves those that start a little too early or too late.

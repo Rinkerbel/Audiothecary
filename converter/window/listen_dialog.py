@@ -359,6 +359,7 @@ class ListenDialog(QDialog):
             font = self.local_model.font()
             font.setBold(there)
             self.local_model.setItemData(row, font, Qt.FontRole)
+            self.local_model.setItemData(row, wrap(model.more) if model.more else None, Qt.ToolTipRole)
         keys = [self.local_model.itemData(n).key for n in range(self.local_model.count())]
         self.local_model.setCurrentIndex(keys.index(chosen if chosen in keys else speech.USUAL))
         self.local_model.blockSignals(False)
@@ -797,6 +798,7 @@ class ListenDialog(QDialog):
         listening_now = busy and not self.asking
         model = self.local_model.currentData()
         self._fill_missing()
+        self.local_model.setToolTip(wrap(model.more) if model.more else "")
         self.form.setRowVisible(self.what, self.what.count() > 1 and self.can_check)
         self.remove.setVisible(bool(model.file and self.shelf.model(model)))
         self.settings.setVisible(not listening_now)

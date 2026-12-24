@@ -896,6 +896,15 @@ def test_an_own_model(listener):
     listener._refresh()
     assert "dutch" in listener.local_model.currentText() and listener.remove.isHidden()
     assert listener.local_model.currentData() is not None and listener.told()
+    assert not listener.local_model.toolTip()
+
+
+def test_the_list_says_how_well_a_model_hears(listener):
+    box = listener.local_model
+    for row, model in enumerate(speech.MODELS):
+        box.setCurrentIndex(row)
+        assert model.about in box.currentText() and box.toolTip() == widgets.wrap(model.more)
+        assert model.more and box.itemData(row, Qt.ToolTipRole) == box.toolTip()
 
 
 def test_window_with_the_graphics_card(listener, monkeypatch):

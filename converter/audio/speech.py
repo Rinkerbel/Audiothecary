@@ -142,30 +142,47 @@ class Model:
     file: Download | None = None        # None for a file that the user put there
     memory: int = 0         # MB
     effort: float = 0
+    more: str = ""          # than about, for a tooltip
 
     @property
     def file_name(self):
         return f"ggml-{self.key}.bin"
 
 
-def _model(key, about, size, check, memory, effort):
+def _model(key, about, size, check, memory, effort, more):
     return Model(key, about, Download(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{key}.bin",
-                                      size << 20, "sha1", check), memory, effort)
+                                      size << 20, "sha1", check), memory, effort, more)
+
+
+def _wrong(english, dutch):
+    return (f"In OpenAI's own test with audiobooks, it got about {english} of 100 words wrong in English and {dutch} in "
+            "Dutch. It counts every difference, so a clear recording usually does better.")
 
 
 # The sizes and checks are those of https://huggingface.co/ggerganov/whisper.cpp. A q in the name says that it is
 # compressed, which makes it smaller and a little quicker, and hardly worse.
+# The mistakes are those of the first Whisper models in audiobooks (MLS) in table 10 of https://arxiv.org/abs/2212.04356,
+# without compression. That is older than v3 and turbo. OpenAI compares those with large-v2, which has 6.2 and 9.3 there:
+# https://github.com/openai/whisper/discussions/2363 for turbo, and 1762 for v3.
 MODELS = [
-    _model("tiny-q5_1", "quickest, makes the most mistakes", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51", 280, 0.5),
-    _model("base-q5_1", "quick, for clear recordings", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7", 400, 1),
-    _model("small-q5_1", "recommended", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771", 900, 3),
-    _model("medium-q5_0", "better with accents and other languages", 514,
-           "7718d4c1ec62ca96998f058114db98236937490e", 1600, 9),
-    _model("large-v3-turbo-q5_0", "nearly the best, for old tapes", 547,
-           "e050f7970618a659205450ad97eb95a18d69c9ee", 1700, 14),
-    _model("large-v3-turbo", "the same without compression", 1536,
-           "4af2b29d7ec73d781377bfd1758ca957a807e941", 2500, 16),
-    _model("large-v3-q5_0", "the best and slowest", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de", 2500, 20)]
+    _model("tiny-q5_1", "quickest, 16 of 100 words wrong", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51", 280, 0.5,
+           _wrong(16, 39)),
+    _model("base-q5_1", "quick, 12 of 100 words wrong", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7", 400, 1,
+           _wrong(12, 28)),
+    _model("small-q5_1", "recommended, 8 of 100 words wrong", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771", 900, 3,
+           _wrong(8, 17)),
+    _model("medium-q5_0", "7 of 100 words wrong, slower", 514, "7718d4c1ec62ca96998f058114db98236937490e", 1600, 9,
+           _wrong(7, 12) + " With a graphics card, large-v3-turbo is quicker and usually better."),
+    _model("large-v3-turbo-q5_0", "6 of 100 words wrong, for graphics cards", 547,
+           "e050f7970618a659205450ad97eb95a18d69c9ee", 1700, 14,
+           "OpenAI says that it hears about as well as large-v2, which got about 6 of 100 words wrong in English audiobooks "
+           "and 9 in Dutch ones. It writes the words down with a much smaller part than the other large models. So it is "
+           "quicker than medium with a graphics card. Without one, medium is probably quicker."),
+    _model("large-v3-turbo", "the same without compression", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941", 2500, 16,
+           "The same model as large-v3-turbo-q5_0, but not compressed. It needs more memory, and hardly hears better."),
+    _model("large-v3-q5_0", "fewest mistakes, slowest", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de", 2500, 20,
+           "OpenAI says that it makes 10 to 20% fewer mistakes than large-v2 in many languages. Large-v2 got about 6 of 100 "
+           "words wrong in English audiobooks and 9 in Dutch ones.")]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # is offered for what the chosen one did not hear
 # Its checksum is the one that Scoop uses, https://github.com/ScoopInstaller/Versions (whisper.cpp-cuda).

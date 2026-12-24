@@ -199,7 +199,9 @@ the list, right-click it and choose **Remove missing books**.
   book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
   - **On this computer,** free and private. You download one of the [Whisper](https://github.com/openai/whisper) models
     once, from tiny (31 MB) to large-v3-turbo (1.5 GB), and the app runs it with
-    [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer. A long book can
+    [whisper.cpp](https://github.com/ggml-org/whisper.cpp). A larger one hears better and takes longer, but
+    with a graphics card large-v3-turbo is quicker than medium. The list says how many words each of them got wrong in
+    OpenAI's own tests with English audiobooks. Hover over a model for more about it. A long book can
     take from minutes to more than an hour, and the processor is busy all that time. Another model for whisper.cpp also
     appears in the list if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`. A
     graphics card can do the work, which is much quicker. **Runs on** shows what your computer has: an NVIDIA card with
