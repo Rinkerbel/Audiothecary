@@ -218,7 +218,7 @@ class ChapterEditor(QWidget):
                 tools.addWidget(button)
 
         self.bar, self.close_up = BookBar(), CloseUp()
-        self.close_up.duration = self.duration
+        self.close_up.duration, self.close_up.clock = self.duration, lambda: self.sound.place
         for line in (self.bar, self.close_up):
             line.sought.connect(self.go_to)
         self.close_up.flag_clicked.connect(self.open_chapter)
@@ -264,7 +264,7 @@ class ChapterEditor(QWidget):
         """For the player. They work on the whole page, but a field in which somebody types keeps its keys."""
         for key, action in (("Space", self._space), ("Left", lambda: self.jump(-STEP)), ("Right", lambda: self.jump(STEP)),
                             (",", lambda: self.step(-TINY)), (".", lambda: self.step(TINY)),
-                            ("Alt+Left", lambda: self.to_pause(-1)), ("Alt+Right", lambda: self.to_pause(1))):
+                            ("Ctrl+Left", lambda: self.to_pause(-1)), ("Ctrl+Right", lambda: self.to_pause(1))):
             QShortcut(QKeySequence(key), self, activated=action, context=Qt.WindowShortcut)
 
     def _space(self):

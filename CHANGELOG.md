@@ -67,7 +67,7 @@ The text under a version becomes the text of its release on GitHub.
   the whole book, cut into its chapters. A close-up shows one minute with its pauses, where you drag the start of any
   chapter to the right one. The mouse wheel and the middle button move the close-up.
 - **Keys for the player:** the space bar, the left and right arrows for a second, `,` and `.` for a tenth, and
-  Alt with an arrow for the pause before or after.
+  Ctrl with an arrow for the pause before or after.
 - **The words of the reader are below the player,** and scroll along while it plays. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.

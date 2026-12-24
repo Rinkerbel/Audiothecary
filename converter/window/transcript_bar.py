@@ -8,7 +8,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QFrame, QHBoxLayout
 
-from converter.window.chapter_player import CALM, QUICK, Glide, smaller
+from converter.window.chapter_player import CALM, QUICK, smaller
+from converter.window.frames import Glide
 from converter.window.look import accent, faint, is_dark, mix, tone, working
 
 ENDS = " \t\n.,;:!?…\"“”„«»-–—"     # left out around selected words
@@ -17,7 +18,6 @@ TEXTS = {BEFORE: "+ {}s before", MORE: "+ {}s more", HERE: "+ {}s from here"}
 BUSY = "Transcribing…"
 LONGEST = 28            # letters of a name that are shown
 GRIP = 5                # pixels beside the end of a selection where it can be dragged
-ONSET = 0.1             # seconds before a word where it is played from, because a soft beginning is easily missed
 PATIENCE = 4            # seconds after which it follows the player again when somebody scrolled
 
 
@@ -319,7 +319,7 @@ class TranscriptBar(QAbstractScrollArea):
             self.follow()
 
     def _find_now(self):
-        row = bisect_right(self.times, self.place + ONSET + 0.02) - 1
+        row = bisect_right(self.times, self.place + 0.02) - 1
         # Nothing is known of this place, or it is a pause.
         now = self.words[row] if row >= 0 and self.place - self.times[row] <= 1.5 else None
         if now != self.now:
@@ -510,7 +510,7 @@ class TranscriptBar(QAbstractScrollArea):
                 self.opened.emit(doing.row)
         elif doing == "word":
             self.choose(None)
-            self.sought.emit(max(0, self.times[self.fixed] - ONSET))
+            self.sought.emit(self.times[self.fixed])
         elif doing == "select":
             self._show_bubble()
         self._hover(event.position())

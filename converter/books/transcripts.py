@@ -10,7 +10,8 @@ import os
 from converter.audio.transcript import Transcript
 from converter.books.edits import EditStore
 
-VERSION = 2         # before that, the times of the words were only estimates
+VERSION = 3         # in 2 the times of the words were a little early, and before that estimates
+EARLY = 0.04        # seconds that most of them were early in 2, except for the first word after a pause
 folder = None       # the app says where. Without one, nothing is kept
 
 
@@ -23,8 +24,14 @@ def load(book):
     if folder is not None and book.path is not None:
         try:
             kept = json.loads(_file(book).read_text(encoding="utf-8"))
-            if kept.get("version") == VERSION and kept["size"] == book.size:       # another size means that another file has this name now
-                return Transcript.from_list(kept["heard"])
+            if kept.get("version") in (2, VERSION) and kept["size"] == book.size:  # with another size it is another file
+                heard = Transcript.from_list(kept["heard"])
+                if kept["version"] == 2:
+                    for run in heard.runs:
+                        times = [time for time, _ in run.words]
+                        run.words = [(round(time + EARLY, 2) if 0 < time - before < 0.6 else time, word)
+                                     for before, (time, word) in zip([-9, *times], run.words)]
+                return heard
         except (OSError, ValueError, KeyError, TypeError):
             pass
     return Transcript()

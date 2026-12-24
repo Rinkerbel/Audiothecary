@@ -134,6 +134,7 @@ class Nearby:
 
     def __init__(self, duration):
         self.duration, self.parts, self.found = duration, {}, None
+        self.whole = 0, []      # how many parts there were, and their pauses together
 
     def copy(self):
         """One that another thread can add to."""
@@ -184,10 +185,13 @@ class Nearby:
     def pauses(self):
         if self.found is not None:
             return self.found
+        if self.whole[0] == len(self.parts):
+            return self.whole[1]
         whole = []
         for part in sorted(self.parts):
             for pause in self.parts[part]:
                 if whole and pause.start - whole[-1].end < 2 * SECONDS:     # goes on over the edge
                     pause = Pause(whole.pop().start, pause.end)
                 whole.append(pause)
-        return [pause for pause in whole if pause.length >= SHORTEST]
+        self.whole = len(self.parts), [pause for pause in whole if pause.length >= SHORTEST]
+        return self.whole[1]

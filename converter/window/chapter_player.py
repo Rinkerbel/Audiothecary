@@ -1,11 +1,12 @@
 """The parts of the player below the list of chapters: its buttons, the bar of the book and the close-up of the sound."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPainterPath, QPalette, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
+from converter.window.frames import Frames, Glide
 from converter.window.look import accent, faint, is_dark, mix, paint_icon, shares, tone, working
 from converter.window.table import clock
 from converter.window.widgets import wrap
@@ -29,39 +30,6 @@ def smaller(font, by=1.0):
     if font.pointSizeF() > 0:
         font.setPointSizeF(max(6, font.pointSizeF() - by))
     return font
-
-
-class Glide(QVariantAnimation):
-    """A number that moves to another one instead of jumping there. changed is called for every step."""
-
-    def __init__(self, parent, changed, time=CALM):
-        super().__init__(parent)
-        self.now, self.aim, self.changed = 0.0, 0.0, changed
-        self.setDuration(time)
-        self.setEasingCurve(QEasingCurve.OutCubic)
-        self.valueChanged.connect(self._step)
-
-    def _step(self, value):
-        if self.state() == QVariantAnimation.Running:
-            self.now = float(value)
-            self.changed()
-
-    def jump(self, value):
-        self.stop()
-        self.now = self.aim = float(value)
-
-    def to(self, value):
-        if abs(value - self.aim) < 1e-6:
-            return
-        self.stop()
-        self.aim = float(value)
-        self.setStartValue(self.now)
-        self.setEndValue(self.aim)
-        self.start()
-
-    @property
-    def moving(self):
-        return self.state() == QVariantAnimation.Running
 
 
 class _DrawnButton(QAbstractButton):
@@ -413,13 +381,19 @@ class CloseUp(_Line):
         self.duration, self.span, self.movable = 0, SPAN, False
         self.away = False       # whether the user looks at another part than the player
         self.end = SPAN
-        self.glide = Glide(self, self._glided)
+        self.glide = Glide(self, self._glided, CALM)
+        self.clock, self.frames = None, Frames(self, self._play_on)     # clock gives the place while it is playing
+        self.told = 0           # where it began when turned was sent
+        self.written = {}       # text: its shape and width
 
     # ---- which part is shown
 
     def _glided(self):
         self.begin, self.end = self.glide.now, self.glide.now + self.span
-        self.turned.emit()
+        # Not for every picture, because this takes longer than moving.
+        if abs(self.begin - self.told) > self.span / 60 or not self.glide.moving and not self.frames.isActive():
+            self.told = self.begin
+            self.turned.emit()
         self.update()
 
     def _inside(self, begin):
@@ -449,15 +423,34 @@ class CloseUp(_Line):
             self.show_from(start - LEAD * self.span / SPAN)
         elif self.away and playing:
             self.away = not self.begin <= place <= self.end
-        elif playing and self.dragged is None and self.holds is None:
-            middle = self.begin + 0.6 * self.span
-            if middle < place < middle + 1.5 and not self.glide.moving:
-                self.show_from(place - 0.6 * self.span, smoothly=False)
-            elif not self.begin <= place <= middle and not self.glide.moving:
-                self.show_from(place - (0.6 if place > middle else 0.2) * self.span)
+        elif playing:
+            self._follow()
         elif not playing and not self.begin <= place <= self.end:
             self.away = False
             self.show_from(place - 0.4 * self.span)
+        if playing and self.clock and self.isVisible():
+            self.frames.start()
+        else:
+            self.frames.stop()
+        self.update()
+
+    def _follow(self):
+        if self.dragged is not None or self.holds or self.glide.moving:
+            return
+        middle = self.begin + 0.6 * self.span
+        if middle < self.place < middle + 1.5:
+            self.show_from(self.place - 0.6 * self.span, smoothly=False)
+        elif not self.begin <= self.place <= middle:        # where it will be once it has moved there
+            self.show_from(self.place + CALM / 1000 - (0.6 if self.place > middle else 0.2) * self.span)
+
+    def _play_on(self):
+        """For every picture. In between, turn_to only comes a few times a second."""
+        if not self.isVisible():
+            self.frames.stop()
+            return
+        self.place = self.clock()
+        if not self.away:
+            self._follow()
         self.update()
 
     def wheelEvent(self, event):
@@ -485,8 +478,9 @@ class CloseUp(_Line):
 
     def show_pauses(self, known, pauses):
         """All pauses in the parts that are known."""
-        self.known, self.pauses = list(known), list(pauses)
-        self.update()
+        if known != self.known or pauses is not self.pauses:
+            self.known, self.pauses = known, pauses
+            self.update()
 
     def about(self, time):
         return exact(time)
@@ -601,6 +595,45 @@ class CloseUp(_Line):
 
     # ---- drawing
 
+    def _between(self, begin, end):
+        """The pauses that are seen from begin to end."""
+        first = bisect_right(self.pauses, begin, key=lambda pause: pause.end)
+        return self.pauses[first:bisect_left(self.pauses, end, lo=first, key=lambda pause: pause.start)]
+
+    def _shape(self, text, font):
+        """(shape, width) of a text. Letters only go on whole pixels, and would tremble while everything else glides."""
+        if (text, font.key()) not in self.written:
+            if len(self.written) > 500:
+                self.written.clear()
+            shape = QPainterPath()
+            shape.addText(0, 0, font, text)
+            self.written[text, font.key()] = shape, QFontMetricsF(font).horizontalAdvance(text)
+        return self.written[text, font.key()]
+
+    def _write(self, painter, text, middle, line, color):
+        shape, wide = self._shape(text, painter.font())
+        painter.fillPath(shape.translated(middle - wide / 2, line), color)
+
+    def lengths(self, font):
+        """(text, middle) for the longer pauses. If two are too close to each other, the longer one is written, so that
+        it does not depend on what else is in view."""
+        more = 50 * self.span / max(1, self.width() - 2 * self.EDGE)       # so much of a text can be in view
+        spots = []
+        for pause in self._between(self.begin - 3 * more, self.end + 3 * more):
+            if pause.length >= 1:
+                text = f"{pause.length:.1f} s"
+                spots.append((self.x((pause.start + pause.end) / 2), self._shape(text, font)[1] / 2, pause.length, text))
+        spots.sort()
+        hidden = set()
+        for one, (x, half, length, _) in enumerate(spots):
+            for two in range(one + 1, len(spots)):
+                if spots[two][0] - x > 100:
+                    break
+                if spots[two][0] - x < half + spots[two][1] + 6:
+                    hidden.add(two if length >= spots[two][2] else one)
+        return [(text, x) for number, (x, half, _, text) in enumerate(spots)
+                if number not in hidden and -half < x < self.width() + half]
+
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
@@ -610,7 +643,7 @@ class CloseUp(_Line):
         top, high, at = metrics.height() + 6, 15, self.x(self.shown)
         strong, weak = working(palette) if self.isEnabled() else faint(palette, 0.3), faint(palette, 0.28)
         last = min(self.end, self.duration) if self.duration else self.end
-        pauses = [pause for pause in self.pauses if pause.end > self.begin and pause.start < self.end]
+        pauses = self._between(self.begin, self.end)
         painter.setPen(Qt.NoPen)
         painter.setBrush(faint(palette, 0.12))      # a thin line where nothing was listened to yet
         edge = self.begin
@@ -627,15 +660,9 @@ class CloseUp(_Line):
                     self._speech(painter, left, right, top, high, strong, weak)
                 edge = max(edge, end)
         painter.setClipping(False)
-        painter.setPen(faint(palette, 0.62))
-        free = 0
-        for pause in pauses:
-            text = f"{pause.length:.1f} s"
-            wide = metrics.horizontalAdvance(text)
-            left = self.x((pause.start + pause.end) / 2) - wide / 2
-            if pause.length >= 1 and left > free and left + wide < self.width():
-                painter.drawText(QPointF(left, top + high + metrics.ascent() + 2), text)
-                free = left + wide + 6
+        line = top + high + metrics.ascent() + 2
+        for text, middle in self.lengths(small):
+            self._write(painter, text, middle, line, faint(palette, 0.62))
         labels = self.labels()
         for label in sorted(labels, key=lambda label: label[0] == self.selected):
             self._flag(painter, label, top + high + 5)
@@ -668,8 +695,9 @@ class CloseUp(_Line):
         painter.setPen(Qt.NoPen)
         painter.setBrush((odd.lighter(108) if over else odd) if main else mix(odd, back, 0.6 if over else 0.4))
         painter.drawPath(tag.united(stem))
-        painter.setPen((Qt.black if is_dark(palette) else Qt.white) if main else palette.color(QPalette.WindowText))
-        painter.drawText(place, Qt.AlignCenter, text)
+        metrics = QFontMetricsF(painter.font())
+        self._write(painter, text, place.center().x(), place.center().y() + (metrics.ascent() - metrics.descent()) / 2,
+                    QColor(Qt.black if is_dark(palette) else Qt.white) if main else palette.color(QPalette.WindowText))
 
 
 class ChapterLabel(QWidget):

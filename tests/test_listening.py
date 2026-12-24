@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import io
 import json
+import math
 import random
 import shutil
 import stat
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 import zipfile
+from array import array
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
@@ -468,6 +470,20 @@ def test_when_each_word_is_said():
     assert speech._words_of(json.dumps(plain).encode()) == [(0.5, 0.9, "One")]
 
 
+def test_a_word_begins_where_it_is_quiet(tmp_path):
+    """The voice is a hum here that is softer for 40 ms between the words."""
+    quiet = (0.55, 1.06, 1.72)
+    hum = [round((1000 if any(abs(n / 16000 - at) < 0.02 for at in quiet) else 9000) * math.sin(n / 9)) for n in range(32000)]
+    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
+    early = [(0.5, 1, "one"), (1, 1.65, "two"), (1.7, 1.9, "three")]
+    found = speech._begun(early, tmp_path / "a.wav")
+    assert [start for start, *_ in found] == pytest.approx(quiet, abs=0.006) and [word for *_, word in found] == [
+        "one", "two", "three"]
+    late = [(start + 0.1, end + 0.1, word) for start, end, word in early]
+    assert [start for start, *_ in speech._begun(late, tmp_path / "a.wav", 0.1)] == pytest.approx(quiet, abs=0.006)
+    assert speech._begun([(1.99, 2.2, "end"), (3, 3.1, "after")], tmp_path / "a.wav")       # past the end of the sound
+
+
 def test_words_without_spaces():
     assert [word for *_, word in speech._words_of(told(("狼", 50), ("と", 80), ("香辛料", 150), ("。", 160)))] == [
         "狼", "と", "香辛料。"]
@@ -487,7 +503,7 @@ if "-dtw" in given:
 """)
     book = recording(tmp_path / "a.wav", [20])
     said, = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
-    assert said.words == [(0, 0.6, "Chapter"), (0.6, 0.9, "One")] and said.strip() == "8 seconds"
+    assert [word for *_, word in said.words] == ["Chapter", "One"] and said.strip() == "8 seconds"
     assert "'-dtw', 'tiny', '-nfa'" in (tmp_path / "asked").read_text()
     assert {speech.Local(fake, model).timed for model in speech.MODELS} == {
         "tiny", "base", "small", "medium", "large.v3.turbo", "large.v3"}

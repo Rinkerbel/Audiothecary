@@ -18,7 +18,7 @@ from converter.audio.transcript import Run, Transcript, filled, timed
 from converter.books import transcripts
 from converter.window import listen_dialog, sound, widgets
 from converter.window.chapter_editor import LOCK, ChapterEditor
-from converter.window.chapter_player import BookBar
+from converter.window.chapter_player import BookBar, CloseUp
 from converter.window.dialogs import TagEditor
 from converter.window.transcript_bar import BEFORE, BUSY, HERE, MORE, Gap, Pill, Tag, Word
 from converter.window.transcript_view import about, arrange
@@ -66,30 +66,36 @@ def test_a_stream_that_is_stopped_or_fails(tmp_path):
 
 
 class Sink:
-    """Plays at once whatever it gets, except for the last 1000 bytes."""
+    """Plays in pieces of 30 ms, after another 50 ms that it does not tell about."""
 
     class _Named:
         def __init__(self, name):
             self.name = name
 
     def __init__(self):
-        self.got, self.problem = b"", "NoError"
+        self.got, self.problem, self.began = b"", "NoError", None
 
     def start(self):
+        self.got, self.began = b"", None
         return self
 
     def write(self, piece):
+        self.began = self.began or time.monotonic()
         self.got += piece
         return len(piece)
 
+    def heard(self):
+        return time.monotonic() - self.began if self.began else 0
+
     def bufferSize(self):
-        return 16000
+        return 6400
 
     def bytesFree(self):
-        return 15000
+        taken = min(len(self.got), int((self.heard() + 0.05) / 0.03) * 480) if self.began else 0
+        return 6400 - (len(self.got) - taken)
 
     def state(self):
-        return self._Named("IdleState")
+        return self._Named("ActiveState")
 
     def error(self):
         return self._Named(self.problem)
@@ -101,13 +107,14 @@ class Sink:
 def test_the_place_is_what_is_heard(window, tmp_path, monkeypatch):  # noqa: F811
     sink, player, places, ends = Sink(), sound.Sound(), [], []
     monkeypatch.setattr(sound, "open_sink", lambda: (sink, 8000, 1))
-    player.moved.connect(places.append)
+    player.moved.connect(lambda place: places.append((place, 5 + sink.heard())))
     player.ended.connect(ends.append)
     book = recording(tmp_path / "a.wav", [20])
-    player.play(book, TOOLS, 5, until=8)
+    player.play(book, TOOLS, 5, until=7)
     wait(lambda: ends, 20)
-    assert ends == [""] and len(sink.got) == 3 * 16000 and not player.playing
-    assert places == sorted(places) and places[0] >= 5 and places[-1] == pytest.approx(8 - 1000 / 16000)
+    assert ends == [""] and len(sink.got) == 2 * 16000 and not player.playing
+    assert places == sorted(places) and places[0][0] >= 5 and places[-1][0] == pytest.approx(7, abs=0.06)
+    assert all(abs(place - heard) < 0.03 for place, heard in places[:-3])
     player.play(book, TOOLS, 5)
     sink.problem = "FatalError"
     wait(lambda: len(ends) == 2, 20)
@@ -242,7 +249,7 @@ def test_what_listening_heard():
 
 
 def test_words_are_kept(tmp_path, monkeypatch):
-    book, known = Book(tmp_path / "a.m4b", size=5), Transcript([Run(1, 9, [(1.5, "één")])])
+    book, known = Book(tmp_path / "a.m4b", size=5), Transcript([Run(1, 9, [(1.5, "één"), (1.9, "two"), (4, "three")])])
     monkeypatch.setattr(transcripts, "folder", None)
     transcripts.save(book, known)
     assert not transcripts.load(book).runs
@@ -252,8 +259,11 @@ def test_words_are_kept(tmp_path, monkeypatch):
     assert not transcripts.load(Book(tmp_path / "a.m4b", size=6)).runs      # another file
     assert not transcripts.load(Book(tmp_path / "b.m4b", size=5)).runs
     file = next((tmp_path / "transcripts").iterdir())
-    file.write_text(file.read_text("utf-8").replace('"version":2', '"version":1'), "utf-8")
-    assert not transcripts.load(book).runs                                  # its times were only estimates
+    text = file.read_text("utf-8")
+    file.write_text(text.replace('"version":3', '"version":2'), "utf-8")    # its times were a little early
+    assert transcripts.load(book).runs[0].words == [(1.5, "één"), (1.94, "two"), (4, "three")]
+    file.write_text(text.replace('"version":3', '"version":1'), "utf-8")    # and these were only estimates
+    assert not transcripts.load(book).runs
     file.write_text("{")
     assert not transcripts.load(book).runs
 
@@ -433,6 +443,26 @@ def test_the_close_up_turns(editor):  # noqa: F811
     assert view.begin == 0
 
 
+def test_the_close_up_glides_with_the_screen(window):  # noqa: F811
+    view, began = CloseUp(), time.monotonic()
+    view.resize(900, view.height())
+    view.show()
+    view.show_pauses([(0, 1000)], [Pause(80, 81), Pause(102, 103.2), Pause(103.5, 105.5)])
+    view.clock, drawn = lambda: 100 + time.monotonic() - began, []
+    view.show_from(64, smoothly=False)
+    paint = view.paintEvent
+    view.paintEvent = lambda event: (drawn.append((view.begin, dict(view.lengths(view.font())))), paint(event))
+    view.turn_to(100, playing=True)             # only once, and it goes on by itself
+    QTest.qWait(800)
+    view.turn_to(view.clock())
+    assert not view.frames.isActive()
+    begins = [begin for begin, _ in drawn]
+    assert 30 < len(drawn) < 70 and begins == sorted(begins) and begins[-1] - begins[0] == pytest.approx(0.8, abs=0.1)
+    # The lengths stay the same ones, and are between two pixels like everything else.
+    assert {tuple(texts) for _, texts in drawn} == {("1.0 s", "2.0 s")}
+    assert len({round(texts["2.0 s"] % 1, 2) for _, texts in drawn}) > 5
+
+
 def wheel(view, steps, keys=Qt.NoModifier):
     point = QPointF(view.width() / 2, 20)
     QApplication.sendEvent(view, QWheelEvent(point, view.mapToGlobal(point), QPoint(), QPoint(0, 120 * steps),
@@ -503,10 +533,10 @@ def test_going_from_pause_to_pause(editor, played):  # noqa: F811
     editor.go_to(100)
     after = [mark for mark in marks if mark > 100][:3]
     for mark in after:
-        QTest.keyClick(editor.table, Qt.Key_Right, Qt.AltModifier)
+        QTest.keyClick(editor.table, Qt.Key_Right, Qt.ControlModifier)
         wait(lambda: not editor.seeking.busy)
         assert editor.place == pytest.approx(mark, abs=0.05)
-    QTest.keyClick(editor.table, Qt.Key_Left, Qt.AltModifier)
+    QTest.keyClick(editor.table, Qt.Key_Left, Qt.ControlModifier)
     wait(lambda: not editor.seeking.busy)
     assert editor.place == pytest.approx(after[1], abs=0.05)
 
@@ -762,8 +792,7 @@ def test_a_click_on_a_word_goes_there(editor, played):  # noqa: F811
     assert names[at - 1:at + 2] == ["not.", "Name 3", "Chapter"]
     assert not next(item for item in words.items if isinstance(item, Word) and item.text == "not.").main
     QTest.mouseClick(words.viewport(), Qt.LeftButton, Qt.NoModifier, middle_of(words, "Drowned").toPoint())
-    # A little earlier, so that the beginning of the word is heard too.
-    assert editor.place == pytest.approx(start + 5.4) and words.items[words.now].text == "Drowned"
+    assert editor.place == pytest.approx(start + 5.5) and words.items[words.now].text == "Drowned"
     editor.go_to(start + 12)
     assert words.now is None                    # nothing is said there
     QTest.mouseClick(words.viewport(), Qt.LeftButton, Qt.NoModifier, middle_of(words, "Name 3").toPoint())
@@ -784,6 +813,18 @@ def test_dragging_a_selection(editor):  # noqa: F811
     editor.words.show_items(words.items[:-1] + [Gap(1, "~ x")])             # other text, with the same words in it
     drag(view, middle_of(words, "not."), middle_of(words, "Three."))
     assert words.chosen_text() == "not. Chapter Three"                      # without the tag between them
+
+
+def test_a_word_is_marked_when_it_is_said(editor):  # noqa: F811
+    _, words = with_words(editor)
+    row = next(number for number, word in enumerate(words.words) if words.items[word].text == "Drowned")
+    time_of, now = words.times[row], lambda: words.items[words.now].text
+    words.show_place(time_of - 0.08, True)
+    assert now() != "Drowned"
+    words.show_place(time_of, True)
+    assert now() == "Drowned"
+    drag(words.viewport(), middle_of(words, "Bell."))
+    assert editor.place == words.times[row + 1] and words.items[words.now].text == "Bell."
 
 
 def test_a_tag_and_its_flag_move_together(editor):  # noqa: F811

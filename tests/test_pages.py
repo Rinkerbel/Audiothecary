@@ -228,6 +228,25 @@ def test_part_numbers_in_a_row_by_keyboard(editor):
     assert values(editor, "part") == ["21", "22", "23"]
 
 
+def test_arrows_in_the_chapters(editor, monkeypatch):
+    went = []
+    monkeypatch.setattr(ChapterEditor, "to_pause", lambda _, way: went.append(way))
+    editor.go_to(1)
+    editor.tabs.setCurrentIndex(1)
+    for key in (Qt.Key_Right, Qt.Key_Left):
+        QTest.keyClick(editor.chapters.table, key, Qt.ControlModifier)
+    assert went == [1, -1] and editor.at == 1
+    # In a name, they go from word to word.
+    table = editor.chapters.table
+    table.editItem(table.item(1, 2))
+    QTest.keyClicks(QApplication.focusWidget(), "two words")
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Left, Qt.ControlModifier)
+    assert went == [1, -1] and QApplication.focusWidget().cursorPosition() == 4
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Escape)
+    QTest.keyClick(editor.chapters.table, *ALT_RIGHT)
+    assert went == [1, -1] and editor.at == 2 and editor.tabs.currentIndex() == 1
+
+
 def test_a_click_leaves_the_cursor_and_the_place(editor):
     editor.resize(700, 420)
     QApplication.processEvents()

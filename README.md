@@ -185,7 +185,7 @@ the list, right-click it and choose **Remove missing books**.
 - **To look around in the close-up,** turn the mouse wheel or drag with the middle button. With Ctrl, the wheel shows more or
   less of the book.
 - **Keys for the player:** the space bar plays and pauses, the left and right arrows go one second back and on, and `,` and
-  `.` a tenth of a second. With Alt, the arrows go to the pause before or after.
+  `.` a tenth of a second. With Ctrl, the arrows go to the pause before or after.
 - **To go to a chapter,** click its flag in the close-up, or its name between the words.
 - **To move the start of a chapter,** drag its flag in the close-up, or its name between the words. The flag jumps to pauses
   that are near, unless you hold Shift. The row of buttons below the player also changes the selected chapter: to the pause

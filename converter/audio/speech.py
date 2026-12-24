@@ -22,6 +22,7 @@ import urllib.request
 import uuid
 import wave
 import zipfile
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -41,6 +42,9 @@ _BLOCK = 1 << 18
 # What whisper.cpp calls the models of which it knows how to tell the time of every word.
 _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en", "base.en", "small.en", "medium.en")},
           "large-v1": "large.v1", "large-v2": "large.v2", "large-v3": "large.v3", "large-v3-turbo": "large.v3.turbo"}
+# Its times are a little early, up to QUIET seconds, and those of medium are late. Measured with a computer voice of which the
+# time of every word is known. A word begins at the quietest moment in between.
+QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
 _VULKAN = "ggml-vulkan.dll"
@@ -105,6 +109,23 @@ def _words_of(content):
             elif piece:
                 words.append((start, end, piece))
     return words
+
+
+def _begun(words, sound, late=0):
+    """The words with the moment when each really begins. sound is the .wav file, and late what their times are behind."""
+    with wave.open(str(sound), "rb") as file:
+        samples = array("h", file.readframes(file.getnframes()))
+    step, found = RATE // 200, []
+    for start, end, word in words:
+        start = max(0, start - late)
+        first = max(0, round((start - 0.02) * RATE))
+        last = min(len(samples) - step, round((start + QUIET + 0.02) * RATE))
+        loud = [sum(map(abs, samples[at:at + step])) for at in range(first, last, step)]
+        around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]     # of 40 ms, because a voice swings
+        if around:
+            start = first / RATE + (around.index(min(around)) + 4) / 200
+        found.append((round(start, 3), max(end - late, start), word))
+    return found
 
 
 def _matched(text, words):
@@ -608,12 +629,12 @@ class Local:
             progress(len(spots))
             return [self._heard(path) for path in texts]
 
-    @staticmethod
-    def _heard(path):
+    def _heard(self, path):
         text = path.read_text("utf-8", "replace") if path.exists() else ""
         try:
-            return Heard.of(text, _words_of(path.with_suffix(".json").read_bytes()))
-        except (OSError, ValueError, KeyError, TypeError):
+            words = _words_of(path.with_suffix(".json").read_bytes())
+            return Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)
+        except (OSError, ValueError, KeyError, TypeError, wave.Error):
             return Heard(text)
 
 
