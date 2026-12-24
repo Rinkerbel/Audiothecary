@@ -4,7 +4,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QMouseEvent, QTextCursor
+from PySide6.QtGui import QFontInfo, QMouseEvent, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -405,6 +405,8 @@ def test_how_much_a_button_transcribes(editor):  # noqa: F811
 
 
 def test_the_letters_are_in_the_middle_of_the_highlight(editor):  # noqa: F811
+    if not QFontInfo(editor.font()).family():
+        pytest.skip("Without fonts, as in the tests on Windows, there are only boxes instead of letters")
     editor.show()
     editor.table.selectRow(2)
     start = editor.chapters[2][0]
@@ -481,10 +483,11 @@ def test_dragging_an_end_of_the_selection(editor):  # noqa: F811
         QApplication.sendEvent(view, QMouseEvent(QMouseEvent.MouseMove, QPointF(end), view.mapToGlobal(QPointF(end)),
                                                  Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
         QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
-    left, right = words._ends()
+    _, right = words._ends()
     drag(right.center().toPoint(), words.cursorRect(words._cursor(4, 4)).center() - QPoint(3, 0))
     assert words.chosen_text() == "Drowned Bell"
-    drag(words._ends()[0].center().toPoint(), left.center().toPoint() - QPoint(12, 0))
+    the, = words._rooms(*words.words[2])
+    drag(words._ends()[0].center().toPoint(), QPointF(the.left() + 2, the.center().y()).toPoint())
     assert words.chosen_text() == "The Drowned Bell"
     drag(words._ends()[0].center().toPoint(), words._ends()[0].center().toPoint())      # only a click on it
     assert words.chosen_text() == "The Drowned Bell" and editor.place == before
