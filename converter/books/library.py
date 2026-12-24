@@ -176,6 +176,7 @@ class Known:
     digest: str = ""        # empty if the record is complete
     mark: str = ""          # which chapters
     has: tuple = ()         # what it has, in the order in which it is told to the user
+    copies: list = field(default_factory=list)      # (place, size) of other files with nothing more than this one
 
     @classmethod
     def of(cls, record, how=LISTED, cover=None, size=0, digest=""):
@@ -231,11 +232,27 @@ class Shelf:
             volumes[one.facts.own[1:]].append(one)
         return words, names, volumes
 
-    def near(self, length, most):
-        """Those with the closest lengths."""
-        place = bisect_left(self.lengths, length)
-        some = self.known[max(0, place - most):place + most]
-        return sorted(some, key=lambda one: (abs(one.record.duration - length), one.record.title))[:most]
+    @cached_property
+    def _series(self):
+        found = defaultdict(list)
+        for one in self.known:
+            _, series, part = one.facts.own
+            if series and part:
+                found[series].append((part, one))
+        return found
+
+    def volumes(self, book, most=3):
+        """The closest other volumes of the series of a book, each of them once."""
+        _, series, part = Facts(book, book.originals[0].stem).own
+        others = {}
+        for other, one in self._series.get(series, ()):
+            if other != part and (other not in others or len(one.has) > len(others[other].has)):
+                others[other] = one
+
+        def number(text):
+            return float(text) if re.fullmatch(r"\d+(\.\d+)?", text) else 9999
+        return [others[other] for other in sorted(others, key=lambda text: (
+            abs(number(text) - number(part or "0")), number(text)))[:most]]
 
     def candidates(self, facts):
         """Those that could be another version. A word that very many have says nothing."""
@@ -283,6 +300,21 @@ class Shelf:
                 found.append((one, gets))
         return sorted(found, key=lambda entry: (abs(entry[0].record.duration - book.duration), -len(entry[0].has),
                                                 -entry[0].count))
+
+
+def grouped(ones):
+    """[(Known, the others that are the same recording with nothing more)], in the same order."""
+    found = []
+    for one in ones:
+        for head, others in found:
+            if (head.record.fits(one.record.as_book()) and set(one.has) <= set(head.has)
+                    and (one.count < 2 or one.mark == head.mark) and one.record.author == head.record.author
+                    and simple(one.record.title) == simple(head.record.title)):
+                others.append(one)
+                break
+        else:
+            found.append((one, []))
+    return found
 
 
 @dataclass
@@ -452,6 +484,21 @@ def sources(listed, known):
     return [one for some in best.values() for one in some]
 
 
+def _says_anything(record, cover):
+    """Not only a title that is the name of the file, which every program can read from the file itself."""
+    known = record.as_book()
+    named = known.title and simple(known.title) != simple(Path(record.place).stem)
+    return bool(named or cover or len(record.chapters) > 1 or known.author or known.narrator or known.series
+                or _others(known))
+
+
+def _has_all_of(one, its_cover, other, cover):
+    """Whether a Record has everything of another one of the same recording."""
+    chapters = len(other.chapters) < 2 or _mark(one.chapters) == _mark(other.chapters)
+    return bool(chapters and (its_cover or not cover) and all(
+        one.tags.get(name) == values for name, values in other.tags.items() if name not in ("ENCODER", "ENCODED_BY")))
+
+
 class Library:
     """The metadata of every book that was edited, and what was in the files of all others that were read, also after they
     are gone from the list.
@@ -465,6 +512,7 @@ class Library:
         self.writing = threading.Lock()
         self.waiting, self.expected = [], {}
         self.loaded = {}                    # (place, digest): Known, so that thousands are only read once
+        self.loading, self.tidy = threading.Lock(), False
 
     def _open(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -473,6 +521,13 @@ class Library:
         base.execute("create table if not exists seen (place text, digest text, data text, cover int, count int, size int, "
                      "seen real, primary key (place, digest))")
         base.execute("create table if not exists taken_out (size int primary key, names text)")
+        # Other files with nothing more than what is known from the file "of".
+        base.execute("create table if not exists copies (place text primary key, size int, seen real, of text, digest text)")
+        if not any(name == "duration" for _, name, *_ in base.execute("pragma table_info(seen)")):
+            base.execute("alter table seen add column duration real")
+            base.execute("update seen set duration = json_extract(data, '$.duration')")
+            base.commit()
+        base.execute("create index if not exists seen_duration on seen (duration)")
         return base
 
     # ---- those that were edited
@@ -551,7 +606,66 @@ class Library:
 
     def flush(self):
         with self.writing:
+            if not self.tidy and self.file.exists():
+                self._tidy()
+            self.tidy = True
             self._flush()
+
+    def _tidy(self):
+        """Once, for a library from before double and empty books were left out."""
+        with closing(self._open()) as base:
+            if base.execute("pragma user_version").fetchone()[0] >= 1:
+                return
+            with base:
+                rows = base.execute("select data, cover, size, digest from seen order by count desc, seen desc").fetchall()
+                base.execute("delete from seen")
+                for data, cover, size, digest in rows:
+                    self._store(base, Record(**json.loads(data)), bool(cover), size, digest)
+                base.execute("pragma user_version = 1")
+        self._shrink()
+
+    def _shrink(self):
+        """Gives the space of what was removed back to the disk."""
+        try:
+            with closing(self._open()) as base:
+                base.isolation_level = None
+                base.execute("vacuum")
+        except sqlite3.Error:
+            pass                # the space is used again by the next books
+
+    def _store(self, base, record, cover, size, digest):
+        """Adds what was in a file, unless that says nothing, or nothing more than what is known already."""
+        if not _says_anything(record, cover):
+            return
+        near = base.execute("select place, digest, data, cover from seen where duration between ? and ?",
+                            (record.duration - SAME_LENGTH, record.duration + SAME_LENGTH)).fetchall()
+        for place, other, data, its_cover in near:
+            if (place, other) == (record.place, digest):
+                base.execute("update seen set seen = max(seen, ?), size = max(size, ?) where place = ? and digest = ?",
+                             (record.when, size, place, digest))
+                return
+        for place, other, data, its_cover in near:
+            known = Record(**json.loads(data))
+            if not known.fits(record.as_book()):
+                continue
+            if _has_all_of(known, its_cover, record, cover):
+                base.execute("update seen set seen = max(seen, ?) where place = ? and digest = ?", (record.when, place, other))
+                if place != record.place:
+                    base.execute("insert or replace into copies values (?, ?, ?, ?, ?)",
+                                 (record.place, size, record.when, place, other))
+                return
+            if _has_all_of(record, cover, known, its_cover):
+                [(its_size, when)] = base.execute("select size, seen from seen where place = ? and digest = ?", (place, other))
+                base.execute("delete from seen where place = ? and digest = ?", (place, other))
+                base.execute("update copies set of = ?, digest = ? where of = ? and digest = ?",
+                             (record.place, digest, place, other))
+                if place != record.place:
+                    base.execute("insert or replace into copies values (?, ?, ?, ?, ?)",
+                                 (place, its_size, when, record.place, digest))
+        base.execute("delete from copies where place = ?", (record.place,))
+        base.execute("insert into seen (place, digest, data, cover, count, size, seen, duration) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (record.place, digest, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False), cover,
+                      len(record.chapters), size, record.when, record.duration))
 
     def _flush(self):
         with self.lock:
@@ -567,12 +681,8 @@ class Library:
             # The edits were written into the file, or this is another file by now. Later edits would replace what is
             # known from before, so that stays here.
             old = [(record, cover, size, _digest(record, cover)) for record, cover, size in edited.values()]
-            base.executemany(
-                "insert into seen values (?, ?, ?, ?, ?, ?, ?) on conflict (place, digest) do update set "
-                "seen = excluded.seen, size = max(size, excluded.size)",
-                [(record.place, digest, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False), cover,
-                  len(record.chapters), size, record.when) for record, cover, size, digest in
-                 [*old, *((record, cover, size, digest) for record, cover, size, _, digest in now)]])
+            for record, cover, size, digest in [*old, *((r, cover, size, digest) for r, cover, size, _, digest in now)]:
+                self._store(base, record, cover, size, digest)
             for place in {record.place for record, *_ in now}:
                 states = base.execute("select digest from seen where place = ? order by seen desc", (place,)).fetchall()
                 if len(states) > MOST_OF_ONE:       # the newest ones, and the one with the most chapters
@@ -581,6 +691,8 @@ class Library:
                                  "where place = ?1 order by count desc, seen desc limit 1)", (place, MOST_OF_ONE))
             base.execute("delete from seen where rowid not in (select rowid from seen order by seen desc limit ?)",
                          (MOST_SEEN,))
+            base.execute("delete from copies where not exists "
+                         "(select 1 from seen where seen.place = copies.of and seen.digest = copies.digest)")
         with self.lock:
             del self.waiting[:len(now)]
 
@@ -588,31 +700,55 @@ class Library:
         """All of them as Known, without the covers. Of those that were only read there is just enough to compare them,
         because there can be thousands."""
         with self.lock:
-            found = {place: Known.of(record, EDITED) for place, record in self.expected.items()}
-            seen = {(record.place, digest): Known.of(record, SEEN, cover, size, "")
-                    for record, cover, size, _, digest in self.waiting}
-            if self.file.exists():
-                with closing(self._open()) as base:
-                    for data, cover in base.execute("select data, coalesce(length(cover), 0) from books"):
-                        record = Record(**json.loads(data))
-                        if record.place in found:       # its cover may be known, although the rest is newer
-                            found[record.place] = Known.of(self.expected[record.place], EDITED, cover)
-                        else:
-                            found[record.place] = Known.of(record, EDITED, cover)
-                    there = dict.fromkeys(base.execute("select place, digest from seen").fetchall())
-                    new = [key for key in there if key not in self.loaded]
-                    everything = len(new) > 100
-                    rows = base.execute("select place, digest, data, cover, size from seen") if everything else (
-                        row for key in new for row in base.execute(
-                            "select place, digest, data, cover, size from seen where place = ? and digest = ?", key))
-                    for place, digest, data, cover, size in rows:
-                        one = Known.of(Record(**json.loads(data)), SEEN, cover, size, digest)
-                        one.record.chapters = []
-                        one.record.tags = {name: one.record.tags[name] for name in _FOR_NAMES if name in one.record.tags}
-                        self.loaded[place, digest] = one
-                self.loaded = {key: self.loaded[key] for key in there}
-                seen = {**self.loaded, **seen}
+            expected, waiting = dict(self.expected), list(self.waiting)
+        found = {place: Known.of(record, EDITED) for place, record in expected.items()}
+        seen = {(record.place, digest): Known.of(record, SEEN, cover, size) for record, cover, size, _, digest in waiting
+                if _says_anything(record, cover)}
+        if not self.file.exists():
             return [*found.values(), *seen.values()]
+        with self.loading, closing(self._open()) as base:       # the window can still use what is in memory
+            for data, cover in base.execute("select data, coalesce(length(cover), 0) from books"):
+                record = Record(**json.loads(data))
+                # What is still to be written is newer, but its cover may not be known yet.
+                found[record.place] = Known.of(expected.get(record.place, record), EDITED, cover)
+            there = dict.fromkeys(base.execute("select place, digest from seen").fetchall())
+            new = [key for key in there if key not in self.loaded]
+            rows = base.execute("select place, digest, data, cover, size from seen") if len(new) > 100 else (
+                row for key in new for row in base.execute(
+                    "select place, digest, data, cover, size from seen where place = ? and digest = ?", key))
+            for place, digest, data, cover, size in rows:
+                one = Known.of(Record(**json.loads(data)), SEEN, cover, size, digest)
+                one.record.chapters = []
+                one.record.tags = {name: one.record.tags[name] for name in _FOR_NAMES if name in one.record.tags}
+                self.loaded[place, digest] = one
+            copies = defaultdict(list)
+            for place, size, of, digest in base.execute("select place, size, of, digest from copies"):
+                copies[of, digest].append((place, size))
+            self.loaded = {key: self.loaded[key] for key in there}
+            for key, one in self.loaded.items():
+                one.copies = copies.get(key, [])
+            return [*found.values(), *{**self.loaded, **seen}.values()]
+
+    def drop(self, ones, listed=()):
+        """Forgets these Known. Of a file in listed, the places of the books in the list, only this state of it."""
+        whole = {one.record.place for one in ones} - set(listed)
+        states = {(one.record.place, one.digest) for one in ones if one.record.place not in whole and one.how == SEEN}
+        with self.writing:
+            with self.lock:
+                self.waiting = [entry for entry in self.waiting if entry[0].place not in whole]
+                for place in whole:
+                    self.expected.pop(place, None)
+            with closing(self._open()) as base, base:
+                for table in ("books", "seen", "copies"):
+                    base.executemany(f"delete from {table} where place = ?", [(place,) for place in whole])
+                base.executemany("delete from copies where of = ?", [(place,) for place in whole])
+                for sql in ("delete from seen where place = ? and digest = ?", "delete from copies where of = ? and digest = ?"):
+                    base.executemany(sql, list(states))
+        threading.Thread(target=self._shrink, daemon=True).start()
+
+    def size(self):
+        """Of the file, in bytes."""
+        return self.file.stat().st_size if self.file.exists() else 0
 
     def complete(self, one):
         """A copy of a Known with all that is known about it. The cover of one that was only read is not."""

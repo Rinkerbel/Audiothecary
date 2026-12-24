@@ -4,12 +4,13 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout,
 )
 
 from converter.audio import engine
 from converter.books import library, settings
+from converter.window.remembered import RememberedBooks
 from converter.window.table import clock
 from converter.window.widgets import MessageBox, OkCancel, Ticks, WholeRows, line_up, wrap
 from converter.window.work import Work
@@ -17,7 +18,6 @@ from converter.window.work import Work
 BOOK, SOURCE, FIRST = range(3)
 KINDS = list(library.KINDS)
 NOTHING, OTHERS = "Nothing", "Another book…"
-MOST = 15           # other books in the list of a row
 MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library.SERIES: "series",
            library.CHAPTERS: "chapters", library.COVER: "cover", library.OTHER: "other tags"}
 
@@ -53,56 +53,27 @@ def _name(known):
                                     str(Path(record.place).parent.name))))
 
 
-class BookPicker(QDialog):
-    """One of very many books, with a field to search in. chosen() has the Known."""
-
-    def __init__(self, known, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Another book")
-        self.search = QLineEdit(placeholderText="Search for a title, an author or a folder", clearButtonEnabled=True)
-        self.list = QListWidget(uniformItemSizes=True)
-        for one in known:
-            item = QListWidgetItem(_name(one), self.list)
-            item.setData(Qt.UserRole, one)
-            item.setToolTip(wrap(one.record.place))
-        self.texts = [" ".join((one.record.title, one.record.author, one.record.place)).casefold() for one in known]
-        self.box = OkCancel(self)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.search)
-        layout.addWidget(self.list, 1)
-        layout.addWidget(self.box)
-        self.search.textChanged.connect(self._find)
-        self.list.itemDoubleClicked.connect(self.accept)
-        self.list.currentRowChanged.connect(self._refresh)
-        self.resize(640, 480)
-        settings.keep_size(self, "another_book")
-        self._refresh()
-
-    def _find(self, text):
-        words = text.casefold().split()
-        for row, of in enumerate(self.texts):
-            self.list.item(row).setHidden(not all(word in of for word in words))
-        self._refresh()
-
-    def _refresh(self, _=None):
-        self.box.button(self.box.StandardButton.Ok).setEnabled(bool(self.chosen()))
-
-    def chosen(self):
-        item = self.list.currentItem()
-        return item.data(Qt.UserRole) if item and not item.isHidden() else None
+def _places(known, others=()):
+    """All files that it is known from."""
+    files = [known.record.place, *(place for place, _ in known.copies)]
+    for other in others:
+        files += [other.record.place, *(place for place, _ in other.copies)]
+    files = list(dict.fromkeys(files))
+    return "\n".join(files[:8]) + (f"\nand {len(files) - 8} more" if len(files) > 8 else "")
 
 
 class MetadataDialog(QDialog):
     """known are the books that something can be copied from, as Known. chosen() has (book, Record, kinds) after exec().
 
     covers has {place: book} of those whose cover nobody read yet. That happens when one of them is chosen. of is the
-    Library that they are from.
+    Library that they are from, and listed has the places of the books in the list.
     """
 
-    def __init__(self, books, known, tools, parent=None, covers=None, of=None):
+    def __init__(self, books, known, tools, parent=None, covers=None, of=None, listed=()):
         super().__init__(parent)
         self.setWindowTitle("Copy metadata")
         self.books, self.known, self.tools, self.of = books, list(known), tools, of
+        self.listed = set(listed)
         self.whole, self.looked, self.before, self.filling = {}, set(), {}, True
         self._sort()
         self.work, self.sources = Work(self), []
@@ -132,11 +103,17 @@ class MetadataDialog(QDialog):
         self.add.setAutoDefault(False)
         self.add.setToolTip(wrap("Metadata that was exported, or another audiobook"))
         self.add.clicked.connect(self.choose_file)
+        self.remembered = QPushButton("Remembered books…")
+        self.remembered.setAutoDefault(False)
+        self.remembered.setToolTip(wrap("Everything that the app remembers, to search in it or to forget some of it"))
+        self.remembered.clicked.connect(lambda: self._open_remembered())
+        self.remembered.setVisible(bool(of))
         self.warning = QLabel(wordWrap=True)        # about chapters of another recording
         self.warning.hide()
         self.box = OkCancel(self)
         bottom = QHBoxLayout()
         bottom.addWidget(self.add)
+        bottom.addWidget(self.remembered)
         bottom.addWidget(self.note, 1)
         bottom.addWidget(self.box)
         layout = QVBoxLayout(self)
@@ -161,44 +138,75 @@ class MetadataDialog(QDialog):
         self._count()
 
     def _sort(self):
-        first = (library.LISTED, library.FILE)
         self.shelf = library.Shelf(self.known)
-        self.others = [library.Shelf([one for one in self.known if (one.how in first) == wanted]) for wanted in (True, False)]
 
     def _fill(self, row, chosen=None):
-        """The sources of one book, those that seem to be the same recording first, or else other versions of the book."""
+        """What is likely for one book: the same recording, other versions of the book, and a few volumes of its series.
+        Everything else is in the window behind the last line."""
         book, source = self.books[row], self.sources[row]
-        own = {str(path) for path in book.originals}
-        like = [one for one, _ in self.shelf.like(book)[1]]
-        rest = [one for shelf in self.others for one in shelf.near(book.duration, MOST + len(like) + 2)
-                if one not in like and one is not chosen and (one.record.place not in own or one.how == library.FILE)]
-        if chosen and chosen not in like:
-            rest = [chosen, *rest]
+        how, like = self.shelf.like(book)
+        like = [one for one, _ in like]
+        if how == library.SAME:
+            like += [one for one, _ in self.shelf.versions(book) if one not in like]
+        like = library.grouped(like)
+        there = {id(one) for head, others in like for one in (head, *others)}
+        files = [one for one in self.known if one.how == library.FILE and id(one) not in there]
+        # A book without tags does not say its series, but the same one with tags does.
+        near = self.shelf.volumes(book) or (self.shelf.volumes(like[0][0].record.as_book()) if like else [])
+        volumes = [one for one in near if id(one) not in there and one not in files]
+        if chosen and all(chosen is not one for one in (*(head for head, _ in like), *files, *volumes)):
+            files.insert(0, chosen)
         source.clear()
         source.addItem(NOTHING, None)
-        for one in like:
-            source.addItem(_name(one), one)
-        if like and rest:
-            source.insertSeparator(source.count())
-        for one in rest[:MOST]:
-            source.addItem(_name(one), one)
-        if len(rest) > MOST:
-            source.insertSeparator(source.count())
-            source.addItem(OTHERS, OTHERS)
-        useful = next((one for one in like if one.gives(book) or library.differences(self._whole(one).record, book)), None)
+        for some in (like, [(one, ()) for one in files], [(one, ()) for one in volumes]):
+            if some and source.count() > 1:
+                source.insertSeparator(source.count())
+            for one, others in some:
+                source.addItem(_name(one), one)
+                source.setItemData(source.count() - 1, wrap(_places(one, others)), Qt.ToolTipRole)
+        source.insertSeparator(source.count())
+        source.addItem(OTHERS, OTHERS)
+        useful = next((one for one, _ in like if one.gives(book)
+                       or library.differences(self._whole(one).record, book)), None)
         chosen = chosen or useful
         source.setCurrentIndex(next((n for n in range(source.count()) if chosen and source.itemData(n) is chosen), 0))
         self._show(row)
 
     def _activated(self, row):
-        source = self.sources[row]
-        if source.currentData() != OTHERS:
+        if self.sources[row].currentData() != OTHERS:
             self._show(row)
             return
-        picker = BookPicker(sorted((one for one in self.known if one.record.place != str(self.books[row].originals[0])),
-                                   key=lambda one: (one.how != library.LISTED, one.record.title.casefold())), self)
-        picked = picker.chosen() if picker.exec() else None
-        self._fill(row, picked or self.before.get(row))
+        picked = self._open_remembered(self.books[row])
+        if picked or self.sources[row].currentData() == OTHERS:
+            self._fill(row, picked or self.before.get(row))
+
+    def _open_remembered(self, book=None):
+        """To choose one for a book, or only to look at them. Those that were forgotten there are gone here too."""
+        window = RememberedBooks(self.known, self.of, self.listed, self, book)
+        picked = window.chosen() if window.exec() and book else None
+        if gone := {id(one) for one in window.forgotten}:
+            self.known = [one for one in self.known if id(one) not in gone]
+            self._sort()
+            self.filling = True
+            for row in range(len(self.books)):
+                before = self.before.get(row)
+                self.before[row] = None if before and id(before) in gone else before
+                ticks = self._ticks(row)
+                self._fill(row, self.before[row])
+                if before and self.sources[row].currentData() is before:
+                    self._tick(row, ticks)
+            self.filling = False
+            self._count()
+        return picked
+
+    def _ticks(self, row):
+        """{column: state} of what can be ticked there."""
+        items = {column: self.table.item(row, column) for column in range(FIRST, FIRST + len(KINDS))}
+        return {column: item.checkState() for column, item in items.items() if item and item.flags() & Qt.ItemIsUserCheckable}
+
+    def _tick(self, row, ticks):
+        for column, state in ticks.items():
+            self._set([row], column, state)
 
     def _whole(self, one):
         """With everything that is known about it, which is only read for those that are looked at."""
@@ -254,10 +262,12 @@ class MetadataDialog(QDialog):
         def read(one, tools):
             if book := self.covers.get(one.record.place):
                 return engine.read_cover(book, tools)
-            path = Path(one.record.place)       # only read before, so it can be gone or another file by now
-            if not path.is_file() or path.stat().st_size != one.size:
-                return None
-            return engine.read_cover(engine.read_book(path, tools), tools)
+            for place, size in [(one.record.place, one.size), *one.copies]:
+                path = Path(place)      # only read before, so it can be gone or another file by now
+                if path.is_file() and path.stat().st_size == size:
+                    if found := engine.read_cover(engine.read_book(path, tools), tools):
+                        return found
+            return None
 
         def job(stopped, _):
             tools, found = self.tools.until(stopped), {}
@@ -273,11 +283,9 @@ class MetadataDialog(QDialog):
                 self._whole(one).record.cover = (found or {}).get(number)
             for row, source in enumerate(self.sources):
                 if id(source.currentData()) in wanted:
-                    ticks = {column: self.table.item(row, column).checkState() for column in range(FIRST, FIRST + len(KINDS))
-                             if self.table.item(row, column).flags() & Qt.ItemIsUserCheckable}
+                    ticks = self._ticks(row)        # what the user changed in the meantime
                     self._show(row)
-                    for column, state in ticks.items():     # what the user changed in the meantime
-                        self._set([row], column, state)
+                    self._tick(row, ticks)
             self._look_for_covers()
         self.looking.start(job, then)
 

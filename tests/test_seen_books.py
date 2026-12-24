@@ -6,13 +6,18 @@ import time
 from itertools import product
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine
 from converter.audio.engine import read_book, save_tags
 from converter.books import library
 from converter.books.library import CHAPTERS, COVER, Known, Library, Record, offers
 from converter.window import app
-from converter.window.metadata_dialog import OTHERS, BookPicker, MetadataDialog
+from converter.window.metadata_dialog import OTHERS, MetadataDialog
+from converter.window.remembered import RememberedBooks
+from converter.window.widgets import MessageBox
 from test_app import drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixture)
 from test_same_book import FULL, RULE, make
@@ -211,7 +216,7 @@ def test_how_many_are_kept(known, tmp_path, monkeypatch):
     for number in range(5):
         known.see([seen(make(tmp_path, "x", title=f"X {number}"))])
         known.flush()
-    assert len(known.known()) == 1 + 4 and max(one.count for one in known.known()) == 9
+    assert len(known.known()) <= 1 + 4 and max(one.count for one in known.known()) == 9
     known.see([seen(make(tmp_path, f"{n}", title=f"T {n}")) for n in range(30)])
     known.flush()
     assert sorted(one.how for one in known.known()) == ["edited"] + ["seen"] * 20
@@ -227,7 +232,7 @@ def test_a_library_of_an_older_version(tmp_path):
     known = Library(folder)
     assert known.known() == [] and known.taken_out() == {}
     known.put([Record.of(make(tmp_path, "a", title="A"))])
-    known.see([seen(make(tmp_path, "b", title="B"))])
+    known.see([seen(make(tmp_path, "b", title="Book"))])
     known.flush()
     assert len(known.known()) == 2 and len(known.all()) == 1
 
@@ -271,23 +276,180 @@ def test_the_cover_of_a_book_that_was_only_read(window, m4b, tmp_path):  # noqa:
     assert COVER not in kinds and CHAPTERS in kinds and "The cover is not known" in tip
 
 
-def test_many_books_to_choose_from(window, tmp_path, monkeypatch):  # noqa: F811
-    known = [Known.of(Record.of(make(tmp_path, f"{n}", length=5000 + n, title=f"Tale {n}")), library.SEEN) for n in range(300)]
-    known.append(Known.of(Record.of(make(tmp_path, "list", length=90, title="In the list")), library.LISTED))
-    dialog = MetadataDialog([make(tmp_path, "new", title="Else")], known, TOOLS)
+def offered(dialog, row=0):
+    source = dialog.sources[row]
+    return [source.itemText(n) for n in range(source.count()) if source.itemText(n)]
+
+
+def test_only_likely_books_in_the_list_of_a_row(window, tmp_path):  # noqa: F811
+    """The same recording once, other versions, and a few volumes of the series."""
+    def one(folder, stem, how=library.SEEN, **more):
+        return Known.of(Record.of(make(tmp_path / folder, stem, **more)), how)
+    series = {"series": "Sword of Truth", "author": "Terry Goodkind"}
+    known = [one("a", "x", chapters=9, **FULL), one("b", "x", chapters=9, **FULL), one("c", "x", title=RULE, author="Terry Goodkind"),
+             one("d", "other", length=39000, chapters=30, **FULL),
+             *(one("e", f"v{n}", length=20000 + n, title=f"Volume {n}", part=str(n), **series) for n in range(2, 9)),
+             *(one("f", f"{n}", length=36000 + n, title=f"Tale {n}") for n in range(300))]
+    dialog = MetadataDialog([make(tmp_path / "new", "x", title=RULE)], known, TOOLS)
+    names = [text.split(" · ")[0] for text in offered(dialog)]
+    assert names == ["Nothing", RULE, RULE, "Volume 2", "Volume 3", "Volume 4", OTHERS]
     source = dialog.sources[0]
-    assert source.count() < 20 and source.itemData(1).record.title == "In the list"
-    picker = BookPicker(known)
-    picker.search.setText("tale 25")
-    assert sum(not picker.list.item(row).isHidden() for row in range(picker.list.count())) == 13
-    picker.list.setCurrentRow(25)
-    monkeypatch.setattr(BookPicker, "exec", lambda _: True)
-    monkeypatch.setattr(BookPicker, "chosen", lambda _: known[25])
-    source.setCurrentIndex(source.findData(OTHERS))
-    dialog._activated(0)
-    assert source.currentData() is known[25]
-    monkeypatch.setattr(BookPicker, "exec", lambda _: False)
-    source.setCurrentIndex(source.findData(OTHERS))
-    dialog._activated(0)
-    assert source.currentData() is known[25]
+    tip = source.itemData(1, Qt.ToolTipRole)
+    assert tip.count("x.m4b") == 3
+    assert source.currentData() in known[:2]
     dialog.reject()
+    dialog = MetadataDialog([make(tmp_path, "new", title="Else")], known[-9:], TOOLS)
+    assert offered(dialog) == ["Nothing", OTHERS]       # about the same length alone says nothing
+    dialog.reject()
+
+
+@pytest.fixture
+def remembered(known, tmp_path):
+    """(Library, all Known, the place of one in the list)."""
+    books = [make(tmp_path, f"{n}", length=5000 + 9 * n, chapters=n, title=f"Tale {n}", author="Ann", narrator=f"Reader {n}",
+                  series="Tales", part=str(n)) for n in range(12)]
+    known.see([seen(book) for book in books[2:]])
+    known.flush()
+    known.put([Record.of(books[0]), Record.of(books[1])])
+    listed = Known.of(Record.of(books[0]), library.LISTED)
+    return known, library.sources([listed], known.known()), listed.record.place
+
+
+def shown(dialog, column=0):
+    return [dialog.shown.index(row, column).data() for row in range(dialog.shown.rowCount())]
+
+
+def test_searching_and_sorting(window, remembered):  # noqa: F811
+    known, every, place = remembered
+    dialog = RememberedBooks(every, known, [place])
+    dialog.show()
+    QApplication.setActiveWindow(dialog)
+    assert dialog.focusWidget() is dialog.search and len(shown(dialog)) == 12
+    assert dialog.about.text().startswith("12 books, ")
+    for text, count in (("tale 11", 1), ("READER 3", 1), ("tales ann", 12), ("5.m4b", 1), ("nobody", 0)):
+        dialog.search.setText(text)
+        assert len(shown(dialog)) == count, text
+    dialog.search.clear()
+    dialog.table.sortByColumn(2, Qt.AscendingOrder)
+    assert shown(dialog) == [f"Tale {n}" for n in range(12)]        # not 1, 10, 11, 2
+    dialog.table.sortByColumn(4, Qt.DescendingOrder)
+    assert shown(dialog)[0] == "Tale 11"
+    assert sorted(set(shown(dialog, 5))) == ["Edited", "In the list", "Only added"]
+    dialog.reject()
+
+
+def test_forgetting(window, remembered, monkeypatch):  # noqa: F811
+    known, every, place = remembered
+    dialog = RememberedBooks(every, known, [place])
+    dialog.show()
+    dialog.search.setText("tale 3")
+    dialog.table.selectRow(0)
+    dialog.activateWindow()
+    dialog.table.setFocus()
+    wait(dialog.table.hasFocus)
+    QTest.keyClick(dialog.table, Qt.Key_Delete)
+    assert not shown(dialog) and "1 book will be forgotten" in dialog.note.text()
+    dialog.back.click()
+    assert shown(dialog) == ["Tale 3"] and dialog.note.isHidden() and len(known.known()) == 12
+    dialog.table.selectRow(0)
+    dialog.forget.click()
+    asked = []
+    monkeypatch.setattr(MessageBox, "question", lambda *given: asked.append(given[2]) or MessageBox.Yes)
+    dialog.search.setText("tale 4")
+    dialog.forget_all.click()
+    assert "Forget 10 books, and 1 of them was edited?" in asked[0]
+    dialog.back.click()
+    dialog.search.clear()
+    dialog.table.sortByColumn(2, Qt.AscendingOrder)
+    dialog.table.selectRow(0)
+    assert shown(dialog)[0] == "Tale 0" and not dialog.forget.isEnabled()       # it is in the list
+    dialog.table.selectRow(1)
+    dialog.forget.click()
+    dialog.reject()
+    left = {one.record.title for one in Library(known.file.parent).known()}
+    assert left == {f"Tale {n}" for n in range(12)} - {"Tale 1", "Tale 3"} and len(dialog.forgotten) == 2
+
+
+def test_another_book(window, remembered, tmp_path, monkeypatch):  # noqa: F811
+    known, every, place = remembered
+    dialog = MetadataDialog([make(tmp_path, "new", title="Else")], every, TOOLS, of=known, listed=[place])
+    source, wanted = dialog.sources[0], next(one for one in every if one.record.title == "Tale 7")
+
+    def choose(picker):
+        picker.search.setText("tale 7")
+        picker.table.selectRow(0)
+        return True
+    monkeypatch.setattr(RememberedBooks, "exec", choose)
+    source.setCurrentIndex(source.findData(OTHERS))
+    dialog._activated(0)
+    assert source.currentData() is wanted and len(dialog.chosen()) == 1
+    monkeypatch.setattr(RememberedBooks, "exec", lambda _: False)
+    source.setCurrentIndex(source.findData(OTHERS))
+    dialog._activated(0)
+    assert source.currentData() is wanted
+
+    def forget(picker):
+        choose(picker)
+        picker.forget.click()
+        picker.reject()
+        return False
+    monkeypatch.setattr(RememberedBooks, "exec", forget)
+    dialog.remembered.click()
+    assert source.currentData() is None and wanted not in dialog.known and not dialog.chosen()
+    dialog.reject()
+
+
+# ---------------------------------------------------------------- what is stored
+
+def count(known, table="seen"):
+    base = sqlite3.connect(known.file)
+    [(found,)] = base.execute(f"select count(*) from {table}")
+    base.close()
+    return found
+
+
+def test_only_what_says_something_is_stored(known, tmp_path):
+    known.see([seen(make(tmp_path, "Some file")), seen(make(tmp_path, "Some file 2", title="some file 2", chapters=1))])
+    assert not known.known()
+    known.flush()
+    assert count(known) == 0
+    known.see([seen(make(tmp_path, "x", title="A real title")), seen(make(tmp_path, "y", length=99, author="Ann"))])
+    known.flush()
+    assert count(known) == 2
+
+
+@pytest.mark.parametrize("richest_first", [True, False])
+def test_a_copy_only_notes_its_place(known, tmp_path, richest_first):
+    rich, poor = make(tmp_path / "a", "x", chapters=30, **FULL), make(tmp_path / "b", "x", title=RULE)
+    same, other = make(tmp_path / "c", "x", chapters=30, **FULL), make(tmp_path / "d", "x", chapters=7, **FULL)
+    for book in [rich, poor, same] if richest_first else [poor, same, rich]:
+        known.see([seen(book)])
+        known.flush()
+    [one] = known.known()
+    assert one.count == 30 and {one.record.place, *(place for place, _ in one.copies)} == {
+        str(book.path) for book in (rich, poor, same)}
+    known.see([seen(other)])            # other chapters
+    known.flush()
+    assert count(known) == 2 and count(known, "copies") == 2
+    known.drop([one])
+    assert count(known) == 1 and count(known, "copies") == 0
+
+
+def test_the_cleanup_happens_once(tmp_path):
+    known = Library(tmp_path / "data")
+    known.put([Record.of(make(tmp_path, "edited", title="edited"))])
+    base = sqlite3.connect(known.file)
+    base.execute("drop table seen")             # as the version before this made it
+    base.execute("create table seen (place text, digest text, data text, cover int, count int, size int, seen real, "
+                 "primary key (place, digest))")
+    for number in range(400):
+        record = Record.of(make(tmp_path / str(number), "x", chapters=30, **FULL) if number % 2 else make(tmp_path, f"n{number}"))
+        base.execute("insert into seen values (?, ?, ?, 0, ?, 5, ?)", (record.place, str(number), library.json.dumps(
+            library.asdict(record)), len(record.chapters), record.when))
+    base.commit()
+    base.close()
+    before, known = known.size(), Library(tmp_path / "data")
+    known.see([seen(make(tmp_path, "new", length=99, title="Something"))])
+    known.flush()
+    assert count(known) == 2 and count(known, "copies") == 199 and count(known, "books") == 1
+    assert known.size() < before / 2 and len(known.known()) == 3

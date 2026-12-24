@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -165,7 +165,7 @@ class Window(QMainWindow):
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
-        self.newly_read, self.just_seen = [], []
+        self.newly_read, self.just_seen, self.looking = [], [], Soon(self)
         self.library_work = ThreadPoolExecutor(1)
         # What the window asks of the disk, each kind by itself.
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
@@ -703,8 +703,8 @@ class Window(QMainWindow):
             return
         took = f"{time.monotonic() - adding.began:.1f} s"
         if self.just_added:
-            journal.say(f"Added {journal.books(len(self.just_added))} in {took}: "
-                        + journal.listed([book.title or book.path.stem for book in self.just_added]))
+            journal.say(f"Added {journal.books(len(self.just_added))}: "
+                        + journal.listed([book.title or book.path.stem for book in self.just_added]) + f", in {took}")
         else:
             journal.say(f"Added nothing. Looked at {adding.found} audiobook{'' if adding.found == 1 else 's'} in {took}")
         if adding.stop.is_set():
@@ -1436,22 +1436,34 @@ class Window(QMainWindow):
     def _look_in_library(self):
         """Whether books that were just added are known already: edited or read before, or also in the list with more
         metadata, maybe as another version. This only offers it."""
+        if self.looking.busy:
+            return              # they are next
         books, self.newly_read = [book for book in self.newly_read if not book.is_edited()
                                   and str(book.originals[0]) not in self.refused], []
-        try:
-            found = offers(books, [row.book for row in self.rows if row.status != MISSING], self.library,
-                           (lambda text: journal.say(text, True)) if self.debugging.is_set() else None)
-        except Exception as error:
-            self._log(f"The library of metadata could not be read: {error}")
-            return
+        # Edits can go on while thousands of books are compared.
+        listed = [replace(row.book, tags=dict(row.book.tags)) for row in self.rows if row.status != MISSING]
+        say = (lambda text: journal.say(text, True)) if self.debugging.is_set() else None
+
+        def then(found, problem):
+            if problem:
+                self._log(f"The library of metadata could not be read: {problem}")
+            elif found:
+                self._show_offers(found, len(books))
+            if self.newly_read:
+                self._look_in_library()
+        if books:
+            self.looking.ask(lambda: offers(books, listed, self.library, say), then)
+
+    def _show_offers(self, found, new):
+        there = {id(row.book) for row in self.rows}
+        found = [offer for offer in found if id(offer.book) in there and not offer.book.is_edited()]
         if not found:
             return              # an offer from before stays
-        there = {id(row.book) for row in self.rows}
         if not self.known_before.isHidden():
             found = [offer for offer in self.offered if id(offer.book) in there and not offer.book.is_edited()
                      and all(offer.book is not new.book for new in found)] + found
         self.offered = found
-        text = self._about_offers(found, len(books))
+        text = self._about_offers(found, new)
         journal.say(text)
         self.known_before.tell(text)
 
@@ -1501,17 +1513,22 @@ class Window(QMainWindow):
         rows = rows or self._editable_rows()
         if not rows:
             return
-        try:
-            known = self.library.known()
-        except Exception as error:
-            self._log(f"The library of metadata could not be read: {error}")
-            known = []
+        self.fetching.ask(self.library.known, lambda known, problem: self._choose_metadata(rows, known or [], problem))
+
+    def _choose_metadata(self, rows, known, problem):
+        if problem:
+            self._log(f"The library of metadata could not be read: {problem}")
+        there = set(self.rows)
+        rows = [row for row in rows if row in there]
+        if self.running or not rows:
+            return
         known = library.sources([Known.of(Record.of(row.book, row.book.new_cover), library.LISTED, row.book.has_cover)
                                  for row in self.rows], known)
         # What the library knows of a book of the list may not have its cover.
         covers = {str(row.book.originals[0]): row.book for row in self.rows
                   if row.book.has_cover and row.book.new_cover is None and row.status != MISSING}
-        dialog = MetadataDialog([row.book for row in rows], known, self.tools, self, covers, self.library)
+        dialog = MetadataDialog([row.book for row in rows], known, self.tools, self, covers, self.library,
+                                [str(row.book.originals[0]) for row in self.rows])
         if dialog.exec():
             chosen = dialog.chosen()
             for book, record, kinds in chosen:

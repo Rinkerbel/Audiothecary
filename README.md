@@ -83,6 +83,9 @@ Below the details, a strip shows the chapters, each as wide as it is long. If a 
 of them share a block, and a line says how many. A very short one, such as an introduction, joins the next one. Hover
 over a block to see which chapters are in it.
 
+Books on a slow drive are added in the background. The line at the bottom says how far it is, and **Cancel** there keeps
+what was read already.
+
 The app remembers the list, so the books are there again at the next start. It is in `book-list.json`, in the
 data folder. **Clear list** empties it, and never touches the books themselves.
 
@@ -116,10 +119,13 @@ the list, right-click it and choose **Remove missing books**.
 - **Copy metadata from…** in the menu of the right mouse button copies the title, names, series, chapters, cover and other
   tags of one book to another file, for one or many books at once. It can copy them from any book that the app has read or
   that you edited, from the others in the list, or with **From a file…** from another audiobook or exported metadata. You tick what each
-  book gets. For example, add the books on your player, copy their new chapters, and press **Update tags**.
+  book gets. Each book only shows what is likely: the same recording, other versions and a few volumes of its series.
+  **Another book…** has everything else, with a search. **Remembered books…** shows all of them too, and there you can
+  forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, and press **Update tags**.
 - The app remembers the metadata of every book that you edited, and of the newest 5000 others that it read, in `library.db`
   in the data folder, also after they are gone from the list. Of books that were only read, the cover is not kept, so it can
-  only be copied while that file is still there. If you add the same recording from another place, it offers to copy that. It also does so if a book in the
+  only be copied while that file is still there. A copy with nothing new only notes where it is, and a file without any tags
+  and chapters is not kept. If you add the same recording from another place, it offers to copy that. It also does so if a book in the
   list, or one that was there before, has a title, names, a series, a cover or chapters that the new file lacks. What you took out of a book on purpose is not offered for it. A long file without a title and an
   author is recognized by its length alone, and then the app says that it may be the same. Nothing is copied before you
   looked at it.
