@@ -40,9 +40,12 @@ def load(book):
 def save(book, transcript):
     if folder is None or book.path is None:
         return
+    file = _file(book)
     try:
+        if not transcript.runs:
+            file.unlink(missing_ok=True)
+            return
         folder.mkdir(parents=True, exist_ok=True)
-        file = _file(book)
         new = file.with_suffix(".tmp")
         new.write_text(json.dumps({"version": VERSION, "book": str(book.path), "size": book.size,
                                    "heard": transcript.as_list()}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

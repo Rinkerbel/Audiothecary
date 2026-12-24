@@ -150,7 +150,7 @@ class TranscriptBar(QAbstractScrollArea):
     tag_dragged = Signal(int, object, object)
     tag_dropped = Signal()
     tag_menu = Signal(int, object)
-    word_menu = Signal(float, object)
+    word_menu = Signal(float, object)       # with -1 beside the words
     LINES, LEAST = 4, 2
     SPREAD = 1.4        # of the lines, so that there is room for the small buttons
     SIDE = 8            # pixels beside the text
@@ -446,8 +446,8 @@ class TranscriptBar(QAbstractScrollArea):
         if event.button() == Qt.RightButton:
             if isinstance(item, Tag):
                 self.tag_menu.emit(item.row, event.globalPosition().toPoint())
-            elif isinstance(item, Word):
-                self.word_menu.emit(item.time, event.globalPosition().toPoint())
+            else:
+                self.word_menu.emit(item.time if isinstance(item, Word) else -1, event.globalPosition().toPoint())
             return
         if event.button() != Qt.LeftButton:
             return
@@ -652,6 +652,14 @@ class TranscriptBar(QAbstractScrollArea):
             self._show_bubble()
         else:
             self.bubble.hide()
+
+    def stretch(self):
+        """The times of the first and the last of the selected words, or of those in view. None if there are none."""
+        if self.chosen:
+            return self.times[self.chosen[0]], self.times[self.chosen[1]]
+        room = QRectF(self.viewport().rect())
+        seen = [time for number, time in zip(self.words, self.times) if room.contains(self.seen(number).center())]
+        return (seen[0], seen[-1]) if seen else None
 
     def chosen_text(self):
         if not self.chosen:

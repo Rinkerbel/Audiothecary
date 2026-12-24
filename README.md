@@ -201,6 +201,9 @@ the list, right-click it and choose **Remove missing books**.
   service that you chose the last time in **Find by listening…**. Click it again to stop. With a model on this computer,
   and with the Whisper models at Groq and OpenAI, the time of every word is known. With other services it is an estimate, so
   the marked word can be a little off.
+  With the right mouse button you can also transcribe the selected words, or those in view, once more with any model that you
+  have, or clear the transcript of the book. The old words stay until the new ones are there, and undo brings them back.
+  Chapters and names never change with that.
   The words are kept in the folder `transcripts` in the data folder, which you can delete at any time.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, for example after they came from the online
   lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The

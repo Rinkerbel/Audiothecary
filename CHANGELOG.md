@@ -71,6 +71,7 @@ The text under a version becomes the text of its release on GitHub.
 - **The words of the reader are below the player,** and scroll along while it plays. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
+  With the right mouse button on the words, you can transcribe a part again with another model, or clear the transcript.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
   estimated times.

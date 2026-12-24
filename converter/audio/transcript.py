@@ -204,6 +204,21 @@ class Transcript:
                     new |= self.add(spot.listen, spot.listen + spot.length, text, pauses, begins_well=True)
         return new
 
+    def taken(self, start, end):
+        """What is known from start to end, as runs that end there."""
+        return [Run(max(run.start, start), min(run.end, end), [word for word in run.words if start <= word[0] < end])
+                for run in self.between(start, end)]
+
+    def put(self, start, end, runs=()):
+        """These runs instead of what is known from start to end."""
+        kept = []
+        for run in [*self.taken(float("-inf"), start), *runs, *self.taken(end, float("inf"))]:
+            if kept and run.start - kept[-1].end < 0.001:
+                kept[-1] = Run(kept[-1].start, run.end, kept[-1].words + run.words)
+            elif run.end - run.start > 0.001:
+                kept.append(run)
+        self.runs = kept
+
     def at(self, place):
         """The run at this place, or None."""
         row = bisect_right(self.runs, place, key=lambda run: run.start) - 1

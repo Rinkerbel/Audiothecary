@@ -12,7 +12,7 @@ from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.audio import pauses
+from converter.audio import pauses, transcript
 from converter.audio.engine import Book
 from converter.audio.listening import Spot
 from converter.audio.pauses import Nearby, Pause
@@ -939,6 +939,83 @@ def test_a_higher_transcript(window, tmp_path, monkeypatch):  # noqa: F811
     assert again.words.height() == high + 80
 
 
+def test_other_words_for_a_stretch():
+    words = [(n, f"w{n}") for n in range(1, 20)]
+    known = Transcript([Run(0, 12, words[:11]), Run(12.5, 20, words[12:])])
+    before = known.taken(5, 14)
+    assert [(run.start, run.end, len(run.words)) for run in before] == [(5, 12, 7), (12.5, 14, 1)]
+    known.put(5, 14, [Run(5, 14, [(6, "new")])])
+    assert [text(run) for run in known.runs] == ["w1 w2 w3 w4 new w14 w15 w16 w17 w18 w19"]
+    known.put(5, 14, before)
+    assert [(run.start, run.end) for run in known.runs] == [(0, 12), (12.5, 20)] and known.runs[0].words == words[:11]
+    known.put(0, float("inf"))
+    assert not known.runs
+
+
+def menu_of(editor, monkeypatch, time=-1):
+    """{text: action} of what the right mouse button shows on the words, with the models as 'more > name'."""
+    shown = {}
+
+    def look(menu, point):
+        for action in menu.actions():
+            shown[action.text()] = action
+            for model in action.menu().actions() if action.menu() else ():
+                shown["> " + model.text()] = model
+        shown["menu"] = menu
+    monkeypatch.setattr(widgets, "open_menu", look)
+    editor.words.word_menu.emit(time, QPoint())
+    return shown
+
+
+def test_transcribing_again(editor, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(transcripts, "folder", tmp_path / "transcripts")
+    start, words = with_words(editor)
+    old, chapters, steps = editor.transcript.as_list(), list(editor.chapters), []
+    editor.stepped.connect(steps.append)
+    row = [words.items[number].text for number in words.words].index("The")
+    words.choose((row, row + 2))
+    said = Heard.of("not. The Drowned Hell.", [(3, 3.3, "The"), (3.5, 3.9, "Drowned"), (4.2, 4.6, "Hell.")])
+    engines = [(Engine(OSError("no memory")), "Small"), (Engine(said), "Large & new")]
+    monkeypatch.setattr(listen_dialog, "ready_engines", lambda book: engines)
+    monkeypatch.setattr(transcript, "HOLE", 99)
+    menu = menu_of(editor, monkeypatch, start + 5)
+    assert "New chapter here" in menu and any("the selection again (about 1" in name for name in menu)
+    menu["> Small"].trigger()
+    assert editor.hearing.busy and editor.transcript.as_list() == old and "Small" in editor.about_words.text()
+    assert "Stop transcribing" in menu_of(editor, monkeypatch) and words.busy
+    wait(lambda: not editor.hearing.busy, 20)
+    assert editor.transcript.as_list() == old and "no memory" in editor.note.text() and not steps and not words.busy
+    menu_of(editor, monkeypatch)["> Large && new"].trigger()
+    wait(lambda: not editor.hearing.busy, 20)
+    now = " ".join(text(run) for run in editor.transcript.runs)
+    assert "Hell." in now and "Bell." not in now and now.startswith("He did not. Chapter Three.") and steps == ["transcribed again"]
+    assert transcripts.load(editor.book).as_list() == editor.transcript.as_list() and editor.chapters == chapters
+    assert any(isinstance(item, Word) and item.text == "Hell." for item in words.items)
+    editor.go_back()
+    assert editor.transcript.as_list() == old == transcripts.load(editor.book).as_list()
+    editor.go_on()
+    assert "Hell." in text(editor.transcript.runs[-1])
+    editor.go_back()
+
+    # Without a selection it is about what is in view.
+    assert not words.chosen and any("what is in view again" in name for name in menu_of(editor, monkeypatch))
+    menu_of(editor, monkeypatch)["Clear the transcript of this book"].trigger()
+    assert not editor.transcript.runs and not words.words and not list((tmp_path / "transcripts").iterdir())
+    menu = menu_of(editor, monkeypatch)
+    assert not menu["Clear the transcript of this book"].isEnabled() and not any("again" in name for name in menu)
+    editor.go_back()
+    assert editor.transcript.as_list() == old and editor.chapters == chapters and not editor.is_changed
+
+
+def test_a_long_part_is_divided():
+    known = [Pause(n, n + 1) for n in range(5, 200, 11)]
+    for some in (known, []):
+        spots = ChapterEditor._pieces(3, 190, some)
+        assert spots[0].listen == 3 and spots[-1].listen + spots[-1].length == pytest.approx(190)
+        assert all(3 < spot.length <= 28 for spot in spots) and all(
+            one.listen < two.listen <= one.listen + one.length + 1e-6 for one, two in zip(spots, spots[1:]))
+
+
 def test_what_transcribes(window, tmp_path, monkeypatch):  # noqa: F811
     """The choice of the last time, but only if nothing has to be downloaded or typed first."""
     kept = {}
@@ -951,6 +1028,9 @@ def test_what_transcribes(window, tmp_path, monkeypatch):  # noqa: F811
     (tmp_path / "ggml-small-q5_1.bin").write_bytes(b"x")
     engine, about = listen_dialog.saved_engine(book)
     assert engine.model.name == "ggml-small-q5_1.bin" and "this computer" in about
+    (tmp_path / "ggml-dutch.bin").write_bytes(b"x")
+    names = [name for _, name in listen_dialog.ready_engines(book)]
+    assert names == [about, "dutch on this computer"]
     kept["with"] = "groq"
     assert listen_dialog.saved_engine(book) is None         # without a key
     kept["groq_key"] = "k"

@@ -97,6 +97,19 @@ def saved_engine(book):
     return speech.Local(shelf, model, language, card), f"{model} on this computer"
 
 
+def ready_engines(book):
+    """[(engine, its name)] of all that could do it: the choice of the last time, and every downloaded model."""
+    found = [saved_engine(book)]
+    shelf, card, language = speech.Shelf(folder), chosen_card(graphics.cards()), speech.language_of(audio_language(book))
+    if shelf.program(card):
+        found += [(speech.Local(shelf, model, language, card), f"{model} on this computer")
+                  for model in shelf.models() if shelf.model(model)]
+    different = {}
+    for engine, about in filter(None, found):
+        different.setdefault(about, (engine, about))
+    return list(different.values())
+
+
 def minutes(low, high):
     """Two numbers of seconds as a text."""
     low, high = max(1, round(low / 60)), max(1, math.ceil(high / 60))
