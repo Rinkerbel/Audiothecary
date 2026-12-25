@@ -31,6 +31,11 @@ The text under a version becomes the text of its release on GitHub.
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
 - The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
   the books in the list.
+- **The data folder stays much smaller.** Each cover is kept only once, exactly as it was, and its space is free again when you
+  choose another one. Your library moves to this by itself at the next start.
+- **The app cleans up after itself.** Pauses that it found are removed after 90 days without use, because it can find them
+  again. The cover of a book goes half a year after the book is converted and off the list, but only if the converted file
+  has the same one. Tags, chapters, other edits and transcripts always stay.
 - The window no longer opens a little lower after every start.
 - The menu of the columns is no longer cut off when the list has little room, and neither is any other menu of a list.
 - No small white window flashes any more when **Fill in from files** and a few other windows open.
@@ -212,8 +217,7 @@ The text under a version becomes the text of its release on GitHub.
   book that was converted before is still recognized.
 - **Next to the originals,** new files now get ` (Audiothecary)` in their names instead of ` (Opus)` or ` (AAC)`. Books with
   the old names are still recognized.
-- **Remembered books** says what takes the space, which is nearly always the covers of the books that you edited. A cover that
-  several books share is now kept only once, still exactly as it was, and what you forget gives its space back. The folder of a
+- **Remembered books** says what takes the space, which is nearly always the covers of the books that you edited. The folder of a
   book is only shown if two of them look the same. It is always in the tooltip.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays

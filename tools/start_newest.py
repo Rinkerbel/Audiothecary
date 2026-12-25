@@ -9,8 +9,10 @@ folder is not needed and not changed.
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,6 +190,17 @@ def about_ffmpeg(root):
             "work.") if lacking else ""
 
 
+def _copy_database(file, copy):
+    """Without the empty space in it, which can be most of it."""
+    copy.unlink(missing_ok=True)            # of a start that was interrupted
+    try:
+        with closing(sqlite3.connect(file)) as base:
+            base.execute("vacuum into ?", (str(copy),))
+    except sqlite3.Error:
+        copy.unlink(missing_ok=True)
+        shutil.copy2(file, copy)
+
+
 def back_up(data):
     """Once, before the first start with a data folder that another version of the app made."""
     target = data / BACKUP
@@ -197,7 +210,10 @@ def back_up(data):
     unfinished = data / (BACKUP + ".tmp")
     unfinished.mkdir(exist_ok=True)
     for file in files:
-        shutil.copy2(file, unfinished)
+        if file.suffix == ".db":
+            _copy_database(file, unfinished / file.name)
+        else:
+            shutil.copy2(file, unfinished)
     os.rename(unfinished, target)
 
 

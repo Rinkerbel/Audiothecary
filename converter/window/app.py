@@ -31,14 +31,16 @@ from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import chapter_words, engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
-    book_list, checks, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions, transcripts,
+    book_list, checks, clean_up, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions,
+    transcripts,
 )
 from converter.books.book_list import ListStore
-from converter.books.edits import COVERS, EditStore
+from converter.books.edits import EditStore
 from converter.books.history import History
 from converter.books import library, together
 from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
 from converter.books.made import MadeStore, TaggedStore
+from converter.books.pictures import COVERS, Pictures
 from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
@@ -185,7 +187,8 @@ class Window(QMainWindow):
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         kept_pauses.folder = folder / "pauses"
         self.words_wrong = chapter_words.load(folder / "chapter words.json")
-        self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
+        pictures = Pictures(folder)         # one for both, because each knows what it uses
+        self.edits, self.made, self.library = EditStore(folder, pictures), MadeStore(folder), Library(folder, pictures)
         self.tagged = TaggedStore(folder)
         self.written = WrittenStore(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
@@ -1274,8 +1277,17 @@ class Window(QMainWindow):
             self.unchecked = False
             self.thumbs.tidy([])
         self._say_loading()
+        self._clean_up()
         if held:
             self._move_books(held)
+
+    def _clean_up(self):
+        """Now that the books in the list are known."""
+        folder, tools, targets = Path(self.store.fileName()).parent, self.tools, dict(self.made.targets)
+        listed = {EditStore.key(row.book) for row in self.rows}
+        self._in_library(lambda: clean_up.run(
+            folder, self.edits, self.library, targets, listed,
+            lambda path: engine.read_cover(engine.read_book(Path(path), tools), tools) if tools else None, self.closing.is_set))
 
     def _say_loading(self):
         """At the start, if it takes long."""
