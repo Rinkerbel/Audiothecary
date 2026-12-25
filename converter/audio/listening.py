@@ -226,18 +226,19 @@ def _clean(text):
 
 class Words:
     """What announces a chapter: the usual words of all languages, and those of the user. language is that of the book, such as
-    "de", or empty. Its words go first, and its short ones only count in that language."""
+    "de", or empty. Its words go first, and its short ones only count in that language. there are other languages than the
+    usual ones, as from chapter_words.built()."""
 
-    def __init__(self, own=(), language=""):
+    def __init__(self, own=(), language="", there=None):
         own = chapter_words.split(",".join(own))
-        codes = chapter_words.in_order(language)
-        self.chapters, self.parts = Counted("chapter", codes, own), Counted("part", codes)
+        codes = chapter_words.in_order(language, there)
+        self.chapters, self.parts = Counted("chapter", codes, own, there), Counted("part", codes, (), there)
         kinds = [kind for kind in chapter_words.KINDS if kind not in ("chapter", "part", "read_by", "closing", "the_end")]
         after = rf"(?=\s*(?:[{END}{SILENT}]|$))"
-        self.alone = re.compile(f"({chapter_words.any_of([*own, *chapter_words.alone(kinds, language)])}){after}", re.IGNORECASE)
-        self.numbers = chapter_words.numbers_alone(language)
-        self.ending = re.compile(chapter_words.any_of(chapter_words.alone(("closing", "the_end"), language)) + after, re.IGNORECASE)
-        self.credits = re.compile(chapter_words.any_of(chapter_words.alone(("read_by",), language)), re.IGNORECASE)
+        self.alone = re.compile(f"({chapter_words.any_of([*own, *chapter_words.alone(kinds, language, there)])}){after}", re.IGNORECASE)
+        self.numbers = chapter_words.numbers_alone(language, there)
+        self.ending = re.compile(chapter_words.any_of(chapter_words.alone(("closing", "the_end"), language, there)) + after, re.IGNORECASE)
+        self.credits = re.compile(chapter_words.any_of(chapter_words.alone(("read_by",), language, there)), re.IGNORECASE)
         # The word with at most two others, as in "Chapter fawn." With more, it is a sentence.
         self.word_alone = re.compile(rf"({self.chapters.word.pattern})(?:\s+(?!\d)([\w'’-]+(?:\s+[\w'’-]+)?))?(?=\s*[{END}{SILENT}])", re.IGNORECASE)
         self.sounds = re.compile(rf"(?i:({self.chapters.word.pattern})\s+({'|'.join(SOUNDS_LIKE)}))(?=\s*[{END}{SILENT}]|\s+[A-Z]|\s*$)")
@@ -329,7 +330,14 @@ class Words:
                        "" if title else _title(rest, strict=False), led)
 
 
-usual_words = lru_cache(1)(Words)      # only made when they are needed, because all languages take a moment
+@lru_cache(1)
+def _usual_words(version):
+    return Words()
+
+
+def usual_words():
+    """Those of all languages. They are made once, because that takes a moment, and again after the user changed some."""
+    return _usual_words(chapter_words.version)
 
 
 def heading(text):

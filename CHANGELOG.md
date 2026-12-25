@@ -138,6 +138,9 @@ The text under a version becomes the text of its release on GitHub.
   count then.
 - **A number that was misheard is put right.** "Chapter 40" or "Chapter fawn" between 13 and 15 becomes 14, with a remark that
   says what was heard. If there is more than one possible number, it stays missing. "Chapter two hundred and ten" is no longer read as 2.
+- **You can change the words and numbers that announce a chapter, and add a language.** **Words…** behind the language of the book has
+  them for every language. Type a sentence there to see what the app makes of it. Your changes are in `chapter words.json` in the
+  data folder.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

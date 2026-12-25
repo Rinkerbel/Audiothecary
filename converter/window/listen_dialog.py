@@ -24,6 +24,7 @@ from converter.window.progress import time_left
 from converter.window.table import clock
 from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import wrap
+from converter.window.words_dialog import WordsDialog
 from converter.window.work import Work
 
 QWIDGETSIZE_MAX = (1 << 24) - 1     # Qt has this only in C++
@@ -290,7 +291,9 @@ class ListenDialog(QDialog):
         self.shows_more = _saved("more") == "yes"
         self.more.clicked.connect(self._switch_more)
         self.form.addRow(self.more)
-        self.form.addRow("Language of the book:", self.language)
+        self.edit_words = self._button("Words…", self.change_words, "The words and numbers that announce a chapter in every "
+                                       "language. You can change them, and add a language.")
+        self.language_line = self._line("Language of the book:", self.language, self.edit_words)
         self.words = QLineEdit(_saved("words"), placeholderText="Such as: Letter, Canto, Author's note")
         self.words.setToolTip(wrap("Words that announce a chapter in this book, with commas between them. The app knows "
                                    "chapter, part, prologue, epilogue, afterword and many others already."))
@@ -400,6 +403,14 @@ class ListenDialog(QDialog):
 
     def manage_models(self):
         ModelsWindow(self).exec()
+
+    def change_words(self):
+        """The languages that can be added are those that the chosen model knows."""
+        model = self.local_model.currentData() if self.is_local else None
+        known = {code: name for name, code in ((self.language.itemText(n), self.language.itemData(n))
+                                               for n in range(self.language.count())) if code
+                 and (model is None or heard_right.knows(model, code))}
+        WordsDialog(known, self.language.currentData() or speech.language_of(audio_language(self.book)), self).exec()
 
     def choose_model(self, model):
         self._fill_local(model.key)
@@ -855,7 +866,7 @@ class ListenDialog(QDialog):
         """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
         shown = self.shows_more
         local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
-        for part, wanted in ((self.language, local or not deepseek), (self.words, True), (self.names, self.finds),
+        for part, wanted in ((self.language_line, local or not deepseek), (self.words, True), (self.names, self.finds),
                              (self.about_names, self.finds),
                              (self.missing, self.finds), (self.per_minute, not local), (self.a_day, not local),
                              (self.price, not local)):
