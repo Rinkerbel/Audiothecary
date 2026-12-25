@@ -384,3 +384,37 @@ def test_fields_say_their_tag(editor, several):
         assert "Saved as ALBUM, in .m4b files as \xa9alb" in tips["title"]
         assert "comma" in tips["author"] and "ARTIST" in tips["author"] and "\xa9ART" in tips["author"]
         assert "Saved as SERIES-PART<" in tips["part"] and "\xa9day" in tips["DATE"]
+
+
+def test_adding_a_genre_to_several_books(window):       # noqa: F811
+    books = three()
+    for book, genre in zip(books, ["Fantasy; Isekai", "horror", ""]):
+        book.set("GENRE", genre)
+    before = [{name: values for name, values in book.tags.items() if name != "GENRE"} for book in books]
+    editor = show(TagEditor(books, window))
+    write(editor, dialogs.ADD_GENRE, "Horror; LitRPG")
+    assert len(editor.done_steps) == 1 and editor.fields["GENRE"].text() == ""
+    editor.undo()
+    assert nothing_changed(editor)
+    editor.undo(True)
+    editor.set_shown([field for field in editor.shown if field.name != "ISBN"])
+    assert editor.fields[dialogs.ADD_GENRE].text() == "Horror; LitRPG"
+    editor.accept()
+    assert [book.genres for book in books] == [
+        ["Fantasy", "Isekai", "Horror", "LitRPG"], ["horror", "LitRPG"], ["Horror", "LitRPG"]]
+    assert [{name: values for name, values in book.tags.items() if name != "GENRE"} for book in books] == before
+
+
+def test_the_field_to_add_a_genre_is_only_there_when_they_differ(window):       # noqa: F811
+    books = three()
+    for book in books:
+        book.set("GENRE", "Fantasy")
+    editor = show(TagEditor(books, window))
+    assert dialogs.ADD_GENRE not in editor.fields
+    editor.reject()
+    books[0].set("GENRE", "Horror")
+    editor = show(TagEditor(books, window))
+    write(editor, dialogs.ADD_GENRE, "War")
+    editor.set_shown([field for field in editor.shown if field.name != "GENRE"])
+    assert not editor.changes()
+    editor.reject()

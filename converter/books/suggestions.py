@@ -37,7 +37,7 @@ def values(name, books):
     """Every value for this field: those of the books first, the most used on top, then the common ones."""
     used = Counter()
     for book in books:
-        for value in book.get(name).split(engine.SEPARATOR):
+        for value in book.genres if name == "GENRE" else book.get(name).split(engine.SEPARATOR):
             if value.strip():
                 used[value.strip()] += 1
     ours = sorted(used, key=lambda value: (-used[value], value.casefold()))

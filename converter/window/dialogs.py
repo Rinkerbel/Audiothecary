@@ -324,6 +324,7 @@ class EncoderDialog(QDialog):
 # ---------------------------------------------------------------- tag editor
 
 DIFFERENT = "<different values>"
+ADD_GENRE = "+GENRE"      # the field for genres that every book gets besides its own. No tag has this name.
 HINTS = {"GENRE": "Separate several genres with ;", "author": "Separate several names with a comma.",
          "narrator": "Separate several names with a comma."}
 
@@ -557,6 +558,8 @@ class TagEditor(QDialog):
             for widget in (caption, edit):
                 widget.setToolTip(wrap("\n".join(filter(None, (HINTS.get(field.name), self._saved_as(field))))))
             form.addRow(caption, row)
+            if text is None and field.name == "GENRE":
+                self._put_adding_genres(form)
 
         self.others = QTableWidget(0, 2)
         self.others.setHorizontalHeaderLabels(["Tag", "Value"])
@@ -605,6 +608,19 @@ class TagEditor(QDialog):
             old.deleteLater()
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
+
+    def _put_adding_genres(self, form):
+        """A line below genres that differ, because what is typed in their own field replaces them."""
+        field, edit = Field("Add genre", ADD_GENRE), QLineEdit()
+        edit.setPlaceholderText("Every book keeps its own genres")
+        edit.textEdited.connect(self._by_hand)
+        edit.textChanged.connect(lambda *_: self._field_changed(field, edit))
+        Suggest(edit, self._known("GENRE"), True)
+        self.fields[ADD_GENRE], self.start[ADD_GENRE] = edit, ""
+        caption = QLabel(field.label + ":")
+        for widget in (caption, edit):
+            widget.setToolTip(wrap("Every selected book gets this genre besides its own. " + HINTS["GENRE"]))
+        form.addRow(caption, edit)
 
     def _saved_as(self, field):
         """The tag of a field, which has other names in the two kinds of files."""
@@ -768,6 +784,8 @@ class TagEditor(QDialog):
             text, typed = value or ("", True)
             if name in self.fields:
                 fields[name] = text, typed
+            elif name == ADD_GENRE:     # the field for the genres is not shown any more
+                continue
             elif name not in self.before:       # it had a field when that was typed
                 added += [(name, text, True)] if text else []
             elif typed and not text:
@@ -1004,6 +1022,8 @@ class TagEditor(QDialog):
                 base = _copy(self.bases[number])
                 book.tags, book.new_cover, book.has_cover = base.tags, base.new_cover, base.has_cover
             for name, text in [*choice.values.items(), *changes]:
+                if name == ADD_GENRE:
+                    name, text = "GENRE", "; ".join(engine.split_genres([*book.genres, text]))
                 book.set(name, text)
             if choice.cover is not None:
                 book.set_cover(choice.cover)

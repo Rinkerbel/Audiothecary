@@ -8,6 +8,9 @@ The text under a version becomes the text of its release on GitHub.
   books. It also has a new icon. Put the new app in the folder of the old one, and it goes on with
   the same list, edits and settings. Books that you converted before are still recognized.
 - **Audiothecary is free software under the GNU GPL, version 3 or later.** The licenses of the parts in it are in `licenses.zip`.
+- **A genre can be added to several books at once.** Select them and choose **Edit books…**. When their genres differ, there is a
+  field **Add genre** below Genre. Every book gets what you type there and keeps its own genres and all other tags.
+- The tag editor suggests one genre at a time, also for books that have several, and again after each `;`.
 - **The list of books is easier to read.** Every book has its cover, its status is an icon with a word, and one that
   failed says why. Finished books are no longer green all over, only those that need attention have a colour.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is

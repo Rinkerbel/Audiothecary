@@ -325,6 +325,9 @@ def test_values():
     genres = suggestions.values("GENRE", books)
     assert genres[:2] == ["fantasy", "Weird"] and "Horror" in genres and "Fantasy" not in genres
     assert all(genre and genre == genre.strip() for genre in suggestions.GENRES)
+    books[1].set("GENRE", "Weird; Isekai")
+    genres = suggestions.values("GENRE", books)
+    assert genres[:3] == ["Weird", "fantasy", "Isekai"] and not any(";" in genre for genre in genres)
 
 
 def before(book, *others, remembered=()):
@@ -414,6 +417,9 @@ def test_suggestions_while_typing(window):
     completer = edit.completer()
     assert completer.completionCount() == 1 and completer.currentCompletion() == "Horror\\\\Urban Fantasy"
     assert edit.text() == "Horror\\\\urb"
+    edit.clear()
+    QTest.keyClicks(edit, "Horror; Drama; urb")
+    assert completer.completionCount() == 1 and completer.currentCompletion() == "Horror; Drama; Urban Fantasy"
     author = editor.fields["author"].completer()
     author.setCompletionPrefix("writ")
     assert author.currentCompletion() == "A Writer"
