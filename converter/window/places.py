@@ -15,10 +15,16 @@ class PlacesButton(QPushButton):
         self.line, self.folders = line, folders
         menu = QMenu(self)
         for name, label in naming.PLACES.items():
+            if name == "part":
+                label = "Part, such as 01, or 001 in a long series"
             menu.addAction(f"{label}\t{{{name}}}", lambda name=name: self.insert(name))
+            for form, about in naming.PARTS.items() if name == "part" else ():
+                menu.addAction(f"{about}\t{{{form}}}", lambda form=form: self.insert(form))
         self.setMenu(menu)
         self.setAutoDefault(False)
-        self.setToolTip(wrap("Puts a tag of each book in the folder." if folders else "Puts a tag of each book in the name."))
+        self.setToolTip(wrap(("Puts a tag of each book in the folder. " if folders else "Puts a tag of each book in the name. ") +
+                             "A part gets zeros in front of it, so that part 2 comes before part 10. {part:0} gives it without "
+                             "them, and {part:000} always with three digits."))
 
     def insert(self, name):
         text, place = self.line.text(), self.line.cursorPosition()

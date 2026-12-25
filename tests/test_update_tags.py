@@ -1,4 +1,4 @@
-"""The button Update tags: only tags, only for converted books, and it says what it did."""
+"""The button Update files: only tags, only for converted books, and it says what it did."""
 
 import json
 import shutil
@@ -72,7 +72,7 @@ def test_all_converted_books(window, books, no_encoding):  # noqa: F811
     window.replace.setChecked(True)
     by_name(window)["b"].book.set("title", "Other")
     window.table.selectRow(window.table.ordered_rows().index(by_name(window)["b"]))
-    assert window.update_button.isEnabled() and window.update_button.text() == "Update tags (1)"
+    assert window.update_button.isEnabled() and window.update_button.text() == "Update files (1)"
     window.update_button.click()
     wait(lambda: not window.running)
     assert window.left.text() == "Updated 1 book."

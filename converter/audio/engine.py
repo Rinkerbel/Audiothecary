@@ -926,7 +926,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
         book.file_tags = from_ffprobe
         book.has_cover = any(s.get("disposition", {}).get("attached_pic") for s in streams)
     if not book.made_here and suffix in ("mp4", "opus") and "ALBUMSORT" in book.file_tags:
-        # Update tags also adds these to a file that another program made. They have to follow the other tags there too.
+        # Update files also adds these to a file that another program made. They have to follow the other tags there too.
         if "ALBUMSORT" not in (tags := _without_derived(book.file_tags)):
             book.file_tags = tags
     step("its tags")

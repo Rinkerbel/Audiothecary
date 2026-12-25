@@ -89,13 +89,14 @@ def fitting(books, more=()):
 
 
 def modern(pattern):
-    """The same pattern with {title} for %title%."""
+    """The same pattern with {title} for %title%, and {part} for {part:00}, which only says something about new names."""
+    pattern = re.sub(r"\{part:0{1,3}\}", "{part}", pattern, flags=re.IGNORECASE)
     return _OLD.sub(lambda match: f"{{{match[1].casefold()}}}", pattern)
 
 
 def check(pattern, books):
     """Raises ValueError for a field that does not exist, unless one of the books has just that in its name, as in Tale {Smith}."""
-    for name in re.findall(r"\{\w+\}|%\w+%", _FIELD.sub(" ", modern(pattern))):
+    for name in re.findall(r"\{\w+(?::[^{}]*)?\}|%\w+%", _FIELD.sub(" ", modern(pattern))):
         if not any(name.casefold() in part.casefold() for book in books for part in all_levels(book)):
             raise ValueError(f"{name} is not known.")
 

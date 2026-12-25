@@ -7,6 +7,7 @@ from PySide6.QtCore import QSettings
 
 from converter.audio import engine
 from converter.audio.engine import FOLDER, NEXT_TO, REPLACE, read_book
+from converter.books.library import Record
 from converter.window import app
 from converter.window.rename_dialog import RenameDialog
 from test_app import drop, finish, wait, window  # noqa: F401
@@ -100,7 +101,7 @@ def test_new_files_and_later_tags(named, folder, tmp_path, asked, where):
     convert(named)
     assert {f"Tale{tail}.m4b", f"Other{tail}.m4b"} <= set(names(out)) and len(named.places) == 2
     assert named.places[row].target == out / f"Tale{tail}.m4b" and row.there
-    # With other tags, it is still the same file, and Update tags gives it the new name.
+    # With other tags, it is still the same file, and Update files gives it the new name.
     edit(named, row, title="Second")
     assert row.there and named.places[row].target == out / f"Tale{tail}.m4b"
     assert update(named) == "Updated 1 book. 1 was already up to date. Renamed 1 file."
@@ -263,3 +264,40 @@ def test_show_converted_file(named, tmp_path, monkeypatch):
     edit(named, row, title="Newer")
     update(named)
     assert reveal("Show converted file") == tmp_path / "out" / "Newer.m4b"
+
+
+def test_zeros_for_the_whole_series(window, folder, tmp_path):  # noqa: F811
+    """What the list and the library have decides together."""
+    window.show()
+    drop(window, folder / "a.m4b")
+    window.also_rename.setChecked(True)
+    window.names.setCurrentText("{series} {part} - {title}")
+    window.output.setText(str(tmp_path / "out"))
+    row = window.rows[0]
+    window.table.select_rows([row])
+    edit(window, row, series="Saga", part="2")
+    assert window.result.name == "Saga 02 - Tale.m4b"
+    edit(window, row, part="100")
+    assert window.result.name == "Saga 100 - Tale.m4b"
+    edit(window, row, part="2")             # its own older state in the library does not count
+    window.library_work.submit(int).result()
+    window._forget_parts()
+    window._refresh()
+    wait(lambda: not window.counting.busy)
+    assert window.result.name == "Saga 02 - Tale.m4b"
+    other = engine.Book(tmp_path / "gone.m4b", duration=5000)
+    for name, text in (("title", "Late"), ("series", "saga"), ("part", "101")):
+        other.set(name, text)
+    window.library.put([Record.of(other, b"")])
+    window._forget_parts()
+    window._refresh()
+    wait(lambda: not window.counting.busy)
+    assert window.result.name == "Saga 002 - Tale.m4b"
+    window.names.setCurrentText("{part:0} - {title}")
+    assert window.result.name == "2 - Tale.m4b"
+    window.names.setCurrentText("{part:x} - {title}")
+    assert window.result.full.startswith("{part:x} is not known. Zeros")
+    window.names.setCurrentText("{title}")
+    window.output.setText(str(tmp_path / "out" / "{part:x}"))
+    window.start_button.click()
+    assert not window.running and "output folder does not work" in window.left.text()

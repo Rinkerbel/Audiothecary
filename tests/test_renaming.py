@@ -1,4 +1,4 @@
-"""Update tags with new names for the files, and folders from tags, in the window."""
+"""Update files with new names for the files, and folders from tags, in the window."""
 
 import json
 import shutil

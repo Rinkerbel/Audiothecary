@@ -15,10 +15,10 @@ NOW, NEW, NOTE = range(3)
 class RenameDialog(QDialog):
     """plan has a renaming.Rename for each file. Nothing is changed here."""
 
-    def __init__(self, items, names, pattern, parent=None, converting=False):
+    def __init__(self, items, names, pattern, parent=None, converting=False, digits=naming.Digits()):
         super().__init__(parent)
         self.setWindowTitle("Rename the files")
-        self.items, self.names, self.plan = items, names, []
+        self.items, self.names, self.plan, self.digits = items, names, [], digits
         self.pattern = QComboBox(editable=True)
         self.pattern.addItems(naming.FILE_NAMES)
         self.pattern.setCurrentText(pattern or naming.FILE_NAMES[0])
@@ -45,7 +45,7 @@ class RenameDialog(QDialog):
         CutTips(self.table)
         self.note = QLabel(wordWrap=True)
         self.box = OkCancel(self)
-        self.box.button(OkCancel.Ok).setText("Convert and rename" if converting else "Update tags and rename")
+        self.box.button(OkCancel.Ok).setText("Convert and rename" if converting else "Update and rename")
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.about)
@@ -61,7 +61,7 @@ class RenameDialog(QDialog):
 
     def refresh(self, *_):
         problem = naming.problem(self.text())
-        self.plan = [] if problem else renaming.plan(self.items, self.text(), self.names)
+        self.plan = [] if problem else renaming.plan(self.items, self.text(), self.names, self.digits)
         self.table.setRowCount(len(self.plan))
         for row, one in enumerate(self.plan):
             sides = len(one.moves) - 1

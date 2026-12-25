@@ -23,7 +23,7 @@ _one_at_a_time = threading.Lock()       # books that are updated together can be
 
 @dataclass(eq=False)
 class Item:
-    """A file that Update tags writes. keeps is what stays at the end of its name."""
+    """A file that Update files writes. keeps is what stays at the end of its name."""
     book: engine.Book
     path: Path
     keeps: str = ""
@@ -68,9 +68,9 @@ def _sides(path, names, replaced=()):
     return [name for name in names if _key(name) in wanted]
 
 
-def plan(items, pattern, names):
+def plan(items, pattern, names, digits=naming.Digits()):
     """A Rename for each of them. names is from look(). A name that is taken, or that two of them would get, is given to
-    nobody."""
+    nobody. digits is a naming.Digits, which knows the other books of a series."""
     found, uses_title = [], "{title}" in pattern.casefold()
     for item in items:
         path, one = item.path, Rename(item)
@@ -78,7 +78,7 @@ def plan(items, pattern, names):
         if uses_title and not item.book.title:
             one.why = "It has no title."
             continue
-        new = naming.file_name(pattern, item.book, path.parent, item.keeps + path.suffix)
+        new = naming.file_name(pattern, item.book, path.parent, item.keeps + path.suffix, digits)
         if not new:
             one.why = "Its tags give no name."
             continue

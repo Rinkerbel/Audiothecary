@@ -70,6 +70,9 @@ def test_patterns():
         "author": "Some One", "series": "Tales", "part": "1", "title": "The Tale"}
     assert name_parser.with_pattern(book, "{skip} - {title}") == {"title": "The Tale"}
     assert name_parser.with_pattern(book, "{title} ({year})") == {}
+    assert name_parser.modern("{series} {part:00} - {Part:000}") == "{series} {part} - {part}"
+    with pytest.raises(ValueError, match="{part:x} is not known"):
+        name_parser.check("{part:x} - {title}", [book])
     for wrong in ("{tittle}", "{title}{author}", "{title}%author%", "{title} %Title%", "nothing", "{skip}"):
         with pytest.raises(ValueError):
             name_parser.compile_pattern(wrong)

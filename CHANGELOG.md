@@ -49,7 +49,7 @@ The text under a version becomes the text of its release on GitHub.
   overwriting**.
 - **Ctrl+Z undoes the last step, and Ctrl+Y brings it back.** That goes for everything that you change in one or many
   books, such as tags, covers and chapters, and for adding, removing, joining and separating books. It never changes a
-  file, so press **Update tags** again if the old tags should be in there.
+  file, so press **Update files** again if the old tags should be in there.
 - **Two arrows for undo and redo** are at the bottom of the window. The small arrow beside each lists the last steps
   with what was changed, and a click on one goes back to there at once.
 - **The tag editor has the same arrows, for everything that you do in it** before you save: typing, clearing, dates, the
@@ -152,10 +152,10 @@ The text under a version becomes the text of its release on GitHub.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one, with the next part.
   Keep the mouse on it to see which volume that is.
 - **Converted files no longer have leftovers of the old file:** the name of the program that made it, iTunes data about gaps
-  and loudness, and who bought it and when. **Update tags** also takes them out of books that you converted before. Everything about
+  and loudness, and who bought it and when. **Update files** also takes them out of books that you converted before. Everything about
   the book stays, and unknown texts in `.m4b` files are now visible under Other tags.
 - Line breaks in a description are the same in every converted file.
-- **Update tags does several books at the same time** if they are on a drive in the computer without moving parts, which is about
+- **Update files does several books at the same time** if they are on a drive in the computer without moving parts, which is about
   three times as quick. On hard disks, USB drives and in the network, it goes on with one after the other. The status is
   **Updating** and then **Updated**.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
@@ -169,14 +169,19 @@ The text under a version becomes the text of its release on GitHub.
   the bitrate and the ISBN with the ASIN. What you do not show leaves no gap. Nothing runs below the length, the size and the status any more. In a narrow window, the second
   column moves below the first.
 - Several genres are shown with commas, such as "Fantasy, Isekai". In the files and where you edit them, nothing changes.
-- **Update tags no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder
+- **Update files no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder
   or next to its original, whichever you chose under **Save to**. The sound is not encoded, and the status is **Tags copied**. It
   only writes into the originals with **Replace the originals**, and asks first.
 - **Rename files** is a box below **Save to**, for example for `{series} {part} - {title}`. It has the pattern next to it,
-  and a list of tags to insert. **Result** below it always shows the whole path of the selected book. It counts for converting and for **Update tags**. A name that is taken is never replaced: a
+  and a list of tags to insert. **Result** below it always shows the whole path of the selected book. It counts for converting and for **Update files**. A name that is taken is never replaced: a
   new file gets a number, and one that is there already keeps its name. Only originals that you replace are shown to you first.
   **Ctrl+Z** gives the old names back.
-- After **Update tags** or a new name, a book keeps its transcript, its pauses, its hidden remarks and its small cover, and a
+- **Parts in names get zeros,** such as `Saga 02 - Title`, so that they sort well. A series with a part of 100 or a hundred
+  books gets three digits. `{part:0}` gives a part without zeros, and `{part:00}` and `{part:000}` always as many digits.
+- The button **Update tags** is now called **Update files**, because it can also give files their new names.
+- The status of a book in its details is always two lines high. A longer text is shortened, and its tooltip has all of it.
+- Beside the library, the line above the description moves room between the cover and the description, and stays within limits.
+- After **Update files** or a new name, a book keeps its transcript, its pauses, its hidden remarks and its small cover, and a
   book that was converted before is still recognized.
 - **Next to the originals,** new files now get ` (Audiothecary)` in their names instead of ` (Opus)` or ` (AAC)`. Books with
   the old names are still recognized.

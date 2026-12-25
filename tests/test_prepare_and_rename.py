@@ -1,4 +1,4 @@
-"""Prepare, names and folders from tags, Update tags, converting and undo, one after the other."""
+"""Prepare, names and folders from tags, Update files, converting and undo, one after the other."""
 
 import json
 import shutil
@@ -82,7 +82,7 @@ def update(window):  # noqa: F811
     assert "failed" not in window.left.text() and "could not" not in window.left.text(), [row.detail for row in window.rows]
 
 
-NEW = ["Tales 1 - The Tale 1.m4b", "Tales 2 - The Tale 2.m4b"]
+NEW = ["Tales 01 - The Tale 1.m4b", "Tales 02 - The Tale 2.m4b"]
 OLD = ["A Writer - The Tale 1.m4b", "A Writer - The Tale 2.m4b"]
 
 
@@ -104,7 +104,7 @@ def test_prepare_and_the_files_themselves(window, two):  # noqa: F811
     assert books(folder) == NEW and [row.status for row in two] == ["Updated"] * 2
     assert not any(row.book.is_edited() for row in two) and two[0].book.size != size
     assert read_book(folder / NEW[1], TOOLS).narrator == "R Eader"
-    assert (folder / "Tales 1 - The Tale 1.cue").read_text() == f'FILE "{NEW[0]}" MP4\n'
+    assert (folder / "Tales 01 - The Tale 1.cue").read_text() == f'FILE "{NEW[0]}" MP4\n'
     # What was heard and found in the sound is still known, under the new name and with the new size.
     for row in two:
         assert transcripts.load(row.book).runs and kept_pauses.load(row.book) == [Pause(1, 1.5)]
@@ -129,7 +129,7 @@ def test_prepare_and_the_files_themselves(window, two):  # noqa: F811
     settle(window)
     assert names(folder) == on_disk
 
-    # The files still have what was written. Update tags writes the first tags again.
+    # The files still have what was written. Update files writes the first tags again.
     window.also_rename.setChecked(False)
     update(window)
     assert [tags(read_book(folder / name, TOOLS)) for name in OLD] == [entry[1] for entry in before]
@@ -152,7 +152,7 @@ def test_prepare_and_converted_files_in_folders_from_tags(window, two):  # noqa:
     two[0].book.set("series", "Stories")
     window._edited([two[0]])
     update(window)
-    assert books(where) == ["Stories 1 - The Tale 1.m4b", NEW[1]]          # still in the folder where it was
+    assert books(where) == ["Stories 01 - The Tale 1.m4b", NEW[1]]          # still in the folder where it was
     assert [digest(row.book.path) for row in two] == original and books(folder) == OLD
     assert all(row.there for row in two)
     window.undo(count=2)

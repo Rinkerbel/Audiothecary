@@ -35,7 +35,10 @@ new file is finished. The app asks before every run, and this has to be chosen a
 
 **Insert** puts tags in the output folder, such as `Converted\{author}\{series}`, so that every book gets a folder from its own
 tags. There are `{author}`, `{series}`, `{part}`, `{title}`, `{year}`, `{narrator}`, `{genre}`, `{publisher}`, `{asin}` and `{isbn}`. **Result**
-shows where the selected book goes, with its folder and its name. What a book does not have is left out, together with its brackets, dashes and words such as
+shows where the selected book goes, with its folder and its name. A part gets zeros in front of it, so that names
+sort well: `02`, or `002` if its series has a part of 100 or a hundred books, in the list or remembered. `{part:0}` gives it without zeros, and `{part:00}` and
+`{part:000}` always with two or three digits. The tag itself does not change, and a file that is there already keeps its name when its series
+grows, until you update it with **Rename files** or convert it again. What a book does not have is left out, together with its brackets, dashes and words such as
 "Book". Characters that Windows does not allow become spaces. A book that was converted already stays where it is when its
 tags change. **Keep folder structure** is grey then, because the tags already say which folders are made.
 
@@ -129,9 +132,9 @@ the list, right-click it and choose **Remove missing books**.
 - **Ctrl+Z** undoes the last step and **Ctrl+Y** or **Ctrl+Shift+Z** brings it back: every edit, also of many books at
   once, and also adding, removing, joining and separating books. The two arrows at the bottom do the same. The small arrow
   beside each has a list, where you can go back several steps at once. It goes back up to 100 steps, until you close the
-  app. Files do not change: if the tags were written already, press **Update tags** again.
+  app. Files do not change: if the tags were written already, press **Update files** again.
 - The tag editor has its own arrows and steps, for its fields and its chapters together, until you save the book.
-- **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
+- **Update files** writes the tags without encoding anything, and gives files their new names with **Rename files**, for the selected books, or for all if none is
   selected (Ctrl+A selects all). If a book has a converted file, that one is updated. If not, its original stays as it is, and a
   copy with your edits goes to the place that you chose under **Save to**, see below. Use it once for
   books that an older version converted, so that they get the tags described below.
@@ -143,7 +146,7 @@ the list, right-click it and choose **Remove missing books**.
   together, such as the chapters of one and the narrator of another. Where they disagree, a small arrow lets you choose, and
   the tooltip says where each value is from. **Another book…** has everything else, with a search. **Remembered books…** shows all of them too, and there you can
   forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, choose
-  **Replace the originals** and press **Update tags**.
+  **Replace the originals** and press **Update files**.
 - The app remembers the metadata of every book that you edited, and of the newest 5000 others that it read, in `library.db`
   in the data folder, also after they are gone from the list. Of books that were only read, the cover is not kept, so it can
   only be copied while that file is still there. Those of edited books are kept in full size, because they can be copied into
@@ -160,14 +163,14 @@ the list, right-click it and choose **Remove missing books**.
 - **A copy with the new tags** has the same sound as the original, and its status is **Tags copied**. That works for `.m4b`,
   `.m4a`, `.mp4` and `.opus` files, and others have to be converted first. It is not a converted book: **Convert** still
   converts the original. The converted book takes the place of the copy if it gets the same name. If not, for example because it is
-  an `.opus` file or goes to another folder, the copy stays, and you can delete it yourself. **Update tags** brings a copy up to
+  an `.opus` file or goes to another folder, the copy stays, and you can delete it yourself. **Update files** brings a copy up to
   date again, and never replaces any other file.
-- **Update tags** only writes **into the originals** if you choose **Replace the originals** under **Save to**, and it asks first.
+- **Update files** only writes **into the originals** if you choose **Replace the originals** under **Save to**, and it asks first.
   So you can add finished books just to edit their tags. No copy of the old tags is kept, so only **Ctrl+Z** and then
-  **Update tags** brings them back, until you close the app.
+  **Update files** brings them back, until you close the app.
 - **Rename files**, below **Save to**, gives files names from a pattern such as `{series} {part} - {title}`. Without a
   series, that is only the title. **Insert** has a list of tags, and **Result** shows the whole path of the selected book, or of the first one. It counts for
-  every file that the app writes: new books, copies with the new tags, and with **Update tags** also the files that are there already.
+  every file that the app writes: new books, copies with the new tags, and with **Update files** also the files that are there already.
   With **Replace the originals**, the original gets the name too, and the app shows all new names first.
 - No file is ever replaced by a new name. If the name of a new file is taken, it gets a number. A file that is there already keeps its
   old name then, and only gets its tags. If you convert a book again with **Allow overwriting**, its file gets the new name, so there is

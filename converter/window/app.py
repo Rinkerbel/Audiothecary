@@ -189,6 +189,7 @@ class Window(QMainWindow):
         self.library_work = ThreadPoolExecutor(1)
         # What the window asks of the disk, each kind by itself.
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
+        self.counting, self.remembered = Soon(self), None       # see _digits
         self.naming, self.renaming = Soon(self), False      # see _names_back
         self.renames, self.own_files, self.copying, self.new_places, self.rename_batch = {}, set(), {}, {}, None      # of the job, see _start_with
         self.places = {}            # row: engine.Place, as of the last look
@@ -227,6 +228,8 @@ class Window(QMainWindow):
             QShortcut(QKeySequence(keys), self, lambda redo=redo: self.undo(redo))
         for changed in (self.model.rowsInserted, self.model.modelReset):
             changed.connect(lambda *_: self.saving.start())
+        for changed in (self.model.rowsRemoved, self.model.modelReset):
+            changed.connect(self._forget_parts)
         self.job, self.tools = [], None
         self.updating, self.not_converted, self.no_edits, self.outcome = False, 0, 0, {}
         self.old_covers = {}        # row: what was in a file that is written again, see History
@@ -456,7 +459,7 @@ class Window(QMainWindow):
         self.also_rename = QCheckBox("Rename files")
         self.also_rename.setChecked(self.store.value("Names/rename", False, bool))
         self.also_rename.toggled.connect(lambda on: self.store.setValue("Names/rename", on))
-        self.also_rename.setToolTip(widgets.wrap("Gives files a name from their tags. This is for new files, and with Update tags also for "
+        self.also_rename.setToolTip(widgets.wrap("Gives files a name from their tags. This is for new files, and with Update files also for "
                                                  "those that are there already. Originals only get other names with "
                                                  "Replace the originals, and you see those first."))
         self.names = _NoWheel(editable=True)
@@ -511,7 +514,7 @@ class Window(QMainWindow):
         self.start_button.clicked.connect(self._start_or_stop)
         self.selected_button = QPushButton("Convert selected")
         self.selected_button.clicked.connect(self.convert_selected)
-        self.update_button = QPushButton("Update tags")
+        self.update_button = QPushButton("Update files")
         self.update_button.clicked.connect(lambda: self.update_tags())
         for button, name in ((self.start_button, "start"), (self.selected_button, "start"),
                              (self.update_button, "tag")):
@@ -1450,8 +1453,7 @@ class Window(QMainWindow):
         for row in rows:
             if row.status in FINISHED and row.saved is not None and row.has_unsaved_edits():
                 row.status = "Tags changed"
-                row.detail = (f"Update tags writes them into the {'converted book' if row.there else 'copy'}. The audio stays "
-                              "as it is.")
+                row.detail = f"Update files writes them into the {'converted book' if row.there else 'copy'}."
             elif row.status == TAGS_UPDATED and row.saved is None and row.book.is_edited():
                 row.status, row.detail = "Ready", ""
             elif row.status == "Tags changed" and not row.has_unsaved_edits():
@@ -2339,12 +2341,37 @@ class Window(QMainWindow):
         self.about_place.setVisible(not in_folder)
         self.about_place.setText(f"The new files get{engine.BESIDE} in their names."
                                  if self._where() == engine.NEXT_TO else
-                                 "The originals go to the recycle bin. Update tags changes them.")
+                                 "The originals go to the recycle bin. Update files changes them.")
         self._show_result()
 
     def _pattern(self):
         """The pattern for the names of files, or an empty text if they are not named from tags."""
         return self.names.currentText().strip() if self.also_rename.isChecked() else ""
+
+    def _forget_parts(self, *_):
+        self.remembered = None
+
+    def _digits(self):
+        """How many digits a part gets in a name. All books of its series count, in the list and in the library."""
+        texts = self._pattern(), self.output.text() if self._where() == engine.FOLDER else ""
+        if not any("{part}" in text.casefold() for text in texts):
+            return naming.Digits()
+        if self.remembered is None:
+            self.remembered, late = [], False
+
+            def look():
+                books = [(one.record.place, one.record.as_book()) for one in self.library.known()]
+                return [(place, book.series, book.part, book.title) for place, book in books if book.series]
+
+            def then(found, problem):
+                self.remembered = found or []
+                if late:
+                    self._refresh()
+            self.counting.ask(look, then)
+            late = True
+        listed = {str(path) for row in self.rows for path in row.book.originals}
+        return naming.Digits([*((row.book.series, row.book.part, row.book.title) for row in self.rows if row.book.series),
+                              *(known for place, *known in self.remembered if place not in listed)])
 
     def _names_changed(self, text):
         self.store.setValue("Names/pattern", text.strip())
@@ -2361,8 +2388,8 @@ class Window(QMainWindow):
         in_folder = where == engine.FOLDER
         if in_folder and not Path(text).expanduser().is_absolute():
             return self.result.say("Choose an output folder.")
-        if in_folder and naming.unknown(text):
-            return self.result.say(f"{naming.unknown(text)[0]} is not known.")
+        if in_folder and (problem := naming.about_unknown(text)):
+            return self.result.say(problem)
         if self.also_rename.isChecked() and (problem := naming.problem(pattern)):
             return self.result.say(problem)
         selected = self.table.selected_rows()
@@ -2375,18 +2402,19 @@ class Window(QMainWindow):
         if where == engine.REPLACE and engine.is_converted(book, self.settings) and not self.replace.isChecked():
             ending = book.path.suffix       # only its tags can change
         extra = engine.BESIDE if where == engine.NEXT_TO else ""
-        output, place = naming.OutputFolder(text), self.places.get(row)
+        digits = self._digits()
+        output, place = naming.OutputFolder(text, digits), self.places.get(row)
         folder = output.root if in_folder else book.path.parent
         if row and row.there and place and place.target:       # it is converted already, and stays in its folder
             folder, usual = place.target.parent, place.target.name
         else:
             usual = book.path.stem + extra + ending
             if in_folder and output.levels:
-                name = pattern and naming.file_name(pattern, book, folder, extra + ending)
+                name = pattern and naming.file_name(pattern, book, folder, extra + ending, digits)
                 folder = output.of(book, name + ending if name else usual)
             elif in_folder and self.keep_folders.isChecked():
                 folder /= book.subfolder
-        name = pattern and naming.file_name(pattern, book, folder, extra + ending)
+        name = pattern and naming.file_name(pattern, book, folder, extra + ending, digits)
         self.result.show_path(folder / (name + extra + ending if name else usual), note)
 
     def _made_with(self, target):
@@ -2438,15 +2466,15 @@ class Window(QMainWindow):
             if row.status in ("Ready", "Already converted"):
                 row.status = "Already converted" if size else "Ready"
                 row.detail = ("" if not size else f"This file is {self.settings.name} already." if in_place
-                              else f"Already there: {target}")
+                              else str(target))
             if row.there and row.saved is None and (written := self.written.of(row.book, target)):
                 row.made, row.saved = row.made or (target, None), written
             if copied and row.saved is None:
                 row.saved = self.written.of(row.book, copied)
             if copied and row.status == "Ready":
-                row.status, row.detail = COPIED, f"The copy with the tags is {copied}. The book is not converted."
+                row.status, row.detail = COPIED, f"Not converted. The copy is {copied}"
                 if row.saved and row.has_unsaved_edits():
-                    row.status, row.detail = "Tags changed", "Update tags writes them into the copy. The audio stays as it is."
+                    row.status, row.detail = "Tags changed", "Update files writes them into the copy."
             # A file that will be replaced only tells the new size if it was made the same way.
             same = not self.replace.isChecked() or row.made == self._made_with(target)
             row.new_size = size if same else 0
@@ -2470,20 +2498,20 @@ class Window(QMainWindow):
         self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
         self.selected_button.setEnabled(self._is_ready() and count > 0)
         why = self._why_no_update(rows or self.rows)
-        self.update_button.setText(f"Update tags ({count})" if count else "Update tags")
+        self.update_button.setText(f"Update files ({count})" if count else "Update files")
         self.update_button.setEnabled(not why)
         self.update_button.setToolTip(widgets.wrap(
             "" if not self._is_ready() else
             why or self._about_update()))
 
     def _about_update(self):
-        """What Update tags does with what is chosen under Save to, as a tooltip."""
+        """What Update files does with what is chosen under Save to, as a tooltip."""
         if self._where() == engine.REPLACE:
-            return ("Writes the tags into the original files themselves. Left out are books without edits, and files other "
-                    "than .m4b, .m4a, .mp4 and .opus.")
+            return ("Writes the tags into the original files themselves, and gives them new names with Rename files. Left out are "
+                    "books without edits, and files other than .m4b, .m4a, .mp4 and .opus.")
         where = "next to the original" if self._where() == engine.NEXT_TO else "in the output folder"
-        return (f"Writes the tags into the converted book, or into a copy {where}. Originals stay as they are. Left out are "
-                "books without edits, and files other than .m4b, .m4a, .mp4 and .opus that are not converted.")
+        return (f"Writes the tags into the converted book, or into a copy {where}, and gives them new names with Rename files. "
+                "Originals stay as they are. Left out are books without edits, and files other than .m4b, .m4a, .mp4 and .opus that are not converted.")
 
     def _is_ready(self):
         return bool(not self.running and not self.renaming and self.rows and self.tools and not self.reading)
@@ -2583,7 +2611,8 @@ class Window(QMainWindow):
         again says whether books are encoded again that are converted already.
         """
         again = self.replace.isChecked() if again is None else again
-        place = naming.OutputFolder(self.output.text().strip())
+        digits = self._digits()
+        place = naming.OutputFolder(self.output.text().strip(), digits)
         output = place.root
         if self._where() == engine.FOLDER and not output.is_absolute():
             return [], list
@@ -2593,7 +2622,7 @@ class Window(QMainWindow):
         about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
                  self.made, again, place.of if place.levels else None, self.tagged)
         pattern = self._pattern()
-        name_of = (lambda *given: naming.file_name(pattern, *given)) if pattern and not naming.problem(pattern) else None
+        name_of = (lambda *given: naming.file_name(pattern, *given, digits)) if pattern and not naming.problem(pattern) else None
         return rows, lambda copying=None: engine.plan_targets(*about, copying, name_of)
 
     def convert_selected(self):
@@ -2621,6 +2650,11 @@ class Window(QMainWindow):
         if self.also_rename.isChecked() and (wrong := naming.problem(self._pattern())):
             self.left.setText(f"The names of the files do not work like this. {wrong}")
             self.names.setFocus()
+            return
+        wrong = naming.about_unknown(self.output.text()) if self._where() == engine.FOLDER else ""
+        if ":" in wrong:            # such as {part:x}, which no folder can be called
+            self.left.setText(f"The output folder does not work like this. {wrong}")
+            self.output.setFocus()
             return
 
         def then(places, problem):
@@ -2667,10 +2701,11 @@ class Window(QMainWindow):
             self._start_with(rows, places, chosen, update)
             return
         choices, pattern, items_ = self._choices(), self._pattern(), list(items.values())
+        digits = self._digits()
 
         def look():
             names = renaming.look(items_)
-            return names, renaming.plan(items_, pattern, names)
+            return names, renaming.plan(items_, pattern, names, digits)
 
         def then(found, problem):
             if problem:
@@ -2681,7 +2716,7 @@ class Window(QMainWindow):
                 return
             names, plan = found
             if replacing and any(one.moves or one.why for one in plan):
-                dialog = RenameDialog(items_, names, pattern, self, converting=not update)
+                dialog = RenameDialog(items_, names, pattern, self, converting=not update, digits=digits)
                 if not dialog.exec():
                     self.left.setText("")
                     return
@@ -2750,7 +2785,7 @@ class Window(QMainWindow):
             # An original that will be replaced is there too, but is not converted yet.
             there = place.there and (not replacing or engine.is_converted(row.book, self.settings))
             if there and not self.replace.isChecked() and not row.has_unsaved_edits():
-                row.status, row.detail = "Already converted", f"Already there: {target}"
+                row.status, row.detail = "Already converted", str(target)
             else:
                 row.status = "Waiting"
                 only_tags = there and not self.replace.isChecked()
@@ -2809,7 +2844,7 @@ class Window(QMainWindow):
         return answer == MessageBox.Yes
 
     def _may_change(self):
-        """Update tags is about to write into originals."""
+        """Update files is about to write into originals."""
         count = len(self.own_files)
         answer = MessageBox.question(
             self, NAME, f"Write the tags into {'1 original file' if count == 1 else f'{count} original files'}? "

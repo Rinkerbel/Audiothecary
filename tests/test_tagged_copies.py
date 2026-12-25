@@ -1,4 +1,4 @@
-"""Update tags never writes into an original, unless the originals are to be replaced. Others get a copy with the tags."""
+"""Update files never writes into an original, unless the originals are to be replaced. Others get a copy with the tags."""
 
 import shutil
 from collections import namedtuple
@@ -153,7 +153,7 @@ def test_originals_stay_as_they_are(window, folder, where, monkeypatch):  # noqa
     assert (copy.title, copy.narrator, copy.chapter_names) == ("New", "N", ["One", "Two"])
     assert (a.status, a.copied, a.there, a.saved) == ("Tags copied", target, False, a.edits())
     assert a.book.is_edited() and not bold(window, a) and b.status == "Ready" and bold(window, b)
-    # Undo changes no file, and Update tags brings the copy to what the list has.
+    # Undo changes no file, and Update files brings the copy to what the list has.
     window.undo()
     assert a.status == "Tags changed" and "copy" in a.detail and facts(folder, beside) == before
     window.undo()
@@ -182,7 +182,7 @@ def test_converting_after_a_copy(window, folder, where, container):  # noqa: F81
     assert row.there and row.copied is None and facts(folder, copy.name if where == NEXT_TO else "") == before
     if container == "m4b":
         assert made == copy and not window.tagged.targets
-    else:           # the other file stays, and Update tags is about the converted book from now on
+    else:           # the other file stays, and Update files is about the converted book from now on
         assert made != copy and read_book(copy, TOOLS).codec == "aac"
         edit(window, row, title="Newer")
         update(window)

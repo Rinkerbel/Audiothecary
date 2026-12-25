@@ -29,15 +29,15 @@ def name(pattern, **tags):
 
 
 @pytest.mark.parametrize("pattern, without, result", [
-    ("{series} {part} - {title}", (), "Saga 2 - The Tale"),
+    ("{series} {part} - {title}", (), "Saga 02 - The Tale"),
     ("{series} {part} - {title}", ("part",), "Saga - The Tale"),
     ("{series} {part} - {title}", ("series",), "The Tale"),         # a part means nothing without its series
-    ("{part} - {title}", ("series",), "2 - The Tale"),
+    ("{part} - {title}", ("series",), "02 - The Tale"),
     ("{part} - {title}", ("part",), "The Tale"),
     ("{part}. {title}", ("part",), "The Tale"),
     ("{title} ({year})", (), "The Tale (2020)"),
     ("{title} ({year})", ("DATE",), "The Tale"),
-    ("{title} [{series}, {part}] {{narrator}}", (), "The Tale [Saga, 2] {Bob}"),
+    ("{title} [{series}, {part}] {{narrator}}", (), "The Tale [Saga, 02] {Bob}"),
     ("{title} [{series}, {part}] {{narrator}}", ("part", "narrator"), "The Tale [Saga]"),
     ("{title} [({series}, {part})]", ("series",), "The Tale"),
     ("{title} (Book {part})", ("part",), "The Tale"),
@@ -50,6 +50,55 @@ def name(pattern, **tags):
     ("{Title} - Sci-Fi (audiobook)", (), "The Tale - Sci-Fi (audiobook)")])
 def test_nothing_is_left_of_what_a_book_lacks(pattern, without, result):
     assert name(pattern, **{key: text for key, text in FULL.items() if key not in without}) == result
+
+
+@pytest.mark.parametrize("pattern, part, result", [
+    ("{part}", "2", "02"), ("{part}", "1.5", "01.5"), ("{part}", "12", "12"), ("{part}", "007", "07"), ("{part}", "100", "100"),
+    ("{part}", "Prologue", "Prologue"), ("{part}", "1-3", "1-3"), ("{part:0}", "2", "2"), ("{part:0}", "02", "2"),
+    ("{Part:00}", "2", "02"), ("{part:000}", "2.5", "002.5"), ("{part:000}", "1234", "1234"), ("{part:00}", "", "Tale")])
+def test_zeros_in_front_of_a_part(pattern, part, result):
+    assert name(pattern + " - {title}", part=part, title="Tale") == (f"{result} - Tale" if part else "Tale")
+
+
+def test_a_series_decides_how_many_zeros():
+    def digits(*parts, series="Saga"):
+        return naming.Digits((series, part, part) for part in parts)
+
+    def made(digits, part="2", series="saga"):
+        return file_name("{part}", book(series=series, part=part), Path("C:/a"), digits=digits)
+    assert made(digits("1", "99")) == "02" and made(digits("1", "100")) == "002" and made(digits("1", "100.5"), "1.5") == "001.5"
+    assert made(digits("1", "100"), series="Other") == "02"
+    assert made(digits(*(f"1.{number}" for number in range(100)))) == "002"       # a hundred books
+    assert made(digits(*["1"] * 100)) == "02"               # the same one, from the list and the library
+    folder = OutputFolder(str(Path("C:/a/{series}/{part:0} {part}").absolute()), digits("100"))
+    assert folder.of(book(series="Saga", part="2")).name == "2 002"
+
+
+def test_an_unknown_form_of_a_part():
+    for wrong in ("{part:x}", "{part:0000}", "{part:}", "{title:00}"):
+        assert naming.problem(wrong + "{title}").startswith(f"{wrong} is not known.")
+    assert not naming.problem("{part:00} - {title}") and "cannot have :" in naming.problem("{title}: {part:00}")
+
+
+def test_a_converted_file_keeps_its_name_when_the_series_grows(tmp_path):
+    made = MadeStore(tmp_path)
+    one = book(tmp_path / "a.m4b", title="Tale", series="Saga", part="2")
+    (tmp_path / "a.m4b").touch()
+
+    def target(*parts):
+        digits = naming.Digits(("Saga", part, part) for part in parts)
+        return plan_targets([one], tmp_path / "out", OpusSettings(), made=made,
+                            name_of=lambda *given: file_name("{series} {part} - {title}", *given, digits))[0]
+    first = target("2")
+    assert first.name == "Saga 02 - Tale.m4b"
+    first.parent.mkdir()
+    first.touch()
+    made.remember(one, first)
+    made.give_name(first)
+    assert target("2", "100") == first
+    plan, = renaming.plan([renaming.Item(one, first)], "{series} {part} - {title}", {first.parent: [first.name]},
+                          naming.Digits([("Saga", "100", "x")]))
+    assert plan.path.name == "Saga 002 - Tale.m4b"
 
 
 def test_a_value_is_taken_as_it_is():
@@ -70,7 +119,7 @@ def test_names_that_a_system_does_not_take(tmp_path, text, result):
 
 def test_folders(tmp_path):
     place = OutputFolder(str(tmp_path / "{author}" / "{series}" / "{part} - {title}"))
-    assert place.root == tmp_path and place.of(book(**FULL)) == tmp_path / "Ann B" / "Saga" / "2 - The Tale"
+    assert place.root == tmp_path and place.of(book(**FULL)) == tmp_path / "Ann B" / "Saga" / "02 - The Tale"
     assert place.of(book(title="T", author="A")) == tmp_path / "A" / "T"       # no level without a name
     assert place.of(book("the file.mp3")) == tmp_path / "the file"              # as the list shows a book without a title
     for bad in ("..", "..\\..", "/", "C:\\", "..", ". .", "\\\\server\\x"):

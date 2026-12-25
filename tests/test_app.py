@@ -47,7 +47,7 @@ def window(tmp_path):
 
 
 def change_originals(window):
-    """What the user has to choose before Update tags writes into the files themselves."""
+    """What the user has to choose before Update files writes into the files themselves."""
     window.save_to(engine.REPLACE)
     window._may_change = lambda: True
 
