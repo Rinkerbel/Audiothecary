@@ -552,6 +552,8 @@ def at_jingle(starts, voiceless, pauses, before):
             if sum(two - one for one, two in sounds) >= MUSIC:
                 new = sounds[0][0] - BEFORE_SPEECH if before else part.end - BEFORE_SPEECH
                 new = round(max(part.start, new), 3)
+                # Before the music is never later, and after it never earlier. Then the sounds are something else, such as effects.
+                new = min(start, new) if before else max(start, new)
         if new > last + 1 and abs(new - start) > 0.3:
             found[start] = new
         last = found.get(start, start)

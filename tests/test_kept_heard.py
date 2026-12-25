@@ -110,6 +110,10 @@ def test_music_that_ends_the_chapter_before_stays_there():
     assert listening.at_jingle([119.75], [Pause(100, 120)], [Pause(108, 112), Pause(119, 120)], True) == {119.75: 111.75}
 
 
+def test_sounds_after_the_start_are_no_jingle_before_it():
+    assert not listening.at_jingle([101], [Pause(100, 130)], [Pause(110, 125), Pause(129, 130)], True)
+
+
 def test_only_the_parts_around_the_chapters_are_read():
     assert listening.around_starts([100, 1000, 1100], 1130) == [(40, 160), (940, 1130)]
 
