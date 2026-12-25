@@ -43,7 +43,7 @@ def test_loose_covers_move_there(tmp_path, monkeypatch):
     before = (tmp_path / "edits.json").read_bytes()
 
     with monkeypatch.context() as locked:
-        locked.setattr("converter.books.edits.os.replace", lambda *args: (_ for _ in ()).throw(OSError("in use")))
+        locked.setattr("converter.books.pictures.os.replace", lambda *args: (_ for _ in ()).throw(OSError("in use")))
         store = EditStore(tmp_path)
         assert store.moved == 0
         same = book("1", None)

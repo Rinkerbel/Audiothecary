@@ -511,9 +511,13 @@ def covers_of(known):
     return {record.title: record.cover for record in known.all()}
 
 
+def files_of(known):
+    return len(list(known.pictures.folder.glob("*")))
+
+
 def test_every_cover_is_stored_once_and_as_it_was(known, tmp_path):
     known.put([edited_book(tmp_path, f"{n}", picture(n % 2)) for n in range(20)] + [edited_book(tmp_path, "none", b"")])
-    assert count(known, "covers") == 2 and known.size() < 900_000
+    assert files_of(known) == 2 and known.size() < 900_000 and known.file.stat().st_size < 100_000
     assert covers_of(known) == {f"Tale {n}": picture(n % 2) for n in range(20)} | {"Tale none": b""}
     assert known.parts()[:2] == (2 * 300_002, 2) and 0 < known.parts()[2] < known.size()
     assert {one.record.title for one in known.known() if not one.cover} == {"Tale none"}
@@ -525,19 +529,19 @@ def test_every_cover_is_stored_once_and_as_it_was(known, tmp_path):
     known.move({old: old + "x"})
     assert covers_of(known)["Tale 3"] == picture(1)
     known.put([edited_book(tmp_path, f"{n}", picture(7)) for n in range(1, 20, 2) if n != 3])
-    assert count(known, "covers") == 3
+    assert files_of(known) == 3
     known.forget([old + "x"])
-    assert count(known, "covers") == 2 and count(known, "cover_of") == 19
+    assert files_of(known) == 2 and count(known, "cover_of") == 19
     known.drop([one for one in known.known() if one.record.title != "Tale none"])
-    assert count(known, "covers") == 0
+    assert files_of(known) == 0
     wait(lambda: known.size() < 100_000, 10)
 
 
 def test_forgetting_gives_space_back(known, tmp_path):
     known.put([edited_book(tmp_path, f"{n}", picture(n, 1_000_000)) for n in range(12)])
     before = known.size()
-    known.forget([str(make(tmp_path, "0").path)])       # too little to be worth the time
-    assert known.size() == before
+    known.forget([str(make(tmp_path, "0").path)])
+    assert known.size() < before - 900_000
     known.forget([str(make(tmp_path, f"{n}").path) for n in range(1, 11)])
     assert known.size() < before / 5 and covers_of(known) == {"Tale 11": picture(11, 1_000_000)}
 
@@ -556,24 +560,22 @@ def test_covers_of_an_older_version_are_put_together(tmp_path, monkeypatch, fail
     base.close()
     before, wanted = known.size(), {f"Tale {n}": picture(n % 3) if n else b"" for n in range(30)}
     known = Library(tmp_path / "data")
-    assert covers_of(known) == wanted and known.parts()[1] == 29        # also before that
+    assert covers_of(known) == wanted           # also before that
     if fails:
-        real, done = Library._put_cover, []
+        real, done = known.pictures.put, []
 
-        def broken(base, place, cover):
-            done.append(place)
+        def broken(cover):
+            done.append(cover)
             if len(done) == 10:
-                raise sqlite3.OperationalError("database or disk is full")
-            real(base, place, cover)
-        monkeypatch.setattr(Library, "_put_cover", staticmethod(broken))
+                raise OSError("the disk is full")
+            return real(cover)
+        monkeypatch.setattr(known.pictures, "put", broken)
     known.flush()
     assert covers_of(known) == wanted
-    if fails:       # nothing changed, and the next start does it
-        assert count(known, "covers") == 0 and known.size() >= before
-        monkeypatch.undo()
+    if fails:       # the others are read where they were, and the next start goes on
         known = Library(tmp_path / "data")
         known.flush()
-    assert covers_of(known) == wanted and count(known, "covers") == 3 and known.size() < before / 5
+    assert covers_of(known) == wanted and files_of(known) == known.parts()[1] == 3 and known.file.stat().st_size < before / 50
     # What a version before this writes afterwards counts too.
     base = sqlite3.connect(known.file)
     base.execute("insert into books values (?, 1, ?, ?) on conflict (place) do update set cover = coalesce(excluded.cover, cover)",
@@ -581,6 +583,48 @@ def test_covers_of_an_older_version_are_put_together(tmp_path, monkeypatch, fail
     base.commit()
     base.close()
     assert covers_of(known)["Tale 5"] == picture(9)
+    known = Library(tmp_path / "data")
+    known.flush()
+    assert covers_of(known)["Tale 5"] == picture(9) and known.parts()[1] == 4
+
+
+def test_the_library_of_the_version_before(tmp_path):
+    """It had each cover once, but in the database, with the empty space of those that were replaced."""
+    folder = tmp_path / "data"
+    known = Library(folder)
+    known.put([edited_book(tmp_path, f"{n}", None) for n in range(20)])
+    base = sqlite3.connect(known.file)
+    for size in (900_000, 100_000):
+        base.execute("delete from covers")
+        base.execute("delete from cover_of")
+        for n in range(20):
+            digest = library.hashlib.sha256(picture(n % 7, size)).hexdigest()
+            base.execute("insert or ignore into covers values (?, ?)", (digest, picture(n % 7, size)))
+            base.execute("insert into cover_of values (?, ?)", (str(make(tmp_path, f"{n}").path), digest))
+        base.commit()
+    base.close()
+    assert known.file.stat().st_size > 6_000_000
+    known, wanted = Library(folder), {f"Tale {n}": picture(n % 7, 100_000) for n in range(20)}
+    assert covers_of(known) == wanted
+    known.flush()
+    assert covers_of(known) == wanted and known.file.stat().st_size < 100_000 and files_of(known) == 7
+
+
+def test_replacing_covers_does_not_grow(known, tmp_path):
+    for number in range(1, 6):
+        known.put([edited_book(tmp_path, f"{n}", picture(10 * number + n)) for n in range(5)])
+        assert files_of(known) == 5 and known.size() < 5 * 300_002 + 100_000
+
+
+def test_a_picture_that_is_gone_or_broken(known, tmp_path):
+    known.put([edited_book(tmp_path, "a", picture(1)), edited_book(tmp_path, "b", picture(2))])
+    one, two = known.pictures.folder.iterdir()
+    one.unlink()
+    two.write_bytes(b"half")
+    known.known(), known.parts()
+    assert None in covers_of(known).values()
+    known.put([edited_book(tmp_path, "a", picture(1)), edited_book(tmp_path, "b", picture(2))])
+    assert covers_of(known) == {"Tale a": picture(1), "Tale b": picture(2)}
 
 
 # ---------------------------------------------------------------- where a book is from

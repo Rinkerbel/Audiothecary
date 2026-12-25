@@ -1,51 +1,31 @@
 """Remembers tag and cover edits between starts, because the originals are never changed."""
 
-import hashlib
 import json
 import os
-import re
 from pathlib import Path
 
 from converter.audio.engine import JOINED, real
-
-
-COVERS = "covers"           # the folder for the pictures that edits.json names
-_COVER = re.compile(r"cover-[0-9a-f]{24}")
+from converter.books.pictures import Pictures
 
 
 class EditStore:
-    def __init__(self, folder):
+    def __init__(self, folder, pictures=None):
         self.folder = Path(folder)
-        self.covers = self.folder / COVERS
+        self.pictures = pictures or Pictures(folder)
+        self.pictures.users.append(self._used)
+        self.covers = self.pictures.folder
         self.file = self.folder / "edits.json"
+        self.unreadable = False
         try:
             self.edits = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.edits = {}
-        self.moved = self._move_covers()
+            self.edits, self.unreadable = {}, self.file.exists()
+        self.moved = self.pictures.gather()
 
-    def _move_covers(self):
-        """Older versions put the covers next to edits.json. Gives how many could be moved.
-
-        One that could not be moved is still found there.
-        """
-        moved = 0
-        for path in self._pictures(self.folder):
-            try:
-                self.covers.mkdir(exist_ok=True)
-                os.replace(path, self.covers / path.name)
-                moved += 1
-            except OSError:
-                pass
-        return moved
-
-    @staticmethod
-    def _pictures(folder):
-        return [path for path in folder.glob("cover-*") if _COVER.fullmatch(path.name)]
-
-    def _cover(self, name):
-        path = self.covers / name
-        return path if path.exists() else self.folder / name
+    def _used(self):
+        if self.unreadable:         # nobody knows what it names
+            raise ValueError("edits.json could not be read")
+        return {edit["cover"] for edit in list(self.edits.values())}
 
     @staticmethod
     def key(book):
@@ -77,7 +57,7 @@ class EditStore:
         book.lost = tuple(edit.get("lost", ("", 0)))
         if edit["cover"] is not None:
             try:
-                book.set_cover(self._cover(edit["cover"]).read_bytes() if edit["cover"] else b"")
+                book.set_cover(self.pictures.read(edit["cover"]) if edit["cover"] else b"")
             except OSError:
                 pass    # the picture is gone, so keep the one in the file
 
@@ -86,42 +66,62 @@ class EditStore:
 
     def move(self, book, new):
         """The same file is in another place now."""
-        if (edit := self.edits.pop(self.key(book), None)) is not None:
-            self.edits[self.key(new)] = edit
-            self.remember([])
+        with self.pictures.lock:
+            if (edit := self.edits.pop(self.key(book), None)) is not None:
+                self.edits[self.key(new)] = edit
+                self._save()
 
     def forget(self, book):
         """For an original that was replaced by the converted book, which has the edits."""
-        if self.edits.pop(self.key(book), None) is not None:
-            self.remember([])
+        with self.pictures.lock:
+            if (edit := self.edits.pop(self.key(book), None)) is not None:
+                self._save()
+                self.pictures.release([edit["cover"]])
+
+    def cover(self, key):
+        """The one that was chosen for this book, if there is one."""
+        edit = self.edits.get(key)
+        try:
+            return self.pictures.read(edit["cover"]) if edit and edit["cover"] else None
+        except OSError:
+            return None
+
+    def drop_cover(self, key):
+        """The other edits of this book stay."""
+        with self.pictures.lock:
+            if (edit := self.edits.get(key)) and edit["cover"]:
+                name, edit["cover"] = edit["cover"], None
+                self._save()
+                self.pictures.release([name])
 
     def remember(self, books):
-        for book in books:
-            if not (book.is_edited() or book.doubts or book.not_heard):
-                self.edits.pop(self.key(book), None)
-                continue
-            before = book.original_tags()
-            cover = None if book.new_cover is None else ""
-            if book.new_cover:
-                cover = "cover-" + hashlib.sha256(book.new_cover).hexdigest()[:24]
-                if not self._cover(cover).exists():
-                    self.covers.mkdir(parents=True, exist_ok=True)
-                    (self.covers / cover).write_bytes(book.new_cover)
-            same_times = [c[0] for c in book.chapters] == [c[0] for c in book.file_chapters]
-            self.edits[self.key(book)] = {
-                "size": book.size, "cover": cover,
-                # Only the names, which older versions understand too, or also the times.
-                "chapters": (book.chapter_names if same_times
-                             and book.chapters != book.file_chapters else None),
-                "new_chapters": None if same_times else book.chapters,
-                "unsure": list(book.doubts.items()), "lost": book.lost if book.not_heard else ("", 0),
-                "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
-                "removed": [n for n in before if n not in book.tags]}
+        with self.pictures.lock:        # so that nobody removes a picture that is about to be used
+            before = {edit["cover"] for book in books if (edit := self.edits.get(self.key(book)))}
+            for book in books:
+                self._remember(book)
+            self._save()
+            self.pictures.release(before)
+
+    def _remember(self, book):
+        if not (book.is_edited() or book.doubts or book.not_heard):
+            self.edits.pop(self.key(book), None)
+            return
+        before = book.original_tags()
+        cover = None if book.new_cover is None else self.pictures.put(book.new_cover) if book.new_cover else ""
+        same_times = [c[0] for c in book.chapters] == [c[0] for c in book.file_chapters]
+        self.edits[self.key(book)] = {
+            "size": book.size, "cover": cover,
+            # Only the names, which older versions understand too, or also the times.
+            "chapters": (book.chapter_names if same_times
+                         and book.chapters != book.file_chapters else None),
+            "new_chapters": None if same_times else book.chapters,
+            "unsure": list(book.doubts.items()), "lost": book.lost if book.not_heard else ("", 0),
+            "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
+            "removed": [n for n in before if n not in book.tags]}
+
+    def _save(self):
         self.folder.mkdir(parents=True, exist_ok=True)
         temporary = self.file.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.edits, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, self.file)
-        used = {edit["cover"] for edit in self.edits.values()}
-        for path in self._pictures(self.folder) + self._pictures(self.covers):
-            if path.name not in used:
-                path.unlink(missing_ok=True)
+        self.unreadable = False
