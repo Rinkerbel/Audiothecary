@@ -931,6 +931,10 @@ class Cloud:
         except (KeyError, IndexError, TypeError, AttributeError):
             return ""       # it heard nothing
 
+    def _signed(self):
+        """The headers with the key."""
+        return {"x-goog-api-key": self.key} if self.service.kind == "gemini" else {"Authorization": f"Bearer {self.key}"}
+
     def _send(self, address, body, kind, tools):
         """Asks one thing, and again if the service is busy. Gives what is in its answer."""
         name = self.service.name if self.service.base else urllib.parse.urlsplit(self.base).netloc
@@ -938,8 +942,7 @@ class Cloud:
         if kind:
             headers["Content-Type"] = kind
         if self.key:
-            headers |= ({"x-goog-api-key": self.key} if self.service.kind == "gemini"
-                        else {"Authorization": f"Bearer {self.key}"})
+            headers |= self._signed()
         opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_security()), _Stay)
         for attempt in range(1, self.TRIES + 1):
             self.pace.wait(tools)

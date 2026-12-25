@@ -329,7 +329,15 @@ the list, right-click it and choose **Remove missing books**.
 - **Edit as text…** shows all names in one text with a line for each chapter, to change them there or to paste a list.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
-- **Printed book…** looks on Open Library for the names of the chapters in the printed book.
+- **Look online…** finds the names of the chapters in the printed book, in one of three ways:
+  - **Open Library** is searched at once, but it only has the chapters of a few books.
+  - **Ask** lets a model search the web, with your own key at Google Gemini, OpenAI, Claude, Groq or OpenRouter, which has
+    the models of nearly every company. A key that you use for finding chapters by listening is there already. Only the title and the author are sent, and the window says what it costs. A free account at
+    Google cannot do this.
+  - **Ask in the browser** needs no key. Google opens its search with AI, also without an account. For ChatGPT, Gemini, Claude
+    and Perplexity the question is copied, so paste it there. Then copy the list and press **Paste the answer**.
+
+  A model can make names up. So the pages that it used are below the names, and nothing changes before you press OK.
 - The arrows for undo and redo also go through the changes of the chapters, and keep the steps of a book while you go through
   the list with **Back** and **Next**. **Undo all** brings back the chapters of the file.
 
@@ -397,7 +405,7 @@ the files of the app. For the sites in the table below, unpack `lookup-sources.z
 | RanobeDB | Light novels, with their narrators |
 | Hardcover | Books of all kinds. Needs a free key of your own |
 | Yen Press, Seven Seas | The audiobooks of these publishers |
-| Open Library | Chapter names of some printed books, for **Printed book…** |
+| Open Library | Chapter names of some printed books, for **Look online…** |
 
 For Hardcover, make a key with the scope `read:catalog` in your account there. Then click the button with the sliders on the card of Hardcover in
 the window with the plugins. The app keeps the key as plain text in `settings.ini`, so do not share that file.
