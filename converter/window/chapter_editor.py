@@ -740,15 +740,11 @@ class ChapterEditor(QWidget):
         if self.pauses is not None:
             self._look_inside(row)
             return
-        tools = self.tools
 
-        def then(found, problem):
-            if problem:
-                self._failed(f"The pauses could not be found. {problem}")
-                return
+        def then(found):
             self._know(found)
             self._look_inside(row)
-        self._begin(lambda stopped, progress: kept_pauses.of(self.book, tools.until(stopped), progress), then)
+        self._begin(lambda tools, progress: kept_pauses.of(self.book, tools, progress), then)
 
     def _look_inside(self, row):
         self.stop_playing()
@@ -1769,3 +1765,5 @@ class ChapterEditor(QWidget):
                 say += f" The right ones are locked now, so {FIT} leaves them alone."
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,
                                what="chapters found by listening", was={})
+            if self.doubtful:
+                self._go_to_chapter(self._to_check()[0])

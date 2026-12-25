@@ -3,12 +3,14 @@
 import random
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from converter.audio import engine
-from converter.audio.engine import COUNTED, EXACT, TIMED, OpusSettings, convert, read_book
+from converter.audio.engine import COUNTED, EXACT, TIMED, Book, OpusSettings, convert, read_book
 from converter.audio.joining import join
+from converter.audio.pauses import Pause
 from test_engine import TOOLS, digest, ffmpeg
 
 # A tone that keeps rising and some noise, so that every moment is different.
@@ -175,3 +177,36 @@ def test_measuring_can_be_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(engine.subprocess, "Popen", slow)
     with pytest.raises(engine.Cancelled):
         engine._measure(engine.Book(path), "", TOOLS.until(stop))
+
+
+def seconds_of(text):
+    return sum(float(part) * 60 ** power for power, part in enumerate(reversed(text.split(":"))))
+
+
+def cuts(log):
+    return [line.partition(", joined at ")[2] for line in log if line.startswith("Encoding in ")]
+
+
+def test_known_pauses_are_not_looked_for_again(tmp_path):
+    for name in "12":
+        mp3(tmp_path / f"{name}.mp3", "-ar", 44100, "-ac", 1, "-b:a", "48k", seconds=30)
+    book, log, stages = join([read_book(tmp_path / f"{name}.mp3", TOOLS) for name in "12"], "each"), [], []
+    known = [Pause(14, 14.6), Pause(17, 19), Pause(33, 34), Pause(45.5, 46.5), Pause(58, 59)]
+    target = in_parts(book, tmp_path / "a.opus", log=log, debug=True, stage=stages.append, pauses=known)
+    assert engine.SEARCHING not in stages and abs(read_book(target, TOOLS).duration - 60) < 0.2
+    assert [int(seconds_of(place)) for place in cuts(log)[0].split(", ")] == [18, 33, 46]
+    # Only for the cut without a pause nearby.
+    stages.clear()
+    in_parts(book, tmp_path / "b.opus", stage=stages.append, pauses=known[:3])
+    assert engine.SEARCHING in stages
+
+
+def test_pauses_with_the_exact_lengths():
+    """The first file is a little shorter than it says, and the length of the second one was a wrong guess."""
+    files = [Book(Path(f"{n}.mp3"), duration=length) for n, length in enumerate([10, 20, 10])]
+    exact = [replace(file, measured={"start": start, "end": end}) for file, start, end in zip(files, (0, 995, 2495), (995, 2495, 3495))]
+    book, measured = Book(Path("0.mp3"), files=files), Book(Path("0.mp3"), files=exact, sample_rate=100)
+    found = engine._pauses_as_measured(book, measured, [Pause(5, 6), Pause(15, 16), Pause(35, 36)])
+    assert found == [(5, 6), (pytest.approx(29.95), pytest.approx(30.95))]
+    one = replace(book, files=[])
+    assert engine._pauses_as_measured(one, one, [Pause(5, 6)]) == [(5, 6)]
