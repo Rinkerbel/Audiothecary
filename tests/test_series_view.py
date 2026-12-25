@@ -4,8 +4,8 @@ import copy
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QHelpEvent, QImage, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QHelpEvent, QImage, QMouseEvent, QPainter, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -296,13 +296,58 @@ def test_a_long_path_does_not_widen_the_details(books):
     for _ in range(5):
         QApplication.processEvents()
     assert books.books.sizes() == before and status.text() == "Done – Saved as " + path
-    assert 2 < status.height() / status.fontMetrics().lineSpacing() <= status.MOST
+    assert status.height() == 2 * status.fontMetrics().lineSpacing() and status.toPlainText().endswith("book.m4b")
+    assert not status.verticalScrollBar().isVisible() and "Averylongfolder" in status.toolTip()
     status.selectAll()
-    assert path in status.textCursor().selectedText()       # nothing is added to break it
+    assert status.createMimeDataFromSelection().text() == status.text()
+    height = status.height()
     books.rows[0].detail = ""
     books._show_details()
+    assert status.text() == status.toPlainText() == "Done" and status.height() == height and not status.toolTip()
+
+
+@pytest.mark.parametrize("height", [620, 700, 800, 1000])
+def test_the_line_above_the_description(books, height):
+    """It moves room between the cover and the description, within limits, and does nothing if there is none."""
+    row, info = books.rows[0], books.info
+    row.book.tags["DESCRIPTION"] = ["Something long. " * 90]
+    books.resize(1200, height)
+    books.as_series.click()
+    books.table.select_rows([row])
+    books._show_details()
+    for _ in range(5):
+        QApplication.processEvents()
+    handle, texts = info.splitter.handle(1), info.description
+
+    def drag(by):
+        place = handle.rect().center()
+        QTest.mousePress(handle, Qt.LeftButton, Qt.NoModifier, place)
+        there = handle.mapToGlobal(place) + QPoint(0, by)
+        QApplication.sendEvent(handle, QMouseEvent(QMouseEvent.MouseMove, QPointF(handle.mapFromGlobal(there)), QPointF(there),
+                                                   Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        QTest.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, handle.mapFromGlobal(there))
+        for _ in range(5):
+            QApplication.processEvents()
+    whole = info.cover.height() + texts.height()
+    less, more = info.cover_room()
+    handle.look()
+    assert (handle.cursor().shape() == Qt.SplitVCursor) == bool(less or more)
+    before = info.cover.height()
+    drag(-5000)
+    assert info.cover.height() == before - less == 60 and abs(info.cover.height() + texts.height() - whole) <= 6
+    drag(5000)
+    assert 60 <= info.cover.height() <= 240 and texts.height() >= 42
+    assert info.cover_room()[1] <= 1 and abs(info.cover.height() + texts.height() - whole) <= 6
+    kept = info.cover.height()
+    row.status, row.detail = "Failed", "Something went wrong here. " * 20       # takes nothing from them
+    books._show_details()
     QApplication.processEvents()
-    assert status.height() < 2 * status.fontMetrics().lineSpacing()
+    assert info.cover.height() == kept
+    info.cover.setFixedHeight(60)
+    info.description.setFixedHeight(42)
+    assert info.cover_room() == (0, 0)
+    handle.look()
+    assert handle.cursor().shape() == Qt.ArrowCursor
 
 
 def names(view):
