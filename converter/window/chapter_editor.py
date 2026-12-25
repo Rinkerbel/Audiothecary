@@ -193,10 +193,9 @@ class ChapterEditor(QWidget):
                                         "Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
                                         "CSV, JSON or another copy of this book")
         self.printed = [source for source in self.sources if source.has_names]
-        where = " and ".join(source.name for source in self.printed)
-        self.printed_button = self._button("Printed book…", self.look_for_names,
-                                           f"Looks for the chapter names of the printed book on {where}")
-        self.printed_button.setVisible(bool(self.printed))
+        where = ", ".join([*(source.name for source in self.printed), "a model that searches the web"])
+        self.online_button = self._button("Look online…", self.look_for_names,
+                                          f"Looks for the chapter names of the book, with {where}, or in the browser")
         self.fit_button = self._button(
             FIT, self.fit, "Moves every chapter that is not locked to a pause. For when the times come from a site or "
                            "from another copy of the book, and are a little off.")
@@ -204,7 +203,7 @@ class ChapterEditor(QWidget):
                                           "Finds chapters that the reader announces, with speech recognition")
         self.undo_button = self._button("Undo all", self.undo, "Back to the chapters that the file has")
         side = QVBoxLayout()
-        for buttons in ((self.change_button, self.names_button), (self.file_button, self.printed_button),
+        for buttons in ((self.change_button, self.names_button), (self.file_button, self.online_button),
                         (self.fit_button, self.listen_button)):
             for button in buttons:
                 side.addWidget(button)
@@ -522,7 +521,7 @@ class ChapterEditor(QWidget):
         self.remove_button.setEnabled(bool(self.table.selectedIndexes()) and not busy)
         for button in (self.names_button, self.change_button):
             button.setEnabled(some and not busy)
-        for button in (self.file_button, self.printed_button):
+        for button in (self.file_button, self.online_button):
             button.setEnabled(not busy)
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
         self.listen_button.setEnabled(sound and not busy)
@@ -805,7 +804,7 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book has. The recording may leave some out, so they can be changed."""
+        """The names that a printed book has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
         dialog = NamesOnline(self.book, self.printed, self)
         if not dialog.exec():

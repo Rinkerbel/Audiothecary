@@ -92,7 +92,9 @@ The text under a version becomes the text of its release on GitHub.
   its pauses.
 - A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
-- **Names of the printed book,** from Open Library.
+- **Look online…** finds the names of the chapters on Open Library, or lets a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter
+  search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
+  a key, it asks Google or a chatbot in your browser, and takes the list that you copy there.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
   computer with a Whisper model that you choose and download first, also on a graphics card with CUDA or Vulkan, or online with your own key at Groq, OpenAI, Google
@@ -127,7 +129,6 @@ The text under a version becomes the text of its release on GitHub.
   sign beside a chapter says why.
 - The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
   seconds, so its times fit your computer, and learns from every book.
-- **Look for the printed book…** gets chapter names from Open Library, for the few books where it has them.
 
 **Tags**
 
@@ -190,8 +191,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Back and Next in the lookup** also work when you opened it for one book. They go through the other books of the list.
 - **Tick the chapters that you want,** one by one, instead of all names or none. A book without chapters can get some of
   those that were found, too.
-- **Seven Seas has covers and complete descriptions,** and the ASIN is only filled in if it is the one of Audible. The
-  ISBN is left out, because the site has it only in the names of its sound clips, and some of those are wrong.
+- **Seven Seas has covers and complete descriptions.** The ASIN and the ISBN are left out, because the site is not
+  consistent: its ASIN can be of Audible or of Amazon, and some ISBNs in the names of its sound clips are wrong.
 - **The window with the plugins has a card for every site,** with its icon, what it is good for and its status. The button
   on the card has the settings of the site, and where its updates come from, which you can change.
 - **Check books compares the books of a series with each other.** It finds typing errors in titles, series that almost

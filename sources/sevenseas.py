@@ -15,8 +15,6 @@ MOST_COVERS = 100       # that the site gives at once
 SMALL = {"a", "an", "and", "in", "of", "the", "to"}      # words that say little about a book
 # What comes before the description in the same part of a page.
 FACTS = re.compile(r"\s*(?:Release Date|Length|Narrated by|Produced by|Story|Art by|Written|Translat|Series)\b[^.:]{0,40}:")
-# The ASIN in a link to Audible, such as /pd/Some-Tale-Audiobook/B0DP3CQC6N and /pd/B0CNQ9C66F/?source_code=x.
-AUDIBLE = re.compile(r"""href="\s*https?://(?:www\.)?audible\.[a-z.]+/pd/(?:[^"?/]+/)?([A-Z0-9]{10})(?=["/?#\s])""")
 
 
 def _title(book):
@@ -52,14 +50,13 @@ def _description(about):
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 5
+    version = 6
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/sevenseas.py")
     about = "The audiobooks of Seven Seas. No chapter names."
     icon = "https://sevenseasentertainment.com/wp-content/uploads/2017/04/cropped-SS-1-180x180.jpg"
-    gives = ("title", "author", "narrator", "series", "part", "DATE", "PUBLISHER", "ASIN", "DESCRIPTION",
-             "cover")
+    gives = ("title", "author", "narrator", "series", "part", "DATE", "PUBLISHER", "DESCRIPTION", "cover")
     hosts = (SITE,)
     exact = ()
     by_people = False
@@ -168,9 +165,6 @@ class SevenSeas(Source):
                               re.DOTALL)
         series = one_line(re.sub(r".*>", "", between(about, "Series:", "</a>"), flags=re.DOTALL))
         cover = re.search(r'<img[^>]* src="([^"]+)"', between(page, 'id="volume-cover"', "</div>"))
-        shops = page.partition('id="single-book-retailers"')[2]
-        # Some pictures of Audible lead to Amazon, where the same book has another ASIN that Audible does not know.
-        asin = AUDIBLE.search(shops)
         title = one_line(between(page, 'class="topper">', "</h2>")).removeprefix("Book").lstrip(" :")
         title = " ".join(title.replace("(Audiobook)", " ").split())
         known = filled({"title": title, "part": volume(title),
@@ -183,7 +177,7 @@ class SevenSeas(Source):
                 "series": re.sub(r"\s*\((?:light novel|audiobook|novel)\)$", "", series,
                                  flags=re.IGNORECASE),
                 "DATE": iso_date(one_line(between(about, "Release Date:</b>", "</p>"))),
-                "PUBLISHER": "Seven Seas Entertainment", "ASIN": asin[1] if asin else ""})})
+                "PUBLISHER": "Seven Seas Entertainment"})})      # an ASIN there can be of any store
 
 
 source = SevenSeas()

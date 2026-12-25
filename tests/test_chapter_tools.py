@@ -478,7 +478,7 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     asked = []
     monkeypatch.setattr(chapter_editor.QFileDialog, "getOpenFileName", lambda *some: asked.append(some[2]) or ("", ""))
     editor.file_button.click()
-    assert asked == [str(tmp_path / "a.epub")] and not editor.printed_button.isVisibleTo(editor)
+    assert asked == [str(tmp_path / "a.epub")] and editor.online_button.isVisibleTo(editor)
     shown = []
 
     def accept(dialog):

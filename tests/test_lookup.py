@@ -400,7 +400,7 @@ def test_seven_seas(server):
     assert found.values == {
         "title": "Some Tale Vol. 13", "part": "13", "author": "Hitoma I.",
         "narrator": "A. Reader", "series": "Some Tale", "DATE": "2026-12-03",
-        "PUBLISHER": "Seven Seas Entertainment", "ASIN": "B0HMW1YZFJ",
+        "PUBLISHER": "Seven Seas Entertainment",
         "DESCRIPTION": "About Some Tale (Audiobook) Vol. 13"}
 
 
@@ -500,19 +500,6 @@ def test_descriptions_of_seven_seas(html, text):
         assert sevenseas._description(FACTS_OF_SEVEN + squares + html + end) == text
     if "<div>" not in html:
         assert sevenseas._text(html) == text        # as the list of all books has it
-
-
-@pytest.mark.parametrize("address, asin", [
-    ("https://www.audible.com/pd/Some-Tale-Audiobook/B0DP3CQC6N", "B0DP3CQC6N"),
-    ("https://www.audible.com/pd/A-Tale-Audiobook/B0F393V818?qid=1744304257", "B0F393V818"),
-    ("https://www.audible.com/pd/B0CNQ9C66F/?source_code=AUDFPWS0223189MWT-BK-ACX0-375391&ref=x", "B0CNQ9C66F"),
-    ("\nhttps://www.audible.com/pd/B0D9HTQYQ9/?source_code=x", "B0D9HTQYQ9"),
-    ("https://www.amazon.com/Some-Tale-Light/dp/B0CJWVFVHH/", None), ("", None)])
-def test_only_the_asin_of_audible(address, asin):
-    """Amazon has another one for the same book, which Audible and most other sites do not know."""
-    page = f'<a href="{address}" target="_blank"><img src="a.png" alt="Audible" /></a>'
-    found = sevenseas.AUDIBLE.search(page)
-    assert (found and found[1]) == asin
 
 
 def test_a_different_subtitle_costs_more():
