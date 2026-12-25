@@ -134,6 +134,18 @@ def _title_case(name):
     return "".join(parts)
 
 
+def heard_title(name):
+    """The name of a chapter that was heard, in title case. Speech recognition writes capitals in one chapter and not in the
+    next. Words with capitals inside, such as NASA and McCoy, stay as they are, unless all of the name is in capitals."""
+    head, colon, title = name.partition(": ")
+    if not colon:
+        head, title = "", name
+    old, new = re.split(r"(\s+)", title), re.split(r"(\s+)", _title_case(title))
+    if not (title.isupper() and len(title.split()) > 1):
+        new = [was if re.search(r"[^\W\d_].*[A-Z]", was) and was.upper() != now else now for was, now in zip(old, new)]
+    return head + colon + "".join(new)
+
+
 def _sentence_case(name):
     return re.sub(r"[^\W\d_]", lambda m: m[0].upper(), name.lower(), count=1)
 

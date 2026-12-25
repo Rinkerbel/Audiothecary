@@ -1,6 +1,11 @@
 """Pieces that were heard one after another become one text, without a loss."""
 
-from converter.audio.transcript import Run, Transcript
+import pytest
+
+from converter.audio import transcript
+from converter.audio.pauses import Pause
+from converter.audio.speech import Heard
+from converter.audio.transcript import Run, Transcript, spoken
 
 FIRST = "they went through the lawless city at night and nobody saw them because".split()
 SECOND = "in the lawless city everyone sleeps with one eye open".split()
@@ -26,3 +31,63 @@ def test_guessed_times_can_be_far_off():
     assert " ".join(word for _, word in found.runs[0].words) == " ".join([*FIRST, "it", "rained"]) and found.runs[0].guessed
     again = Transcript.from_list(found.as_list())
     assert again.runs[0].guessed and not Transcript.from_list([[0, 1, [[0, "a"]]]]).runs[0].guessed
+
+
+@pytest.mark.parametrize("heard, wanted", [
+    ("[Music] Prologue. Preparing the stage.", "Prologue. Preparing the stage."),
+    ("[Music]Prologue. Preparing", "Prologue. Preparing"), ("the end.[Music]", "the end."),
+    ("[ Music ] She heard music from the hall", "She heard music from the hall"),
+    ("(soft music) “Music,” he said. ♪ ♪", "“Music,” he said."), ("*laughs* You like music?", "You like music?"),
+    ("The road (which was long) went on", "The road (which was long) went on"),
+    ("He sang (the music was old and never went away)", "He sang (the music was old and never went away)")])
+def test_only_what_the_book_says(heard, wanted):
+    assert " ".join(word for _, word in spoken([(0, word) for word in heard.split()])) == wanted
+
+
+MUSIC = [Pause(31.12, 34.94), Pause(35.38, 36.48), Pause(38.32, 40.14)]
+
+
+def words(*parts, start=0):
+    return Heard.of(" ".join(word for _, word in parts), [(at - start, at - start + 0.3, word) for at, word in parts])
+
+
+def said(run):
+    return " ".join(word for _, word in run.words)
+
+
+def test_music_without_a_tag():
+    """Whisper also writes only Music, which a character can say too. Then the reader goes on after it."""
+    known, book, alone = Transcript(), Transcript(), Transcript()
+    known.add(20, 45, words((25, "Lee."), (25.97, "Music"), (34.94, "Prologue."), (40.14, "I"), start=20), MUSIC, last=True)
+    assert said(known.runs[0]) == "Lee. Prologue. I"
+    book.add(0, 8, words((1, "Hear?"), (2, "Music."), (2.8, "Nothing"), (3.2, "but"), (3.5, "music.")), [Pause(4, 8)], last=True)
+    assert said(book.runs[0]) == "Hear? Music. Nothing but music."
+    alone.add(0, 8, words((7, "Music")), [])
+    assert not alone.runs[0].words
+
+
+def test_a_short_announcement_that_was_left_out():
+    piece = words((40.14, "I"), (40.4, "honestly"), start=34)
+    asked = []
+
+    def hear(start, end):
+        asked.append((start, end))
+        return words((35, "Prologue."), (36.5, "Preparing"), (37.3, "stage."), start=start)
+    assert transcript.filled(piece, 34, 42, MUSIC, hear) == "Prologue. Preparing stage. I honestly" and len(asked) == 1
+
+
+def test_one_word_between_two_pauses():
+    pauses = [Pause(10, 13), Pause(13.7, 15.5)]
+    piece = words((9, "end."), (15.5, "When"), (15.8, "I"), start=8)
+    assert transcript.filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "Afterword."), start=start)
+                             ) == "end. Afterword. When I"
+    assert transcript.filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "you"), start=start)) is piece
+
+
+def test_music_at_the_end_of_a_piece():
+    known = Transcript()
+    known.add(20, 28, words((25, "Lee."), (25.97, "Music"), start=20), MUSIC, last=True)
+    known.add(28, 45, words((34.94, "Prologue."), (40.14, "I"), start=28), MUSIC, begins_well=True, last=True)
+    assert " ".join(map(said, known.runs)) == "Lee. Prologue. I"
+    kept = [(25, "Lee."), (25.97, "Music"), (34.94, "Prologue."), (36, "Music."), (37, "Yes")]
+    assert [word for _, word in transcript.without_music(kept, 20, 45, None)] == ["Lee.", "Prologue.", "Music.", "Yes"]

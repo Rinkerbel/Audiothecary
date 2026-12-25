@@ -107,6 +107,12 @@ The text under a version becomes the text of its release on GitHub.
   name. An afterword and an auxiliary chapter are found too. After the last chapter, a name alone is enough if the pause
   before it is as long as those before the chapters, such as that of an appendix. A quote between the opening credits and the first chapter becomes
   "Epigraph". The last two get a warning sign, because the reader does not say what they are.
+- Names of chapters that were heard are written in title case, except in books in another language than English.
+- The window for listening is as large as its settings, and can be resized once there is text to read. **Chapter names** under
+  **More options** says what each choice does.
+- The transcript only has what you would read in the book, so no "[Music]" or "(laughs)", also not in what was kept before.
+  Where somebody says "music", it stays. A short "Prologue" or "Afterword" between two silences is listened to again if the
+  speech program left it out.
 - Fewer words are missing in what was transcribed: the speech program no longer skips parts of a piece, and where two
   pieces meet, nothing between is lost if the reader says the same words twice.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times

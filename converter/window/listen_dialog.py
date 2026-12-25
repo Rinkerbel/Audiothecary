@@ -4,15 +4,16 @@ import math
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from converter import journal
 from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed, transcript
+from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language, processors
 from converter.books import kept_pauses, settings
 from converter.books.languages import LANGUAGES
@@ -24,6 +25,7 @@ from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import wrap
 from converter.window.work import Work
 
+QWIDGETSIZE_MAX = (1 << 24) - 1     # Qt has this only in C++
 folder = Path("speech")     # the app says where
 
 
@@ -210,6 +212,8 @@ class _Task:
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
+        if not check and engine.language in ("", "en"):         # other languages write titles in another way
+            result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
         if not check and known is None and result.chapters:
@@ -236,6 +240,7 @@ class ListenDialog(QDialog):
 
     stage = Signal(str, float)
     one_heard = Signal(int, float, str, float)       # which book, where, what was heard, seconds of sound
+    HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
 
     def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=()):
@@ -252,9 +257,6 @@ class ListenDialog(QDialog):
         self.row = 0                # of the book that it works on
         self.asking = False         # whether the work is only the list of models
         self.stage.connect(self._show_stage)
-        intro = QLabel("Finds chapters that the reader announces, such as “Chapter 5”.", wordWrap=True)
-        intro.setToolTip(wrap("The app listens to a few seconds after every long pause. If the reader never announces a "
-                              "chapter, it finds nothing."))
         self.settings = QWidget()
         self.what = QComboBox()
         self.what.addItem("Find the chapters", False)
@@ -307,14 +309,21 @@ class ListenDialog(QDialog):
         self.form.addRow(self.more)
         self.form.addRow("Language of the book:", self.language)
         self.words = QLineEdit(_saved("words"), placeholderText="Such as: Letter, Canto, Author's note")
+        self.words.setToolTip(wrap("Words that announce a chapter in this book, with commas between them. The app knows "
+                                   "chapter, part, prologue, epilogue, afterword and many others already."))
         self.form.addRow("Also listen for:", self.words)
         self.names = QComboBox()
-        self.names.addItem("Only what is heard", [])
+        self.names.addItem("As the reader says them", [])
         if len(names) >= listening.FEWEST:
-            self.names.addItem(f"Those of the {len(names)} chapters that the book has now", list(names))
-        self.names.addItem("From a file… (e-book, list, CSV)", None)
+            self.names.addItem(f"Match with the {len(names)} names that the book has now", list(names))
+        self.names.addItem("Match with a file… (e-book, list, CSV)", None)
         self.names.activated.connect(self._chose_names)
+        self.names.currentIndexChanged.connect(self._show_about_names)
         self.form.addRow("Chapter names:", self.names)
+        self.about_names = QLabel(wordWrap=True)
+        self.about_names.setForegroundRole(QPalette.PlaceholderText)
+        self.form.addRow("", self.about_names)
+        self._show_about_names()
         self.missing = QComboBox()
         self.form.addRow("If some are missing:", self.missing)
         self.form.addRow("Requests a minute:", self.per_minute)
@@ -344,7 +353,6 @@ class ListenDialog(QDialog):
             button.setAutoDefault(False)
             buttons.addWidget(button)
         layout = QVBoxLayout(self)
-        layout.addWidget(intro)
         layout.addWidget(self.settings)
         layout.addWidget(self.bar)
         layout.addWidget(self.note)
@@ -352,7 +360,7 @@ class ListenDialog(QDialog):
         layout.addWidget(self.live, 1)
         layout.addStretch()
         layout.addLayout(buttons)
-        self.resize(600, self.sizeHint().height())
+        self.settings.setMinimumWidth(580)
         self._fill_local(_saved("model"))
         self.where.setCurrentIndex(max(0, next((n for n in range(1, self.where.count())
                                                 if self.where.itemData(n).key == _saved("with")), 0)))
@@ -493,7 +501,7 @@ class ListenDialog(QDialog):
             if len(names) < listening.FEWEST:
                 self._tell(f"{Path(path).name} has too few names.")
                 return
-            self.names.insertItem(row, f"The {len(names)} names in {Path(path).name}", names)
+            self.names.insertItem(row, f"Match with the {len(names)} names in {Path(path).name}", names)
             self.names.setCurrentIndex(row)
 
     @property
@@ -856,6 +864,7 @@ class ListenDialog(QDialog):
         shown = self.shows_more
         local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
         for part, wanted in ((self.language, local or not deepseek), (self.words, True), (self.names, self.finds),
+                             (self.about_names, self.finds),
                              (self.missing, self.finds), (self.per_minute, not local), (self.a_day, not local),
                              (self.price, not local)):
             self.form.setRowVisible(part, shown and wanted)
@@ -868,6 +877,28 @@ class ListenDialog(QDialog):
             changed.append(f"missing ones with {self.better}")
         self.more.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
         self.more.setText("More options" + (f"  ({', '.join(changed)})" if changed and not shown else ""))
+
+    def _show_about_names(self):
+        if not self.names.currentData():
+            self.about_names.setText("Such as “Chapter 5” or “Epilogue”, with the title if the reader says one.")
+            return
+        self.about_names.setText(
+            "Listens for these names, also if they are misheard a little or said without a number, and writes them as they "
+            "are in the list." + (" If the times in the book are almost right, checking its chapters is quicker."
+                                  if self.can_check else ""))
+
+    def _can_grow(self, can):
+        """Without a text to read, the window is as large as its settings, and grows and shrinks with them."""
+        layout = self.layout()
+        if can == (layout.sizeConstraint() != QLayout.SetFixedSize):
+            return
+        size = self.size()
+        if can:
+            layout.setSizeConstraint(QLayout.SetMinimumSize)
+            self.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
+            self.resize(size.expandedTo(QSize(0, 520)))
+        else:
+            layout.setSizeConstraint(QLayout.SetFixedSize)
 
     def _line_up(self):
         """Gives the names of the two lines beside the button the width of the others."""
@@ -910,6 +941,7 @@ class ListenDialog(QDialog):
             self.get_list.setEnabled(has_key if service.base else bool(self.address.text().strip()))
             ready = self.get_list.isEnabled() and bool(self.model.currentText().strip() or service.kind == "deepseek")
         self.go.setEnabled(ready and not busy)
+        self._can_grow(self.HAS_LIST or listening_now or not self.heard.isHidden())
         self._test_speed()
         self.refreshed.emit()
 

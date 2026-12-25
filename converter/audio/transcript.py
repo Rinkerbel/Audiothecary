@@ -5,6 +5,8 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+from converter.audio.listening import heading
+
 LONGEST = 28        # seconds that Whisper can take at a time, with a little to spare
 OVERLAP = 3         # seconds that a further piece shares with what is known, so that no word is cut in two
 TAIL = 30           # words on both sides that are compared to find where two pieces meet
@@ -14,8 +16,12 @@ SAME = 3            # words in a row that say that it is the same place
 CLOSE = 0.6         # seconds. The same word at nearly the same time is the same word
 SILENCE = 2.5       # seconds. In a pause as long as this, a word that seems to be said was made up
 EDGE = 0.3, 1.2     # seconds. A word that begins so close to the start or the end of a piece can be cut in two
-HOLE = 4            # seconds of sound without a word, after which it is worth to listen there again
-FEW = 3             # words. If there are less in such a place, it was music
+HOLE = 2            # seconds of sound without a word, after which it is worth to listen there again
+FEW = 3             # words. If there are less in such a place, it was music, unless they announce a chapter
+QUIET = 0.8         # seconds before and after a short announcement, such as Afterword
+A_WORD = 0.35       # seconds of sound that such a word takes at least
+LONG_MUSIC = 6      # the same if the pauses are not known, so with those
+MUSIC = 2           # seconds of sound without words after the word Music, which then was no word of the book
 LEAST = 0.3         # seconds of sound. In less nobody says anything
 LONG = 0.6          # seconds of a pause between two sentences. Shorter ones are often in the middle of one
 ENOUGH = 20         # seconds. With less than this, Whisper often gets the words wrong
@@ -59,15 +65,32 @@ def timed(text, start, end, pauses=()):
     return found
 
 
+# What Whisper writes between round brackets or stars if it is no speech, such as (soft music) or *laughs*.
+_SOUND = re.compile(r"music|laugh|chuckl|giggl|sigh|gasp|cough|cry|cries|sob|scream|groan|moan|sniff|breath|applau|clap|cheer|"
+                    r"silence|inaudible|unintelligible|indistinct|foreign|speaking|sound|nois|static|beep|bell|ring|clears|"
+                    r"thunder|footstep|knock|blank", re.IGNORECASE)
+_MUSIC = re.compile(r"Music\W*")
+MOST_SOUND = 4      # words in one of those. Longer ones are a part of the book between brackets
+
+
+def _pieces(words):
+    """The words, with a tag as a word of its own if it is written against another one, as in [Music]Prologue."""
+    for *times, word in words:
+        for piece in re.split(r"(?<=\])(?=\w)|(?<=\w)(?=\[)|(?<=[.!?,])(?=\[)", word):
+            yield *times, piece
+
+
 def spoken(words):
-    """Only what is said. Whisper also writes [music], (laughs), or >> where somebody else speaks."""
-    kept, number = [], 0
+    """Only what is said. Whisper also writes [music], (laughs), or >> where somebody else speaks. The word music itself stays,
+    and so does what the book has between round brackets."""
+    words, kept, number = list(_pieces(words)), [], 0
     while number < len(words):
         word = words[number][-1]
         if close := {"[": "]", "(": ")", "*": "*"}.get(word[:1]):
             last = next((n for n in range(number, min(number + 6, len(words)))
                          if words[n][-1].rstrip(".,!?;:").endswith(close) and (n > number or len(word) > 1)), None)
-            if last is not None:
+            if last is not None and (close == "]" or last - number < MOST_SOUND
+                                     and _SOUND.search(" ".join(said[-1] for said in words[number:last + 1]))):
                 number = last + 1
                 continue
         if re.search(r"\w", word):
@@ -132,7 +155,30 @@ def holes(text, start, end, pauses):
         if two > one and sound_in(one, two, pauses) >= HOLE:
             # The end is a little later, because the last word there would be cut in two otherwise.
             found.append((one, min(end, two + 0.2)))
+        elif two > one:
+            # A single word between two silences, such as Prologue.
+            near = [pause for pause in pauses or () if pause.end > one - 0.7 and pause.start < two + 0.1]
+            found += [(max(start, before.end - 0.4), min(end, after.start + 0.4)) for before, after in zip(near, near[1:])
+                      if min(before.length, after.length) >= QUIET and after.start - before.end >= A_WORD
+                      and one <= before.end and after.start <= two]
     return found
+
+
+def _announces(words):
+    head = heading(" ".join(word for *_, word in words))
+    return bool(head and head.sure)
+
+
+def without_music(words, start, end, pauses, until=float("inf")):
+    """(time, word) without the word Music that Whisper writes for music. There, nobody speaks for a while after it. If
+    somebody in the book says it, there are words or a silence. Without pauses, only a very long time without words counts.
+    The pauses are known up to until."""
+    if pauses is None:
+        return [(time, word) for (time, word), (then, _) in zip(words, [*words[1:], (end, "")])
+                if not (_MUSIC.fullmatch(word) and then - time >= LONG_MUSIC)]
+    return [(time, word) for (time, word), (then, _) in zip(words, [*words[1:], (end, "")])
+            if not (_MUSIC.fullmatch(word) and (sound_in(min(time + 0.7, then), min(then, until), pauses) >= MUSIC
+                                                or len(words) == 1 and sound_in(start, end, pauses) >= MUSIC + 1))]
 
 
 def filled(text, start, end, pauses, hear, times=3):
@@ -143,7 +189,7 @@ def filled(text, start, end, pauses, hear, times=3):
         again = hear(one, two)
         words = [(first + one - start, last + one - start, word)
                  for first, last, word in spoken(getattr(again, "words", None) or ()) if one + last < two]
-        more += words if len(words) >= FEW else []
+        more += words if len(words) >= FEW or _announces(words) else []
     if not more:
         return text
     words = sorted([*text.words, *more], key=lambda word: word[0])
@@ -281,14 +327,21 @@ class Transcript:
             text = " ".join(word for word, in spoken([(word,) for word in text.split()]))
             new = Run(start, end, timed(text, start, end, pauses), True)
         else:
-            new = Run(start, end, [word for word in fitted(spoken(words), start, pauses) if word[0] < end])
+            new = Run(start, end, without_music(
+                [word for word in fitted(spoken(words), start, pauses) if word[0] < end], start, end, pauses))
             if len(new.words) > 2 and new.words[0][0] < start + EDGE[0] and start > 0 and not (
                     begins_well or in_pause(start, pauses)):
                 del new.words[0]
                 new.start = new.words[0][0]
             if len(new.words) > 2 and new.words[-1][0] > end - EDGE[1] and not last and not in_pause(end, pauses):
                 new.end = new.words.pop()[0]
-        return self.join(new)
+        added = self.join(new)
+        for run in self.runs:       # only now it is known how long nobody speaks after the last word of a piece
+            if pauses and run.start < end and run.end > start:
+                first = next((n for n, (time, _) in enumerate(run.words) if time >= start - SLACK), len(run.words))
+                run.words[first:] = without_music(run.words[first:], run.words[first][0] if first < len(run.words) else start,
+                                                  run.end, pauses, end)
+        return added
 
     def join(self, new):
         """Another run, of which the words that were known already stay. Says whether anything is new."""

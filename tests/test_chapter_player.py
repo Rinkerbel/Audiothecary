@@ -218,7 +218,7 @@ def test_a_word_far_from_the_edge_is_whole():
 @pytest.mark.parametrize("said, kept", [
     ("[music] Yen Audio", "Yen Audio"), ("[ Music ] Yen (upbeat music) Audio.", "Yen Audio."), ("(music)", ""),
     (">> My lady. >> Came", "My lady. Came"), (">>My lady - no", "My lady no"), ("♪ la ♪", "la"),
-    ("He (as always) left", "He left"), ("a ( b c d e f g h", "a b c d e f g h"), ("*sighs* well-known", "well-known")])
+    ("He (as always) left", "He (as always) left"), ("a ( b c d e f g h", "a b c d e f g h"), ("*sighs* well-known", "well-known")])
 def test_only_what_is_said(said, kept):
     known, timeless = Transcript(), Transcript()
     known.add(0, 20, heard(*((n, n + 1, word) for n, word in enumerate(said.split()))), last=True)
@@ -241,7 +241,7 @@ def test_what_a_model_leaves_out():
     assert filled(end, 100, 112, gap, hear((0, 1, "[music]"), (1, 2, "January"))) is end        # that was music
     # The second time it leaves out something as well.
     answers = [heard((5, 6, "she"), (6, 7, "knows"), (7, 8, "more.")), heard((0, 1, "Zed"), (1, 2, "gave"), (2, 3, "him"))]
-    assert filled(end, 100, 112, [], lambda *_: answers.pop(0)) == "Zed gave him she knows more. End of it." and not answers
+    assert filled(end, 100, 112, [], lambda *_: answers.pop(0) if answers else Heard()) == "Zed gave him she knows more. End of it." and not answers
     asked.clear()
     assert filled(end, 100, 112, [Pause(99, 109)], hear()) is end and not asked                 # and this is silence
     assert filled("no times", 100, 112, gap, hear()) == "no times" and not asked

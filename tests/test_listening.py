@@ -937,6 +937,15 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     assert "The processor" in listener.told()
 
 
+def test_the_window_only_grows_with_text(listener):
+    listener.show()
+    wait(lambda: listener.minimumSize() == listener.maximumSize())
+    listener._begin(lambda stopped, _: stopped.wait(5), lambda *_: None)
+    assert listener.maximumWidth() > 5000
+    listener.reject()
+    wait(lambda: listener.minimumSize() == listener.maximumSize())
+
+
 def test_window_with_names(listener, tmp_path, monkeypatch):
     file = tmp_path / "names.txt"
     file.write_text("The Hill\nThe Boy\nThe Mill\nThe Road\n")
@@ -944,7 +953,7 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
     monkeypatch.setattr(listen_dialog.QFileDialog, "getOpenFileName", lambda *_: (str(file), ""))
     listener.names.setCurrentIndex(listener.names.count() - 1)
     listener._chose_names(listener.names.currentIndex())
-    assert listener.names.currentText() == "The 4 names in names.txt"
+    assert listener.names.currentText() == "Match with the 4 names in names.txt"
     choose(listener, "groq")
     listener.key.setText("made-up")
     listener.words.setText("Letter")

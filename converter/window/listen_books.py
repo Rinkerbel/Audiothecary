@@ -21,6 +21,7 @@ class ListenToBooks(ListenDialog):
     """After exec(), taken() has (book, Result) for those that were ticked."""
 
     listened = Signal(int, object)
+    HAS_LIST = True
     STOPPED = "Stopped. The books that were done are kept until you close this window."
 
     def __init__(self, books, tools, parent=None):
@@ -98,7 +99,8 @@ class ListenToBooks(ListenDialog):
 
     def _show_more(self):
         super()._show_more()
-        self.form.setRowVisible(self.names, False)      # every book has its own
+        for part in (self.names, self.about_names):     # every book has its own
+            self.form.setRowVisible(part, False)
 
     def _places(self):
         few, most = zip(*((len(book.chapters), 5 * len(book.chapters)) if self.checks and _has_chapters(book)

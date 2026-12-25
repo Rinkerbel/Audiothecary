@@ -3,6 +3,7 @@
 import pytest
 
 from converter.audio import listening
+from converter.audio.chapter_names import heard_title
 from converter.audio.listening import CLIP, Spot, find, heading, with_silences
 from converter.audio.pauses import Pause
 from converter.audio.speech import Heard
@@ -225,3 +226,12 @@ def test_a_chapter_on_a_new_line():
 
 def test_an_interlude_with_a_number():
     assert name(("Interlude 1.", 1.8), ("It's the middle of the night.", 0.6), ("He", 0)) == "Interlude 1"
+
+
+@pytest.mark.parametrize("said, wanted", [
+    ("Chapter 7: showing off a smidgen of my strength", "Chapter 7: Showing Off a Smidgen of My Strength"),
+    ("Chapter 2: THE LONG ROAD", "Chapter 2: The Long Road"),
+    ("Chapter 3: a day at NASA with McCoy", "Chapter 3: A Day at NASA with McCoy"),
+    ("The Chronicles of the Lake", "The Chronicles of the Lake"), ("Part 1, Chapter 2", "Part 1, Chapter 2")])
+def test_names_that_were_heard_get_title_case(said, wanted):
+    assert heard_title(said) == wanted

@@ -288,8 +288,11 @@ the list, right-click it and choose **Remove missing books**.
   While it listens, the window shows the text that the model hears and what it has found so far.
 
   Under **More options**, **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
-  give it the names of the chapters, for example from an e-book. It then also finds chapters where the reader only
-  says the name, and writes the names as they are in the list.
+  give it the names of the chapters, those that the book has now or for example from an e-book. It then listens for these
+  names, also if they are misheard a little or if the reader only says the name, and writes them as they are in the list. If
+  too few of them are heard, it goes by the numbers instead. It does not use the times that the book has now, so if those
+  are almost right, checking the chapters is quicker. Without a list, the names that were heard get title case, unless
+  the book is in another language than English.
 
   **If some are missing** chooses what happens when numbers are skipped, or when the last chapter is much longer than the
   others. The app can only say which ones, or search the whole part of the book where they should be, also with a larger
