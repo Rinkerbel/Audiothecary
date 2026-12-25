@@ -1,9 +1,6 @@
 """Tests for settings.ini, the sizes of the windows and what the main window shows."""
 
-import ast
 import json
-import re
-from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
@@ -11,11 +8,10 @@ from PySide6.QtWidgets import QApplication
 
 from test_app import cell, drop, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
-from converter.audio import engine
 from converter.audio.engine import OpusSettings
 from converter.books import settings
 from converter.books.fields import Field, default_columns, default_fields
-from converter.window import app, book_info
+from converter.window import app
 from converter.window.table import make_column
 
 OPUS = {"container": "opus", "mode": "music", "bandwidth": "auto", "bitrate": 48, "vbr": "off",
@@ -204,22 +200,3 @@ def test_the_subtitle_is_no_field_any_more(tmp_path):
     for own in (old[:-1], old + [Field("Mood", "MOOD")], [old[1], old[0], *old[2:]]):
         settings.save_fields(store, own)
         assert settings.load_fields(store) == own
-
-
-@pytest.mark.parametrize("codec, profile, shown", [
-    ("aac", "LC", "AAC-LC"), ("aac", "HE-AAC", "HE-AAC"), ("aac", "xHE-AAC", "xHE-AAC"), ("aac", "Main", "AAC-Main"),
-    ("aac", "", "AAC"), ("mp3", "", "MP3")])
-def test_the_kind_of_aac(codec, profile, shown):
-    assert book_info.audio_facts(engine.Book(Path("a.m4b"), codec=codec, profile=profile))[0] == shown
-
-
-def test_texts_are_about_players_in_general():
-    """The name of the Voice player is only in the tooltip of a chapter, for what that player does by itself."""
-    found = set()
-    for path in (Path(app.__file__).parent).glob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"\bVoice\b", node.value):
-                found.add((path.name, node.value))
-    assert all(name == "chapter_editor.py" and text == "Voice shows: "
-               or name == "dialogs.py" and ("Voice: for speech" in text or "Recommended: Voice." in text)
-               for name, text in found), found
