@@ -62,6 +62,10 @@ class Row:
         return ({name: list(values) for name, values in self.book.tags.items()},
                 self.book.new_cover, list(self.book.chapters))
 
+    def written(self):
+        """The tags of the converted file, if there is one and this app wrote it. Other edits than those are bold."""
+        return self.saved[0] if self.there and self.saved is not None else None
+
     def has_unsaved_edits(self):
         return self.book.is_edited() if self.saved is None else self.saved != self.edits()
 
@@ -249,6 +253,8 @@ class BookModel(QAbstractTableModel):
     def _work_out(self, row):
         book, found = row.book, []
         original = self._original(row) if book.is_edited() else None
+        if (written := row.written()) is not None:
+            original = engine.Book(book.path, tags=written) if written != book.tags else None
         for column in self.columns:
             text = column.text(row)
             shown = " ".join(text.split())[:300]

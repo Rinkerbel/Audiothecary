@@ -1,5 +1,6 @@
 """The button Update tags: only tags, only for converted books, and it says what it did."""
 
+import json
 import shutil
 import subprocess
 import threading
@@ -13,6 +14,9 @@ from PySide6.QtWidgets import QApplication
 from converter.audio import engine
 from converter.audio.engine import OpusSettings, convert, read_book
 from converter.books import drives
+from converter.books.edits import EditStore
+from converter.books.written import WrittenStore
+from converter.window.table import Row
 from test_app import drop, window  # noqa: F401  (fixture)
 from test_app import wait
 from test_engine import TOOLS, cover, digest, make_source  # noqa: F401  (fixture)
@@ -301,3 +305,74 @@ def test_what_a_drive_is(tmp_path, monkeypatch):
     monkeypatch.setattr(drives, "is_fast", lambda folder: folder.name != "slow")
     assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "b" / "2"]) == drives.FAST
     assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "slow" / "2"]) == 1
+
+
+# ---------------------------------------------------------------- what is bold
+
+def bold(window, row):  # noqa: F811
+    return [column.label for column, cell in zip(window.model.columns, window.model._cells(row)) if cell.changed]
+
+
+def test_only_what_is_not_in_the_converted_file_is_bold(window, books, no_encoding, tmp_path):  # noqa: F811
+    drop(window, books / "a.flac", books / "b.flac")
+    window.output.setText(str(books / "Converted"))
+    window._refresh()
+    row, other = by_name(window)["b"], by_name(window)["a"]
+    before = digest(row.book.path)
+
+    def edit(name, text):
+        row.book.set(name, text)
+        window._edited([row])
+    edit("title", "New")
+    edit("GENRE", "Sea")
+    assert bold(window, row) == ["Title", "Genre"]
+    run(window)
+    assert row.status == "Updated" and not bold(window, row) and row.book.is_edited()
+    assert digest(row.book.path) == before          # the original stays the source
+    edit("author", "Somebody")
+    assert bold(window, row) == ["Author"] and row.status == "Tags changed"
+    window.undo()
+    assert not bold(window, row) and row.status == "Done"
+    window.undo()           # the genre that the converted file has is not in the book any more
+    assert bold(window, row) == ["Genre"] and row.status == "Tags changed"
+    window.undo(redo=True)
+    assert not bold(window, row)
+    # After the next start, it is still known what was written.
+    row.made = row.saved = None
+    row.status = "Ready"
+    window.written = WrittenStore(window.written.file.parent)
+    window._refresh()
+    assert row.status == "Already converted" and not bold(window, row) and not row.has_unsaved_edits()
+    edit("author", "Somebody")
+    assert bold(window, row) == ["Author"]
+    # In another folder there is no such file.
+    window.output.setText(str(tmp_path / "elsewhere"))
+    window._refresh()
+    assert bold(window, row) == ["Title", "Author", "Genre"] and not bold(window, other)
+
+
+def test_what_was_written_is_remembered(tmp_path):
+    book = engine.Book(tmp_path / "a.m4b", size=5, tags={"ALBUM": ["T"], "MOOD": ["calm"]}, chapters=[(0, "One")],
+                       file_tags={"ALBUM": ["T"], "MOOD": ["calm"]})
+    store, target = WrittenStore(tmp_path), tmp_path / "x" / "a.m4b"
+    store.remember(book, target)
+    assert not store.books and not store.file.exists()      # nothing was edited
+    book.set("title", "New")
+    book.set("MOOD", "")
+    book.set_cover(b"picture")
+    book.set_chapters([(0, "Two")])
+    store.remember(book, target)
+    again = WrittenStore(tmp_path)
+    assert again.of(book, target) == Row(book).edits() and again.of(book, tmp_path / "b.m4b") is None
+    book.set_chapters([(0, "Three")])
+    book.set_cover(b"")
+    tags, cover, chapters = again.of(book, target)
+    assert tags == book.tags and cover != b"" and chapters != book.chapters
+    store.remember(book, target)
+    assert WrittenStore(tmp_path).of(book, target) == Row(book).edits()
+    book.undo_edits()
+    store.remember(book, target)
+    assert WrittenStore(tmp_path).books == {}
+    for damaged in ("[1", "[1, 2]", json.dumps({EditStore.key(book): {"size": 5}}), json.dumps({EditStore.key(book): 3})):
+        store.file.write_text(damaged)
+        assert WrittenStore(tmp_path).of(book, target) is None

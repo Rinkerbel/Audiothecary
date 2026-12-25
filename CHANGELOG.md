@@ -119,6 +119,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Update tags does several books at the same time** if they are on a drive in the computer without moving parts, which is about
   three times as quick. On hard disks, USB drives and in the network, it goes on with one after the other. The status is
   **Updating** and then **Updated**.
+- **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
+  longer bold in the list. The original stays the source and is not changed.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
   in the field, in its own tag.

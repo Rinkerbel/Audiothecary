@@ -38,6 +38,7 @@ from converter.books import library, together
 from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
+from converter.books.written import WrittenStore
 from converter.online import lookup, source_files
 from converter.window import check_window, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, Value
@@ -172,6 +173,7 @@ class Window(QMainWindow):
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
+        self.written = WrittenStore(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
         self.newly_read, self.just_seen, self.looking = [], [], Soon(self)
         self.library_work = ThreadPoolExecutor(1)
@@ -2199,6 +2201,8 @@ class Window(QMainWindow):
                 row.status = "Already converted" if size else "Ready"
                 row.detail = ("" if not size else f"This file is {self.settings.name} already." if in_place
                               else f"Already there: {target}")
+            if row.there and row.saved is None and (written := self.written.of(row.book, target)):
+                row.made, row.saved = row.made or (target, None), written
             # A file that will be replaced only tells the new size if it was made the same way.
             same = not self.replace.isChecked() or row.made == self._made_with(target)
             row.new_size = size if same else 0
@@ -2716,6 +2720,10 @@ class Window(QMainWindow):
             self.made.remember(row.book, target)
         except OSError as error:
             self._log(f"converted.json could not be written: {error}")
+        try:
+            self.written.remember(row.book, target)
+        except OSError as error:
+            self._log(f"written.json could not be written: {error}")
 
     def _all_done(self):
         self.running = False
