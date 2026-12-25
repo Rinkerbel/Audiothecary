@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from converter.audio import chapter_fit, chapter_import, pauses
 from converter.audio.chapter_names import (
-    Unusable, change_case, chapters_in, cut, in_voice, move, number_all, replace_text, roman, shift_numbers, words,
+    Unusable, change_case, chapters_in, cut, move, number_all, replace_text, roman, shift_numbers, words,
 )
 from converter.audio.engine import Book
 from converter.books import kept_pauses
@@ -253,27 +253,6 @@ def test_without_ffmpeg(window):  # noqa: F811
 
 
 # ---------------------------------------------------------------- names
-
-def test_in_voice(editor):
-    """The examples of ChapterNameTest.kt in Voice."""
-    for name, number in (("001", 1), ("01", 16), ("  ", 1), ("003.m4a", 3), ("Chapter 3", 3), ("Kapitel 03", 3),
-                         ("Track_3", 3), ("CD3", 3), ("3. Kapitel", 3), ("Глава 3", 3), ("Kapitel", 3),
-                         ("01 - Kapitel 1", 1)):
-        assert in_voice(name, number, 20) == "", name
-    for name, number, shown in (
-            ("The Signal.mp3", 1, "The Signal"), ("Kapitel 1", 2, "Kapitel 1"), ("Track 03", 5, "Track 03"),
-            ("03 - The Signal", 3, "The Signal"), ("3 - The Signal", 3, "The Signal"),
-            ("3_Static.m4a", 3, "Static"), ("0007 The Lighthouse", 7, "The Lighthouse"),
-            ("03 - The Signal", 4, "03 - The Signal"), ("1 Mose", 1, "1 Mose"), ("1. Akt", 1, "1. Akt"),
-            ("5-Minute Stories", 5, "5-Minute Stories"), ("1:23 - Speech", 1, "1:23 - Speech"),
-            ("1-01 Arrival", 1, "1-01 Arrival"), ("01-01 Arrival", 1, "01-01 Arrival"),
-            ("Teil 2, Kapitel 3", 14, "Teil 2, Kapitel 3"), ("Chapter One", 1, "Chapter One")):
-        assert in_voice(name, number, 20) == shown
-    assert in_voice("Echoes", 1, 1) == ""
-    assert "Voice shows" not in editor.table.item(1, NAME).toolTip()
-    editor.table.item(1, NAME).setText("Chapter 2")
-    assert "Voice shows: 2" in editor.table.item(1, NAME).toolTip()
-
 
 def test_changing_names():
     assert number_all(["A", ""], "Chapter {n}: {title}", 9, "I, II, III") == ["Chapter IX: A", "Chapter X"]

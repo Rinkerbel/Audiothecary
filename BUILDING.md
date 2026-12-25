@@ -34,7 +34,7 @@ there into `backup before newest`. Only one app at a time can use a data folder.
 Its data is in the folder `.fresh`, so your usual data folder is not needed and does not change, and both can be open at the
 same time. If there is something from the last time, it asks whether to go on with it or to begin empty again.
 
-The variable `VOICE_CONVERTER_DATA` also chooses the data folder, on Windows and on Linux.
+The variable `AUDIOTHECARY_DATA` also chooses the data folder, on Windows and on Linux.
 
 ## Run the tests
 
@@ -104,6 +104,7 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 .venv/bin/python -m pip install -r requirements-build.txt
 .venv/bin/python -m PyInstaller --noconfirm --onefile --windowed \
     --add-data "$PWD/converter/icon.ico:converter" --additional-hooks-dir "$PWD/hooks" \
+    --add-data "$PWD/LICENSE:." --add-data "$PWD/licenses:licenses" \
     --add-binary "$PWD/bin/ffmpeg:bin" --add-binary "$PWD/bin/ffprobe:bin" \
     --name audiothecary \
     --workpath build --specpath build --distpath dist app.py
@@ -124,7 +125,8 @@ in. There are three differences from a normal ffmpeg:
 - Only the formats that audiobooks use are enabled, which makes it about 10 MB. It can make Opus and AAC, the latter
   with ffmpeg's own encoder. If your `bin` is older than version 1.7, build it again, because it lacks AAC.
 
-It is licensed under the LGPL 2.1 or later.
+It is licensed under the LGPL 2.1 or later, and so are the patches. That license asks for the source with every binary, so
+a release also has the source of FFmpeg and Opus. What else is in the app is in [licenses](licenses/README.md).
 
 `ffmpeg/build.sh` downloads both sources and puts the result in `bin`. FFmpeg's configure script and
 makefiles need a Unix shell and tools, which Windows does not have by itself. On Windows, WSL provides
@@ -141,7 +143,7 @@ them.
 2. Open Ubuntu from the Start menu and go to this folder. Drive `C:` is `/mnt/c` there, for example:
 
    ```sh
-   cd /mnt/c/Users/YOUR-NAME/Documents/GitHub/voice-converter
+   cd /mnt/c/Users/YOUR-NAME/Documents/GitHub/Audiothecary
    ```
 
 3. Follow the steps for Ubuntu below.
@@ -175,16 +177,11 @@ them.
    WORK=~/ffmpeg-build bash ffmpeg/build.sh windows
    ```
 
-### What was tested
-
-- `linux` and `windows` were both built on Ubuntu 24.04 only. The Windows version is always
-  cross-compiled there with mingw-w64.
-- The WSL steps have not been tried. They should work the same as on Ubuntu itself.
-- Building on Windows with MSYS2 is possible in principle, but untested. The script was not written for
-  it.
+Both versions are built on Ubuntu 24.04 for the releases, the Windows version with mingw-w64. The steps
+with WSL have not been tried, but should work the same as on Ubuntu itself. The script was not written for MSYS2.
 
 ## Checking the lookup sources
 
 `python tools/check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
-at home, because some sites refuse the computers of clouds. New files in `sources` are
+on a computer at home, because some sites refuse those of clouds. New files in `sources` are
 included by themselves. Add `--ask-key` to also check those that need a key, which you then type. A book in `BOOKS` in that file makes the check of one more thorough.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """AudioSilo Meta (https://meta.audiosilo.app) is an open database of audiobooks."""
 
 import re
@@ -19,9 +20,9 @@ def _names(people):
 
 class AudioSilo(Source):
     name = "AudioSilo"
-    version = 3
+    version = 4
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/audiosilo.py")
     about = "An open database of audiobooks, with chapters"
     icon = "https://meta.audiosilo.app/apple-touch-icon.png"

@@ -18,12 +18,11 @@ def test_the_kind_of_aac(codec, profile, shown):
 
 
 def test_texts_are_about_players_in_general():
-    """The name of the Voice player is only in the tooltip of a chapter, for what that player does by itself."""
+    """No text names one player. "Voice" is only the mode of Opus."""
     found = set()
     for path in (Path(app.__file__).parent).glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"\bVoice\b", node.value):
                 found.add((path.name, node.value))
-    assert all(name == "chapter_editor.py" and text == "Voice shows: "
-               or name == "dialogs.py" and ("Voice: for speech" in text or "Recommended: Voice." in text)
+    assert all(name == "dialogs.py" and ("Voice: for speech" in text or "Recommended: Voice." in text)
                for name, text in found), found

@@ -14,6 +14,7 @@ from converter.online import source_files
 from converter.window import app
 from tools import start_newest as start
 
+CHOSEN = "AUDIOTHECARY_DATA"
 SOURCE = """from lookup import Source
 class A(Source):
     name = "{name}"
@@ -65,13 +66,13 @@ def test_only_its_own_folder_changes(repos):
                                                          ("rev-parse", "main", "HEAD"))]
     before = state()
     new, told = start.prepare(work)
-    assert (new / "app.py").read_text() == "one" and not told["VOICE_CONVERTER_NOTE"] and installed == ["nothing"]
+    assert (new / "app.py").read_text() == "one" and not told["AUDIOTHECARY_NOTE"] and installed == ["nothing"]
     publish(github, "two")
     (new / "app.py").write_text("damaged")
     new, told = start.prepare(work)
     assert (new / "app.py").read_text() == "two" and state() == before
-    assert told["VOICE_CONVERTER_NEWEST"] == start.git("rev-parse", "HEAD", root=github)[:7]
-    assert told["VOICE_CONVERTER_DATA"] == str(work / data_folder.NAME)
+    assert told["AUDIOTHECARY_NEWEST"] == start.git("rev-parse", "HEAD", root=github)[:7]
+    assert told["AUDIOTHECARY_DATA"] == str(work / data_folder.NAME)
     assert (work / "app.py").read_text() == "half finished"
 
 
@@ -81,8 +82,8 @@ def test_without_a_connection(repos):
     github.rename(github.with_name("gone"))
     new, told = start.prepare(work)
     assert (new / "app.py").read_text() == "one"
-    assert "GitHub could not be reached" in told["VOICE_CONVERTER_NOTE"]
-    assert "so this is the version of " in told["VOICE_CONVERTER_NOTE"]
+    assert "GitHub could not be reached" in told["AUDIOTHECARY_NOTE"]
+    assert "so this is the version of " in told["AUDIOTHECARY_NOTE"]
 
 
 def test_what_it_needs_cannot_be_installed(repos, monkeypatch):
@@ -94,7 +95,7 @@ def test_what_it_needs_cannot_be_installed(repos, monkeypatch):
         raise subprocess.CalledProcessError(1, "pip")
     monkeypatch.setattr(start, "install", fails)
     new, told = start.prepare(work)
-    assert (new / "app.py").read_text() == "one" and "The update did not work" in told["VOICE_CONVERTER_NOTE"]
+    assert (new / "app.py").read_text() == "one" and "The update did not work" in told["AUDIOTHECARY_NOTE"]
 
 
 def test_install_only_if_something_changed(tmp_path, monkeypatch):
@@ -111,7 +112,7 @@ def test_an_old_or_missing_ffmpeg(repos):
     (github / "ffmpeg" / "build.sh").write_text("--enable-encoder=libopus,aac,flac\n")
     run(github, "commit", "-qam", "flac")
     _, told = start.prepare(work)
-    assert "(without flac)" in told["VOICE_CONVERTER_NOTE"]
+    assert "(without flac)" in told["AUDIOTHECARY_NOTE"]
     shutil.rmtree(work / "bin")
     with pytest.raises(start.Problem, match="ffmpeg is missing"):
         start.prepare(work)
@@ -132,7 +133,7 @@ def test_the_data_of_another_copy(repos, tmp_path):
     (work / "data-folder.txt").write_text(f"{data}\n", encoding="utf-8")
     for text in ("later", "even later"):
         _, told = start.prepare(work)
-        assert told["VOICE_CONVERTER_DATA"] == str(data)
+        assert told["AUDIOTHECARY_DATA"] == str(data)
         assert (data / start.BACKUP / "edits.json").read_text() == "first"
         (data / "edits.json").write_text(text)
     data.rename(tmp_path / "moved")
@@ -146,7 +147,7 @@ def test_the_data_from_before_the_new_name(repos):
     old.mkdir()
     (old / "edits.json").write_text("first")
     _, told = start.prepare(work)
-    assert told["VOICE_CONVERTER_DATA"] == str(old) and (old / start.BACKUP / "edits.json").read_text() == "first"
+    assert told["AUDIOTHECARY_DATA"] == str(old) and (old / start.BACKUP / "edits.json").read_text() == "first"
     assert not (work / data_folder.NAME).exists()
 
 
@@ -182,7 +183,7 @@ def test_a_fresh_start(repos, usual, answers, capsys):
     before = content(usual)
     _, told = start.prepare(work, True)
     data = work / start.FRESH / data_folder.NAME
-    assert told["VOICE_CONVERTER_DATA"] == str(data) and told["VOICE_CONVERTER_FRESH"] and not list(data.iterdir())
+    assert told["AUDIOTHECARY_DATA"] == str(data) and told["AUDIOTHECARY_FRESH"] and not list(data.iterdir())
     start.prepare(work, True)       # nothing in it yet, so there is nothing to ask
     (data / "settings.ini").write_text("mine")
     (data / "speech").mkdir()
@@ -196,7 +197,7 @@ def test_a_fresh_start(repos, usual, answers, capsys):
     start.prepare(work, True)
     assert not list(data.iterdir()) and not answers
     assert content(usual) == before and not start.git("status", "--porcelain", root=work)
-    assert not start.prepare(work)[1]["VOICE_CONVERTER_FRESH"]
+    assert not start.prepare(work)[1]["AUDIOTHECARY_FRESH"]
 
 
 def test_a_fresh_start_does_not_need_the_usual_data(repos, usual):
@@ -282,24 +283,26 @@ def test_what_the_app_does_with_it(tmp_path, monkeypatch):
     old = tmp_path / "user" / "VoiceConverter"
     old.mkdir(parents=True)
     (old / "VoiceConverter.ini").write_text("[Window]\ntheme=dark\n")
-    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "fresh"))
+    monkeypatch.setenv(CHOSEN, str(tmp_path / "fresh"))
     store, _ = app.open_store(tmp_path / "app", app.QSettings(str(old / "VoiceConverter.ini"), app.QSettings.IniFormat))
     assert not store.allKeys() and not list((tmp_path / "fresh").iterdir())
     code = "from converter.window import app; print(app.TITLE)"
     for fresh, title in (("1", "Audiothecary, fresh start (abc)"), ("", "Audiothecary, newest (abc)")):
         said = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, env={
-            **os.environ, "VOICE_CONVERTER_NEWEST": "abc", "VOICE_CONVERTER_FRESH": fresh})
+            **os.environ, "AUDIOTHECARY_NEWEST": "abc", "AUDIOTHECARY_FRESH": fresh})
         assert said.stdout.strip() == title
 
 
 # ---------------------------------------------------------------- one app for each data folder
 
-def test_the_chosen_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "mine"))
+@pytest.mark.parametrize("name", [CHOSEN, "VOICE_CONVERTER_DATA"])
+def test_the_chosen_folder(tmp_path, monkeypatch, name):
+    """Also with the name that a file for starting from before the new name of the app uses."""
+    monkeypatch.setenv(name, str(tmp_path / "mine"))
     store, notes = app.open_store(tmp_path / "app")
     assert Path(store.fileName()) == tmp_path / "mine" / "settings.ini" and "mine" in notes[0]
     assert not (tmp_path / "app").exists()
-    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "no" / "such"))
+    monkeypatch.setenv(name, str(tmp_path / "no" / "such"))
     with pytest.raises(OSError):
         app.open_store(tmp_path / "app")
 

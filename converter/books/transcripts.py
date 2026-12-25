@@ -10,8 +10,8 @@ import os
 from converter.audio.transcript import Transcript, apart, spoken, without_music
 from converter.books.edits import EditStore
 
-VERSION = 3         # in 2 the times of the words were a little early, and before that estimates
-EARLY = 0.04        # seconds that most of them were early in 2, except for the first word after a pause
+VERSION = 3         # files with 2 are read too, see EARLY. Older ones only have estimated times
+EARLY = 0.04        # seconds that most words in files with 2 are too early, except for the first one after a pause
 folder = None       # the app says where. Without one, nothing is kept
 
 
@@ -37,9 +37,9 @@ def load(book):
                                      for before, (time, word) in zip([-9, *times], run.words)]
                 from converter.books import kept_pauses     # which needs file_name from here
                 pauses = kept_pauses.load(book)
-                for run in heard.runs:          # some of them are from before music was left out
+                for run in heard.runs:          # files with 2 can still have music in them
                     run.words = without_music(spoken(run.words), run.start, run.end, pauses)
-                    run.words = apart(run.words)        # there were words at the same moment for a while
+                    run.words = apart(run.words)        # and words at the same moment
                 return heard
         except (OSError, ValueError, KeyError, TypeError):
             pass

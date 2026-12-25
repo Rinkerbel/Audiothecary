@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from converter.audio import engine
 
 KINDS = [("Text", "text"), ("Long text", "long"), ("Number", "number"), ("Date", "date")]
-# What players show or search. These have a name of their own, because each of them can be in several tags. Which ones, and
-# in which order, is as in the Voice player. Here is the tag they are written to.
+# What players show or search. These have a name of their own, because each of them can be in several tags. Which ones,
+# and in which order, is in engine.Book. Here is the tag they are written to.
 STORED_AS = {"title": "ALBUM", "author": "ARTIST", "narrator": "COMPOSER", "series": "SERIES",
              "part": "SERIES-PART"}
-VOICE_FIELDS = [*STORED_AS, "GENRE"]
+PLAYER_FIELDS = [*STORED_AS, "GENRE"]
 COLUMN_KINDS = [(label, kind) for label, kind in KINDS if kind != "long"]
 # Columns about the file instead of its tags are called INFO + one of these.
 INFO = "info:"
@@ -71,7 +71,7 @@ def name_of(tag):
     return next((name for name, stored in STORED_AS.items() if stored == tag), tag)
 
 
-def problem(fields, required=VOICE_FIELDS):
+def problem(fields, required=PLAYER_FIELDS):
     """Why this list cannot be used, or an empty text."""
     seen = set()
     for field in fields:

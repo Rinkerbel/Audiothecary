@@ -36,7 +36,7 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 
-from converter import ROOT
+from converter import ROOT, told
 from converter.audio.chapter_file import chapter_file
 from converter.books.languages import language_code
 
@@ -137,8 +137,7 @@ class OpusSettings:
 
     def estimate(self, seconds, cover=0, rate=48000, channels=2):
         """The size to expect in bytes: the audio, the cover and what the container adds per packet."""
-        # With a variable bitrate, Opus does not land exactly on the target. These are measured with
-        # narration. At 32 kbps it was 0.95 to 1 for eleven long books and 0.85 to 0.93 for shorter ones.
+        # With a variable bitrate, Opus does not land exactly on the target. These shares are usual for narration.
         share = 1
         if self.vbr != "off":
             share = 1.06 if self.mode == "music" else 0.98
@@ -223,7 +222,7 @@ def find_tools():
     Another ffmpeg on the computer is never used, because it lacks some of the Opus options.
     """
     folders = [Path(sys._MEIPASS) / "bin"] if hasattr(sys, "_MEIPASS") else []
-    if other := os.environ.get("VOICE_CONVERTER_BIN"):      # see tools/start_newest.py
+    if other := told("BIN"):      # see tools/start_newest.py
         folders.append(Path(other))
     ending = ".exe" if sys.platform == "win32" else ""
     for folder in [*folders, APP_DIR / "bin"]:
@@ -365,9 +364,9 @@ LEFTOVER_ATOMS = {"\xa9enc", "\xa9too", "apID", "ownr", "purd", "akID", "sfID"}
 NUMBERS = {"\xa9mvc", "akID", "atID", "cmID", "cnID", "covr", "cpil", "geID", "gnre", "hdvd", "pcst", "pgap", "plID",
            "rtng", "sfID", "shwm", "stik", "tmpo", "tves", "tvsn"}
 
-# The series tags Voice reads, in its order, each with its part.
+# The tags that can have the series, the one that counts first, each with its part.
 SERIES_TAGS = [("SERIES", "SERIES-PART"), ("SHOW", "EPISODE_ID"), ("MOVEMENTNAME", "MOVEMENT")]
-# Where other programs put what Voice only looks for under one name.
+# Where other programs put what many players only look for under one name.
 OTHER_NAMES = {
     "ARTIST": ["AUTHOR", "AUTHORS", "WRITER", "ALBUMARTIST"],
     "COMPOSER": ["NARRATOR", "NARRATORS", "NARRATEDBY", "NARRATED BY", "NARRATED_BY", "READER",
@@ -386,7 +385,7 @@ OTHER_PARTS = ["SERIES PART", "SERIES_PART", "SERIESPART", "SERIES INDEX", "SERI
                "SERIES-INDEX", "SERIESINDEX", "SERIES NUMBER", "SERIES_NUMBER", "SERIES-NUMBER",
                "SERIES SEQUENCE", "SERIES_SEQUENCE", "SERIES-SEQUENCE", "SERIESSEQUENCE",
                "BOOK NUMBER", "BOOKNUMBER", "VOLUME"]
-# Where the part of a book without a series is. Voice does not show that one.
+# Where the part of a book without a series is. Players may not show that one.
 LONE_PARTS = ["SERIES-PART", "PART", *(name for name in OTHER_PARTS if name != "VOLUME")]
 SERIES_IN_TEXT = re.compile(
     r"(?:^|[\n/])\s*Series:\s*([^\n/]+?),\s*(?:Book|Part|Volume|Vol\.?)\s+([\w.]+)", re.I)
@@ -611,7 +610,7 @@ class Book:
                 return self.tags[name][0].strip()
         return ""
 
-    # These follow the order in which Voice looks for each field.
+    # The first of these tags that is there counts. The order is one that audiobook players use.
     @property
     def title(self):
         return self.tag("ALBUM", "TITLE")
@@ -677,7 +676,7 @@ class Book:
         return next(iter(self._variants(name)), name)
 
     def get(self, name):
-        """The text of a tag, or of a field of Voice such as "series" (in lower case)."""
+        """The text of a tag, or of a field such as "series" (in lower case)."""
         if name in ("title", "series", "part"):
             return getattr(self, name)
         tag = {"author": "ARTIST", "narrator": "COMPOSER"}.get(name) or self.tag_of(name)
@@ -702,7 +701,7 @@ class Book:
             series = text if name == "series" else self.series
             part = text if name == "part" else self.part
             if not series:
-                # Otherwise Voice would find the old series under its next name.
+                # Otherwise the old series would be found under its next name.
                 for tag in ("SHOW", "MOVEMENTNAME"):
                     self._put(tag, [])
                 if re.search(r" #[^#\s]+$", self.tag("GROUPING")):
@@ -725,7 +724,7 @@ class Book:
                 self._put(tag, values)
 
     def _remove(self, name):
-        """Take out one tag. What the fields of Voice showed because of it moves to their own tags."""
+        """Take out one tag. What the fields showed because of it moves to their own tags."""
         title, series, old = self.title, (self.series, self.part), self.tags.pop(name, [])
         if self.title != title:
             self._put("ALBUM", old)
@@ -749,7 +748,7 @@ class Book:
         self.set("narrator", author)
 
     def looks_swapped(self):
-        """Whether the narrator seems to be in the place where Voice expects the author."""
+        """Whether the narrator seems to be in the place where players expect the author."""
         author, narrator = self.author.casefold(), self.narrator.casefold()
         if not author or not narrator or author == narrator:
             return False
@@ -829,7 +828,7 @@ def chapter_problem(chapters, duration):
 
 
 def _fill_in(book):
-    """Copy what Voice needs from the names that other programs use. Nothing is replaced."""
+    """Copy what players need from the names that other programs use. Nothing is replaced."""
     def add(name, value):
         if value:
             book.added[name] = [value]
@@ -849,7 +848,7 @@ def _fill_in(book):
     if book.series and not book.part:
         part = book.tag(*OTHER_PARTS)
         if part:
-            add("SERIES", book.series)      # Voice only looks for the part next to its series
+            add("SERIES", book.series)      # the part only counts next to its series
             add("SERIES-PART", part)
 
 
@@ -1945,8 +1944,7 @@ def can_split(book):
 
 
 def processors():
-    """How many processors this app may use. That many processes are the fastest: measured with 2 to
-    12 cores, fewer were slower and more gained nothing."""
+    """How many processors this app may use. That many processes at the same time are the fastest."""
     count = getattr(os, "process_cpu_count", os.cpu_count)      # new in Python 3.13
     return count() or 1
 
@@ -2180,7 +2178,7 @@ def _mp4_atoms(book, tools):
         del atoms[key]
     before, tags = _mp4_to_names(atoms), _for_players(book.tags)
     if genres := split_genres(tags.get("GENRE", [])):
-        # Of several values, ffprobe and Voice only read the first.
+        # Of several values, ffprobe and some players only read the first.
         tags["GENRE"] = ["; ".join(genres)]
     for name in {**before, **tags}:
         if before.get(name) != tags.get(name):

@@ -44,8 +44,8 @@ _BLOCK = 1 << 18
 # What whisper.cpp calls the models of which it knows how to tell the time of every word.
 _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en", "base.en", "small.en", "medium.en")},
           "large-v1": "large.v1", "large-v2": "large.v2", "large-v3": "large.v3", "large-v3-turbo": "large.v3.turbo"}
-# Its times are a little early, up to QUIET seconds, and those of medium are late. Measured with a computer voice of which the
-# time of every word is known. The first word, and one after a pause, begins at the quietest moment in between.
+# Its times are a little early, up to QUIET seconds, and those of medium are late. The first word, and one after a pause,
+# begins at the quietest moment in between.
 QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
@@ -242,10 +242,9 @@ def _whisper(key, size, check):
 
 
 # The sizes and checks are those of https://huggingface.co/ggerganov/whisper.cpp. A q in the name says that it is
-# compressed, which makes it smaller and a little quicker, and hardly worse. The memory is the most that whisper.cpp took
-# with them on a PC with Windows and CUDA. For Large, and for Large turbo without a card, it is a guess from the others.
-# OpenAI names more, because its own program does not compress them. The parameters and how quick they are come from
-# https://github.com/openai/whisper. There is no medium for only English, because in OpenAI's test it was not better.
+# compressed, which makes it smaller and a little quicker, and hardly worse. The memory is about the most that
+# whisper.cpp takes with them. OpenAI names more, because its own program does not compress them. The parameters and how
+# quick they are come from https://github.com/openai/whisper. There is no medium for only English, because in OpenAI's test it was not better.
 MODELS = [
     Model("tiny-q5_1", "Tiny", _whisper("tiny-q5_1", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51"),
           _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.5, "tiny", 39, 10,
@@ -267,7 +266,7 @@ MODELS = [
           "Medium."),
     Model("large-v3-q5_0", "Large", _whisper("large-v3-q5_0", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de"),
           None, 2000, 2400, 20, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.")]
-# Is not offered any more, because it hardly hears better than the compressed one. Who has it can go on with it.
+# Not offered, because it hardly hears better than the compressed one. Who has it can go on with it.
 FORMER = [
     Model("large-v3-turbo", "Large turbo, not compressed",
           _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 16,

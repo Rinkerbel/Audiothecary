@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Yen Press (https://yenpress.com), for the audiobooks of Yen Audio."""
 
 import html
@@ -13,9 +14,9 @@ PICTURES = "https://images.yenpress.com"
 
 class YenPress(Source):
     name = "Yen Press"
-    version = 4
+    version = 5
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/yenpress.py")
     about = "The audiobooks of Yen Audio. No lengths or chapter names."
     icon = "https://yenpress.com/images/favicon.png"

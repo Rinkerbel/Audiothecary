@@ -19,7 +19,7 @@ from converter.audio import engine
 from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books import settings, suggestions
 from converter.books.fields import (
-    COLUMN_KINDS, INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column,
+    COLUMN_KINDS, INFO_KINDS, KINDS, PLAYER_FIELDS, Field, default_columns, default_fields, info_column,
     name_of, problem)
 from converter.window.book_info import Value
 from converter.window.chapter_editor import ChapterEditor
@@ -1303,7 +1303,7 @@ class ListDialog(QDialog):
 
 
 class FieldsDialog(ListDialog):
-    title, noun, fixed = "Customize fields", "field", VOICE_FIELDS
+    title, noun, fixed = "Customize fields", "field", PLAYER_FIELDS
     note = ("This only changes the tag editor. Books keep the tag of a removed field, under Other "
             "tags. The greyed out tags are the ones that players use, so those fields stay.")
 

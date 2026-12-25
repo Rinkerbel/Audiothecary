@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-FAST = 4            # files at once on a drive without moving parts. With 8 it was only a little quicker than with 4.
+FAST = 4            # files at once on a drive without moving parts. More is hardly quicker
 
 
 def _is_fast_in_windows(path):

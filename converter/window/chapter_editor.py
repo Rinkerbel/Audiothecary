@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
 
 from converter.audio import chapter_fit, chapter_import, pauses, transcript
 from converter.audio.chapter_import import seconds as read_time
-from converter.audio.chapter_names import in_voice
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
 from converter.audio.listening import ESTIMATED, Spot
 from converter.books import kept_pauses, transcripts
@@ -470,7 +469,6 @@ class ChapterEditor(QWidget):
         self.table.setRowCount(len(self.chapters))
         for row, (start, name) in enumerate(self.chapters):
             end = self.chapters[row + 1][0] if row + 1 < len(self.chapters) else self.duration
-            shown = in_voice(name, row + 1, len(self.chapters))
             for column, text in ((START, time_text(start)), (NAME, name),
                                  (LENGTH, clock(end - start) if end > start else ""),
                                  (LOCK, "")):
@@ -496,8 +494,6 @@ class ChapterEditor(QWidget):
                     item.setIcon(warning_icon(self.palette().color(QPalette.Text)) if unsure else QIcon())
                     tip = (f"{self.doubtful[start]} Listen to it, and lock it if it is right." if unsure else
                            "The first chapter always starts with the book" if row == 0 else "")
-                elif column == NAME and shown != name and len(self.chapters) > 1:
-                    tip = f"Voice shows: {f'{row + 1}  {shown}'.rstrip()}"
                 item.setToolTip(wrap(tip))
                 if column in (START, LENGTH):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)

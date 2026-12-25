@@ -5,14 +5,14 @@ The text under a version becomes the text of its release on GitHub.
 ## 1.7
 
 - **The app is now called Audiothecary, the audiobook apothecary,** because it does a lot more by now than converting
-  books for the Voice player. It also has a new icon. Put the new app in the folder of the old one, and it goes on with
+  books. It also has a new icon. Put the new app in the folder of the old one, and it goes on with
   the same list, edits and settings. Books that you converted before are still recognized.
+- **Audiothecary is free software under the GNU GPL, version 3 or later.** The licenses of the parts in it are in `licenses.zip`.
 - **The list of books is easier to read.** Every book has its cover, its status is an icon with a word, and one that
   failed says why. Finished books are no longer green all over, only those that need attention have a colour.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is
   still there, but hidden until you choose it.
-- The texts in the app are about players in general, no longer about the Voice player. Your files work in Voice as before. The
-  details of a book say AAC-LC or HE-AAC, and the encoder settings say that the app makes AAC-LC, the usual kind.
+- The details of a book say AAC-LC or HE-AAC, and the encoder settings say that the app makes AAC-LC, the usual kind.
 - **A second view shows the books in groups,** by series, author, narrator or genre, with the details beside them. The two buttons at the top right switch
   between the views. A group can be collapsed, and the button next to them has the kind of groups,
   the order of the groups and of the books in them, and more details to show.

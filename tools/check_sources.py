@@ -5,8 +5,8 @@
 
 A key that you type is not saved, and only shown if the hidden line stays empty.
 
-A site can change without anything changing here, so this is worth doing every week, from a PC at home:
-some sites refuse the computers of GitHub and other clouds. For every source it prints one of these:
+A site can change without anything changing here, so this is worth doing now and then. Do it
+from a computer at home, because some sites refuse those of clouds. For every source it prints one of these:
 
     works       the search, and what else the source has, gave what it should
     CHANGED     the site answered, but something is missing or the source had an error

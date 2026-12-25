@@ -213,10 +213,10 @@ def prepare(root, fresh=False):
     if not fresh and not data_folder.in_use(data):
         back_up(data)
     new = root / FOLDER
-    return new, {"VOICE_CONVERTER_DATA": str(data), "VOICE_CONVERTER_BIN": str(root / "bin"),
-                 "VOICE_CONVERTER_NEWEST": git("rev-parse", "--short=7", "HEAD", root=new).strip(),
-                 "VOICE_CONVERTER_FRESH": "1" if fresh else "",
-                 "VOICE_CONVERTER_NOTE": " ".join(filter(None, remarks))}
+    return new, {"AUDIOTHECARY_DATA": str(data), "AUDIOTHECARY_BIN": str(root / "bin"),
+                 "AUDIOTHECARY_NEWEST": git("rev-parse", "--short=7", "HEAD", root=new).strip(),
+                 "AUDIOTHECARY_FRESH": "1" if fresh else "",
+                 "AUDIOTHECARY_NOTE": " ".join(filter(None, remarks))}
 
 
 def main():
@@ -226,8 +226,8 @@ def main():
     except (Problem, OSError) as error:
         print(f"\nThe newest version could not be started.\n{error}")
         return 1
-    if told["VOICE_CONVERTER_NOTE"]:
-        print(told["VOICE_CONVERTER_NOTE"])
+    if told["AUDIOTHECARY_NOTE"]:
+        print(told["AUDIOTHECARY_NOTE"])
     python = Path(sys.executable).with_name("pythonw.exe")
     subprocess.Popen([str(python if python.exists() else sys.executable), str(new / "app.py"), *given],
                      env={**os.environ, **told}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

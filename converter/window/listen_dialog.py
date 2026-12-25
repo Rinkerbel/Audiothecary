@@ -65,7 +65,7 @@ def card_name(card):
 def chosen_card(cards):
     """The choice of the last time, and otherwise the best card that is not a part of the processor. None is the
     processor."""
-    saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is from version 1.7-rc2
+    saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is what older versions saved
     if saved == "Processor":
         return None
     return next((card for card in cards if card_name(card) == saved),

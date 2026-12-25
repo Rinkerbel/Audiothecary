@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Audnexus (https://audnex.us) knows the audiobooks of Audible's stores."""
 
 import re
@@ -17,9 +18,9 @@ def _names(people):
 
 class Audnexus(Source):
     name = "Audnexus"
-    version = 4
+    version = 5
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/audnexus.py")
     about = "The audiobooks of Audible, with chapter names"
     gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE", "ASIN",

@@ -1,5 +1,5 @@
 # Only for a release: a tag such as v1.4 builds and tests the app for Windows and Linux, and publishes it with the
-# text for that version from CHANGELOG.md. Nothing else starts this. Everyday tests and builds run at home.
+# text for that version from CHANGELOG.md. Nothing else starts this.
 name: Build and release
 
 on:
@@ -109,6 +109,7 @@ jobs:
           root=$(python -c "import os; print(os.getcwd())")
           python -m PyInstaller --noconfirm --onefile --windowed --icon "$root/converter/icon.ico" \
             --add-data "$root/converter/icon.ico:converter" --add-data "$root/bin:bin" \
+            --add-data "$root/LICENSE:." --add-data "$root/licenses:licenses" \
             --additional-hooks-dir "$root/hooks" --name "${FILE%.exe}" \
             --workpath build --specpath build --distpath dist app.py
       - name: Start it once
@@ -154,5 +155,11 @@ jobs:
           awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
           chmod +x dist/audiothecary
           python3 tools/pack_sources.py
+          zip -qr dist/licenses.zip LICENSE licenses
+          # The license of FFmpeg asks for its source with the binaries.
+          eval "$(grep -E '^(FFMPEG|OPUS)=' ffmpeg/build.sh)"
+          curl -fsSL -o "dist/ffmpeg-$FFMPEG-source.tar.gz" "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$FFMPEG.tar.gz"
+          curl -fsSL -o "dist/opus-$OPUS-source.tar.gz" "https://github.com/xiph/opus/archive/refs/tags/v$OPUS.tar.gz"
+          tar czf dist/ffmpeg-build-script-and-patches.tar.gz ffmpeg/build.sh ffmpeg/*.patch
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "Audiothecary $version" --notes-file notes.md

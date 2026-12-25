@@ -1,9 +1,8 @@
 """Finds the moment at which a word begins, close to the time that Whisper gives for it. No window code in here.
 
 Between words that follow each other without a pause there is no silence to look for. So this weighs the loudness, how much
-the sound changes, the times of the words around it, and the letters where both words meet. What each counts for was learned
-from about 3000 words of 4 books, of which speech recognition of Windows knew the place because it got the text. In 4 other
-books, 9 of 100 words began with more than 0.02 s of the word before. It was 21 with the quietest moment.
+the sound changes, the times of the words around it, and the letters where both words meet. What each counts for
+was learned from words of which the place was known.
 """
 
 import math

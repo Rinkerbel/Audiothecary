@@ -173,7 +173,7 @@ class SeriesView(QAbstractScrollArea):
         self.down, self.books_down = state.get("down") is True, state.get("books_down") is True
         extra, closed = ([x for x in found if isinstance(x, str)] if isinstance(found := state.get(name), list) else []
                          for name in ("extra", "closed"))
-        # Older versions showed nothing at first, and saved that as if it was chosen.
+        # Without "chosen", an empty list is only the default of an older version.
         self.extra, self.closed = extra if extra or state.get("chosen") is True else list(ABOUT), set(closed)
 
     def _change(self, **values):

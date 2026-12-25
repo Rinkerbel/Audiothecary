@@ -323,7 +323,7 @@ def grouped(ones):
 
 
 def _folder_name(folder):
-    """The folders for copies say nothing about a book, and the first one was even called "From phone"."""
+    """The folders for copies say nothing about a book. "From phone" is what the app called them first."""
     return "Copied" if folder in ("From phone", "Copied books") else folder
 
 

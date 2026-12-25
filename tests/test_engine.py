@@ -82,7 +82,7 @@ def m4b(tmp_path, cover):
     return path
 
 
-def check_voice_fields(book):
+def check_player_fields(book):
     assert (book.title, book.author) == ("Spice and Wolf, Vol. 1", "Isuna Hasekura")
     assert (book.series, book.part) == ("Spice and Wolf", "1")
     assert (book.narrator, book.genre) == ("J. Michael Tatum", "Audiobook")
@@ -95,7 +95,7 @@ def test_m4b_keeps_everything(m4b, tmp_path, cover, container):
     target = convert(book, tmp_path / "out" / f"x.{container}", OpusSettings(container=container),
                      TOOLS, progress=seen.append)
     result = read_book(target, TOOLS)
-    check_voice_fields(result)
+    check_player_fields(result)
     assert result.codec == "opus" and result.series and result.genre and result.has_cover
     assert result.tags["ASIN"] == ["B09SVNZDVX"]
     assert [round(start, 1) for start, _ in result.chapters] == [0, 20, 90.2]
@@ -116,7 +116,7 @@ def test_opus_back_to_m4b(m4b, tmp_path, cover):
     opus = convert(read_book(m4b, TOOLS), tmp_path / "a.opus", OpusSettings("opus"), TOOLS)
     target = convert(read_book(opus, TOOLS), tmp_path / "b.m4b", OpusSettings(), TOOLS)
     result = read_book(target, TOOLS)
-    check_voice_fields(result)
+    check_player_fields(result)
     assert engine.read_cover(result, TOOLS) == cover and len(result.chapters) == 3
 
 
@@ -133,7 +133,7 @@ def test_other_formats(tmp_path, name, codec, container):
         assert isinstance(ID3(source).getall("TXXX:SERIES")[0], TXXX)
     target = convert(read_book(source, TOOLS), tmp_path / f"out.{container}",
                      OpusSettings(container=container), TOOLS)
-    check_voice_fields(read_book(target, TOOLS))
+    check_player_fields(read_book(target, TOOLS))
 
 
 @pytest.mark.parametrize("parts", [1, 4])

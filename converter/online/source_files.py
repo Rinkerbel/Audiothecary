@@ -27,7 +27,7 @@ from converter import ROOT
 from converter.online import lookup, sites
 
 NOT_PUBLIC = "Newer lookup sources cannot be looked for, because their address is not public"
-PLACE = "https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/sources/"
+PLACE = "https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/sources/"
 INDEX = "index.json"            # the names of the files there
 SCHEMES = ("https",)
 NAME = re.compile(r"[a-z][a-z0-9_]{0,60}\.py")

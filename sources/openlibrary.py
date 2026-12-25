@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Open Library (https://openlibrary.org) has the tables of contents of some printed books."""
 
 import re
@@ -30,9 +31,9 @@ def _name(entry):
 
 class OpenLibrary(Source):
     name = "Open Library"
-    version = 2
+    version = 3
     needs = 2
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/openlibrary.py")
     about = "Chapter names of some printed books"
     icon = "https://openlibrary.org/static/images/openlibrary-128x128.png"

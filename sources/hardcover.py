@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Hardcover (https://hardcover.app) knows books of all kinds. It needs a key of your own, which is free."""
 
 import re
@@ -18,9 +19,9 @@ EDITIONS = """query Editions($books: [Int!]!) {
 
 class Hardcover(Source):
     name = "Hardcover"
-    version = 3
+    version = 4
     needs = 2
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/hardcover.py")
     about = "The audiobook editions of books of all kinds. Needs your own free key"
     icon = "https://assets.hardcover.app/static/logos/hardcover-logo.jpeg"

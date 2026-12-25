@@ -14,24 +14,12 @@ __pycache__/
 /dist/
 /ffmpeg/build/
 *.spec
-/converter-parts.zip
 
-# What the app saves, and the loose files of older versions
+# What the app saves. The last two are the names from before the app was called Audiothecary.
 /Audiothecary data/
 /audiothecary-data/
 /Voice Audiobook Converter data/
 /voice-audiobook-converter-data/
-/settings.ini
-/settings.ini.lock
-/settings-old.ini
-/lookup-cache/
-/check-window/
-/edits.json
-/edits.tmp
-/converted.json
-/converted.tmp
-/cover-*
-/converter.log*
 
 # Unfinished conversions
 *.part

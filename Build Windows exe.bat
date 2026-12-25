@@ -14,7 +14,7 @@ if not exist "bin\ffmpeg.exe" (
 )
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements-build.txt || goto failed
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --windowed --icon "%cd%\converter\icon.ico" ^
-    --add-data "%cd%\converter\icon.ico;converter" --add-data "%cd%\bin;bin" --additional-hooks-dir "%cd%\hooks" --name "Audiothecary" ^
+    --add-data "%cd%\converter\icon.ico;converter" --add-data "%cd%\bin;bin" --add-data "%cd%\LICENSE;." --add-data "%cd%\licenses;licenses" --additional-hooks-dir "%cd%\hooks" --name "Audiothecary" ^
     --workpath build --specpath build --distpath dist app.py || goto failed
 echo.
 echo Done: %cd%\dist\Audiothecary.exe

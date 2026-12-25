@@ -549,7 +549,7 @@ def test_columns_window(window):
     dialog.table.item(last, 0).setText("Saga")
     dialog.table.item(last, 1).setText("series")
     dialog.accept()
-    # A tag that Voice shows is found like Voice finds it.
+    # A tag with a field of its own is found as that field.
     assert dialog.result() and dialog.fields[-1] == Field("Saga", "series")
 
 

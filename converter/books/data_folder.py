@@ -8,10 +8,11 @@ import tempfile
 import time
 from pathlib import Path
 
+from converter import told
+
 NAME = "Audiothecary data" if sys.platform == "win32" else "audiothecary-data"
 # From before the app was called Audiothecary.
 OLD_NAME = "Voice Audiobook Converter data" if sys.platform == "win32" else "voice-audiobook-converter-data"
-CHOSEN = "VOICE_CONVERTER_DATA"         # in the environment: another folder than the one next to the app
 # What older versions put next to the app, without a folder.
 LOOSE = re.compile(r"settings\.ini|settings-old\.ini|edits\.json|converted\.json|converter\.log(\.1)?|"
                    r"cover-[0-9a-f]{24}|lookup-cache|check-window|sources")
@@ -86,7 +87,7 @@ def find(app_folder, other, packed=hasattr(sys, "_MEIPASS")):
 
 def chosen():
     """The folder that the environment names, which is made if only itself is missing, or None."""
-    if not (place := os.environ.get(CHOSEN)):
+    if not (place := told("DATA")):
         return None
     folder = Path(place).resolve()
     folder.mkdir(exist_ok=True)

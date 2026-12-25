@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Seven Seas (https://sevenseasentertainment.com), for the audiobooks of its imprint Siren."""
 
 import re
@@ -50,9 +51,9 @@ def _description(about):
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 6
+    version = 7
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/sevenseas.py")
     about = "The audiobooks of Seven Seas. No chapter names."
     icon = "https://sevenseasentertainment.com/wp-content/uploads/2017/04/cropped-SS-1-180x180.jpg"

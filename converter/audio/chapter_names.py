@@ -1,4 +1,4 @@
-"""Changes many chapter names at once, and shows what the Voice player makes of a name. No window code in here."""
+"""Changes many chapter names at once. No window code in here."""
 
 import re
 
@@ -169,33 +169,3 @@ def move(names, step):
     if step >= 0:
         return ([""] * step + list(names))[:len(names)]
     return list(names[-step:]) + [""] * min(-step, len(names))
-
-
-# ---------------------------------------------------------------- what Voice shows
-
-# The same rules as in ChapterName.kt of Voice, as of December 2026.
-_ENDINGS = re.compile(r"\.(mp3|m4a|m4b|aac|ogg|oga|opus|flac|wav|wma|mka|mp4)$", re.IGNORECASE)
-_WORDS = ("chapter|track|part|disc|cd|kapitel|teil|chapitre|partie|capitulo|capítulo|capitolo|parte|"
-          "hoofdstuk|rozdział|kapitola|bölüm|глава|часть|розділ")
-_GENERIC = re.compile(rf"(?:(?:{_WORDS})[\s._:#-]*(\d*)|(\d+)[\s._:-]*(?:{_WORDS}))", re.IGNORECASE)
-_TRACK = re.compile(r"(?:0+(\d+)[\s._:)\]-]+(?![\s._:)\]-])|(\d+)(?:_+|\s*[:)\]-]+\s+))(?!\d)")
-
-
-def _number(match):
-    return next((int(group) for group in match.groups() if group), None)
-
-
-def in_voice(name, number, count):
-    """The name that Voice shows for a chapter, or an empty text if it only shows the number."""
-    if count <= 1:
-        return ""
-    name = _ENDINGS.sub("", name.strip()).strip()
-    if not any(c.isalpha() for c in name):
-        return ""
-    track = _TRACK.match(name)
-    if track and _number(track) == number:
-        name = name[track.end():]
-    generic = _GENERIC.fullmatch(name)
-    if not generic or _number(generic) not in (None, number):
-        return name
-    return ""

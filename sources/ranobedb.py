@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """RanobeDB (https://ranobedb.org) knows light novels, also as audiobooks. Its data is under the ODbL."""
 
 import re
@@ -34,9 +35,9 @@ def _people(editions, role, language):
 
 class RanobeDB(Source):
     name = "RanobeDB"
-    version = 3
+    version = 4
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/ranobedb.py")
     about = "Light novels, with their narrators and series"
     icon = "https://ranobedb.org/favicon.png"
