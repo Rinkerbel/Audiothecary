@@ -31,7 +31,7 @@ def _name(entry):
 
 class OpenLibrary(Source):
     name = "Open Library"
-    version = 3
+    version = 4
     needs = 2
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/openlibrary.py")
@@ -42,11 +42,15 @@ class OpenLibrary(Source):
     has_names = True
 
     def names(self, title, author, web):
-        query = {"title": title, "limit": 2, "fields": "key,title,edition_count"}
-        if author:
-            query["author"] = author
-        works = (web.json(ADDRESS + "/search.json", **query) or {}).get("docs") or []
-        found = []
+        # The site only finds a book with every word of the title, and with this author, so then with less.
+        writer, short = re.split(r"[;,&]| and ", author)[0].strip(), title.split(":")[0].strip()
+        found, works, by = [], [], ""
+        for words, by in dict.fromkeys([(title, writer), (short, writer), (title, ""), (short, "")]):
+            query = {"title": words, "limit": 2, "fields": "key,title,edition_count,author_name"}
+            if by:
+                query["author"] = by
+            if works := (web.json(ADDRESS + "/search.json", **query) or {}).get("docs") or []:
+                break
         for work in works:
             key = work.get("key") or ""
             if not re.fullmatch(r"/works/OL\w+", key):
@@ -54,14 +58,15 @@ class OpenLibrary(Source):
             for page in range(min(PAGES, -(-int(work.get("edition_count") or 1) // PER_PAGE))):
                 data = web.json(f"{ADDRESS}{key}/editions.json", limit=PER_PAGE, offset=page * PER_PAGE) or {}
                 for edition in data.get("entries") or []:
-                    found += self._list(edition, work.get("title") or "")
+                    found += self._list(edition, work.get("title") or "",
+                                        "" if by else ", ".join((work.get("author_name") or [])[:1]))
         # Real names are worth more than numbers, and the same list is often there several times.
         found.sort(key=lambda one: sum(bool(_ONLY_NUMBER.fullmatch(name)) for name in one.names) / len(one.names))
         seen = set()
         return [one for one in found if not (tuple(one.names) in seen or seen.add(tuple(one.names)))]
 
     @staticmethod
-    def _list(edition, title):
+    def _list(edition, title, author=""):
         entries = [entry for entry in edition.get("table_of_contents") or [] if isinstance(entry, (dict, str))]
         pairs = [(_name(entry), _seconds(entry.get("pagenum")) if isinstance(entry, dict) else None)
                  for entry in entries]
@@ -69,7 +74,7 @@ class OpenLibrary(Source):
         if len(pairs) < 3 or any(len(name) > 200 for name, _ in pairs):
             return []
         about = ", ".join(filter(None, [
-            edition.get("title") or title, *(edition.get("publishers") or [])[:1], str(edition.get("publish_date") or ""),
+            edition.get("title") or title, author and f"by {author}", *(edition.get("publishers") or [])[:1], str(edition.get("publish_date") or ""),
             *(language.get("key", "").rpartition("/")[2] for language in (edition.get("languages") or [])[:1])]))
         starts = [start for _, start in pairs]
         return [NameList(about, [name for name, _ in pairs], starts if None not in starts else [])]

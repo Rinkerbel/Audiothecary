@@ -59,41 +59,27 @@ def service_of(searcher):
     return next(service for service in (*SERVICES, ANTHROPIC) if service.key == searcher.key)
 
 
-@dataclass(frozen=True)
-class Wanted:
-    """The book that is asked about. All but the title can be empty."""
-    title: str
-    author: str = ""
-    narrator: str = ""
-    series: str = ""
-    part: str = ""
-
-
-def question(book):
-    """What both a model and the search in the browser are asked. Wrong tags must not be a reason to refuse."""
-    people = ""
-    if book.author or book.narrator:
-        named = " and ".join(filter(None, [book.author and f"{book.author} as the author",
-                                           book.narrator and f"{book.narrator} as the narrator"]))
-        people = (f" My audiobook names {named}, but those can be wrong or the wrong way round. Go by the title"
-                  f"{' and the series' if book.series else ''}, and do not refuse or ask because the people do not match.")
-    series = f", {f'part {book.part} of ' if book.part else 'of '}the series “{book.series}”" if book.series else ""
-    return (f"Find the table of contents of the book “{book.title}”{series} on the web.{people} List everything in it in the "
-            "right order, exactly as it is printed: all chapters, and every other part that has a name of its own, whatever "
-            "it is called. Examples are a prologue, interludes, side stories, an epilogue, an appendix and an afterword, but "
-            "there can be others. Do not leave such a part out, and do not ask or remark whether I want it. It has to be "
+def question(title, author):
+    """What both a model and the search in the browser are asked. Without a word about numbers, some models refuse if a
+    book has no other names."""
+    return (f"Find the table of contents of the book “{title}”{f' by {author}' if author else ''} on the web. List everything "
+            "in it in the right order, exactly as it is printed: all chapters, and every other part that has a name of its "
+            "own, whatever it is called. Examples are a prologue, interludes, side stories, an epilogue, an appendix and an "
+            "afterword, but there can be others. Do not leave such a part out, and do not ask or remark whether I want it. "
+            "In many books the chapters only have numbers. That is a complete answer too, so then list the numbers up to the "
+            "last chapter, such as Chapter 1, Chapter 2 and so on, with the other parts in their places. It has to be "
             "exactly this book and volume. Never make a name up.")
 
 
-def for_browser(book):
-    return question(book) + (
+def for_browser(title, author):
+    return question(title, author) + (
         " Answer with nothing but the list, in one code block, with one name on each line. No introduction, numbering of "
         f"your own, remarks, sources or questions before or after it. If you cannot find the list, answer only: {NOTHING}")
 
 
-def browser_address(place, book):
+def browser_address(place, title, author):
     """The page to open. The one of Google is its search with AI, which works without an account."""
-    asked = "&" + urllib.parse.urlencode({"q": for_browser(book)}) if place == "Google" else ""
+    asked = "&" + urllib.parse.urlencode({"q": for_browser(title, author)}) if place == "Google" else ""
     return PLACES[place] + asked
 
 
@@ -142,9 +128,9 @@ class _Until:
             raise Cancelled()
 
 
-def ask(searcher, key, model, book, stopped):
+def ask(searcher, key, model, title, author, stopped):
     """An Answer. Raises LookupFailed with a text for the user."""
-    text = question(book) + (
+    text = question(title, author) + (
         " Always search the web first, and only use what you find there. Answer with nothing but JSON like this: "
         '{"edition": "publisher and year", "chapters": ["first name", "second name"]}. '
         "If you did not find the list, chapters is empty.")
