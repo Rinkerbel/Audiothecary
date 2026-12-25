@@ -1,4 +1,4 @@
-"""Converts audiobooks to Opus or AAC for the Voice player. No window code in here.
+"""Converts audiobooks to Opus or AAC for audiobook players. No window code in here.
 
 ffmpeg encodes the audio and writes the chapters. mutagen writes the tags and the cover, because
 ffmpeg silently drops custom tags such as SERIES when it writes m4b. Every finished book is then
@@ -571,7 +571,7 @@ class Book:
     track_language: str = ""        # the code that the audio itself has
     tags: dict = field(default_factory=dict)        # what the converted book gets
     file_tags: dict = field(default_factory=dict)   # exactly what is in the file
-    added: dict = field(default_factory=dict)       # filled in from tags Voice does not read
+    added: dict = field(default_factory=dict)       # filled in from tags that many players do not read
     chapters: list = field(default_factory=list)    # (start in seconds, title)
     has_cover: bool = False
     file_has_cover: bool = False

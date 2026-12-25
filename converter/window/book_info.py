@@ -175,8 +175,8 @@ class Lines(QTextEdit):
 def audio_facts(book):
     """The codec with its profile and bitrate, and the sound that comes out."""
     codec = CODECS.get(book.codec, book.codec)
-    if book.codec == "aac" and book.profile:
-        codec += " " + book.profile
+    if book.codec == "aac" and book.profile:        # AAC-LC is the usual kind, HE-AAC and xHE-AAC are others
+        codec = book.profile if "AAC" in book.profile else f"{codec}-{book.profile}"
     kbps = f"{book.bitrate / 1000:.0f} kbps" if book.bitrate else ""
     rate = f"{book.sample_rate / 1000:g} kHz" if book.sample_rate else ""
     layout = book.channel_layout or (f"{book.channels} channels" if book.channels else "")
@@ -504,12 +504,12 @@ class BookInfo(QGroupBox):
         row, book = rows[0], books[0]
         notes, warnings = [], []
         if book.added:
-            notes.append("Filled in for Voice from other tags: " + ", ".join(
+            notes.append("Filled in from other tags: " + ", ".join(
                 f"{name} = {found[0]}" for name, found in book.added.items()))
         if book.part and not book.series:
-            warnings.append("Voice only shows a part together with a series.")
+            warnings.append("Many players only show a part together with a series.")
         if book.looks_swapped():
-            warnings.append("The author and narrator look swapped. Voice would show the narrator as "
+            warnings.append("The author and narrator look swapped. Players would show the narrator as "
                          "the author.")
         kinds = {path.suffix.lstrip(".").upper() for path in book.originals}
         values["Size"] = f"{' and '.join(sorted(kinds))}, {values['Size']}"

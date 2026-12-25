@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from converter.audio import engine
 
 KINDS = [("Text", "text"), ("Long text", "long"), ("Number", "number"), ("Date", "date")]
-# What Voice shows or searches. These have a name of their own, because Voice looks for each of them
-# in several tags. Here is the tag they are written to.
+# What players show or search. These have a name of their own, because each of them can be in several tags. Which ones, and
+# in which order, is as in the Voice player. Here is the tag they are written to.
 STORED_AS = {"title": "ALBUM", "author": "ARTIST", "narrator": "COMPOSER", "series": "SERIES",
              "part": "SERIES-PART"}
 VOICE_FIELDS = [*STORED_AS, "GENRE"]
@@ -61,7 +61,7 @@ def default_columns():
 
 
 def name_of(tag):
-    """The name for a tag that was typed, so that SERIES finds what Voice shows as the series."""
+    """The name for a tag that was typed, so that SERIES finds what is shown as the series."""
     tag = tag.strip().upper()
     return next((name for name, stored in STORED_AS.items() if stored == tag), tag)
 

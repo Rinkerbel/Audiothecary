@@ -2,7 +2,7 @@
 
 *The audiobook apothecary*
 
-Converts audiobooks to Opus or AAC for the Voice player and keeps the tags, chapters and cover.
+Converts audiobooks to Opus or AAC for audiobook players and keeps the tags, chapters and cover.
 
 ## Start it
 
@@ -46,8 +46,8 @@ cover, chapters and length), and one that does not match is reported as failed a
 
 **Encoder settings…** has both encoders, each with its own settings.
 
-- **Opus** is the usual choice. It sounds good for speech at 32 kbps, and Voice plays it.
-- **AAC** is for players that do not know Opus. It needs about 64 kbps. At 32 kbps, Opus sounds clearly better. AAC
+- **Opus** is the usual choice. It sounds good for speech at 32 kbps, and many players know it.
+- **AAC** is for players that do not know Opus. The app makes AAC-LC, the usual kind that plays everywhere. It needs about 64 kbps. At 32 kbps, Opus sounds clearly better. AAC
   always goes into an `.m4b` file. It keeps the sample rate of the original, up to 48 kHz, and mono stays mono.
   **Maximum bandwidth** leaves out the highest sounds, which leaves more of a low bitrate for the voice.
 
@@ -199,7 +199,7 @@ the list, right-click it and choose **Remove missing books**.
 - Put `\\` between several values of one tag. They are stored as separate values, and some players only
   show the first.
 - Several genres are separated with `;`, and several authors or narrators with a comma.
-- Tags that Voice does not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where it does.
+- Tags that many players do not read, such as `NARRATOR` or `SERIES INDEX`, are copied to where they look.
 
 ### The chapters of a book
 
@@ -298,19 +298,19 @@ the list, right-click it and choose **Remove missing books**.
   Under **More options** you can fill in your own price and limits, which then count for that model.
   The prices of OpenRouter are looked up when you choose it, and Groq tells the app how much your account can do in a day.
 - **Change names…** numbers with a pattern, finds and replaces, changes upper and lower case, removes characters or
-  moves the names to other chapters. It changes the selected chapters if there are several, or all. Voice puts a number
-  before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
+  moves the names to other chapters. It changes the selected chapters if there are several, or all.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
 - The arrows for undo and redo also go through the changes of the chapters. **Undo all** brings back the chapters of the file.
 
-### What is written for which app
+### What is written for which player
 
 All tags of the book are kept. These are added or written in another way, only in the converted file, and
 follow when you change the title, author, series or part:
 
 - **Voice:** the title as album, the author as artist, the narrator as composer, and `SERIES` with
-  `SERIES-PART`.
+  `SERIES-PART`. It plays Opus in `.m4b`, shows a part only together with a series, puts a number before every chapter and
+  leaves out of its name what only repeats that number. The chapter list shows such a name when you keep the mouse on it.
 - **Audiobookshelf:** in `.m4b` files, the publisher also as a tag with that name, and all genres in one tag with
   `;` between them. In `.opus` files each genre is a tag of its own. The date is only the year, because
   Audiobookshelf cannot use more, and the whole date is in `RELEASEDATE`. The app shows them as one.

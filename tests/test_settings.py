@@ -148,7 +148,7 @@ def test_details_of_books(window, m4b, tmp_path):  # noqa: F811
     window.table.selectRow(1)
     wait(lambda: " JPEG, " in window.info.text())
     text = window.info.text()
-    for part in ("Other", "Something\n\nlong", "AAC LC", "kHz", "M4B", str(other), " JPEG, "):
+    for part in ("Other", "Something\n\nlong", "AAC-LC", "kHz", "M4B", str(other), " JPEG, "):
         assert part in text
     window.table.selectAll()
     text = window.info.text()
