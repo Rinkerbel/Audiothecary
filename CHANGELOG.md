@@ -16,6 +16,8 @@ The text under a version becomes the text of its release on GitHub.
 - **You can type straight into the list,** as in a spreadsheet. Click a cell and type, and it replaces what was there. Enter or
   the arrow down saves it and goes to the same column of the next book, so that a row of dates is quickly typed. The cell
   has a thin line around it. Escape leaves it as it was, and a letter no longer jumps to another book.
+- A click on the heading **Status** puts the books that need you at the top: first what failed, then those with remarks. Finished
+  books are last, and another click turns it around.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is
   still there, but hidden until you choose it.
 - The details of a book say AAC-LC or HE-AAC, and the encoder settings say that the app makes AAC-LC, the usual kind.

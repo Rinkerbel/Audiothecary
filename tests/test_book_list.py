@@ -13,11 +13,13 @@ from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine
 from converter.books import book_list
+from converter.books.checks import Remark
 from converter.window import app
-from converter.window.table import MISSING, RED
+from converter.window.table import MISSING, RED, Row
 from test_app import cell, delete, drop, finish, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover, ffmpeg, m4b                         # noqa: F401  (a fixture)
 from test_join_window import split_book
+from test_lookup_dialog import make_book
 
 
 @pytest.fixture
@@ -256,3 +258,21 @@ def test_drives():
     away = Path("Q:/none/a.m4b") if os.name == "nt" else Path("/a.m4b")
     if os.name == "nt" and not os.path.exists("Q:/"):
         assert book_list.look(engine.Book(away))[0] == [away]
+
+
+def test_sorting_by_what_needs_somebody(window):  # noqa: F811
+    made = [("a", "Done", ()), ("b", "Ready", ()), ("c", "Ready", ("No cover.",)), ("d", "Converting, 5%", ()), ("e", "Failed", ()),
+            ("f", "Ready", ("No cover.", "No title.")), ("g", "Tags changed", ()), ("h", MISSING, ())]
+    rows = [Row(make_book(title=title), status, remarks=remarks) for title, status, remarks in made]
+    window.model.add(*rows)
+    column = next(n for n, one in enumerate(window.model.columns) if one.key == "status")
+    window.table.sortByColumn(column, Qt.AscendingOrder)
+    order = lambda: "".join(row.book.title for row in window.table.ordered_rows())
+    assert order() == "ehfcdbga"
+    window.table.sortByColumn(column, Qt.DescendingOrder)
+    assert order() == "agbdcfhe"
+    window.table.sortByColumn(column, Qt.AscendingOrder)
+    window._show_remarks(window.remark_check, [(rows[1].book, Remark("cover", "No cover."))])
+    assert order()[:3] == "ehb"             # at once, when something is found
+    for row in rows:
+        row.status = "Done"

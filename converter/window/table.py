@@ -82,6 +82,15 @@ def status(row):
     return row.status + (files if row.status == "Ready" else "")
 
 
+def by_need(row):
+    """Sorts by how much a book needs somebody: first what failed, then what Check books has something to say about, and
+    finished books last."""
+    kind = "attention" if look.needs_attention(row) else look.status_icon(row)
+    kinds = ["bad", "attention", "stopped", "busy", "waiting", "ready", "good"]
+    # Without how far it is, or books in work would keep changing places.
+    return kinds.index(kind), -len(row.remarks) if kind == "attention" else 0, row.status.split(",")[0]
+
+
 def joined_from(book, most=10):
     """The files of a joined book, for a tooltip."""
     names = [file.path.name for file in book.files]
@@ -143,7 +152,7 @@ FILE_COLUMNS = {
     "Size": (140, sizes, lambda r: r.book.size),
     "New size": (75, lambda r: size_text(r.new_size) if r.new_size else "~" + size_text(r.estimate),
                  lambda r: r.new_size or r.estimate),
-    "Status": (143, lambda r: status(r)),
+    "Status": (143, lambda r: status(r), by_need),
 }
 # Amounts end on one line, so that they can be compared. Other numbers are more like a name.
 AMOUNTS = {"length", "new size", "bitrate", "sample rate"}
@@ -770,6 +779,12 @@ class BookTable(QTableView):
 
     def first_column(self):
         return self.first
+
+    def sort_by_remarks(self):
+        """The remarks are in no cell, so the list does not see that they are other ones."""
+        column = self.horizontalHeader().sortIndicatorSection()
+        if 0 <= column < len(self.books.columns) and self.books.columns[column].key == "status":
+            self.sorter.invalidate()
 
     def set_columns(self, fields):
         """Change what columns there are, in this order. Those that stay keep their width."""

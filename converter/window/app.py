@@ -1730,8 +1730,11 @@ class Window(QMainWindow):
         for book, remark in found:
             if CheckDialog.entry(book, remark) not in hidden:
                 remarks.setdefault(id(book), []).append(remark.text)
+        before = [row.remarks for row in self.rows]
         for row in self.rows:
             row.remarks = tuple(remarks.get(id(row.book), ()))
+        if before != [row.remarks for row in self.rows]:
+            self.table.sort_by_remarks()
         self.table.viewport().update()
         self.series.viewport().update()
 
