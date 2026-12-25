@@ -10,9 +10,10 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, Q
 ROOT = Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
+from converter.audio import player
 from converter.online import source_files
 from converter.books import phone
-from converter.window import app, garbage, widgets, work
+from converter.window import app, garbage, sound, widgets, work
 
 garbage.start()
 work.Soon.PATIENCE = 30     # other tests run at the same time, and those about slow drives set it themselves
@@ -68,6 +69,13 @@ def own_modules():
         del sys.modules[name]
     sys.modules.update(before)
     source_files._Finder.folder = folder
+
+
+@pytest.fixture(autouse=True)
+def silence(monkeypatch):
+    """The recordings of the tests are loud noise, which nobody should hear from their speakers."""
+    monkeypatch.setattr(sound, "open_sink", lambda: None)
+    monkeypatch.setattr(player.Player, "play", lambda *_: pytest.fail("A test plays a clip"))
 
 
 @pytest.fixture(autouse=True)
