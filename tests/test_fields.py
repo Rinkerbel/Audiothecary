@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 from test_app import window  # noqa: F401
 from test_lookup import make_book
 from converter.audio import engine
+from converter.books import history
 from converter.books.edits import EditStore
 from converter.books.fields import default_columns, default_fields
 from converter.online import lookup
@@ -46,6 +47,58 @@ def test_every_column_from_empty(window, tmp_path, name):  # noqa: F811
     assert again.get(name) == value
     assert window.model.setData(cell(window, name), "") and book.get(name) == ""
     assert book.tags == {} and not book.is_edited()
+
+
+NUMBERED = {"PART": ["3"], "SERIES-PART": ["3"], "SERIES INDEX": ["3"], "BOOKNUMBER": ["3"]}
+
+
+@pytest.mark.parametrize("tags", [
+    {"SERIES": ["S"], "PART": ["3"]}, {"PART": ["3"]}, {"SERIES INDEX": ["3"], "PART": ["4"]}, NUMBERED,
+    {"SHOW": ["S"], "EPISODE_ID": ["3"]}, {"SHOW": ["S; T"], "PART": ["3"], "MOVEMENTNAME": ["Other"], "MOVEMENT": ["9"]},
+    {"MOVEMENTNAME": ["S"], "MOVEMENT": ["3/7"]}, {"GROUPING": ["Fiction; S #3"]},
+    {"SERIES": ["S"], "SHOW": ["Other"], "EPISODE_ID": ["9"], "GROUPING": ["Other #9"]},
+    {"TITLE": ["T", "U"]}, {"TITLE": ["Chapter 1"], "ALBUM": ["T"]},
+    {"ARTIST": ["A"], "AUTHOR": ["A"], "ALBUMARTIST": ["A"], "COMPOSER": ["N"], "NARRATOR": ["N"]},
+    {"DATE": ["2020"], "RELEASEDATE": ["2021-02-03"], "PUBLISHDATE": ["2022"]},
+    {"RELEASEDATE": ["2020-02-03"], "DATE": ["2020"], "PUBLISHDATE": ["2020-02-03"]},
+    {"PUBLISHER": ["P"], "LABEL": ["Q"], "ORGANIZATION": ["P"]}, {"DESCRIPTION": ["D"], "LONGDESCRIPTION": ["D and more"]},
+], ids=lambda tags: "+".join(tags))
+def test_removing_other_tags_changes_no_field(window, tags):  # noqa: F811
+    """One by one and all at once, in one book and in two, and undoing it brings back what was there."""
+    def book():
+        return engine.Book(engine.Path("x.m4b"), tags=copy.deepcopy(tags), file_tags=copy.deepcopy(tags))
+    names = [field.name for field in default_fields()]
+    for count in (1, 2):
+        first = TagEditor([book() for _ in range(count)], window, default_fields())
+        others = [name for name, *_ in first._rows()]
+        for chosen in [[name] for name in others] + [others]:
+            books = [book() for _ in range(count)]
+            rows, before = [Row(one) for one in books], [{name: one.get(name) for name in names} for one in books]
+            steps = history.History(rows)
+            for row in rows:
+                row.known = history.State.of(row.book)
+            editor = TagEditor(books, window, default_fields())
+            editor.others.clearSelection()
+            editor.others.setSelectionMode(editor.others.SelectionMode.MultiSelection)
+            for number, (name, *_) in enumerate(editor._rows()):
+                if name in chosen:
+                    editor.others.selectRow(number)
+            editor.remove_tags()
+            assert len(editor.done_steps) == bool(chosen)
+            editor.accept()
+            assert [{name: one.get(name) for name in names} for one in books] == before, chosen
+            assert not any(name in one.tags for name in chosen for one in books)
+            steps.edited(rows)
+            steps.go()
+            assert all(one.tags == tags for one in books)
+
+
+@pytest.mark.parametrize("tag", NUMBERED)
+def test_an_empty_part_is_empty_everywhere(tag):
+    for series in ({}, {"SERIES": ["S"]}):
+        book = engine.Book(engine.Path("x.m4b"), tags={**series, "PART": ["3"], tag: ["3"]})
+        book.set("part", "")
+        assert book.part == "" and book.tags == series
 
 
 @pytest.mark.parametrize("order", permutations(["title", "series", "part"]))

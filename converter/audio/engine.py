@@ -682,6 +682,8 @@ class Book:
                     self._put(tag, [])
             self._put("SERIES", [series] if series else [])
             self._put("SERIES-PART", [part] if part else [])
+        elif not values and name not in VARIANTS:
+            self._remove(name)
         else:
             # The same thing can be in several tags, or only the year of a date.
             before = self.get(name)
@@ -689,6 +691,15 @@ class Book:
                     if before.startswith(SEPARATOR.join(self.tags[tag]))]
             for tag in same or [name]:
                 self._put(tag, values)
+
+    def _remove(self, name):
+        """Take out one tag. What the fields of Voice showed because of it moves to their own tags."""
+        title, series, old = self.title, (self.series, self.part), self.tags.pop(name, [])
+        if self.title != title:
+            self._put("ALBUM", old)
+        if (self.series, self.part) != series:
+            for tag, text in zip(("SERIES", "SERIES-PART"), series):
+                self._put(tag, [text] if text else [])
 
     def _put(self, name, values):
         if values:

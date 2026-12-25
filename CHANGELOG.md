@@ -117,6 +117,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one, with the next part.
   Keep the mouse on it to see which volume that is.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
+- **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
+  in the field, in its own tag.
 
 **Online lookup**
 
