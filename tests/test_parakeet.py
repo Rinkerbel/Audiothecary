@@ -120,7 +120,7 @@ def test_the_window_says_that_it_does_not_know_a_language(listener, monkeypatch)
     listener.choose_model(PARAKEET)
     assert "does not know" not in listener.told()
     listener.language.setCurrentIndex(listener.language.findData("ja"))
-    assert "Parakeet v3 does not know the language of this book" in listener.told()
+    assert "Parakeet v3 does not know Japanese" in listener.told()
     dialog = ModelsWindow(listener)
     assert dialog.model is PARAKEET and dialog.stated_title.text() == "In general"
     dialog.done(0)

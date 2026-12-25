@@ -1,12 +1,13 @@
 """What is known of the words of a book, with about when each of them is said. No window code in here."""
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from converter.audio.listening import heading
 
+AROUND = 30         # seconds around a piece in which its pauses can matter
 LONGEST = 28        # seconds that Whisper can take at a time, with a little to spare
 OVERLAP = 3         # seconds that a further piece shares with what is known, so that no word is cut in two
 TAIL = 30           # words on both sides that are compared to find where two pieces meet
@@ -345,7 +346,10 @@ class Transcript:
 
         The words at its edges can be cut in two, so they are left out, unless it begins_well or is the last of the book.
         """
-        words = getattr(text, "words", None)
+        words, known = getattr(text, "words", None), bool(pauses)
+        # Only those nearby, because a long book has thousands of them.
+        pauses = pauses and pauses[max(0, bisect_right(pauses, start - AROUND, key=lambda pause: pause.end) - 1):
+                                   bisect_right(pauses, end + AROUND, key=lambda pause: pause.start) + 1]
         if not text.strip() or sound_in(start, end, pauses) < LEAST:
             new = Run(start, end)
         elif words is None:
@@ -361,8 +365,8 @@ class Transcript:
             if len(new.words) > 2 and new.words[-1][0] > end - EDGE[1] and not last and not in_pause(end, pauses):
                 new.end = new.words.pop()[0]
         added = self.join(new)
-        for run in self.runs:       # only now it is known how long nobody speaks after the last word of a piece
-            if pauses and run.start < end and run.end > start:
+        for run in self._near(start, end):       # only now it is known how long nobody speaks after the last word of a piece
+            if known and run.start < end and run.end > start:
                 first = next((n for n, (time, _) in enumerate(run.words) if time >= start - SLACK), len(run.words))
                 run.words[first:] = without_music(run.words[first:], run.words[first][0] if first < len(run.words) else start,
                                                   run.end, pauses, end)
@@ -371,10 +375,11 @@ class Transcript:
     def join(self, new):
         """Another run, of which the words that were known already stay. Says whether anything is new."""
         start, end = new.start, new.end
-        if any(run.start <= start + 0.01 and run.end >= end - 0.01 for run in self.runs):
+        near = self._near(start, end)
+        if any(run.start <= start + 0.01 and run.end >= end - 0.01 for run in near):
             return False
-        kept = []
-        for run in self.runs:
+        kept, first = [], bisect_left(self.runs, start - 1, key=lambda run: run.end)
+        for run in near:
             if abs(run.end - new.start) < 0.05:
                 new = Run(run.start, new.end, run.words + new.words, run.guessed or new.guessed)
             elif abs(run.start - new.end) < 0.05:
@@ -386,8 +391,13 @@ class Transcript:
             elif run.end > new.end:
                 new = _joined(new, run)
             # What is left is a run inside the new one, which has the words around it too.
-        self.runs = sorted([*kept, new], key=lambda run: run.start)
+        self.runs[first:first + len(near)] = sorted([*kept, new], key=lambda run: run.start)
         return True
+
+    def _near(self, start, end):
+        """The runs that can touch this stretch."""
+        return self.runs[bisect_left(self.runs, start - 1, key=lambda run: run.end):
+                         bisect_right(self.runs, end + 1, key=lambda run: run.start)]
 
     def add_heard(self, memory, pauses=()):
         """What finding chapters by listening heard: {engine: {Spot: Heard}}. The last engine is the best one."""

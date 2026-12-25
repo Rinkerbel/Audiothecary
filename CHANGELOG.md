@@ -29,7 +29,9 @@ The text under a version becomes the text of its release on GitHub.
   of a detail and its whole text.
 - **The chapters of the selected book are shown as a strip,** each as wide as it is long. Very short ones stay wide
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
-- The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
+- **Converting uses the pauses that are known already.** A long book is encoded in several parts, which are cut in pauses. If you
+  snapped its chapters to pauses or let the app listen to it before, it does not look for them again.
+- The covers in the list are there at once at the next start, and no longer appear one by one. The app keeps small copies of them in its data folder, for
   the books in the list.
 - **The data folder stays much smaller.** Each cover is kept only once, exactly as it was, and its space is free again when you
   choose another one. Your library moves to this by itself at the next start.
@@ -41,6 +43,7 @@ The text under a version becomes the text of its release on GitHub.
 - No small white window flashes any more when **Fill in from files** and a few other windows open.
 - There is one bar for the progress of everything, only while there is work. Each book has its own in the list, with
   its parts.
+- What moves no longer stutters while books are converted, above all in the library view with many books.
 - **Stop works at once in every step,** also while the app reads or measures a file, looks for quiet moments,
   joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
   finished book in its place is not interrupted.
@@ -163,6 +166,11 @@ The text under a version becomes the text of its release on GitHub.
 - **The language of a book is worked out once.** If a book has no language and you choose none, Whisper used to guess it again for
   every short piece, and not always the same one. Now some pieces decide it for the whole book.
 - **A last chapter that was missed is looked for,** also if it begins long before the end of the book.
+- **If you stop halfway, the chapters that were found until then can be used,** for one book and for several.
+- **After listening to several books, there is a list of the places to look at.** A double click opens that chapter in the chapter
+  editor. A title that was left out, or that may be the first sentence of the chapter, is now in it too.
+- The window no longer stands still at the end of a round, or after listening to a long book.
+- **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

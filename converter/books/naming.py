@@ -14,8 +14,8 @@ PLACES = {"author": "Author", "series": "Series", "part": "Part", "title": "Titl
           "narrator": "Narrator", "genre": "Genre", "publisher": "Publisher", "asin": "ASIN", "isbn": "ISBN"}
 # Without a series, the first one only leaves the title.
 # A part gets zeros in front of it, so that names sort well: as many as its series needs, or as many as a part of one digit
-# gets here. Part 10 is as long as 01, so it has one less. In patterns that were saved before, :00 is 01 and :000 is 001.
-_PART = re.compile(r"part:(?:\d|0{2,3})", re.ASCII)
+# gets here. Part 10 is as long as 01, so it has one less.
+_PART = re.compile(r"part:\d", re.ASCII)
 PARTS = "{part:0} gives 1, {part:1} gives 01, {part:2} gives 001"
 FILE_NAMES = ["{series} {part} - {title}", "{title}", "{author} - {title}", "{author} - {series} {part} - {title}",
               "{part} - {title}"]
@@ -53,6 +53,8 @@ def about_unknown(text):
     """What is wrong with the first of them, or an empty text."""
     if not (wrong := unknown(text)):
         return ""
+    if old := re.fullmatch(r"\{part:(00+)\}", wrong[0], re.IGNORECASE):     # as it was once written
+        return f"{wrong[0]} is not known. Write {{part:{len(old[1]) - 1}}} for a part such as {'1'.zfill(len(old[1]))}."
     zeros = " The number of zeros goes behind a part, such as {part:1} for 01." if ":" in wrong[0] else ""
     return f"{wrong[0]} is not known.{zeros}"
 
@@ -98,7 +100,7 @@ def _value(book, name, digits=Digits()):
     else:
         text = book.get(name_parser.PLACES[name])
         if name == "part":
-            text = padded(text, int(form) + 1 if len(form) == 1 else len(form) or digits(book))
+            text = padded(text, int(form) + 1 if form else digits(book))
     return " ".join(re.sub("[\ue000-\uf8ff]", "", UNSAFE.sub(" ", text)).split())
 
 

@@ -2,6 +2,7 @@
 
 import math
 import re
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -324,6 +325,26 @@ class _Task:
             self.shares.append(self.forecast.share())
         return found, result, None
 
+    def so_far(self, book, known, memory, names=(), openings=()):
+        """(pauses, result, None) from only what was heard until it was stopped, without listening."""
+        found = known or kept_pauses.load(book)
+        if found is None:
+            return None, None, None
+        language = memory.get("language") or ""
+
+        def heard_by(engine):
+            pieces = memory.get(engine.name, {})
+            return lambda spots, progress: [pieces.get(spot, "") for spot in spots]
+        engine = self._engine(book, self.model, language)
+        better = heard_by(self._engine(book, self.better, language)) if self.better else None
+        thorough = listening.Thorough(better, lambda progress: memory.get("voiceless")) if self.missing else None
+        result = listening.find(found, book.duration, heard_by(engine), words=self.words, names=names, thorough=thorough,
+                                language=engine.language, openings=openings)
+        if engine.language in ("", "en"):
+            result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
+        result.heard, result.places = [(mark, text) for mark, text in result.heard if text], []
+        return found, result, None
+
     def _to_jingle(self, book, result, found, tools, tell):
         """All chapters start before the jingle, or all after it."""
         starts = [start for start, _ in result.chapters if start]
@@ -377,6 +398,8 @@ class ListenDialog(QDialog):
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
         self.tried = {}             # what the window with the models found out about the programs
         self.row = 0                # of the book that it works on
+        self.looking_back = Work(self)      # for those chapters
+        self.half_way = None        # what shows the chapters that were found until it was stopped
         self.asking = False         # whether the work is only the list of models
         self.forecast = None        # how long the run takes
         self.stage.connect(self._show_stage)
@@ -483,7 +506,7 @@ class ListenDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         buttons = QHBoxLayout()
         buttons.addStretch()
-        self.use_likely = self._button("Use these chapters", self.take_likely)
+        self.use_likely = self._button("Use these chapters", self._take)
         for button in (self.use_likely, self.go, self.cancel):
             button.setAutoDefault(False)
             buttons.addWidget(button)
@@ -786,6 +809,7 @@ class ListenDialog(QDialog):
         return speed.Speed(1, usual * 1.4), speed.Speed(3, usual * 3), False
 
     STOPPED = "Stopped. What was heard so far is kept, so the next time it goes on from there."
+    ROOM = QSize(720, 640)      # while it listens, so that the window does not grow along with what it shows
 
     def _length(self):
         return self.book.duration
@@ -928,10 +952,10 @@ class ListenDialog(QDialog):
                 yield Fact("download", "Before you start", "Get the model" if not self.shelf.model(model) else "Get the program",
                            "", f"{model} is not downloaded yet." if not self.shelf.model(model) else
                            f"Nothing is downloaded yet that works with: {card_name(self.card)}.")
-            unknown = [language for language in self.languages() if not heard_right.knows(self.local_model.currentData(), language)]
-            if unknown:
+            if unknown := self._unknown():
                 yield Fact("attention", "Before you start", "Choose another model", "",
-                           f"{self.local_model.currentData()} does not know the language of this book.")
+                           f"{self.local_model.currentData()} does not know {' and '.join(unknown)}. Another language is also fine, "
+                           "if that is the one of the book.")
             if searching:
                 yield searching
             yield Fact("private", "Privacy", "Stays here", "", "Nothing leaves this computer")
@@ -1075,7 +1099,7 @@ class ListenDialog(QDialog):
         if can:
             layout.setSizeConstraint(QLayout.SetMinimumSize)
             self.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
-            self.resize(size.expandedTo(QSize(0, 520)))
+            self.resize(size.expandedTo(self.ROOM))
         else:
             layout.setSizeConstraint(QLayout.SetFixedSize)
 
@@ -1099,7 +1123,9 @@ class ListenDialog(QDialog):
         self.form.setRowVisible(self.model_line, not local and service.kind != "deepseek")
         self.form.setRowVisible(self.address_line, not local and not service.base)
         self.form.setRowVisible(self.key_line, not local)
-        self.use_likely.setVisible(bool(self.likely) and not busy)
+        stopped = self.half_way is not None and self.result_ is not None and bool(self.result_.chapters)
+        self.use_likely.setVisible((bool(self.likely) or stopped) and not busy)
+        self.use_likely.setEnabled(True)
         if self.likely:
             self.use_likely.setEnabled(not self.likely.problem)
         self._show_more()
@@ -1115,7 +1141,7 @@ class ListenDialog(QDialog):
         self.cancel.setText("Stop" if busy else "Cancel")
         self.go.setText("Listen again…" if self.likely else "Choose what to download…" if not self.must_install and self._needed() else "Start")
         if local:
-            ready = not self.must_install
+            ready = not self.must_install and bool(self._needed() or not self._unknown())
         else:
             has_key = bool(self.key.text().strip())
             self.get_key.setVisible(bool(service.keys))
@@ -1141,11 +1167,16 @@ class ListenDialog(QDialog):
             return
         known, book, memory, names = self.pauses, self.book, self.memory, self.names.currentData() or []
         check, openings = self.chapters if self.checks else (), self.openings.get(tuple(names), ())
+        ended = threading.Event()
+        self.half_way = None if check else lambda: self._show_so_far(task, ended, names, openings)
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             task.tell_heard = self._hearer(stopped)
-            return task.listen(book, known, memory, tools, tell, names, check, openings)
+            try:
+                return task.listen(book, known, memory, tools, tell, names, check, openings)
+            finally:
+                ended.set()
 
         def then(answer, problem):
             if answer:
@@ -1171,6 +1202,26 @@ class ListenDialog(QDialog):
         self._drop_likely()
         self._say_start(task, [book], check)
         self._begin(job, then, names if not check else [name for _, name in check])
+
+    def _show_so_far(self, task, ended, names, openings):
+        """After Stop: the chapters that were found until then can be used."""
+        book, known, memory = self.book, self.pauses, self.memory
+
+        def job(*_):
+            ended.wait(10)          # it still keeps the last pieces that it heard
+            return task.so_far(book, known, memory, names, openings)
+
+        def then(answer, problem):
+            if answer and answer[0]:
+                self.pauses, result, _ = answer
+                if result.chapters:
+                    self.result_ = replace(result, note=f"It was stopped halfway. {result.note}")
+                    self.note.setText(f"{self.STOPPED} {len(result.chapters)} chapters were found until then.")
+            self._refresh()
+        self.looking_back.start(job, then)
+
+    def _take(self):
+        self.take_likely() if self.likely else self.accept()
 
     def _show_likely(self):
         """The list takes the place of the settings, which can be shown again with the button for another try."""
@@ -1219,6 +1270,12 @@ class ListenDialog(QDialog):
         chosen = self.language.currentData()
         return [speech.language_of(audio_language(book)) for book in self._books()] if chosen is None else [chosen]
 
+    def _unknown(self):
+        """The names of the languages that the chosen model on this computer cannot hear."""
+        names = languages_by_name()
+        return sorted({names.get(language, language) for language in self.languages()
+                       if not heard_right.knows(self.local_model.currentData(), language)})
+
     def _books(self):
         return [self.book]
 
@@ -1251,7 +1308,8 @@ class ListenDialog(QDialog):
         return ""
 
     def _begin(self, job, then, names=()):
-        self.asking = False
+        self.asking, self.result_ = False, None
+        self.looking_back.stop()
         self.note.setText("")
         self.stage_name, self.stage_began, self.shows_left = "", 0, False
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast)
@@ -1280,7 +1338,10 @@ class ListenDialog(QDialog):
             if not self.asking:
                 journal.say(f"Stopped: {self.stage_name or 'listening'}")
             self.work.stop()
-            self.note.setText("" if self.asking else self.STOPPED)
+            was_listening = not self.asking
+            self.note.setText(self.STOPPED if was_listening else "")
+            if was_listening and self.half_way:
+                self.half_way()
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
         else:
@@ -1290,6 +1351,7 @@ class ListenDialog(QDialog):
         if self.likely:
             self.likely.stop()
         self.live.end()
+        self.looking_back.stop()
         self.looking.stop()
         self.pricing.stop()
         super().done(result)

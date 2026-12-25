@@ -55,6 +55,7 @@ GRID = 2                # seconds between the places where such a piece is then 
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
 LONGEST_JINGLE = 60     # seconds
+NOT_ITS_MUSIC = 2       # seconds of silence after music
 A_SOUND = 0.5           # seconds. Shorter ones are breaths and clicks, and no part of a jingle
 ANNOUNCED = 3           # seconds in which "Chapter 12" is said, before the silence after it
 NEAR = 60               # seconds from a chapter that the book has, in which its real start is looked for
@@ -540,9 +541,19 @@ def at_jingle(starts, voiceless, pauses, before):
                 sounds.append((at, pause.start))
                 at = pause.end
             sounds = [(one, two) for one, two in [*sounds, (at, part.end)] if two - one >= A_SOUND]
+            # What ends long before the speech belongs to the chapter before it. Music of this one runs into the speech.
+            jingle, end = [], part.end
+            for one, two in reversed(sounds):
+                if end - two >= NOT_ITS_MUSIC:
+                    break
+                jingle.insert(0, (one, two))
+                end = one
+            sounds = jingle
             if sum(two - one for one, two in sounds) >= MUSIC:
                 new = sounds[0][0] - BEFORE_SPEECH if before else part.end - BEFORE_SPEECH
                 new = round(max(part.start, new), 3)
+                # Before the music is never later, and after it never earlier. Then the sounds are something else, such as effects.
+                new = min(start, new) if before else max(start, new)
         if new > last + 1 and abs(new - start) > 0.3:
             found[start] = new
         last = found.get(start, start)
@@ -761,6 +772,15 @@ def titled(heads):
     return [f"{head.name}: {head.short}" if head.short and share >= SURELY_TITLED else head.name for head in heads], 0
 
 
+def _unsure_title(head, name):
+    """What to say about a title that may be the first sentence of the chapter, or the other way around."""
+    if head.bare and head.bare == name:
+        return f"“{head.name.removeprefix(head.bare).strip(' :')}” was left out of the name, because most chapters have no title."
+    if head.short and name.endswith(f": {head.short}") and (len(head.short.split()) > FIRST_WORDS or _PRONOUN.match(head.short)):
+        return "The title may also be the first sentence of the chapter."
+    return ""
+
+
 def _why(head, lost, names=()):
     """Why a chapter is not sure. lost has the numbers that are missing before it, if there are any."""
     why = [] if head.sure else ["Only a number was heard here, without a word such as “chapter”."]
@@ -782,7 +802,12 @@ def result_of(hits, duration, names=()):
     after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
     doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
                 if not head.sure or start in after_gap}
-    given, dropped = ([head.name for _, head in found], 0) if names else titled([head for _, head in found])
+    heads = [head for _, head in found]
+    given, dropped = ([head.name for head in heads], 0) if names else titled(heads)
+    if not names and not names_first(heads):
+        for (start, head), name in zip(found, given):
+            if title := _unsure_title(head, name):
+                doubtful[start] = f"{doubtful.get(start, '')} {title}".strip()
     chapters = [(start, name) for (start, _), name in zip(found, given)]
     if chapters[0][0] <= OPENING:
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
@@ -864,12 +889,18 @@ class _Search:
         if names:
             self.listed = Names(names, self.words, openings)
         self.heard, self.texts, self.unsure = set(), [], set()
-        self.links, self.with_list = [], False
+        self.links, self.with_list, self.heads = [], False, {}
 
     def hits(self, by):
-        return [(mark, head) for mark, text in self.texts if (head := (
-            self.words.heading(text, number) if (number := self.numbers.get((mark, text))) and by == self.words.heading
-            else by(text)))]
+        found = []
+        for mark, text in self.texts:
+            number = self.numbers.get((mark, text), 0) if by == self.words.heading else 0
+            key = by, mark, text, number
+            if key not in self.heads:       # it is asked for again after every round
+                self.heads[key] = self.words.heading(text, number) if number else by(text)
+            if head := self.heads[key]:
+                found.append((mark, head))
+        return found
 
     @property
     def by(self):
