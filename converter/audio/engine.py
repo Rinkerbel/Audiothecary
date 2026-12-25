@@ -1215,7 +1215,7 @@ def _keep_both(new, target):
 
 
 # What happens to a book besides the encoding.
-PREPARING, SEARCHING = "Preparing", "Finding quiet moments"
+PREPARING, SEARCHING = "Preparing", "Finding pauses"
 JOINING, WRITING = "Joining the parts", "Writing the tags"
 CHECKING, REPLACING = "Checking", "Replacing the original"
 STAGES = PREPARING, SEARCHING, JOINING, WRITING, CHECKING, REPLACING
@@ -1223,7 +1223,7 @@ UPDATING = "Updating"           # only the tags, which has no figure for how far
 
 
 def convert(book, target, settings, tools, progress=None, cancelled=None,
-            parts=1, pool=None, log=None, queued=None, debug=False, stage=None, over_copy=False):
+            parts=1, pool=None, log=None, queued=None, debug=False, stage=None, over_copy=False, pauses=()):
     """Convert one book and check the result. The original is only ever read.
 
     progress is called with a list of (seconds done, seconds in total), one for every part that is
@@ -1232,7 +1232,7 @@ def convert(book, target, settings, tools, progress=None, cancelled=None,
     pool. log gets lines of text, and with debug also the commands and all that ffmpeg says. debug
     can be a function, which is asked every time, so that it can change while a book is converted.
     stage is called with the names in STAGES. Encoding only calls progress. over_copy says that what is at target is a copy
-    of the original from copy_with_tags, which may be replaced.
+    of the original from copy_with_tags, which may be replaced. pauses are those of the whole book, if they are known already.
     """
     tools = tools.until(cancelled, log)
     _refuse_originals(book, target)
@@ -1245,7 +1245,7 @@ def convert(book, target, settings, tools, progress=None, cancelled=None,
         raise ConversionError("The original has the name of a temporary file. Rename it first.")
     log, queued = log or (lambda text: None), queued or (lambda: None)
     stage = stage or (lambda name: None)
-    job = _Job(book, settings, tools, progress, log, debug, stage)
+    job, as_read = _Job(book, settings, tools, progress, log, debug, stage), book
     try:
         stage(PREPARING)
         split = parts > 1 and can_split(book)
@@ -1259,6 +1259,7 @@ def convert(book, target, settings, tools, progress=None, cancelled=None,
                 job.book = _measured(replace(book, files=[replace(book)]), tools, pool)
             split = job.book.files[0].measured["places"] == EXACT
             book = replace(book, duration=job.book.duration, chapters=job.book.chapters)
+        job.pauses = _pauses_as_measured(as_read, job.book, pauses)
         what = f"{len(book.files)} files in {book.path.parent}" if book.files else book.path
         log(f"Input: {what}, {book.codec} {book.bitrate // 1000} kbps, "
             f"{_clock(book.duration)}, {len(book.chapters)} chapters")
@@ -1549,6 +1550,7 @@ class _Job:
     log: object
     debug: object = False
     stage: object = lambda name: None
+    pauses: list = ()       # (start, end) of those that are known
 
     @property
     def debugging(self):
@@ -1953,6 +1955,29 @@ def count_parts(seconds, processes):
     return max(1, min(processes, int(seconds // SHORTEST_PART)))
 
 
+def _pauses_as_measured(book, measured, pauses):
+    """(start, end) of the pauses in the book with its exact length. They were found with the lengths that the files claim.
+
+    In a file whose claim is wrong, a jump lands in another place too, so what was found there does not count.
+    """
+    if not measured.files:
+        return [(pause.start, pause.end) for pause in pauses]
+    found, before, rate = [], 0, measured.sample_rate
+    for old, new in zip(book.files or [book], measured.files):
+        start, end = new.measured["start"] / rate, new.measured["end"] / rate
+        if abs(end - start - old.duration) < 0.1:
+            found += [(pause.start + start - before, pause.end + start - before) for pause in pauses
+                      if before <= pause.start and pause.end <= before + old.duration]
+        before += old.duration
+    return found
+
+
+def _in_pause(job, around, reach):
+    """The middle of the longest known pause within so many seconds, or None."""
+    near = [(end - start, (start + end) / 2) for start, end in job.pauses if abs((start + end) / 2 - around) <= reach]
+    return max(near)[1] if near else None
+
+
 def _quiet_moment(job, around, reach=10):
     """The quietest moment within so many seconds, so that a cut never lands inside a word."""
     start = max(0, around - reach)
@@ -1977,12 +2002,13 @@ def _encode_in_parts(job, target, count, pool, queued):
     """
     frame, step, run_up = job.settings.cutting(job.book.sample_rate)
     grid, aac = step * frame, job.settings.codec == "aac"
-    job.stage(SEARCHING)
+    # Less than half the way to the next cut, so that they always stay in order.
+    reach = min(10, 0.45 * job.length / count)
+    known = {place: _in_pause(job, place, reach) for place in (job.length * i / count for i in range(1, count))}
+    if None in known.values():
+        job.stage(SEARCHING)
     with job.step(SEARCHING):
-        # Less than half the way to the next cut, so that they always stay in order.
-        reach = min(10, 0.45 * job.length / count)
-        moments = pool.map(lambda i: _quiet_moment(job, job.length * i / count, reach),
-                           range(1, count))
+        moments = pool.map(lambda place: _quiet_moment(job, place, reach) if known[place] is None else known[place], known)
         starts = _with_fewer_files(
             job.book, [0] + [round(moment / grid) * grid for moment in moments], grid, run_up * frame)
         count = len(starts)

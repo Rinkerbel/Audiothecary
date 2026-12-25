@@ -92,9 +92,13 @@ def test_progress_only_paints_its_cell(books, counted):
     changes.clear()
     books.model.refresh(row)
     books.model.refresh()
-    assert [change for change in changes if change[2:] != (status, status)] == [
-        (2, 2, 0, len(books.model.columns) - 1)]        # its colours can be different
+    assert set(changes) == {(2, 2, status, status)}
     assert counted["rows"] == 2 + len(books.rows)
+    for one in ("Failed", "Ready"):         # with a colour behind the whole row, and without it again
+        changes.clear()
+        row.status = one
+        books.model.refresh(row)
+        assert changes == [(2, 2, 0, len(books.model.columns) - 1)]
 
 
 def test_the_list_shows_every_change(books):

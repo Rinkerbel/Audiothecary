@@ -45,7 +45,7 @@ class Row:
     there: bool = False         # whether it has a converted file
     copied: object = None       # without one, the copy of its original that only got other tags
     remarks: tuple = ()         # what Check books says about it
-    colored: str = ""           # the status that the list shows
+    colored: str = ""           # the status that the list shows with a colour behind the whole row
     known: object = None        # what the book had after the last edit, see history.py
 
     def __post_init__(self):
@@ -368,8 +368,8 @@ class BookModel(QAbstractTableModel):
             row = self.rows[place]
             old, new = self.cells.get(row), self._work_out(row)
             self.cells[row] = new
-            colored, row.colored = row.colored, row.status
-            if old is None or colored != row.status:
+            colored, row.colored = row.colored, row.status if row.status in ROW_BRUSHES else ""
+            if old is None or colored != row.colored:
                 changed.append((place, 0, len(self.columns) - 1))
             elif old != new:
                 columns = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]

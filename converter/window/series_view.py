@@ -153,9 +153,27 @@ class SeriesView(QAbstractScrollArea):
         self.soon = QTimer(self, singleShot=True, interval=0)
         self.soon.timeout.connect(self.arrange)
         model = table.books
-        for changed in (model.rowsInserted, model.modelReset, model.dataChanged):
+        for changed in (model.rowsInserted, model.modelReset):
             changed.connect(lambda *_: self.isVisible() and self.soon.start())
+        model.dataChanged.connect(self._books_changed)
         table.selectionModel().selectionChanged.connect(lambda *_: self.viewport().update())
+
+    def _books_changed(self, first, last, *_):
+        """While books are converted, only their status changes, many times a second. That is not a reason to look at the
+        whole library again."""
+        if not self.isVisible():
+            return
+        columns = self.table.books.columns[first.column():last.column() + 1]
+        if any(column.key != "status" for column in columns):
+            self.soon.start()
+            return
+        changed, scrolled = set(self.table.books.rows[first.row():last.row() + 1]), self.verticalScrollBar().value()
+        left = self._columns(self.viewport().width())[2]
+        for top, height, row, group in self.places:
+            if group and not changed.isdisjoint(group[1]):      # a collapsed one says how its books are doing
+                self.viewport().update(0, top - scrolled, self.viewport().width(), height)
+            elif row in changed:
+                self.viewport().update(left, top - scrolled, self.viewport().width() - left, height)
 
     # ---- what can be chosen
 
