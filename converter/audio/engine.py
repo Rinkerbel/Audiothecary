@@ -1132,6 +1132,7 @@ PREPARING, SEARCHING = "Preparing", "Finding quiet moments"
 JOINING, WRITING = "Joining the parts", "Writing the tags"
 CHECKING, REPLACING = "Checking", "Replacing the original"
 STAGES = PREPARING, SEARCHING, JOINING, WRITING, CHECKING, REPLACING
+UPDATING = "Updating"           # only the tags, which has no figure for how far it is
 
 
 def convert(book, target, settings, tools, progress=None, cancelled=None,
