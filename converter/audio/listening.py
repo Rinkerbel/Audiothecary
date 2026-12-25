@@ -32,7 +32,15 @@ AFTER_TITLE = 1.1       # seconds of silence that end a title, also if the text 
                         # than the one after the number: without titles, that one is the longest
 TITLE_WITHIN = 25       # seconds from the start of a chapter in which that silence begins
 MOST_WORDS = 16         # of a title that ends in such a silence
+LED_WITHIN = 20         # seconds between a name and the number that is said after it, at most
+AS_LONG = 0.7           # of the usual pause before a chapter: a shorter one is not before a chapter
+NAME_ALONE = 0.9        # the same for a name without any number
+EPIGRAPH = 2.5          # seconds of silence before the quote at the start of a book
+EPIGRAPH_WITHIN = 240   # seconds from the start of the book in which it begins
+LONGEST_EPIGRAPH = 120  # seconds
 SILENT = "‖"            # stands for that silence in what was heard
+LONGER = SILENT * 2     # the same, if it is longer than the pause before what was heard
+_LINE = "\u200b"        # nobody sees this. It follows a full stop that only stands for a new line
 GRID = 2                # seconds between the places where such a piece is then looked at closely
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
@@ -43,7 +51,7 @@ ALIKE = 0.8             # how much what was heard must be like a name in the lis
 _CHAPTER = ("chapter", "chapitre", "kapitel", "hoofdstuk", "capítulo", "capitulo", "capitolo", "rozdział", "kapittel",
             "luku", "глава")
 _PART = ("part", "book", "partie", "teil", "deel", "parte", "libro", "buch", "boek", "del", "section", "story", "side story",
-         "bonus story")
+         "bonus story", "interlude")
 _SPECIAL = ("prologue", "epilogue", "introduction", "foreword", "preface", "afterword", "interlude", "author's note",
             "acknowledgements", "acknowledgments", "appendix", "prolog", "epilog", "vorwort", "nachwort", "einleitung",
             "proloog", "epiloog", "voorwoord", "nawoord", "inleiding", "épilogue", "avant-propos", "postface",
@@ -51,7 +59,9 @@ _SPECIAL = ("prologue", "epilogue", "introduction", "foreword", "preface", "afte
             "glossary", "extra chapter", "bonus chapter", "final chapter", "side story", "bonus story", "final story",
             "intermission", "epigraph", "translator's note", "a note from the translator", "a note from the author",
             "a note on the translation", "postscript", "dramatis personae", "cast of characters", "over de auteur",
-            "über den autor")
+            "über den autor", "auxiliary chapter", "auxiliary story", "auxiliary")
+# Speech recognition also writes "Afterward". That is an ordinary word too, so it must stand alone before a silence.
+_AFTERWORD = re.compile(r"afterwards?\b(?=\W*(?:‖|$))|afterword\b(?=\s+(?:by|from)\b)", re.IGNORECASE)
 # What is said after the last chapter. Not "thank you for listening", because Whisper makes that up in silence, and
 # nothing that a character in the book could easily say.
 _THING = r"(?:audio ?book|book|recording|reading|program(?:me)?|production|presentation)"
@@ -69,6 +79,10 @@ _ENDING = re.compile(
     r"|(?:recorded|produced|narrated) (?:by|at|for)\b"
     r"|(?:dit was|u luisterde naar|je luisterde naar) (?:het|de|een) (?:luister)?boek\b|sie hörten\b"
     r"|vous (?:avez écouté|venez d'écouter)\b", re.IGNORECASE)
+# What is said around a book, which is neither its text nor the name of a chapter.
+_CREDITS = re.compile(r"\b(?:(?:narrated|read|performed|translated|translation|written|produced|recorded|published|directed|"
+                      r"illustrat\w+) by|presents?|copyright|audible|audio|audiobook|thank|thanks|productions?|recording|"
+                      r"all rights)\b", re.IGNORECASE)
 
 
 def _numbers():
@@ -122,6 +136,9 @@ def _numbers():
 
 
 NUMBERS = _numbers()
+# "Eighth" after a number is the date on which the chapter begins, not its title.
+_ORDINAL = re.compile(r"(?:the )?(?:\d+(?:st|nd|rd|th)|(?:(?:twen|thir)ty[- ])?(?:first|second|third|fourth|fifth|sixth|seventh|"
+                      r"eighth|ninth|tenth|eleventh|twelfth|\w+teenth|twentieth|thirtieth))", re.IGNORECASE)
 _NUMBER = r"\d{1,3}|" + "|".join(sorted(map(re.escape, NUMBERS), key=len, reverse=True))
 _ROMAN = r"[IVX]{1,7}"
 _HEADED = re.compile(rf"\b({'|'.join(map(re.escape, _CHAPTER))})\s+(?:number\s+)?(?:({_NUMBER})\b|(?-i:({_ROMAN}))\b)", re.IGNORECASE)
@@ -142,6 +159,7 @@ class Heading:
     sure: bool = True       # False if only a number was heard
     bare: str = field(default="", compare=False)    # the name without the title, if it has a number and a title
     short: str = field(default="", compare=False)   # what follows the number, if it could be a title without capitals
+    led: str = field(default="", compare=False)     # what was said before the number, if that can be the name
 
 
 @dataclass(frozen=True)
@@ -191,10 +209,12 @@ def _title(text, strict=True):
     if ended := _ended(text):
         return ended
     text = text.replace(SILENT, " ")
-    sentence = re.match(r"[\s.:,!–—-]*([^.!?]{2,70})([.!?]|$)", text)
+    sentence = re.match(rf"[\s.:,!–—{_LINE}-]*([^.!?]{{2,70}})([.!?]|$)", text)
     if not sentence or not sentence[2] or not text[sentence.end():].strip():
         return ""       # the clip ends here, so nobody knows whether it goes on
     title = sentence[1].strip(" ,:;-–—\"“”")
+    if _ORDINAL.fullmatch(title):
+        return ""
     important = [word for word in re.findall(r"[^\W\d_][\w'’]*", title) if word.lower() not in _SMALL]
     if not important or len(title.split()) > 9 or (
             strict and sum(word[0].isupper() for word in important) < len(important)):
@@ -205,12 +225,38 @@ def _title(text, strict=True):
     return title
 
 
+def _whole(text):
+    """Without the full stops that only stand for a new line, because a long title can be on two lines."""
+    return text.replace("." + _LINE, "")
+
+
 def _ended(text):
     """The title that ends in a silence, or an empty text. After a title, readers wait longer than after the number, and
     that is clearer than the capitals and full stops that speech recognition writes or not."""
-    first, silence, _ = text.lstrip(f" .:,!–—-{SILENT}").partition(SILENT)
-    first = first.strip(" .,:;-–—\"“”")
-    return first if silence and re.search(r"\w", first) and len(first.split()) <= MOST_WORDS else ""
+    first, silence, _ = text.lstrip(f" .:,!–—-{SILENT}{_LINE}").partition(SILENT)
+    first = _whole(first).strip(" .,:;-–—\"“”")
+    return first if silence and re.search(r"\w", first) and not _ORDINAL.fullmatch(first) and len(first.split()) <= MOST_WORDS else ""
+
+
+def _capitals(title):
+    """Whether speech recognition wrote this as a title."""
+    important = [word for word in re.findall(r"[^\W\d_][\w'’]*", title) if word.lower() not in _SMALL]
+    return bool(important) and all(word[0].isupper() for word in important)
+
+
+def _led(text, begin, end):
+    """The name before "Chapter 5", which is from begin to end in this text, or an empty text. Some readers say the name
+    first. There is a silence between the two, or at least one after the number. The one before the name is longer."""
+    before = text[:begin].rstrip(f" \"“”{_LINE}")
+    if before.endswith(LONGER):
+        return ""
+    name = _whole(text[:begin]).strip(f" .,:;-–—\"“”{SILENT}")
+    if not re.search(r"\w", name) or SILENT in name or len(name.split()) > MOST_WORDS or _PARTED.fullmatch(name):
+        return ""
+    if before[-1] == SILENT:
+        return name
+    silent = text[end:].lstrip(f" .:,!\"“”{_LINE}").startswith(SILENT)
+    return name if silent and (before[-1] in ".,:;!?–—-" or _capitals(name)) else ""
 
 
 def silences(pauses, begin, end):
@@ -222,21 +268,33 @@ def silences(pauses, begin, end):
         pause is inside[0] or pause.length > inside[0].length)]
 
 
+def in_sentences(heard):
+    """The text in one line. Speech recognition begins a new line after a title, often without a full stop."""
+    lines = [line for line in (" ".join(line.split()) for line in heard.splitlines()) if line]
+    return " ".join(line + "." + _LINE if later[:1].isupper() and line[-1].isalnum() else line
+                    for line, later in zip(lines, [*lines[1:], ""]))
+
+
 def with_silences(spot, heard, pauses):
     """The text of this place with SILENT where nobody speaks for as long as after a title."""
-    text = " ".join(heard.split())
+    text = in_sentences(heard)
     if not (words := getattr(heard, "words", None)):
         return text
     begin = spot.listen + BEFORE + 0.3      # if it begins with a silence, something was said before that was left out
-    found = [pause.start - spot.listen for pause in silences(pauses, begin, spot.listen + spot.length)]
-    parts = []
-    for start, _, word in words:
+    found = [(pause.start - spot.listen, pause.length) for pause in silences(pauses, begin, spot.listen + spot.length)]
+    near = pauses[bisect_left(pauses, spot.listen + BEFORE - 0.05, key=lambda pause: pause.end):][:1]
+    before = near[0].length if near and near[0].start <= spot.listen + BEFORE else math.inf
+    signs = [LONGER if length > before else SILENT for _, length in found]
+    parts, ended = [], text.split()
+    if len(ended) != len(words):        # in a language without spaces
+        ended = [word for *_, word in words]
+    for (start, *_), word in zip(words, ended):
         # The time of a word after a pause is early, so it is inside the pause. The last one before it can be just inside.
-        while found and start >= found[0] + 0.3:
+        while found and start >= found[0][0] + 0.3:
             found.pop(0)
-            parts.append(SILENT)
+            parts.append(signs.pop(0))
         parts.append(word)
-    return " ".join([*parts, *([SILENT] if found else [])])
+    return " ".join([*parts, *signs[:1]])
 
 
 def _clean(text):
@@ -258,11 +316,17 @@ class Words:
         """The Heading that this text begins with, or None."""
         text = _clean(text)
         start = text[:90]
-        chapter, part = self.numbered.search(start), _PARTED.match(start)
-        if chapter and chapter.start() > 60:
+        chapter, part = self.numbered.search(text[:200]), _PARTED.match(start)
+        led = ""
+        if chapter:         # "The Lake. Part 1, Chapter 2" has a part between the name and the number
+            own = next((found for found in _PARTED.finditer(text, 0, chapter.start())
+                        if not text[found.end():chapter.start()].strip(f" .,:;-–—{SILENT}{_LINE}")), None)
+            if led := _led(text, own.start() if own else chapter.start(), chapter.end()):
+                part = own
+        if chapter and chapter.start() > 60 and not led:
             chapter = None
-        if chapter:         # not "In chapter 3 we saw" or "He read the chapter five times"
-            before = start[:chapter.start()].rstrip(" \"“”")
+        if chapter and not led:         # not "In chapter 3 we saw" or "He read the chapter five times"
+            before = start[:chapter.start()].rstrip(f" \"“”{_LINE}")
             if before and before[-1] not in f".:,;!?–—-{SILENT}" and not (part and part.end() >= len(before)):
                 chapter = None
         if chapter and (half := re.match(r"(?:\.| point )(\d|five)\b", text[chapter.end():], re.IGNORECASE)):
@@ -274,7 +338,10 @@ class Words:
             name = f"{chapter[1].capitalize()} {number}"
             if part and part.end() <= chapter.start():
                 name = f"{part[1].capitalize()} {_value(part[2], part[3])}, {name}"
-            return self._with_title(name, number, True, text[chapter.end():])
+            return self._with_title(name, number, True, text[chapter.end():], led)
+        if after := _AFTERWORD.match(start):
+            title = _ended(text[after.end():]) if after[0].lower() != "afterword" else ""
+            return Heading(f"Afterword: {title}" if title else "Afterword", bare="Afterword" if title else "")
         if named := self.alone.match(start):
             name, title = named[1].capitalize(), _ended(text[named.end(1):])
             return Heading(f"{name}: {title}" if title else name, bare=name if title else "")
@@ -285,16 +352,24 @@ class Words:
         if alone := _ALONE.match(start):
             number = _value(alone[1], None)
             return self._with_title(f"Chapter {number}", number, False, text[alone.end():])
+        for found in re.finditer(rf"(?<=[\s{SILENT}])(?=\w)", text[:200]):
+            if (named := self.alone.match(text, found.start())) and (led := _led(text, named.start(), named.end(1))):
+                return Heading(named[1].capitalize(), led=led)
         return None
 
     @staticmethod
-    def _with_title(name, number, sure, rest):
+    def _with_title(name, number, sure, rest, led=""):
         title = _title(rest)
         return Heading(f"{name}: {title}" if title else name, number, sure, name if title else "",
-                       "" if title else _title(rest, strict=False))
+                       "" if title else _title(rest, strict=False), led)
 
 
 heading = Words().heading
+
+
+def _shown(text):
+    """What was heard, without the signs that are added to it here."""
+    return " ".join(_whole(text).replace(SILENT, " ").split())
 
 
 def _bare(text):
@@ -343,9 +418,9 @@ class Names:
             if alike > best:
                 best, place = alike, number
         if place is not None and best >= ALIKE:
-            return Heading(self.names[place], place + 1)
+            return Heading(self.names[place], place + 1, led=head.led if head else "")
         if head and head.number and (place := self.numbers.get(head.number)) is not None:
-            return Heading(self.names[place], place + 1, head.sure and not self.titles[place])
+            return Heading(self.names[place], place + 1, head.sure and not self.titles[place], led=head.led)
         return None
 
 
@@ -450,11 +525,30 @@ def chain_of(hits):
             or place + 1 < len(chain) and numbers[place + 1] == hit[1].number + 1]
 
 
+def names_first(heads):
+    """Whether this reader says the name of a chapter before its number. The last sentence of a chapter can also stand
+    before a number, so most chapters must have one."""
+    numbers = {head.number for head in heads if head.number and head.sure}
+    led = {head.number for head in heads if head.number and head.led}
+    return len(led) >= FEWEST and len(led) >= TITLED * len(numbers)
+
+
 def _once(hits):
-    """Without those that heard the same as the next one, because a piece goes on after the next pause."""
+    """Without those that heard the same as the next one, because a piece goes on after the next pause. If the name comes
+    first, the chapter begins there, so then it is the next one that goes."""
     hits = sorted(hits, key=lambda hit: hit[0])
+    if names_first([head for _, head in hits]):
+        found = []
+        for start, head in hits:
+            if not any(other.led and start - at < LED_WITHIN and other.number == head.number
+                       and (head.number or (other.bare or other.name) == (head.bare or head.name))
+                       for at, other in found[-4:]):
+                found.append((start, head))
+        return found
+    hits = [hit for hit in hits if hit[1].number or not hit[1].led]
     return [hit for hit, later in zip(hits, [*hits[1:], None])
             if not (later and hit[1].number and hit[1].number == later[1].number and later[0] - hit[0] < CLIP
+                    and hit[1].sure <= later[1].sure        # "Chapter 1", and then "One" at the start of its text
                     and not _PARTED.match(hit[1].name))]
 
 
@@ -482,6 +576,8 @@ def share_of_titles(heads):
 def titled(heads):
     """(names, how many titles were left out). A reader says the titles of all chapters or of none, so if only a few
     chapters seem to have one, those are first sentences. If nearly all have one, a short sentence is one too."""
+    if names_first(heads):
+        return [f"{head.bare or head.name}: {head.led}" if head.led else head.bare or head.name for head in heads], 0
     share = share_of_titles(heads)
     if share < TITLED:
         return [head.bare or head.name for head in heads], sum(bool(head.bare) for head in heads)
@@ -499,6 +595,8 @@ def _why(head, lost, names=()):
 
 def result_of(hits, duration, names=()):
     """The chapters of (start, Heading) pairs. With names, the numbers are places in that list."""
+    first = names_first([head for _, head in hits])
+    hits = _once(hits) if first else [hit for hit in hits if hit[1].number or not hit[1].led]
     chain = chain_of(_once(hits))
     if len(chain) < FEWEST:
         return Result([], {}, [], "No chapters were heard. The reader may not announce them.")
@@ -507,7 +605,7 @@ def result_of(hits, duration, names=()):
     after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
     doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
                 if not head.sure or start in after_gap}
-    given, dropped = titled([head for _, head in found])
+    given, dropped = ([head.name for _, head in found], 0) if names else titled([head for _, head in found])
     chapters = [(start, name) for (start, _), name in zip(found, given)]
     if chapters[0][0] <= OPENING:
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
@@ -617,9 +715,70 @@ class _Search:
             if FEWEST <= before >= len(self.links):
                 break
 
+    @property
+    def names_first(self):
+        return names_first([head for _, head in self.hits(self.by)])
+
+    def usual(self):
+        """How long the pause before a chapter usually is in this book, or 0."""
+        length = {pause.mark: pause.length for pause in self.pauses}
+        found = [length[start] for start, _ in self.links if start in length]
+        return median(found) if len(found) >= FEWEST else 0
+
+    def names_before(self):
+        """Listens longer where a name can be so long that the number after it was not in the clip. Also before a number
+        whose name was not heard."""
+        if not self.names_first:
+            return
+        least, hits, places = AS_LONG * self.usual(), self.hits(self.by), {}
+        known, starts = {mark for mark, _ in hits}, [start for start, head in _once(hits) if not head.led]
+        parts = [*self.missing(), (-10, self.links[0][0] + 5, []), (self.links[-1][0], self.duration, [])]
+        for pause in self.pauses:
+            if pause.length >= least and pause.mark not in known and (
+                    any(begin + 5 < pause.mark < end - 5 for begin, end, _ in parts)
+                    or any(0 < start - pause.mark < LED_WITHIN for start in starts)):
+                places[pause.mark] = Spot(max(0, pause.end - BEFORE), pause.mark, WITH_TITLE)
+        said = self.ask(places.values(), f"Listening for longer names in {len(places)} places")
+        for spot, text in said:
+            if self.by(text):
+                self.texts = [(mark, old) for mark, old in self.texts if mark != spot.mark] + [(spot.mark, text)]
+        self.look()
+
+    def only_names(self):
+        """{start: name} of what comes after the last number and only has a name, such as an appendix. Its pause must be as
+        long as those of the chapters, and the silence after it as that after a title."""
+        heads = [head for _, head in self.links]
+        if self.with_list or not (names_first(heads) or share_of_titles(heads) >= TITLED) or not (usual := self.usual()):
+            return {}
+        length, known = {pause.mark: pause.length for pause in self.pauses}, [mark for mark, _ in self.hits(self.by)]
+        found = {}
+        for mark, text in self.texts:
+            text = _clean(text)
+            name = _ended(text)
+            if (mark > self.links[-1][0] + LED_WITHIN and length.get(mark, 0) >= NAME_ALONE * usual and len(name.split()) > 1
+                    and _capitals(name) and not _CREDITS.search(name) and not is_ending(text)
+                    and not any(abs(mark - other) < LED_WITHIN for other in known)):
+                found[mark] = name
+        return found
+
+    def epigraph(self, first):
+        """Where the quote before the first chapter begins, or None. Nobody says that it is one, so only its place tells:
+        after a long pause, between the opening credits and the first chapter."""
+        length, start = {pause.mark: pause.length for pause in self.pauses}, None
+        for mark, text in sorted(dict(self.texts).items()):
+            text = _clean(text)
+            if mark >= first - 5 or not re.search(r"\w", text):
+                continue
+            name = _ended(text)
+            if _CREDITS.search(text):
+                start = None
+            elif start is None and not (name and _capitals(name)) and length.get(mark, 0) >= EPIGRAPH and len(text.split()) >= 5:
+                start = mark
+        return start if start is not None and start < EPIGRAPH_WITHIN and first - start < LONGEST_EPIGRAPH else None
+
     def titles(self):
         """Listens longer where a title did not end within the clip: up to the silence after it, if there is one."""
-        if self.with_list:
+        if self.with_list or self.names_first:
             return
         starts = {pause.mark: pause.end for pause in self.pauses}
         special = [(mark, head) for mark, head in self.hits(self.by) if not head.number]
@@ -647,14 +806,17 @@ class _Search:
         return stretches(self.links, self.duration, self.count) if len(self.links) >= FEWEST else []
 
     def announced(self):
-        """Hears again only the first words, up to the silence after them, where chapters are missing, and before the first
-        one, where a prologue may be. Speech recognition sometimes leaves out a short "Chapter 12" if a long silence and a
-        sentence follow it."""
+        """Hears again only the first words, up to the silence after them, where chapters are missing, before the first one,
+        where a prologue may be, and after the long pauses behind the last one, where an afterword may be. Speech
+        recognition sometimes leaves out a short "Chapter 12" if a long silence and a sentence follow it."""
         enough = len(self.links) >= FEWEST
         parts = [*self.missing(), (-10, self.links[0][0] + 5, [])] if enough else [(-10, self.duration, [])]
         known, places = {mark for mark, _ in self.hits(self.by)}, []
+        length = {pause.mark: pause.length for pause in self.pauses}
+        last, least = (self.links[-1][0] + 5, AS_LONG * self.usual()) if enough and self.usual() else (self.duration, 0)
         for spot in sorted(self.heard, key=lambda spot: spot.mark):
-            if spot.mark not in known and any(begin + 5 < spot.mark < end - 5 for begin, end, _ in parts):
+            if spot.mark not in known and (any(begin + 5 < spot.mark < end - 5 for begin, end, _ in parts)
+                                           or spot.mark > last and length.get(spot.mark, 0) >= least):
                 begin = spot.listen + BEFORE
                 if until := next((pause.start for pause in silences(self.pauses, begin + 0.3, begin + ANNOUNCED)), None):
                     places.append(Spot(spot.listen, spot.mark, round(until - spot.listen + 0.1, 2)))
@@ -698,21 +860,21 @@ class _Search:
                     found.setdefault(head.number, []).append((spot, place / max(1, len(text)), text[place:], head))
         close = {near: None for some in found.values() for spot, *_ in some for near in self._near(spot)}
         said = self.ask(close, "Looking for the exact start of what was found", hear)
-        exact, places = {pause.mark for pause in self.pauses}, []
+        exact, places, first = {pause.mark for pause in self.pauses}, [], self.names_first
         for near, text in said:
             text = _clean(text)
             for place, head in inside(text, self.by, only_sure, self.words):
                 later = place / max(1, len(text)) * CLIP
                 if later < GRID:
                     after = near.mark in exact and not place
-                    places.append((after, near.mark if after or not place else near.mark + max(0, later - BEFORE),
-                                   text[place:], head.number, near.listen))
+                    mark = near.mark if after or not place else near.mark + max(0, later - BEFORE)
+                    places.append((after, first and bool(head.led), mark, text[place:], head.number, near.listen))
         for number, some in found.items():
             for spot, share, text, _ in some:
-                right = [near[:3] for near in places
-                         if near[3] == number and spot.listen <= near[4] <= spot.listen + LONG]
+                right = [near[:4] for near in places
+                         if near[4] == number and spot.listen <= near[5] <= spot.listen + LONG]
                 if right:       # the last one, because the others heard it further on
-                    _, mark, text = max(right)
+                    _, _, mark, text = max(right)
                 else:
                     mark = spot.listen + share * LONG
                     self.unsure.add(mark)
@@ -754,7 +916,7 @@ class SoFar:
 
     def add(self, mark, text):
         """Whether this begins like a chapter."""
-        text = " ".join(text.split())
+        text = in_sentences(text)
         if head := self.words.heading(text):
             self.plain.append((mark, head))
         if own := self.listed and self.listed.find(text):
@@ -784,8 +946,20 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if thorough.hear:
             search.again(thorough.hear)
         search.through(thorough.hear)
+    search.names_before()
     search.titles()
     result = result_of(search.hits(search.by), duration, search.listed.names if search.with_list else ())
+    if result.chapters and not search.with_list:
+        more = {start: (name, "Only this name was heard here, without a word such as “chapter”.")
+                for start, name in search.only_names().items()}
+        starts = [start for start, name in result.chapters if start > OPENING]
+        if starts and not any(name.startswith("Epigraph") for _, name in result.chapters) and (
+                quote := search.epigraph(starts[0])) is not None and quote > OPENING:
+            more[quote] = ("Epigraph", "Nobody says “epigraph”. This is where such a quote usually is.")
+        if more:
+            result.chapters = sorted([*result.chapters, *((start, name) for start, (name, _) in more.items())])
+            result.doubtful |= {start: why for start, (_, why) in more.items()}
+            result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
     result.doubtful |= {start: f"{result.doubtful.get(start, '')} {ESTIMATED}".strip()
                         for start, _ in result.chapters if start in search.unsure}
     if search.listed and not search.with_list and result.chapters:
@@ -799,7 +973,7 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if end is not None:
             result.chapters.append((end, "End credits"))
             result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
-    result.heard = sorted((mark, " ".join(text.replace(SILENT, " ").split())) for mark, text in search.texts)
+    result.heard = sorted((mark, _shown(text)) for mark, text in search.texts)
     return result
 
 
@@ -818,8 +992,8 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
 
     def ask(places, text):
         said = hear(places, lambda share: progress(text, share)) if places else []
-        said = [" ".join(text.split()) for text in said]
-        texts.extend((spot.mark, text) for spot, text in zip(places, said))
+        said = [in_sentences(text) for text in said]
+        texts.extend((spot.mark, _shown(text)) for spot, text in zip(places, said))
         return said
 
     def right(row, text):

@@ -256,7 +256,9 @@ the list, right-click it and choose **Remove missing books**.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
   listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
   It also writes the title that comes after the number, but only if at least half of the chapters have one. Otherwise it
-  is probably the first sentence of the chapter.
+  is probably the first sentence of the chapter. If the reader says the name before the number, the chapter begins at the
+  name. A name without a number after the last chapter, such as that of an appendix, and a quote before the first one, which
+  becomes "Epigraph", are also found by their long pauses, with a warning sign.
   Chapters that it is less sure of get a warning sign. Hover over the sign to see why. These remarks stay with the
   book, also in the list and in **Check books**, until you move or lock the chapter. There are two ways:
   - **On this computer,** free and private. The app runs one of the [Whisper](https://github.com/openai/whisper) models

@@ -99,6 +99,12 @@ The text under a version becomes the text of its release on GitHub.
   and it looks for the place where the last chapter ends and the credits begin.
 - **Titles of chapters are found by the silence after them,** so also if the speech recognition writes no full stop there. The
   same goes for a prologue or epilogue with a title.
+- **The name can also come before the number,** as in "Fun Times at the Lake. Chapter 1". The chapter then begins at its
+  name. An afterword and an auxiliary chapter are found too. After the last chapter, a name alone is enough if the pause
+  before it is as long as those before the chapters, such as that of an appendix. A quote between the opening credits and the first chapter becomes
+  "Epigraph". The last two get a warning sign, because the reader does not say what they are.
+- Fewer words are missing in what was transcribed: the speech program no longer skips parts of a piece, and where two
+  pieces meet, nothing between is lost if the reader says the same words twice.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are

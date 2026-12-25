@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed
+from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed, transcript
 from converter.audio.engine import audio_language, processors
 from converter.books import kept_pauses, settings
 from converter.books.languages import LANGUAGES
@@ -186,6 +186,11 @@ class _Task:
             def hear(spots, progress):
                 new, began = sum(spot not in remembering.memory for spot in spots), time.monotonic()
                 said = remembering.hear(book, spots, tools, progress)
+                for number, spot in enumerate(spots):
+                    if spot.length > listening.WITH_TITLE:      # in long pieces, a model sometimes leaves out sentences
+                        said[number] = remembering.memory[spot] = transcript.filled(
+                            said[number], spot.listen, spot.listen + spot.length, found,
+                            lambda start, end: engine.hear(book, [listening.Spot(start, start, end - start)], tools)[0])
                 if engine is usual and all(spot.length == listening.CLIP for spot in spots):
                     self.seconds += time.monotonic() - began
                     self.places += new

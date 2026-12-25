@@ -465,6 +465,7 @@ def test_when_each_word_is_said():
     found = speech._words_of(told((" The", 640), (" Wolf", 674), (" Prom", 710), ("ise", 740), (".", 742), (" Plop", 980)))
     assert [(round(start, 2), end, word) for start, end, word in found] == [
         (5.8, 6.4, "The"), (6.4, 6.74, "Wolf"), (6.74, 7.1, "Promise."), (9.2, 9.8, "Plop")]
+    assert [word for *_, word in speech._words_of(told((" The", 60), (" [", 90), ("BL", 95), ("ANK_AUDIO", 99), ("]", 99)))] == ["The"]
     # Without -dtw there are only the ordinary times.
     plain = {"transcription": [{"tokens": [{"text": " One", "offsets": {"from": 500, "to": 900}}]}]}
     assert speech._words_of(json.dumps(plain).encode()) == [(0.5, 0.9, "One")]

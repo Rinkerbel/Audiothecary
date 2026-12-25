@@ -1178,7 +1178,8 @@ class ChapterEditor(QWidget):
                 old = transcript.Run(old.start, max([end, *(run.end for run in self.transcript.between(start, end))]),
                                      [word for run in self.transcript.between(old.start, end) for word in run.words])
             words = [word for time, word in old.words if start <= time < end]
-            new = transcript.replaced(old, [word for run in heard.runs for word in run.words], start, end)
+            new = transcript.replaced(old, [word for run in heard.runs for word in run.words], start, end,
+                                      any(run.guessed for run in heard.runs))
             if not new.words and len(words) <= 2:
                 # Rather one that is wrong than one that is lost, such as the half of a word that is written as one now.
                 self.note.setText(f"{name} hears nothing else there, so “{' '.join(words)}” stayed.")

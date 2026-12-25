@@ -76,6 +76,14 @@ def _spaceless(letter):
     return "\u3041" <= letter <= "\u30ff" or "\u3400" <= letter <= "\u9fff"
 
 
+_BLANK = "[BLANK_AUDIO]"        # what the model writes for silence
+
+
+def _said(path):
+    """The text in a file of whisper-cli."""
+    return path.read_text("utf-8", "replace").replace(_BLANK, "") if path.exists() else ""
+
+
 def _words_of(content):
     """The words in what whisper-cli writes with -ojf. Its -dtw gives the moment when a part of a word ends, which is
     also when the next one begins, unless there is a pause between them."""
@@ -110,7 +118,7 @@ def _words_of(content):
                 words[-1] = *words[-1][:2], words[-1][2] + piece
             elif piece:
                 words.append((start, end, piece))
-    return words
+    return [word for word in words if word[-1] != _BLANK]
 
 
 def _quiet(samples):
@@ -698,7 +706,8 @@ class Local:
             with ThreadPoolExecutor(min(4, processors())) as pool:
                 for path, content in zip(sounds, pool.map(lambda spot: piece(book, spot, tools), spots)):
                     path.write_bytes(content)
-            command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-nt", "-otxt",
+            # Not with -nt: without times for its sentences, Whisper sometimes skips the rest of a piece.
+            command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-otxt",
                        "-t", str(max(1, min(8, processors() - 1)))]
             # A graphics card is quick enough to let the model look at all it can, which is a little better.
             if not self.card:
@@ -715,7 +724,7 @@ class Local:
             def tell(count):
                 nonlocal told
                 for spot, path in zip(spots[told:count], texts[told:count]):
-                    self.tell_heard(spot, path.read_text("utf-8", "replace") if path.exists() else "")
+                    self.tell_heard(spot, _said(path))
                 told = max(told, count)
 
             def look():
@@ -743,7 +752,7 @@ class Local:
             return [self._heard(path) for path in texts]
 
     def _heard(self, path):
-        text = path.read_text("utf-8", "replace") if path.exists() else ""
+        text = _said(path)
         try:
             words = _words_of(path.with_suffix(".json").read_bytes())
             return Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)

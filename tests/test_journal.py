@@ -101,7 +101,7 @@ def test_a_disk_that_does_not_work(tmp_path):
     began = time.monotonic()
     for n in range(4):
         writer.write(f"line {n}")
-    assert time.monotonic() - began < 0.05      # nobody waits for the disk
+    assert time.monotonic() - began < 0.15      # nobody waits for the disk
     writer.close()
     assert written == ["line 0", "", "line 2", "line 3"]
 

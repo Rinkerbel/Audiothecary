@@ -109,3 +109,119 @@ def test_a_stretch_is_cut_in_pauses():
     for piece, later in zip(pieces, pieces[1:]):
         assert piece.length <= listening.LONG and later.listen <= piece.listen + piece.length + 0.01
     assert pieces[-1].listen + pieces[-1].length >= 300
+
+
+# ---------------------------------------------------------------- the name before the number, and parts without a number
+
+LONG_NAME = "This Situation Calls for a Very Long Walk Through All of the Old Woods"
+
+
+def led(number, title="Fun Times at the Lake", between=1.4):
+    return [(title, between), (f"Chapter {number}", 1.8), (" ".join(STORY), 0.5)]
+
+
+@pytest.mark.parametrize("parts, number, before", [
+    ([("Fun Times at the Lake", 1.4), ("Chapter 5", 1.8), ("He ran", 0)], 5, "Fun Times at the Lake"),
+    ([("Circulating Fake Cash", 0.9), ("Chapter 6", 1.9), ("He ran", 0)], 6, "Circulating Fake Cash"),
+    ([("The Last One", 1.4), ("Epilogue", 1.8), ("He ran", 0)], 0, "The Last One"),
+    ([("Notes on a Brother", 1.3), ("Auxiliary Chapter", 1.7), ("He ran", 0)], 0, "Notes on a Brother"),
+    ([("Part 2.", 1.3), ("Chapter 3", 1.7), ("He ran", 0)], 3, "")])
+def test_a_name_before_the_number(parts, number, before):
+    heard, pauses = told(*parts)
+    head = heading(with_silences(Spot(9.6, 9.6), heard, pauses))
+    assert head.number == number and head.led == before
+
+
+def test_a_number_in_a_sentence_is_no_chapter():
+    assert name(("Then he read chapter 6", 1.9), ("and left", 0)) is None
+    assert name(("Afterward, he ran", 1.9), ("and left", 0)) is None
+
+
+@pytest.mark.parametrize("said", ["Afterward", "Afterword from Someone", "Afterword."])
+def test_afterword(said):
+    assert name((said, 1.7), ("When I began", 0)) == "Afterword"
+
+
+def test_names_before_the_numbers():
+    chapters = [led(1), led(2, "In the Woods", 0.9), led(3, LONG_NAME), led(4, "Back Home"),
+                [("The Last One", 1.4), ("Epilogue", 1.8), (" ".join(STORY), 0.5)],
+                [("The Chronicles of the Lake", 1.6), (" ".join(STORY), 0.5)],
+                [("Afterward", 1.6), (" ".join(STORY), 0.5)]]
+    assert names(*chapters) == [
+        "Chapter 1: Fun Times at the Lake", "Chapter 2: In the Woods", f"Chapter 3: {LONG_NAME}", "Chapter 4: Back Home",
+        "Epilogue: The Last One", "The Chronicles of the Lake", "Afterword"]
+
+
+def test_last_sentences_are_no_names():
+    chapters = [[(f"Chapter {n}", 1.8), (" ".join(STORY), 0.5)] for n in range(1, 6)]
+    chapters[3] = led(4, "It was over.")
+    assert names(*chapters) == [f"Chapter {n}" for n in range(1, 6)]
+
+
+def test_the_quote_at_the_start():
+    credits = [("Someone presents The Lake, read by Someone Else", 0.8), ("and more", 0.5)]
+    chapters = [[(f"Chapter {n}", 1.8), (" ".join(STORY), 0.5)] for n in range(1, 5)]
+    assert names(credits, [(" ".join(STORY), 0.5)], *chapters) == ["Epigraph", *(f"Chapter {n}" for n in range(1, 5))]
+    assert names(credits, *chapters) == [f"Chapter {n}" for n in range(1, 5)]
+
+
+@pytest.mark.parametrize("parts, wanted", [
+    ([("Death Inverted", 1.4), ("Part 1 Chapter 2", 1.2), ("The Lecture", 2.74), ("He", 0)], "Part 1, Chapter 2"),
+    ([("Other Horizons", 1.32), ("Part 2 Chapter 5", 1.2), ("He ran", 3.38), ("on", 0)], "Part 2, Chapter 5"),
+    ([("Death Inverted", 1.28), ("Part 1", 1.28), ("Chapter 6", 2.48), ("It's too dark", 0)], "Part 1, Chapter 6")])
+def test_a_part_between_the_name_and_the_number(parts, wanted):
+    heard, pauses = told(*parts)
+    head = heading(with_silences(Spot(9.6, 9.6), heard, pauses))
+    assert (head.bare or head.name) == wanted and head.led == parts[0][0]
+
+
+def test_a_number_in_the_text_does_not_replace_the_chapter():
+    chapters = [(at, heading(text)) for at, text in [
+        (50.3, "Chapter 1. The Bunny ‖ 1. ‖ 1."), (56.4, "One. One day, he met a rabbit. ‖ It was"),
+        (900.0, "Chapter 2. The Fox ‖"), (1900.0, "Chapter 3. The Bear ‖")]]
+    assert listening.result_of(chapters, 3000).chapters[1] == (50.3, "Chapter 1: The Bunny")
+
+
+def test_a_new_line_ends_a_title():
+    text = "Prologue\nPreparing the Perfect Stage\nI honestly can't remember what it was"
+    assert listening.in_sentences(text).replace(listening._LINE, "").startswith(
+        "Prologue. Preparing the Perfect Stage. I")
+    assert listening.in_sentences("He went to the\nold town.\n\nThere") == "He went to the old town. There"
+    parts = [("Prologue", 1.0), ("Preparing the Perfect Stage", 1.8), ("I honestly can't remember what it was", 0)]
+    heard, pauses = told(*parts)
+    heard = Heard.of(text, heard.words)
+    assert heading(with_silences(Spot(9.6, 9.6), heard, pauses)).name == "Prologue: Preparing the Perfect Stage"
+
+
+@pytest.mark.parametrize("text, silent, wanted", [
+    ("Chapter One\nEighth\nIt rained this morning.\nA quiet shower.", (1.9, 1.7), "Chapter 1"),
+    ("Chapter 1\nMy Official Beginning\nAs a Mastermind in Action\nIt rained", (1.2, 1.9),
+     "Chapter 1: My Official Beginning As a Mastermind in Action")])
+def test_what_a_new_line_is_not(text, silent, wanted):
+    lines = text.split("\n")
+    title = " ".join(lines[1:2] if silent[0] > 1.5 else lines[1:3])
+    heard, pauses = told((lines[0], silent[0]), (title, silent[1]), (" ".join(STORY), 0))
+    count = len(f"{lines[0]} {title}".split())
+    words = heard.words[:count] + [(*word[:2], said) for word, said in zip(heard.words[count:], text.split()[count:])]
+    assert heading(with_silences(Spot(9.6, 9.6), Heard.of(text, words), pauses)).name == wanted
+
+
+def test_the_pause_before_a_name_is_the_longest():
+    heard, pauses = told(("Stay tuned for next time.", 3.6), ("Afterword.", 1.6), ("Thank you", 0))
+    assert heading(with_silences(Spot(9.6, 9.6), heard, pauses)) is None
+    heard, pauses = told(("Until Next Time", 2.6), ("Afterword.", 1.6), ("Thank you", 0))
+    assert heading(with_silences(Spot(9.6, 9.6), heard, pauses)).led == "Until Next Time"
+
+
+def test_a_name_a_part_and_a_number_on_three_lines():
+    heard, pauses = told(("Other Horizons", 1.32), ("Part 2", 1.2), ("Chapter 5", 3.38), ("He", 0))
+    head = heading(with_silences(Spot(9.6, 9.6), Heard.of("Other Horizons\nPart 2\nChapter 5\nHe", heard.words), pauses))
+    assert (head.bare or head.name) == "Part 2, Chapter 5" and head.led == "Other Horizons"
+
+
+def test_a_chapter_on_a_new_line():
+    assert heading(listening.in_sentences("and he left\nChapter 5\nIt was dark and he")).name == "Chapter 5"
+
+
+def test_an_interlude_with_a_number():
+    assert name(("Interlude 1.", 1.8), ("It's the middle of the night.", 0.6), ("He", 0)) == "Interlude 1"

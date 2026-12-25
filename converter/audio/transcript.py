@@ -8,7 +8,8 @@ from difflib import SequenceMatcher
 LONGEST = 28        # seconds that Whisper can take at a time, with a little to spare
 OVERLAP = 3         # seconds that a further piece shares with what is known, so that no word is cut in two
 TAIL = 30           # words on both sides that are compared to find where two pieces meet
-SLACK = 7           # seconds that the time of a word can be off
+SLACK = 7           # seconds that the time of a word can be off, if it is a guess
+NEAR = 2            # seconds that it can be off if not. Somebody can say the same words again after more than that
 SAME = 3            # words in a row that say that it is the same place
 CLOSE = 0.6         # seconds. The same word at nearly the same time is the same word
 SILENCE = 2.5       # seconds. In a pause as long as this, a word that seems to be said was made up
@@ -27,6 +28,7 @@ class Run:
     start: float
     end: float
     words: list = field(default_factory=list)       # (time, word)
+    guessed: bool = False       # whether some of the times are a guess, because whoever listened did not say them
 
 
 def _bare(word):
@@ -206,7 +208,7 @@ def _counterpart(codes, new, at, time, first):
     return min(range(low, high + 1), key=lambda n: abs((new[n][0] if n < len(new) else new[-1][0] + 0.5) - time) if new else 0)
 
 
-def replaced(run, heard, start, end):
+def replaced(run, heard, start, end, guessed=False):
     """A Run to put in place of the words of run from start to end, with only the words of heard that belong there. heard
     has (time, word) of a longer stretch, so the words around it say where they begin and end."""
     old = [word for word in run.words if heard and heard[0][0] - SLACK <= word[0] <= heard[-1][0] + SLACK or
@@ -231,7 +233,7 @@ def replaced(run, heard, start, end):
     words = [(min(max(time, low), high), word) for time, word in words]
     if not words:
         return Run(start, end)
-    return Run(min(start, words[0][0]), min(high, max(end, words[-1][0] + 0.01)), words)
+    return Run(min(start, words[0][0]), min(high, max(end, words[-1][0] + 0.01)), words, guessed)
 
 
 def in_pause(place, pauses):
@@ -241,24 +243,26 @@ def in_pause(place, pauses):
 
 def _joined(one, two):
     """Two runs that overlap, where two begins later. They meet at words that both of them heard."""
-    middle = (two.start + one.end) / 2
+    middle, guessed = (two.start + one.end) / 2, one.guessed or two.guessed
     both = [(abs(time - middle), n, m) for n, (time, word) in enumerate(one.words) if time >= two.start - CLOSE
             for m, (other, same) in enumerate(two.words[:TAIL]) if abs(time - other) <= CLOSE and _bare(word) == _bare(same)]
     if both:
         _, n, m = min(both)
-        return Run(one.start, two.end, one.words[:n + 1] + [(max(one.words[n][0], t), w) for t, w in two.words[m + 1:]])
+        return Run(one.start, two.end, one.words[:n + 1] + [(max(one.words[n][0], t), w) for t, w in two.words[m + 1:]], guessed)
     near = [n for n, (time, _) in enumerate(one.words) if time >= two.start - SLACK][-TAIL:]
     first = near[0] if near else len(one.words)
     tail = [_bare(word) for _, word in one.words[first:]]
     head = [_bare(word) for time, word in two.words[:TAIL] if time <= one.end + SLACK]
-    match = SequenceMatcher(None, tail, head, autojunk=False).find_longest_match()
-    if match.size >= SAME:
+    matches = [match for match in SequenceMatcher(None, tail, head, autojunk=False).get_matching_blocks() if match.size >= SAME
+               and (guessed or abs(one.words[first + match.a][0] - two.words[match.b][0]) <= NEAR)]
+    if matches:
+        match = max(matches, key=lambda match: match.size)
         words = one.words[:first + match.a + match.size]
         last = words[-1][0]
         words = words + [(max(last, time), word) for time, word in two.words[match.b + match.size:]]
     else:
         words = [w for w in one.words if w[0] < middle] + [w for w in two.words if w[0] >= middle]
-    return Run(one.start, two.end, words)
+    return Run(one.start, two.end, words, guessed)
 
 
 class Transcript:
@@ -275,7 +279,7 @@ class Transcript:
             new = Run(start, end)
         elif words is None:
             text = " ".join(word for word, in spoken([(word,) for word in text.split()]))
-            new = Run(start, end, timed(text, start, end, pauses))
+            new = Run(start, end, timed(text, start, end, pauses), True)
         else:
             new = Run(start, end, [word for word in fitted(spoken(words), start, pauses) if word[0] < end])
             if len(new.words) > 2 and new.words[0][0] < start + EDGE[0] and start > 0 and not (
@@ -294,9 +298,9 @@ class Transcript:
         kept = []
         for run in self.runs:
             if abs(run.end - new.start) < 0.05:
-                new = Run(run.start, new.end, run.words + new.words)
+                new = Run(run.start, new.end, run.words + new.words, run.guessed or new.guessed)
             elif abs(run.start - new.end) < 0.05:
-                new = Run(new.start, run.end, new.words + run.words)
+                new = Run(new.start, run.end, new.words + run.words, run.guessed or new.guessed)
             elif run.end <= new.start or run.start >= new.end:
                 kept.append(run)
             elif run.start < new.start:
@@ -318,7 +322,8 @@ class Transcript:
 
     def taken(self, start, end):
         """What is known from start to end, as runs that end there."""
-        return [Run(max(run.start, start), min(run.end, end), [word for word in run.words if start <= word[0] < end])
+        return [Run(max(run.start, start), min(run.end, end), [word for word in run.words if start <= word[0] < end],
+                    run.guessed)
                 for run in self.between(start, end)]
 
     def put(self, start, end, runs=()):
@@ -326,7 +331,7 @@ class Transcript:
         kept = []
         for run in [*self.taken(float("-inf"), start), *runs, *self.taken(end, float("inf"))]:
             if kept and run.start - kept[-1].end < 0.001:
-                kept[-1] = Run(kept[-1].start, run.end, kept[-1].words + run.words)
+                kept[-1] = Run(kept[-1].start, run.end, kept[-1].words + run.words, kept[-1].guessed or run.guessed)
             elif run.end - run.start > 0.001:
                 kept.append(run)
         self.runs = kept
@@ -340,8 +345,8 @@ class Transcript:
         return [run for run in self.runs if run.end > start and run.start < end]
 
     def as_list(self):
-        return [[round(run.start, 3), round(run.end, 3), run.words] for run in self.runs]
+        return [[round(run.start, 3), round(run.end, 3), run.words, *([True] if run.guessed else [])] for run in self.runs]
 
     @classmethod
     def from_list(cls, runs):
-        return cls(Run(start, end, [(time, word) for time, word in words]) for start, end, words in runs)
+        return cls(Run(start, end, [(time, word) for time, word in words], bool(guessed)) for start, end, words, *guessed in runs)
