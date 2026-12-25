@@ -66,6 +66,28 @@ def test_pauses(tmp_path, hiss):
     assert pauses.around(book, 14, TOOLS, 5)[-1].start == pytest.approx(13.2, abs=0.06)
 
 
+def test_music_that_fades_is_no_pause():
+    """Speech, a pause of 1 second, speech, 3 seconds of silence, and music that fades in for 4 seconds and out for 6."""
+    any_of = random.Random(1)
+
+    def level(loud):
+        return max(0, loud + any_of.gauss(0, loud * 0.3))
+
+    def speech(seconds):
+        return [level(200 if n % 17 == 0 else 600) for n in range(seconds * 50)]
+
+    def silence(seconds):
+        return [level(12) for _ in range(seconds * 50)]
+
+    def fading(seconds):
+        return [level(12 + 500 * (n / seconds / 50) ** 2) for n in range(seconds * 50)]
+    found = pauses.in_levels([*speech(60), *silence(1), *speech(60), *silence(3), *fading(4), *(level(500) for _ in range(1000)),
+                              *reversed(fading(6)), *silence(4), *speech(30)])
+    assert [(pause.start, pause.end) for pause in found] == [
+        (pytest.approx(60, abs=0.1), pytest.approx(61, abs=0.1)), (pytest.approx(121, abs=0.1), pytest.approx(124.5, abs=0.7)),
+        (pytest.approx(153.5, abs=0.8), pytest.approx(158, abs=0.1))]
+
+
 def test_pause_over_the_edge_of_a_piece(tmp_path, monkeypatch):
     monkeypatch.setattr(pauses, "PIECE", 10)
     shares = []
