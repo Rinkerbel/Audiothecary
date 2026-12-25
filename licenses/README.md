@@ -26,3 +26,5 @@ libraries of Ubuntu 24.04, whose source and licenses are at [Ubuntu](https://pac
   MIT license. The version for NVIDIA cards comes with libraries of NVIDIA, which have a license of their own.
 - The models of [Whisper](https://github.com/openai/whisper) by OpenAI and [Silero VAD](https://github.com/snakers4/silero-vad),
   under the MIT license.
+- The model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, made smaller by the makers of
+  whisper.cpp, under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license.

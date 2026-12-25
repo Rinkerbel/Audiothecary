@@ -3381,9 +3381,10 @@ class Window(QMainWindow):
 
 
 def color_boxes():
-    """On Windows, Qt fills boxes in blue also when they are not ticked."""
-    if QApplication.palette("QCheckBox") != QApplication.palette():
-        QApplication.setPalette(QApplication.palette(), "QCheckBox")
+    """On Windows, Qt fills boxes and round buttons in blue also when they are not ticked."""
+    for kind in ("QCheckBox", "QRadioButton"):
+        if QApplication.palette(kind) != QApplication.palette():
+            QApplication.setPalette(QApplication.palette(), kind)
 
 
 def use_style(app, name="auto"):

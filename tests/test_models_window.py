@@ -121,7 +121,7 @@ def test_the_model_that_is_used(shelf, monkeypatch):
 def test_how_well_they_hear():
     for language in heard_right._WRONG:
         assert any(speech.language_of(code) == language for code in LANGUAGES), language
-        known = [heard_right.wrong(model.size, language) for model in speech.MODELS]
+        known = [heard_right.wrong(model.size, language) for model in speech.MODELS if not model.is_parakeet]
         assert len(known) == 6 and known[0] > known[2] > known[4]
     assert heard_right.wrong("small", "en") == 6.1 and heard_right.wrong("small", "en", True) == 5.3
     assert heard_right.wrong("small", "nl", True) == 16.4 and heard_right.wrong("small", "la") is None

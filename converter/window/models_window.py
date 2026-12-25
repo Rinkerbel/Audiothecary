@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
-    QPushButton, QRadioButton, QStyle, QVBoxLayout, QWidget,
+    QPushButton, QRadioButton, QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -20,6 +20,7 @@ from converter.window.tiles import FULL, SOFT, Bar, Fact, Tiles
 from converter.window.widgets import MessageBox, wrap
 from converter.window.work import Message, Work
 
+PARAKEET_SOURCE = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
 SOURCE = "https://github.com/openai/whisper#available-models-and-languages"
 
 
@@ -74,6 +75,7 @@ class _Row(QAbstractButton):
         super().__init__(checkable=True)
         self.model = model
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.setAccessibleName(model.name or model.key)
         self.star, self.state = _star(), _label(small=True)
         self.wrong, self.time = _Meter(wrong), _Meter("This book")
@@ -294,7 +296,8 @@ class ModelsWindow(QDialog):
         layout.addLayout(bottom)
         listener.refreshed.connect(self.refresh)
         self.refresh()
-        self.resize(980, self.sizeHint().height())
+        # The height that a layout wants does not count texts that need more lines, and then the rows would get too little.
+        self.resize(980, max(self.sizeHint().height(), layout.totalHeightForWidth(980)))
         if self.shelf.never_complete:
             self._download(None)
 
@@ -308,10 +311,11 @@ class ModelsWindow(QDialog):
     def _show_source(self):
         colour = look.working(self.palette()).name()
         turbo = self.rows and self.model.size == "large-v3-turbo"
+        parakeet = self.rows and self.model.is_parakeet
         self.source.setText("Clear recordings usually do better. "
                             + ("OpenAI gives no numbers for turbo. It says that it hears about as well as large-v2, which has "
                                "these. " if turbo else "")
-                            + f'<a href="{html.escape(SOURCE)}" style="color: {colour}">More about the models</a>')
+                            + f'<a href="{html.escape(PARAKEET_SOURCE if parakeet else SOURCE)}" style="color: {colour}">More about the models</a>')
 
     @property
     def model(self):
@@ -335,7 +339,7 @@ class ModelsWindow(QDialog):
             row.state.setText("Your own file" if not model.file else "✓ Downloaded" if there else
                               room.text(model.download_size))
             wrong = heard_right.wrong(model.size, self.language, bool(model.english))
-            row.wrong.show_value("Not known" if wrong is None else f"{wrong:.0f} of 100", (wrong or 0) / most)
+            row.wrong.show_value(("Not known" if heard_right.knows(model, self.language) else "Not this language") if wrong is None else f"{wrong:.0f} of 100", (wrong or 0) / most)
             measured = about.startswith("Measured")
             row.time.show_value(("" if measured else "maybe ") + speed.how_long(usual) if usual else "Not known",
                                 usual / longest, FULL if measured else SOFT)
@@ -367,13 +371,16 @@ class ModelsWindow(QDialog):
             memory = replace(memory, detail="")
         self.here.show_facts([listener._time_fact(model), memory])
         large = speech.MODELS[-1]
+        self.stated_title.setText("In general" if model.is_parakeet else "What OpenAI says")
         if model.parameters:
             self.stated.show_facts([
+                Fact("start", "Speed", "3 times as quick", "as Large turbo", "Measured with this app on an RTX 4090")
+                if model.is_parakeet else
                 Fact("start", "Speed", "The slowest" if model.quickness == 1 else f"{model.quickness} times as quick",
                      "" if model.quickness == 1 else "as Large", "In English, on a graphics card for servers",
                      ((FULL, 0, model.quickness / 10),)),
                 Fact("about", "Size of the model", f"{model.parameters} million", "parameters",
-                     f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),))])
+                     f"Whisper Large has {large.parameters} million" if model.is_parakeet else f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),))])
         for part in (self.stated_title, self.stated, self.source):
             part.setVisible(bool(model.parameters))
         self._show_source()
@@ -384,7 +391,7 @@ class ModelsWindow(QDialog):
         self.total.setText((f"{len(ours)} model{'' if len(ours) == 1 else 's'}, "
                             f"{room.text(sum(map(self.shelf.size, ours)))}. " if ours else "No models yet. ")
                            + (f"{free.free / room.GB:.0f} GB free on the disk." if free else ""))
-        must_install = self.shelf.must_install
+        must_install = self.shelf.must_install_for(model)
         size = room.text(sum(download.size for download, _ in self.shelf.missing(model, listener.card)))
         self.remove.setVisible(bool(there and model.file) and not busy)
         # A model from an earlier version came without this.

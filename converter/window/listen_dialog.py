@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed, transcript
+from converter.audio import chapter_import, graphics, heard_right, listening, pauses, room, speech, speed, transcript
 from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language, processors
 from converter.books import kept_pauses, settings
@@ -98,18 +98,17 @@ def saved_engine(book):
         return speech.Cloud(service, key, language, model, base, per_minute), f"{model} at {service.name}"
     shelf, card = speech.Shelf(folder), chosen_card(graphics.cards())
     model = chosen_model(shelf, card)
-    if not model or shelf.needed(model, card) or not shelf.program(card):
+    if not model or shelf.needed(model, card) or not shelf.program(card, model.program):
         return None
-    return speech.Local(shelf, model, language, card), f"{model} on this computer"
+    return speech.on_this_computer(shelf, model, language, card), f"{model} on this computer"
 
 
 def ready_engines(book):
     """[(engine, its name)] of all that could do it: the choice of the last time, and every downloaded model."""
     found = [saved_engine(book)]
     shelf, card, language = speech.Shelf(folder), chosen_card(graphics.cards()), speech.language_of(audio_language(book))
-    if shelf.program(card):
-        found += [(speech.Local(shelf, model, language, card), f"{model} on this computer")
-                  for model in shelf.models() if shelf.model(model)]
+    found += [(speech.on_this_computer(shelf, model, language, card), f"{model} on this computer")
+              for model in shelf.models() if shelf.model(model) and shelf.program(card, model.program)]
     different = {}
     for engine, about in filter(None, found):
         different.setdefault(about, (engine, about))
@@ -149,7 +148,7 @@ class _Task:
 
     def _engine(self, book, model):
         language = speech.language_of(audio_language(book)) if self.language is None else self.language
-        engine = self.cloud.with_language(language) if self.cloud else speech.Local(self.shelf, model, language, self.card)
+        engine = self.cloud.with_language(language) if self.cloud else speech.on_this_computer(self.shelf, model, language, self.card)
         engine.tell_heard = self.tell_heard
         return engine
 
@@ -245,7 +244,7 @@ class ListenDialog(QDialog):
         self.what.addItem("Find the chapters", False)
         self.what.addItem(f"Check the {len(chapters)} chapters that the book has", True)
         self.where = QComboBox()
-        self.where.addItem("This computer, free (Whisper)", None)
+        self.where.addItem("This computer, free", None)
         for service in speech.SERVICES:
             self.where.addItem(service.name + (" (works like OpenAI)" if not service.base else ""), service)
         self.local_model, self.model = QComboBox(), QComboBox(editable=True)
@@ -433,7 +432,7 @@ class ListenDialog(QDialog):
         self.missing.addItem("Search that whole part of the book", "same")
         for other in speech.MODELS if self.is_local and model.effort else ():
             there = self.shelf.model(other)
-            if other.effort > model.effort and there:
+            if other.rank > model.rank and there:
                 self.missing.addItem(f"Search it with {other}", other)
         keys = [getattr(self.missing.itemData(n), "key", self.missing.itemData(n)) for n in range(self.missing.count())]
         self.missing.setCurrentIndex(keys.index(chosen) if chosen in keys else 1)
@@ -462,6 +461,11 @@ class ListenDialog(QDialog):
     def better(self):
         """The other model for the missing chapters, or None."""
         return self.way if isinstance(self.way, speech.Model) else None
+
+    @property
+    def must_install(self):
+        """Whether the user has to install the program for the chosen model, because the app cannot download it."""
+        return self.shelf.must_install_for(self.local_model.currentData())
 
     def _needed(self):
         """Whether something has to be downloaded first."""
@@ -624,13 +628,13 @@ class ListenDialog(QDialog):
         model, name = self.local_model.currentData(), self._pace_name(self.local_model.currentData())
         known = speed.Speed.of(_saved(name))
         possible = (self.is_local and self.tools and self.shelf.model(model) and not self._needed()
-                    and not self.shelf.must_install and self.book.duration > 30)
+                    and not self.must_install and self.book.duration > 30)
         if self.testing and (self.testing != name or self.work.busy or not possible):
             self.trying.stop()
             self.testing = ""
         if known or not possible or self.work.busy or self.testing or name in self.tested:
             return
-        engine = speech.Local(self.shelf, model, "en", self.card)
+        engine = speech.on_this_computer(self.shelf, model, "en", self.card)
 
         def job(stopped, _):
             tools = self.tools.until(stopped)
@@ -736,17 +740,21 @@ class ListenDialog(QDialog):
             tip="If it finds no chapters at all, it looks for music between them.")
         if self.is_local:
             yield self._memory_fact(self.local_model.currentData(), self.better)
-            if not self.shelf.must_install and self._needed():
+            if not self.must_install and self._needed():
                 model = self.local_model.currentData()
                 yield Fact("download", "Before you start", "Get the model" if not self.shelf.model(model) else "Get the program",
                            "", f"{model} is not downloaded yet." if not self.shelf.model(model) else
                            f"Nothing is downloaded yet that works with: {card_name(self.card)}.")
+            unknown = [language for language in self.languages() if not heard_right.knows(self.local_model.currentData(), language)]
+            if unknown:
+                yield Fact("attention", "Before you start", "Choose another model", "",
+                           f"{self.local_model.currentData()} does not know the language of this book.")
             if searching:
                 yield searching
             yield Fact("private", "Privacy", "Stays here", "", "Nothing leaves this computer")
-            if self.shelf.must_install:
+            if self.must_install:
                 yield Fact("attention", "Before you start", "Install whisper.cpp", "",
-                           f"The command {speech.WHISPER} has to exist.")
+                           f"The command {self.local_model.currentData().program} has to exist.")
             return
         service, model = self.service, self.model.currentText().strip()
         few, most = self._places()
@@ -914,9 +922,9 @@ class ListenDialog(QDialog):
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
-        self.go.setText("Choose what to download…" if not self.shelf.must_install and self._needed() else "Start")
+        self.go.setText("Choose what to download…" if not self.must_install and self._needed() else "Start")
         if local:
-            ready = not self.shelf.must_install
+            ready = not self.must_install
         else:
             has_key = bool(self.key.text().strip())
             self.get_key.setVisible(bool(service.keys))

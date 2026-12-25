@@ -30,6 +30,10 @@ _WRONG = {
     "vi": (60.0, 40.5, 21.2, 12.7, 10.3, 8.6), "zh": (40.5, 34.1, 20.8, 12.1, 14.7, None)}
 # The models for only English, in the same test.
 _ONLY_ENGLISH = {"tiny": 10.0, "base": 7.1, "small": 5.3, "medium": 4.5}
+# Parakeet in the same test, says NVIDIA at https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3. It knows no other languages.
+_PARAKEET = {"bg": 12.6, "hr": 12.5, "cs": 11.0, "da": 18.4, "nl": 7.5, "en": 4.9, "et": 17.7, "fi": 13.2, "fr": 5.2, "de": 5.0,
+             "el": 20.7, "hu": 15.7, "it": 3.0, "lv": 22.8, "lt": 20.4, "mt": 20.5, "pl": 7.3, "pt": 4.8, "ro": 12.4, "ru": 5.5,
+             "sk": 8.8, "sl": 24.0, "es": 3.5, "sv": 15.1, "uk": 6.8}
 _PLACES = {"tiny": 0, "base": 1, "small": 2, "medium": 3, "large-v3-turbo": 4, "large-v3": 5}
 SIGNS = ("ja", "th", "zh")          # counted in letters or signs, because there are no spaces between the words
 WELL_KNOWN = ("en", "es", "fr", "de", "it", "pt", "ru", "pl")
@@ -38,9 +42,16 @@ WELL_KNOWN = ("en", "es", "fr", "de", "it", "pt", "ru", "pl")
 def wrong(size, language, only_english=False):
     """How many of 100 words were wrong for a size such as "small", or None if that is not known. OpenAI says that turbo
     hears about as well as large-v2, and gives no numbers of its own for it."""
+    if size == "parakeet":
+        return _PARAKEET.get(language)
     if only_english and language == "en" and size in _ONLY_ENGLISH:
         return _ONLY_ENGLISH[size]
     if size not in _PLACES or language not in _WRONG:
         return None
     known = _WRONG[language]
     return known[4] if known[_PLACES[size]] is None else known[_PLACES[size]]
+
+
+def knows(model, language):
+    """Whether a model can hear this language at all. Whisper always tries."""
+    return not model.is_parakeet or not language or language in _PARAKEET

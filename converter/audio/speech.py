@@ -37,7 +37,7 @@ from converter.books.languages import LANGUAGES
 from converter.online.lookup import _security
 
 RATE = 16000                # what the models were made for
-WHISPER, SPEECH_FINDER = "whisper-cli", "whisper-vad-speech-segments"
+WHISPER, PARAKEET, SPEECH_FINDER = "whisper-cli", "parakeet-cli", "whisper-vad-speech-segments"
 TOGETHER = 40               # pieces for one start of the program, because a command can only be so long
 SOUND = 768                 # of 1500: how much of its 30 seconds the model looks at. This is 15 seconds
 _BLOCK = 1 << 18
@@ -216,7 +216,21 @@ class Model:
     about: str = ""
 
     def __str__(self):
-        return f"Whisper {self.name}" if self.name else self.key
+        return f"Whisper {self.name}" if self.name and not self.is_parakeet else self.name or self.key
+
+    @property
+    def is_parakeet(self):
+        return self.key.startswith("parakeet")
+
+    @property
+    def program(self):
+        """The name of what runs it."""
+        return PARAKEET if self.is_parakeet else WHISPER
+
+    @property
+    def rank(self):
+        """The higher, the better it hears. The slower models of Whisper hear better, but Parakeet is quick and hears well."""
+        return PARAKEET_RANK if self.is_parakeet and self.effort else self.effort
 
     @property
     def file_name(self):
@@ -235,6 +249,9 @@ class Model:
     def download_size(self):
         """Bytes, about."""
         return sum(file.size for file, _ in self.downloads)
+
+
+PARAKEET_RANK = 10          # between Medium and Large turbo
 
 
 def _whisper(key, size, check):
@@ -259,6 +276,14 @@ MODELS = [
           None, 1180, 1900, 9, "medium", 769, 2,
           "Hears better than Small, but takes about three times as long. With a graphics card, Large turbo is quicker and "
           "better."),
+    # Its memory, and how quick it is, were measured with this app.
+    Model("parakeet-tdt-0.6b-v3-q4_k", "Parakeet",
+          Download("https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_k.bin", 415611879,
+                   "sha256", "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e"), None, 700, 1300, 0.35,
+          "parakeet", 600, 24,
+          "Made by NVIDIA, for 25 languages of Europe. It is much quicker than Large turbo, also on other cards and on the "
+          "processor. It hears most chapters, but writes a title wrong now and then. Where it hears nothing, a model of "
+          "Whisper listens again, if you have one."),
     Model("large-v3-turbo-q5_0", "Large turbo",
           _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 14,
           "large-v3-turbo", 809, 8,
@@ -292,6 +317,10 @@ GPU_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/downloa
 # the one inside whisper.cpp 1.9.2, so they have to be renewed together. See sync-ggml.last and sync-llama.last there.
 VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-win-vulkan-x64.zip",
                   34126452, "sha256", "c70f45e43742ce21e1f58cb3b616ced02468f3bffb3fd029e6c5bfb2589d7959")
+# Not every copy of the one for CUDA has parakeet-cli. This is the same version of whisper.cpp for the processor, which has the
+# two files that are missing then.
+PARAKEET_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", 9168428,
+                            "sha256", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b")
 PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip", 8 << 20,
                    "sha256", "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a")
 
@@ -452,7 +481,10 @@ class Shelf:
     @property
     def must_install(self):
         """Whether the program is missing and the app cannot download it."""
-        return sys.platform != "win32" and not self.program()
+        return self.must_install_for()
+
+    def must_install_for(self, model=None):
+        return sys.platform != "win32" and not self.program(name=model.program if model else WHISPER)
 
     def _any_program(self, name=WHISPER):
         """That for the processor, or else that for a graphics card."""
@@ -487,8 +519,10 @@ class Shelf:
         """[(Download, name)] of what this model does not work without and is not there yet. Without a model, it is only the
         program."""
         needed = [(model.file, model.file_name)] if model and model.file and not self.model(model) else []
-        if sys.platform == "win32" and not self.program(card):
+        if sys.platform == "win32" and not self.program(card, model.program if model else WHISPER):
             folder = _FOLDERS[card and card.kind]
+            if folder == "program-gpu" and self.program(card):
+                return [(PARAKEET_PROGRAM, "parakeet.zip"), *needed]
             needed.insert(0, (GPU_PROGRAM if folder == "program-gpu" else PROGRAM, folder + ".zip"))
             if folder == "program-vulkan":
                 needed.insert(1, (VULKAN, "vulkan.zip"))
@@ -528,7 +562,9 @@ class Shelf:
             fetch(download, self.folder / name, stopped,
                   lambda share: progress((before + share * download.size) / total))
             if name == "vulkan.zip":
-                self._add_vulkan(self.folder / name)
+                self._add(self.folder / name, "program-vulkan", _VULKAN)
+            elif name == "parakeet.zip":        # the program last, because that says whether it is complete
+                self._add(self.folder / name, "program-gpu", "parakeet.dll", PARAKEET + ".exe")
             elif name.endswith(".zip"):
                 self._unpack(self.folder / name)
             before += download.size
@@ -548,16 +584,19 @@ class Shelf:
             file.unlink(missing_ok=True)
             shutil.rmtree(new, ignore_errors=True)
 
-    def _add_vulkan(self, file):
-        """Next to the program, which looks there by itself for what it can work with."""
-        program = next(self.folder.glob(f"program-vulkan/**/{WHISPER}.exe"))
-        part = program.with_name(_VULKAN + ".part")
+    def _add(self, file, folder, *names):
+        """Puts files from a .zip next to the program, which looks there by itself for what it can work with."""
+        program = next(self.folder.glob(f"{folder}/**/{WHISPER}.exe"))
+        part = program.with_name("new.part")
         try:
-            with zipfile.ZipFile(file) as packed, packed.open(_VULKAN) as source, open(part, "wb") as target:
-                shutil.copyfileobj(source, target)
-            os.replace(part, program.with_name(_VULKAN))
+            with zipfile.ZipFile(file) as packed:
+                for name in names:
+                    inside = next((path for path in packed.namelist() if path.split("/")[-1] == name), name)
+                    with packed.open(inside) as source, open(part, "wb") as target:
+                        shutil.copyfileobj(source, target)
+                    os.replace(part, program.with_name(name))
         except (OSError, KeyError, zipfile.BadZipFile) as error:
-            raise SpeechFailed(f"The part for Vulkan could not be unpacked: {error}") from None
+            raise SpeechFailed(f"{' and '.join(names)} could not be unpacked: {error}") from None
         finally:
             file.unlink(missing_ok=True)
             part.unlink(missing_ok=True)
@@ -657,13 +696,15 @@ def _used(card, messages):
 def try_program(shelf, card, tools):
     """Lets the program listen to a second of silence with the smallest model that is there. Gives what is wrong, or an
     empty text if it works. None without a model or a program."""
-    program, there = shelf.program(card), [path for path in map(shelf.model, shelf.models()) if path]
-    if not program or not there:
+    there = [(path.stat().st_size, model.is_parakeet, str(path), program) for model in shelf.models()
+             if (path := shelf.model(model)) and (program := shelf.program(card, model.program))]
+    if not there:
         return None
+    _, parakeet, model, program = min(there)
     with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
         sound = Path(folder) / "silence.wav"
         sound.write_bytes(_wav(array("h")))
-        command = [program, "-m", str(min(there, key=lambda path: path.stat().st_size)), "-l", "en", "-nt", "-ac", str(SOUND),
+        command = [program, "-m", model, *(() if parakeet else ("-l", "en", "-nt", "-ac", str(SOUND))),
                    "-f", str(sound), *(() if card else ("-ng",))]
         try:
             code, _, messages = _execute(command, tools, "The test of the speech program", options=_options(card))
@@ -674,6 +715,10 @@ def try_program(shelf, card, tools):
     return "" if not card or _used(card, messages) else "It runs, but it does not use the graphics card."
 
 
+def _threads():
+    return str(max(1, min(8, processors() - 1)))
+
+
 class Local:
     """With a Card, that does the work. used_card says afterwards whether it did."""
 
@@ -681,7 +726,8 @@ class Local:
     tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
 
     def __init__(self, shelf, model, language="", card=None):
-        self.program, self.model, self.language = shelf.program(card), shelf.model(model, language), language
+        self.program, self.model = shelf.program(card, model.program), shelf.model(model, language)
+        self.language = language
         self.card, self.used_card = card, None
         key = self.model.stem.removeprefix("ggml-") if self.model else model.key
         self.timed = _TIMED.get(re.sub(r"-q\d\w*$", "", key))
@@ -701,21 +747,11 @@ class Local:
         with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
-            texts = [path.with_suffix(".txt") for path in sounds]
+            texts = [self._text_of(path) for path in sounds]
             with ThreadPoolExecutor(min(4, processors())) as pool:
                 for path, content in zip(sounds, pool.map(lambda spot: piece(book, spot, tools), spots)):
                     path.write_bytes(content)
-            # Not with -nt: without times for its sentences, Whisper sometimes skips the rest of a piece.
-            command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-otxt",
-                       "-t", str(max(1, min(8, processors() - 1)))]
-            # A graphics card is quick enough to let the model look at all it can, which is a little better.
-            if not self.card:
-                command += ["-ng"] if any(spot.length > CLIP for spot in spots) else ["-ac", str(SOUND), "-ng"]
-            for path in sounds:
-                command += ["-f", str(path), "-of", str(path.with_suffix(""))]
-            # The exact times do not go together with flash attention.
-            times = ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
-
+            command, times = self._command(spots, sounds)
             options = _options(self.card)
 
             told = 0
@@ -748,7 +784,27 @@ class Local:
                 self.used_card = self.used_card is not False and _used(self.card, messages)
             tell(len(spots))
             progress(len(spots))
-            return [self._heard(path) for path in texts]
+            return self._all_heard(texts, messages)
+
+    @staticmethod
+    def _text_of(sound):
+        """Where the program writes the text of this sound."""
+        return sound.with_suffix(".txt")
+
+    def _command(self, spots, sounds):
+        """The command, and what is added for the times of the words, which older programs do not know."""
+        # Not with -nt: without times for its sentences, Whisper sometimes skips the rest of a piece.
+        command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-otxt", "-t", _threads()]
+        # A graphics card is quick enough to let the model look at all it can, which is a little better.
+        if not self.card:
+            command += ["-ng"] if any(spot.length > CLIP for spot in spots) else ["-ac", str(SOUND), "-ng"]
+        for path in sounds:
+            command += ["-f", str(path), "-of", str(path.with_suffix(""))]
+        # The exact times do not go together with flash attention.
+        return command, ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
+
+    def _all_heard(self, texts, messages):
+        return [self._heard(path) for path in texts]
 
     def _heard(self, path):
         text = _said(path)
@@ -757,6 +813,71 @@ class Local:
             return Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)
         except (OSError, ValueError, KeyError, TypeError, wave.Error):
             return Heard(text)
+
+
+_TOKEN = re.compile(rb'\] id=.* t0= *(\d+) t1= *(\d+) word_start=(?:true|false) "(.*)"\s*$')
+_BEGINS = "\u2581"          # how a part of a word begins that is the first one
+
+
+def _tokens_of(messages):
+    """The words of every sound in what parakeet-cli writes with -ps, as (start, end of the first part, word). It gives
+    hundredths of a second."""
+    found = []
+    for line in messages.splitlines():
+        if line.startswith(b"Processing file: "):
+            found.append([])
+        elif found and (token := _TOKEN.search(line)):
+            start, end, text = int(token[1]) / 100, int(token[2]) / 100, token[3].decode("utf-8", "replace")
+            words = found[-1]
+            if text.startswith(_BEGINS) or not words:
+                words.append((start, end, text.lstrip(_BEGINS)))
+            elif not re.fullmatch("<.*>", text):
+                first, last, word = words[-1]
+                # A sign for the start of a word can come alone, and then the word itself begins here.
+                words[-1] = (first, last, word + text) if word else (start, end, text)
+    return [[word for word in words if word[2]] for words in found]
+
+
+class Parakeet(Local):
+    """The same with a model of NVIDIA, which finds out the language by itself. Now and then it writes nothing where somebody
+    speaks, so a model of Whisper listens again there, if there is one."""
+
+    def __init__(self, shelf, model, language="", card=None):
+        super().__init__(shelf, model, language, card)
+        there = {other.key: other for other in shelf.models() if other.effort and not other.is_parakeet and shelf.model(other)}
+        order = (BETTER, USUAL) if card and not card.built_in else (USUAL, "base-q5_1", BETTER)
+        best = next((there[key] for key in (*order, *reversed(there)) if key in there), None)
+        self.helper = Local(shelf, best, language, card) if best and shelf.program(card) else None
+
+    def hear(self, book, spots, tools, progress=lambda share: None):
+        said = super().hear(book, spots, tools, progress)
+        empty = [number for number, text in enumerate(said) if not text.strip()]
+        if empty and self.helper:
+            self.helper.tell_heard = self.tell_heard
+            for number, text in zip(empty, self.helper.hear(book, [spots[number] for number in empty], tools)):
+                said[number] = text
+        return said
+
+    @staticmethod
+    def _text_of(sound):
+        return sound.with_name(sound.name + ".txt")
+
+    def _command(self, spots, sounds):
+        command = [self.program, "-m", str(self.model), "-otxt", "-ps", "-t", _threads(), *(() if self.card else ("-ng",))]
+        for path in sounds:
+            command += ["-f", str(path)]
+        return command, []
+
+    def _all_heard(self, texts, messages):
+        words = _tokens_of(messages)
+        if len(words) != len(texts):
+            words = [None] * len(texts)
+        return [Heard.of(_said(path), some) for path, some in zip(texts, words)]
+
+
+def on_this_computer(shelf, model, language="", card=None):
+    """What listens with this model."""
+    return (Parakeet if model.is_parakeet else Local)(shelf, model, language, card)
 
 
 # ---------------------------------------------------------------- at a site

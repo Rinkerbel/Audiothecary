@@ -529,7 +529,7 @@ if "-dtw" in given:
     said, = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
     assert [word for *_, word in said.words] == ["Chapter", "One"] and said.strip() == "8 seconds"
     assert "'-dtw', 'tiny', '-nfa'" in (tmp_path / "asked").read_text()
-    assert {speech.Local(fake, model).timed for model in speech.MODELS} == {
+    assert {speech.Local(fake, model).timed for model in speech.MODELS if not model.is_parakeet} == {
         "tiny", "base", "small", "medium", "large.v3.turbo", "large.v3"}
     assert speech.Local(fake, speech.Model("distil", "own")).timed is None
 
@@ -1206,7 +1206,7 @@ def test_the_test_of_the_speed(tmp_path):
 def test_the_window_tests_the_speed(listener, monkeypatch):
     model = listener.local_model.currentData()
     assert "A first guess" in listener.told()
-    monkeypatch.setattr(speech.Shelf, "program", lambda *_: "whisper")
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "whisper")
     monkeypatch.setattr(speech.Local, "hear", lambda self, book, spots, tools: time.sleep(0.01 * len(spots)))
     listener.shelf.folder.mkdir()
     (listener.shelf.folder / model.file_name).write_text("model")

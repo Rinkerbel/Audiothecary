@@ -128,6 +128,9 @@ The text under a version becomes the text of its release on GitHub.
   pieces meet, nothing between is lost if the reader says the same words twice.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
+- **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as
+  well, also without a graphics card. It knows 25 languages of Europe.
+- In dark mode, only the round button that is chosen looks chosen.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
   downloaded, how many words each got wrong in OpenAI's own test in the language of the book, how long this book takes and
   how much memory it needs. A star marks the one that suits your computer. This is where you download and delete them, and
