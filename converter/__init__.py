@@ -13,7 +13,7 @@ def told(name):
     return os.environ.get("AUDIOTHECARY_" + name) or os.environ.get("VOICE_CONVERTER_" + name, "")
 
 
-# What tools/start_newest.py tells: the commit that runs, and a remark such as that GitHub was not reached.
+# For a script that starts the app from the code: the commit that runs, and a remark to show in the window.
 NEWEST = told("NEWEST")
 FRESH = bool(told("FRESH"))         # with empty data of its own, to try it as a new user
 NOTE = told("NOTE")

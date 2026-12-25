@@ -8,8 +8,7 @@ to test and build it.
 - **GitHub Actions only run for a release tag.** Never start or add them for tests or builds, and never wait for them.
 - While working, run only the tests of what changed. The full set runs before a build or a merge:
   `python -m pytest -q -n auto`.
-- No builds for trying a change. `Start newest version.bat` starts the newest main, so a change is ready to try when it
-  is on main and tested.
+- No builds for trying a change. It is tried from the code, so it is ready to try when it is on main and tested.
 - Candidates such as 1.7-rc6, releases and tags only when the maintainer asks. Never a force push on main.
 - Test with made-up books only, a few minutes long, and never against real sites.
 - Originals are never changed, unless **Save to** is **Replace the originals**. Then converting replaces them, and

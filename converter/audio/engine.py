@@ -222,7 +222,7 @@ def find_tools():
     Another ffmpeg on the computer is never used, because it lacks some of the Opus options.
     """
     folders = [Path(sys._MEIPASS) / "bin"] if hasattr(sys, "_MEIPASS") else []
-    if other := told("BIN"):      # see tools/start_newest.py
+    if other := told("BIN"):      # for code that is started from a folder without bin
         folders.append(Path(other))
     ending = ".exe" if sys.platform == "win32" else ""
     for folder in [*folders, APP_DIR / "bin"]:
