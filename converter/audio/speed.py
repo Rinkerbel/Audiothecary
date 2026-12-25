@@ -2,15 +2,23 @@
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from statistics import median
 
 from converter.audio import listening, pauses, speech
-from converter.audio.engine import processors
+from converter.audio.engine import Cancelled, processors
 
-FEW, MANY = 1, 9            # places that the test listens to, in two starts of the program
+MANY, FEWEST = 12, 3        # places that the test listens to, and after which it can end
+LONGEST = 20                # seconds after which it ends, as soon as it has heard enough
 READ = 300                  # seconds of sound that it reads
+LEAST = 0.001               # seconds for a place. No computer is that quick
 ENOUGH = 10                 # places after which a run says something about the speed
-USUAL_SHARE = 0.4           # of the places it might listen to, until earlier books say more
+CERTAIN = 20                # places for which what was known before counts in what is measured
+SMALL_STEPS = 4             # starts of the program for only a few places, such as those with a long title
+KEPT = 20                   # books of which it is known how much they needed
+# How much books needed, as a part of the most places after long pauses, until there are enough books of this computer. A
+# few need much more, because long stretches are searched for chapters that are missing.
+USUAL = {"plain": (0.25, 0.3, 0.4, 0.55, 0.9), "search": (0.25, 0.35, 0.45, 0.8, 2.0), "check": (1, 1, 1.2, 2, 4)}
 
 
 @dataclass(frozen=True)
@@ -19,8 +27,8 @@ class Speed:
     start: float
     each: float
 
-    def seconds(self, places):
-        return math.ceil(places / speech.TOGETHER) * self.start + places * self.each
+    def seconds(self, places, small_steps=0):
+        return (math.ceil(places / speech.TOGETHER) + small_steps) * self.start + places * self.each
 
     def __str__(self):
         return f"{self.start:.3f} {self.each:.4f}"
@@ -32,28 +40,55 @@ class Speed:
             numbers = [float(part) for part in text.split()]
         except ValueError:
             return None
-        if len(numbers) not in (1, 2) or min(numbers) < 0 or numbers[-1] == 0:
+        # Some versions saved the least there is for a place, when their test had measured nothing.
+        if len(numbers) not in (1, 2) or min(numbers) < 0 or numbers[-1] <= LEAST:
             return None
         return cls(*([0.0] * (2 - len(numbers))), *numbers)
 
     def after(self, places, starts, seconds):
-        """The speed that goes with a run that took this long, half of it by what was known before."""
-        each = max(0.001, (seconds - starts * self.start) / places)
-        return Speed(self.start, (self.each + each) / 2)
+        """The speed that goes with a run that took this long. The more it listened to, the less counts what was known."""
+        each = max(2 * LEAST, (seconds - starts * self.start) / places)
+        return Speed(self.start, (CERTAIN * self.each + places * each) / (CERTAIN + places))
+
+
+def work(spot, model, card):
+    """How much work a piece is, compared to one of the usual length."""
+    if spot.length <= listening.CLIP:
+        return 1
+    if model and model.is_parakeet:
+        return spot.length / listening.CLIP
+    # Whisper always looks at 30 seconds, except at the short pieces on the processor. What it writes takes time as well.
+    return 1.3 if card else 2.2
 
 
 def test(engine, book, tools):
     """Listens to a few places of this book. Nothing of it is kept."""
-    def took(count, first):
-        step = max(1, (book.duration - 10) / (MANY + FEW))
-        spots = [listening.Spot(at, at) for at in (step * (first + n) for n in range(count))]
-        began = time.monotonic()
-        engine.hear(book, spots, tools)
-        return time.monotonic() - began
-    took(FEW, 0)            # the first start also reads the model from the disk
-    one, many = took(FEW, 0), took(MANY, FEW)
-    each = max(0.001, (many - one) / (MANY - FEW))
-    return Speed(max(0.0, one - FEW * each), each)
+    step = max(1, (book.duration - 10) / MANY)
+    spots, told, count = [listening.Spot(at, at) for at in (step * n for n in range(MANY))], [], 0
+    began = time.monotonic()
+
+    def heard(*_):
+        nonlocal count
+        count += 1
+        # What is there at one look counts as one moment.
+        if told and time.monotonic() - told[-1][0] < 0.05:
+            told.pop()
+        told.append((time.monotonic(), count))
+
+    def enough():
+        return tools.stopped() or count >= FEWEST and len(told) > 1 and time.monotonic() - began > LONGEST
+    engine.tell_heard = heard
+    try:
+        engine.hear(book, spots, replace(tools, stopped=enough))
+        told.append((time.monotonic(), max(count, MANY)))
+    except Cancelled:
+        if tools.stopped():
+            raise
+    (first, before), (last, after) = told[0], told[-1]
+    if after <= before:         # it told everything at the end
+        return Speed(0.0, max(2 * LEAST, (last - began) / after))
+    each = max(2 * LEAST, (last - first) / (after - before))
+    return Speed(max(0.0, first - began - before * each), each)
 
 
 def test_reading(book, tools):
@@ -65,17 +100,136 @@ def test_reading(book, tools):
     return (time.monotonic() - began) / length * 3600 / at_once
 
 
-def usual_places(few, most, share):
-    """How many places of those that it might listen to it usually needs. share is that of earlier books."""
-    return min(most, max(few, round(most * share)))
+def shares_of(text, kind):
+    """How much earlier books needed, from what was saved. Until there are enough, the usual ones count too."""
+    try:
+        found = [float(part) for part in text.split()][-KEPT:]
+    except ValueError:
+        found = []
+    return found if len(found) >= 2 * len(USUAL[kind]) else [*found, *USUAL[kind]]
 
 
-def learned(before, now):
-    """A value that follows what happens, without jumping because of one book."""
-    return now if before is None else (2 * before + now) / 3
+def with_share(text, share):
+    """What is saved after one more book."""
+    return " ".join([*text.split()[1 - KEPT:], f"{share:.2f}"])
+
+
+def usually(most, shares, already=0):
+    """How much work a book is in all, if it was this much already and is not done. The books that needed more tell it."""
+    more = [share * most for share in shares if share * most > already]
+    return median(more) if more else already * 1.1
+
+
+def seldom_more(most, shares):
+    """What only one of ten books goes beyond."""
+    return sorted(shares)[math.ceil(len(shares) * 0.9) - 1] * most
 
 
 def how_long(seconds, most=False):
     """Such as "4 min" or "1.5 h". The most is rounded up."""
     whole = max(1, math.ceil(seconds / 60) if most else round(seconds / 60))
     return f"{whole} min" if whole < 90 else f"{whole / 60:.1f} h".replace(".0 ", " ")
+
+
+# ---------------------------------------------------------------- while it runs
+
+@dataclass
+class Pace:
+    """Seconds for a piece of the usual length: what was known, and what this run measures. trust is for how many pieces
+    the first one counts."""
+    known: float
+    trust: float = CERTAIN
+    work: float = 0
+    seconds: float = 0
+
+    def each(self, work=0, seconds=0):
+        """Also with what is going on now."""
+        return (self.trust * self.known + self.seconds + seconds) / (self.trust + self.work + work)
+
+
+@dataclass
+class Plan:
+    """What is to be done for one book: seconds of sound to read, and the most places after long pauses."""
+    book: object
+    to_read: float
+    most: float
+    shares: list
+    kind: str = ""              # of the shares, empty if it is no use to keep how much it was
+
+
+class Forecast:
+    """How long a whole run still takes, for all of its books. The thread that works tells it what happens, and that of the
+    window asks."""
+
+    def __init__(self, plans=(), pace=None, reading=20):
+        """pace is that of the usual engine, and reading the seconds for an hour of sound."""
+        self.plans, self.paces, self.reading = list(plans) or [Plan(None, 0, 1, [0])], {None: pace or Pace(1, 1)}, Pace(reading / 3600, 600)
+        self.done = 0               # work on the first book of the plans
+        self.ahead, self.other = 0, None        # work that the step still has, and the model for it
+        self.now = None             # (kind of step, its size, when it began, share that is done, the pace)
+        self.used = {}              # {None or the key of another model: (work, starts, seconds)}
+
+    def next(self, book):
+        """The work on this book begins, so those before it are done."""
+        while len(self.plans) > 1 and self.plans[0].book is not book:
+            self.plans.pop(0)
+        self.done, self.ahead, self.now = 0, 0, None
+
+    def coming(self, remembered, new, other=None):
+        """What a step listens to, which goes in portions. What was heard before takes no time, but it says how far the book
+        is."""
+        self.done, self.ahead, self.other = self.done + remembered, new, other
+
+    def begin(self, kind, size=0, other=None):
+        """A step: hear with its work, read with its seconds of sound, or anything else."""
+        self.now = kind, size, time.monotonic(), 0, other
+
+    def progress(self, share):
+        if now := self.now:
+            self.now = (*now[:3], share, now[4])
+
+    def end(self, starts=0):
+        """The step is done, and what it took says something about the next ones."""
+        if not self.now:
+            return
+        (kind, size, began, _, other), self.now = self.now, None
+        took = time.monotonic() - began
+        if kind == "read":
+            self.reading.work, self.reading.seconds = self.reading.work + size, self.reading.seconds + took
+            self.plans[0].to_read = 0
+        elif kind == "hear" and size:
+            pace = self.paces.setdefault(other, Pace(1, 1))
+            pace.work, pace.seconds = pace.work + size, pace.seconds + took
+            work, before, seconds = self.used.get(other, (0, 0, 0))
+            self.used[other] = work + size, before + starts, seconds + took
+            self.done, self.ahead = self.done + size, max(0, self.ahead - size)
+
+    def left(self):
+        """Seconds until everything is done."""
+        kind, size, began, share, other = self.now or ("", 0, 0, 0, self.other)
+        spent, first, rest = time.monotonic() - began, self.plans[0], self.plans[1:]
+        pace, reading, to_read, waits = self.paces[None].each(), self.reading.each(), first.to_read, 0
+        ahead = max(self.ahead, size) if kind == "hear" else self.ahead
+        if ahead:
+            one = self.paces.get(other) or self.paces[None]
+            going = one.each(size * share, spent) if kind == "hear" and share else one.each()
+            waits = (ahead - (size * share if kind == "hear" else 0)) * going
+            if other is None:
+                pace = going
+        if kind == "read":
+            reading = self.reading.each(size * share, spent) if share else reading
+            to_read = size * (1 - share)
+        elif kind == "other" and share > 0.02:
+            waits += spent * (1 - share) / share
+        so_far = self.done + ahead
+        waits += to_read * reading + max(0, usually(first.most, first.shares, so_far) - so_far) * pace
+        return waits + sum(plan.to_read * reading + usually(plan.most, plan.shares) * pace for plan in rest)
+
+    def share(self):
+        """(kind, how much work this book was, as a part of the most)"""
+        return self.plans[0].kind, self.done / max(1, self.plans[0].most)
+
+    @property
+    def books(self):
+        """How many are not done yet."""
+        return len(self.plans)

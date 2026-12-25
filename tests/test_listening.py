@@ -946,7 +946,7 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     listener._refresh()
     assert not listener.runs_on.isHidden() and "Graphics memory" in listener.told()
     # Without a model, each of them gets the recommended one.
-    assert "Get the model" in listener.told() and "Large turbo" in listener.local_model.currentText()
+    assert "Get the model" in listener.told() and "Large v3 turbo" in listener.local_model.currentText()
     listener.runs_on.setCurrentIndex(1)
     assert "Small" in listener.local_model.currentText()
     assert "The processor" in listener.told()
@@ -1205,31 +1205,109 @@ def test_speed():
     assert known == speed.Speed(2, 0.5) and speed.Speed.of(str(known)) == known and speed.Speed.of("2.5") == speed.Speed(0, 2.5)
     assert speed.Speed.of("") is speed.Speed.of("a b") is speed.Speed.of("1 0") is None
     assert known.seconds(speech.TOGETHER + 1) == 4 + 41 * 0.5
-    assert known.after(40, 1, 2 + 40 * 0.3).each == pytest.approx(0.4)
-    assert speed.usual_places(100, 400, 0.5) == 200 and speed.usual_places(100, 400, 0.1) == 100
+    assert known.seconds(speech.TOGETHER, 3) == 8 + 20
+    # A long run says more than a short one.
+    assert known.after(20, 1, 2 + 20 * 0.3).each == pytest.approx(0.4) and known.after(1, 1, 2.3).each > 0.49
+    assert speed.Speed.of("7.137 0.0010") is None      # an older test that measured nothing
 
 
-def test_the_test_of_the_speed(tmp_path):
+def test_how_much_a_book_needs():
+    assert speed.usually(100, [0.2, 0.4, 0.9]) == 40 and speed.usually(100, [0.2, 0.4, 0.9], 50) == 90
+    assert speed.usually(100, [0.2], 200) == pytest.approx(220)
+    assert speed.seldom_more(100, [n / 10 for n in range(1, 11)]) == 90
+    text = ""
+    for number in range(30):
+        text = speed.with_share(text, number)
+    assert speed.shares_of(text, "plain") == list(range(10, 30))
+    assert speed.shares_of("3", "plain") == [3, *speed.USUAL["plain"]] and speed.shares_of("a", "check")
+
+
+def test_the_time_that_is_left(monkeypatch):
+    now, first, second = [0.0], object(), object()
+    monkeypatch.setattr(speed.time, "monotonic", lambda: now[0])
+    shares = [0.5, 0.5, 3]
+    run = speed.Forecast([speed.Plan(first, 3600, 100, shares), speed.Plan(second, 0, 100, shares)], speed.Pace(1, 2), 100)
+    assert run.left() == pytest.approx(100 + 50 + 50)
+    run.next(first)
+    run.begin("read", 3600)
+    now[0] += 100
+    run.end()
+    run.coming(0, 40)           # a round, ten times as slow as was guessed
+    run.begin("hear", 40)
+    now[0] += 200
+    run.progress(0.5)
+    each = 202 / 22
+    assert run.left() == pytest.approx((20 + 10 + 50) * each)
+    now[0] += 200
+    run.end(1)
+    assert run.left() == pytest.approx((10 + 50) * 402 / 42) and run.used == {None: (40, 1, 400)}
+    run.coming(10, 200)         # a long search, in portions
+    assert run.left() == pytest.approx((200 + 50 + 50) * 402 / 42)
+    run.next(second)
+    assert run.books == 1 and run.left() == pytest.approx(50 * 402 / 42)
+
+
+def test_the_test_of_the_speed(tmp_path, monkeypatch):
     class Engine:
+        def __init__(self, start, each, tells=True):
+            self.start, self.each, self.tells = start, each, tells
+
         def hear(self, book, spots, tools):
             assert all(0 <= spot.mark < book.duration for spot in spots)
-            time.sleep(0.1 + 0.02 * len(spots))
-    found = speed.test(Engine(), Book(tmp_path / "a.wav", duration=100), TOOLS)
-    assert found.start == pytest.approx(0.1, abs=0.05) and found.each == pytest.approx(0.02, abs=0.01)
+            now[0] += self.start
+            for spot in spots:
+                now[0] += self.each
+                if self.tells:
+                    self.tell_heard(spot, "")
+                tools.go_on()
+            for spot in () if self.tells else spots:
+                self.tell_heard(spot, "")
+    now, book = [0.0], Book(tmp_path / "a.wav", duration=100)
+    monkeypatch.setattr(speed.time, "monotonic", lambda: now[0])
+    found = speed.test(Engine(2, 0.3), book, TOOLS)
+    assert (found.start, found.each) == pytest.approx((2, 0.3))
+    began = now[0]
+    found = speed.test(Engine(1, 10), book, TOOLS)      # a slow one does not have to hear everything
+    assert (found.start, found.each) == pytest.approx((1, 10)) and now[0] - began == pytest.approx(31)
+    # Parakeet says everything at the end.
+    assert speed.test(Engine(1.2, 0.3, False), book, TOOLS).each == pytest.approx(0.4)
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(Cancelled):
+        speed.test(Engine(1, 1), book, TOOLS.until(stop))
 
 
-def test_the_window_tests_the_speed(listener, monkeypatch):
-    model = listener.local_model.currentData()
-    assert "A first guess" in listener.told()
+def test_the_window_never_tests_by_itself(listener, monkeypatch):
     monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "whisper")
-    monkeypatch.setattr(speech.Local, "hear", lambda self, book, spots, tools: time.sleep(0.01 * len(spots)))
-    listener.shelf.folder.mkdir()
-    (listener.shelf.folder / model.file_name).write_text("model")
+    monkeypatch.setattr(speech.Local, "hear", lambda *_: pytest.fail("It listens"))
+    downloaded(listener, "small-q5_1", "large-v3-q5_0")
+    for key in ("small-q5_1", "large-v3-q5_0"):
+        listener._fill_local(key)
+        listener._refresh()
+        assert "A first guess" in listener.told()
+    listener.show_cards([graphics.CUDA])
     listener._refresh()
-    assert listener.testing and "Testing the speed" in listener.told() and listener.go.isEnabled()
-    wait(lambda: not listener.trying.busy)
-    assert "Measured on this computer" in listener.told() and speed.Speed.of(listen_dialog._saved("pace_small-q5_1"))
-    assert listen_dialog._number("pace_reading") > 0 and not listener.testing
+
+
+def test_the_estimate_is_for_all_books_that_are_left(several):
+    several.where.setCurrentIndex(0)
+    whole = several._time()[0]
+    assert len(several._plans()) == 3 and whole > ListenDialog(several.books[0], TOOLS)._time()[0]
+    several.results[0] = listening.Result([], {}, [])
+    assert len(several._plans()) == 2 and several._time()[0] < whole
+
+
+def test_a_run_says_something_about_the_next_ones(listener, monkeypatch):
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "whisper")
+    monkeypatch.setattr(speech.Local, "hear", lambda self, book, spots, tools, progress: listener.said and [
+        next((text for time, text in listener.said.items() if abs(spot.mark - time) < 1), "Then he") for spot in spots])
+    monkeypatch.setattr(speed, "ENOUGH", 1)
+    downloaded(listener, "small-q5_1")
+    listener._fill_local("small-q5_1")
+    listener.start()
+    wait(lambda: not listener.work.busy, 20)
+    assert listener.result() and speed.Speed.of(listen_dialog._saved("pace_small-q5_1"))
+    assert float(listen_dialog._saved("shares_search")) > 0
 
 
 def test_the_button_goes_to_the_models(listener, monkeypatch):
@@ -1415,7 +1493,7 @@ def test_ways_to_look_for_missing_chapters(listener):
     downloaded(listener, speech.USUAL, speech.BETTER)       # only what is there is a choice
     listener._fill_local(speech.USUAL)
     listener._refresh()
-    assert missing_ways(listener)[2:] == ["Search it with Whisper Large turbo"]
+    assert missing_ways(listener)[2:] == ["Search it with Whisper Large v3 turbo"]
     listener.missing.setCurrentIndex(2)
     listener.missing.activated.emit(2)
     assert listener.better.key == speech.BETTER

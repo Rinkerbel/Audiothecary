@@ -183,8 +183,13 @@ The text under a version becomes the text of its release on GitHub.
   change a new name or time right there, keep some of the old ones and leave out new ones.
 - **What listening was not sure about stays with the book.** The list and Check books say which chapters, and the warning
   sign beside a chapter says why.
-- The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
-  seconds, so its times fit your computer, and learns from every book.
+- The window for listening shows time, memory, cost and privacy at a glance. A new model gets a short test of its speed as the
+  last part of its download, so its times fit your computer, and the app learns from every book how much is usually needed.
+  **Manage…** can do the test again.
+- **While it listens, you see how long everything still takes** and around what time it is done, also for several books together.
+  It gets more exact with every round.
+- **Runs on** names your graphics cards. With more than one, such as in a laptop, each has a line for CUDA or Vulkan if it can work
+  with that.
 
 **Tags**
 

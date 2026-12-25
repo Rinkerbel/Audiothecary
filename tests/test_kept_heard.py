@@ -48,6 +48,7 @@ def test_a_broken_file_is_no_problem(folder):
 
 class Engine:
     """Stops after some pieces, as if the computer went off."""
+    model_of = None
     name, language, together, used_card = "made up", "", 2, None
 
     def __init__(self, dies_after=None):

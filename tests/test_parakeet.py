@@ -109,7 +109,7 @@ def test_what_is_downloaded(tmp_path, monkeypatch):
 def test_its_languages():
     assert heard_right.wrong("parakeet", "nl") == 7.5 and heard_right.wrong("parakeet", "ja") is None
     assert heard_right.knows(PARAKEET, "nl") and heard_right.knows(PARAKEET, "") and heard_right.knows(SMALL, "ja")
-    assert not heard_right.knows(PARAKEET, "ja") and str(PARAKEET) == "Parakeet"
+    assert not heard_right.knows(PARAKEET, "ja") and str(PARAKEET) == "Parakeet v3"
 
 
 def test_the_window_says_that_it_does_not_know_a_language(listener, monkeypatch):  # noqa: F811
@@ -120,7 +120,7 @@ def test_the_window_says_that_it_does_not_know_a_language(listener, monkeypatch)
     listener.choose_model(PARAKEET)
     assert "does not know" not in listener.told()
     listener.language.setCurrentIndex(listener.language.findData("ja"))
-    assert "Parakeet does not know the language of this book" in listener.told()
+    assert "Parakeet v3 does not know the language of this book" in listener.told()
     dialog = ModelsWindow(listener)
     assert dialog.model is PARAKEET and dialog.stated_title.text() == "In general"
     dialog.done(0)

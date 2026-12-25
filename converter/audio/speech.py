@@ -217,9 +217,18 @@ class Model:
     parameters: int = 0     # millions
     quickness: int = 0      # how many times as quick as large, says OpenAI
     about: str = ""
+    version: str = ""       # behind the size, if there were several
+    since: str = ""         # when this version came out
 
     def __str__(self):
-        return f"Whisper {self.name}" if self.name and not self.is_parakeet else self.name or self.key
+        return f"Whisper {self.title}" if self.name and not self.is_parakeet else self.title
+
+    @property
+    def title(self):
+        """The name with its version."""
+        if self.name.startswith("Large turbo"):         # where its makers put it
+            return self.name.replace("Large turbo", f"Large {self.version} turbo", 1)
+        return f"{self.name} {self.version}".strip() or self.key
 
     @property
     def is_parakeet(self):
@@ -268,17 +277,17 @@ def _whisper(key, size, check):
 MODELS = [
     Model("tiny-q5_1", "Tiny", _whisper("tiny-q5_1", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51"),
           _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.5, "tiny", 39, 10,
-          "The quickest one. It often mishears names and numbers."),
+          "The quickest one. It often mishears names and numbers.", since="September 2022"),
     Model("base-q5_1", "Base", _whisper("base-q5_1", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7"),
           _whisper("base.en-q5_1", 57, "d26d7ce5a1b6e57bea5d0431b9c20ae49423c94a"), 255, 815, 1, "base", 74, 7,
-          "For a slow computer. It hears better than Tiny and is still quick."),
+          "For a slow computer. It hears better than Tiny and is still quick.", since="September 2022"),
     Model("small-q5_1", "Small", _whisper("small-q5_1", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771"),
           _whisper("small.en-q5_1", 181, "20f54878d608f94e4a8ee3ae56016571d47cba34"), 525, 1220, 3, "small", 244, 4,
-          "Hears most chapters, also without a graphics card."),
+          "Hears most chapters, also without a graphics card.", since="September 2022"),
     Model("medium-q5_0", "Medium", _whisper("medium-q5_0", 514, "7718d4c1ec62ca96998f058114db98236937490e"),
           None, 1180, 1900, 9, "medium", 769, 2,
           "Hears better than Small, but takes about three times as long. With a graphics card, Large turbo is quicker and "
-          "better."),
+          "better.", since="September 2022"),
     # Its memory, and how quick it is, were measured with this app.
     Model("parakeet-tdt-0.6b-v3-q4_k", "Parakeet",
           Download("https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_k.bin", 415611879,
@@ -286,19 +295,21 @@ MODELS = [
           "parakeet", 600, 24,
           "Made by NVIDIA, for 25 languages of Europe. It is much quicker than Large turbo, also on other cards and on the "
           "processor. It hears most chapters, but writes a title wrong now and then. Where it hears nothing, a model of "
-          "Whisper listens again, if you have one."),
+          "Whisper listens again, if you have one.", "v3", "August 2025"),
     Model("large-v3-turbo-q5_0", "Large turbo",
           _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 14,
           "large-v3-turbo", 809, 8,
           "Hears almost as well as Large and is much quicker. It is made for graphics cards. Without one, it is slower than "
-          "Medium."),
+          "Medium.", "v3", "September 2024"),
     Model("large-v3-q5_0", "Large", _whisper("large-v3-q5_0", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de"),
-          None, 2000, 2400, 20, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.")]
+          None, 2000, 2400, 20, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.",
+          "v3", "November 2023")]
 # Not offered, because it hardly hears better than the compressed one. Who has it can go on with it.
 FORMER = [
     Model("large-v3-turbo", "Large turbo, not compressed",
           _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 16,
-          "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.")]
+          "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.",
+          "v3", "September 2024")]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
 
@@ -692,6 +703,9 @@ def _options(card):
     options = dict(IN_BACKGROUND)
     if card and card.kind == "vulkan":
         options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(card.place)}
+    elif card and card.place:       # the first one is used anyway
+        seen = [one for one in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if one.strip()]
+        options["env"] = {**os.environ, "CUDA_VISIBLE_DEVICES": seen[card.place] if card.place < len(seen) else str(card.place)}
     return options
 
 
@@ -730,10 +744,11 @@ class Local:
     """With a Card, that does the work. used_card says afterwards whether it did."""
 
     together = TOGETHER
+    model_of = None         # the Model
     tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
 
     def __init__(self, shelf, model, language="", card=None):
-        self.program, self.model = shelf.program(card, model.program), shelf.model(model, language)
+        self.program, self.model, self.model_of = shelf.program(card, model.program), shelf.model(model, language), model
         self.language = language
         self.card, self.used_card = card, None
         key = self.model.stem.removeprefix("ggml-") if self.model else model.key
@@ -952,6 +967,7 @@ def _google_limit(details):
 class Cloud:
     TRIES, LONGEST_WAIT = 5, 90
     together = 12           # pieces after which what was heard is kept
+    model_of = None         # it is not one of those above
     tell_heard = staticmethod(lambda spot, text: None)      # as that of Local
 
     def __init__(self, service, key, language="", model="", base="", per_minute=0):

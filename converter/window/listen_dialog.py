@@ -1,6 +1,7 @@
 """The window that finds chapters by listening: with what, and what that takes."""
 
 import math
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -66,6 +67,41 @@ def card_name(card):
     if not card:
         return "Processor"
     return f"{card.name} ({'CUDA' if card.kind == 'cuda' else 'Vulkan'})"
+
+
+def _short(card):
+    return f"{card.kind}_{re.sub(r'[^a-z0-9]+', '-', card.name.lower())}" if card else "processor"
+
+
+def pace_name(model, card):
+    """Under which name the speed of a model is kept. Every graphics card has its own."""
+    return f"pace_{_short(card) + '_' if card else ''}{model.key}"
+
+
+def measured(model, card):
+    """The Speed that was measured on this computer, or None. Earlier versions kept one for each kind of card."""
+    before = {"cuda": "pace_gpu_", "vulkan": "pace_vulkan_"}[card.kind] if card else ""
+    known = speed.Speed.of(_saved(pace_name(model, card)))
+    return known or (speed.Speed.of(_saved(before + model.key)) if before and not card.built_in else None)
+
+
+def _state_of(shelf, card):
+    """The program for a card and its driver, as a text that changes with them. Empty if that cannot be told."""
+    try:
+        there = Path(shelf.program(card)).stat()
+    except OSError:
+        return ""
+    driver = [found[2] for found in graphics.nvidia_cards()[:1]] if card and card.kind == "cuda" else []
+    return " ".join(map(str, [there.st_size, int(there.st_mtime), *driver]))
+
+
+def surely_works(shelf, card):
+    """Whether this program worked before, so that nobody has to try it again."""
+    return bool(state := _state_of(shelf, card)) and _saved(f"works_{_short(card)}") == state
+
+
+def keep_works(shelf, card, works):
+    _save(f"works_{_short(card)}", _state_of(shelf, card) if works else "")
 
 
 def chosen_card(cards):
@@ -141,6 +177,17 @@ def languages_by_name():
             for code, names in LANGUAGES.items() if (short := speech.language_of(code))}
 
 
+class _Counted:
+    """An engine whose work the forecast gets to know. What was heard before does not come here."""
+
+    def __init__(self, task, engine, other):
+        self.task, self.engine, self.other = task, engine, other
+        self.name, self.together = engine.name, engine.together
+
+    def hear(self, book, spots, tools, progress=lambda share: None):
+        return self.task._hear(self.engine, book, spots, tools, progress, self.other)
+
+
 class _Task:
     """Listens to one book after another with the same settings, outside the window. Without cloud, it does so on this
     computer. The language can be None, for that of each book. missing is how chapters that are missing are looked for:
@@ -152,8 +199,10 @@ class _Task:
         self.jingle = ""            # "before" or "after", if every chapter has to start there
         self.only_names = False     # whether to listen for the names at the starts that a book has, instead of checking
         self.tell_heard = speech.Local.tell_heard
-        self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
-        self.read, self.reading = 0, 0          # seconds of books, and how long it took to find their pauses
+        self.pace_names = {None: pace_name}     # and that of the better model
+        self.forecast = speed.Forecast()        # which this tells what happens. The window gives a better one
+        self.without_card = False   # whether a graphics card was chosen and did not do it
+        self.shares = []            # (kind, how much work a book was as a part of the most), of those that were new
 
     @property
     def better(self):
@@ -165,6 +214,20 @@ class _Task:
         engine.tell_heard = self.tell_heard
         return engine
 
+    def _hear(self, engine, book, spots, tools, progress=lambda share: None, other=None):
+        """What the engine hears, and the forecast gets to know what that takes. other is the key of another model than the
+        usual one."""
+        sizes = [speed.work(spot, engine.model_of, self.card) for spot in spots]
+        self.forecast.begin("hear", sum(sizes), other)
+
+        def tell(share):
+            self.forecast.progress(share)
+            progress(share)
+        said = engine.hear(book, spots, tools, tell)
+        self.forecast.end(-(-len(spots) // speech.TOGETHER))
+        self.without_card = self.without_card or bool(self.card) and engine.used_card is False
+        return said
+
     def _worked_out(self, book, engine, found, memory, tools, tell, check):
         """The language of a book that has none, from some pieces of it. A model of Whisper otherwise guesses it again for every
         short piece, and not always the same one."""
@@ -174,7 +237,7 @@ class _Task:
             # Those that it listens to anyway, so that this costs no time. The start of the book is often music.
             spots = (listening.start_spots(check, self.only_names) if check else
                      listening.first_spots(found, book.duration)[1:])[:FOR_LANGUAGE]
-            said = engine.hear(book, spots, tools, lambda share: tell("Working out the language", share)) if spots else []
+            said = self._hear(engine, book, spots, tools, lambda share: tell("Working out the language", share)) if spots else []
             memory["language"] = language = speech.spoken_language(said)
             name = self._engine(book, self.model, language).name
             memory.setdefault(name, {}).update((spot, text) for spot, text in zip(spots, said)
@@ -186,16 +249,21 @@ class _Task:
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
         kept_heard.load(book, memory)
+        self.forecast.next(book)
         engine, found = self._engine(book, self.model), known or kept_pauses.load(book)
         if found is None:
             text = READING
             tell(text, 0)
-            began = time.monotonic()
-            found = pauses.everywhere(book, tools, lambda share: tell(text, share))
+            self.forecast.begin("read", book.duration)
+
+            def told(share):
+                self.forecast.progress(share)
+                tell(text, share)
+            found = pauses.everywhere(book, tools, told)
+            self.forecast.end()
             kept_pauses.save(book, found)
             # As they are the next time, because a piece is only known again by its exact times.
             found = kept_pauses.load(book) or found
-            self.read, self.reading = self.read + book.duration, self.reading + time.monotonic() - began
 
         try:
             language = self._worked_out(book, engine, found, memory, tools, tell, check)
@@ -204,31 +272,38 @@ class _Task:
         if language:
             engine = self._engine(book, self.model, language)
 
-        def hearing(engine):
+        def work_of(engine, spots):
+            return sum(speed.work(spot, engine.engine.model_of, self.card) for spot in spots)
+
+        def hearing(engine, other=None):
+            engine = _Counted(self, engine, other)
             remembering = speech.Remembering(engine, memory, lambda: kept_heard.save(book, memory))
 
             def hear(spots, progress):
-                new, began = sum(spot not in remembering.memory for spot in spots), time.monotonic()
+                known = work_of(engine, [spot for spot in spots if spot in remembering.memory])
+                self.forecast.coming(known, work_of(engine, spots) - known, other)
                 said = remembering.hear(book, spots, tools, progress)
                 for number, spot in enumerate(spots):
                     if spot.length > listening.WITH_TITLE:      # in long pieces, a model sometimes leaves out sentences
                         said[number] = remembering.memory[spot] = transcript.filled(
                             said[number], spot.listen, spot.listen + spot.length, found,
                             lambda start, end: engine.hear(book, [listening.Spot(start, start, end - start)], tools)[0])
-                if engine is usual and all(spot.length == listening.CLIP for spot in spots):
-                    self.seconds += time.monotonic() - began
-                    self.places += new
-                    self.starts += -(-new // speech.TOGETHER)
                 return said
             return hear
 
         def voiceless(progress):
             if memory.get("voiceless") is None:
-                memory["voiceless"] = speech.voiceless(book, self.shelf, tools, progress)
+                self.forecast.begin("other")
+
+                def told(share):
+                    self.forecast.progress(share)
+                    progress(share)
+                memory["voiceless"] = speech.voiceless(book, self.shelf, tools, told)
+                self.forecast.end()
             return memory["voiceless"]
         usual, thorough = engine, None
         if self.missing:
-            thorough = listening.Thorough(hearing(self._engine(book, self.better, language)) if self.better else None, voiceless)
+            thorough = listening.Thorough(hearing(self._engine(book, self.better, language), self.better.key) if self.better else None, voiceless)
         try:
             result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language)
                       if check and self.only_names else
@@ -245,9 +320,8 @@ class _Task:
             result.note += f" The language seems to be {languages_by_name().get(language, language)}."
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
-        if not check and known is None and result.chapters:
-            # How many of the places it needed. What was remembered from before would count too little.
-            self.shares.append(len(result.heard) / listening.expected(book.duration)[1])
+        if result.chapters and self.forecast.share()[0]:
+            self.shares.append(self.forecast.share())
         return found, result, None
 
     def _to_jingle(self, book, result, found, tools, tell):
@@ -270,15 +344,17 @@ class _Task:
 
     def keep_pace(self):
         """What this run says about the next ones."""
-        if not self.cloud and self.places >= speed.ENOUGH:
-            known = speed.Speed.of(_saved(self.pace_name)) or speed.Speed(0, self.seconds / self.places)
-            _save(self.pace_name, str(known.after(self.places, self.starts, self.seconds)))
+        for other, (work, starts, seconds) in self.forecast.used.items():
+            if not self.cloud and not self.without_card and work >= speed.ENOUGH and (name := self.pace_names.get(other)):
+                known = speed.Speed.of(_saved(name)) or speed.Speed(0, max(2 * speed.LEAST, seconds / work))
+                _save(name, str(known.after(work, starts, seconds)))
         if self.cloud and self.cloud.pace.a_day:
             _save(_name(self.cloud.service, "a_day", self.cloud.model), str(self.cloud.pace.a_day))
-        for share in self.shares:
-            _save("usual_share", f"{speed.learned(_number('usual_share'), min(1, share)):.3f}")
-        if self.read >= 600:
-            _save("pace_reading", f"{self.reading / self.read * 3600:.1f}")
+        for kind, share in self.shares:
+            _save(f"shares_{kind}", speed.with_share(_saved(f"shares_{kind}"), share))
+        read = self.forecast.reading
+        if read.work >= 600:
+            _save("pace_reading", f"{read.seconds / read.work * 3600:.1f}")
 
 
 class ListenDialog(QDialog):
@@ -296,13 +372,13 @@ class ListenDialog(QDialog):
         self.book, self.tools, self.pauses = book, tools, known
         self.memory, self.result_ = {} if memory is None else memory, None
         self.shelf, self.work = speech.Shelf(folder), Work(self)
-        self.trying, self.testing, self.tested = Work(self), "", set()     # for the test of the speed
         self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
         self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
         self.tried = {}             # what the window with the models found out about the programs
         self.row = 0                # of the book that it works on
         self.asking = False         # whether the work is only the list of models
+        self.forecast = None        # how long the run takes
         self.stage.connect(self._show_stage)
         self.settings = QWidget()
         self.what = QComboBox()
@@ -687,20 +763,19 @@ class ListenDialog(QDialog):
 
     # ---- what it takes
 
-    def _pace_name(self, model):
-        kind = {"cuda": "gpu_", "vulkan": "vulkan_"}[self.card.kind] if self.card else ""
-        return f"pace_{kind}{model.key}"
+    def _measured(self, model):
+        return measured(model, self.card)
 
     def speed(self, model):
         """(usual Speed, the slowest one that is likely, whether that was measured on this computer)"""
-        if known := speed.Speed.of(_saved(self._pace_name(model))):
+        if known := self._measured(model):
             return known, speed.Speed(known.start * 1.2, known.each * 1.2), True
         # Until the test, OpenAI says how quick the models are on a card compared to each other. Another one that was tested
         # here makes the guess better.
         def work(model):
             return 1 / (model.quickness or 4) if self.card else model.effort
         for other in speech.MODELS if model.effort else ():
-            if other.key != model.key and (known := speed.Speed.of(_saved(self._pace_name(other)))):
+            if other.key != model.key and (known := self._measured(other)):
                 each = known.each * work(model) / work(other)
                 return speed.Speed(known.start, each), speed.Speed(known.start * 2, each * 2), False
         if self.card:
@@ -710,71 +785,88 @@ class ListenDialog(QDialog):
         usual = model.effort * 4 / min(8, processors())
         return speed.Speed(1, usual * 1.4), speed.Speed(3, usual * 3), False
 
-    # ---- the test of the speed
-
-    def _test_speed(self):
-        """Measures how quick the chosen model is, if it is there and that is not known yet. The window stays usable."""
-        model, name = self.local_model.currentData(), self._pace_name(self.local_model.currentData())
-        known = speed.Speed.of(_saved(name))
-        possible = (self.is_local and self.tools and self.shelf.model(model) and not self._needed()
-                    and not self.must_install and self.book.duration > 30)
-        if self.testing and (self.testing != name or self.work.busy or not possible):
-            self.trying.stop()
-            self.testing = ""
-        if known or not possible or self.work.busy or self.testing or name in self.tested:
-            return
-        engine = speech.on_this_computer(self.shelf, model, "en", self.card)
-
-        def job(stopped, _):
-            tools = self.tools.until(stopped)
-            reading = None if _number("pace_reading") else speed.test_reading(self.book, tools)
-            return reading, speed.test(engine, self.book, tools)
-
-        def then(answer, problem):
-            self.testing = ""
-            if answer and not problem:
-                reading, found = answer
-                if engine.used_card is not False:       # otherwise it is the speed of the processor
-                    _save(name, str(found))
-                if reading:
-                    _save("pace_reading", f"{reading:.1f}")
-            self._refresh()
-        self.testing = name
-        self.tested.add(name)
-        self.trying.start(job, then)
-
     STOPPED = "Stopped. What was heard so far is kept, so the next time it goes on from there."
 
     def _length(self):
         return self.book.duration
 
+    def _to_do(self):
+        """[(book, whether its pauses are known, whether only its chapters are checked)] of all that Start would do."""
+        return [(self.book, self.pauses is not None, bool(self.checks))]
+
     def _to_read(self):
         """Seconds of sound in which the pauses are not known yet."""
-        return 0 if self.pauses is not None else self.book.duration
+        return sum(book.duration for book, known, _ in self._to_do() if not known)
 
     def _places(self):
-        most = 2 if self.checks == ONLY_NAMES else 5        # those pieces are longer
-        return (len(self.chapters), most * len(self.chapters)) if self.checks else listening.expected(self.book.duration)
+        """How many places it listens to: the fewest and the most, about."""
+        few = most = 0
+        for book, _, check in self._to_do():
+            some = len(self._chapters_of(book))
+            one, other = (some, (1 if self.checks == ONLY_NAMES else 5) * some) if check else listening.expected(book.duration)
+            few, most = few + one, most + other
+        return few, most
+
+    def _chapters_of(self, book):
+        return self.chapters
+
+    def _plans(self):
+        """What there is to do for every book, as far as anybody knows before."""
+        plans = []
+        for book, known, check in self._to_do():
+            some = len(self._chapters_of(book))
+            if check and self.checks == ONLY_NAMES:
+                most, shares, kind = some * self._work_of(listening.WITH_TITLE), [1], ""
+            else:
+                kind = "check" if check else "search" if self.way else "plain"
+                most, shares = (some if check else listening.expected(book.duration)[1]), speed.shares_of(_saved(f"shares_{kind}"), kind)
+            plans.append(speed.Plan(book, 0 if known else book.duration, most, shares, kind))
+        return plans
+
+    def _work_of(self, length):
+        return speed.work(listening.Spot(0, 0, length), self.local_model.currentData() if self.is_local else None, self.card)
+
+    def _each(self, model=None):
+        """(usual Speed, the slowest one that is likely, where that comes from), or None if nobody knows."""
+        if model or self.is_local:
+            model = model or self.local_model.currentData()
+            usual, slow, measured = self.speed(model)
+            if not model.effort and not measured:
+                return None
+            return usual, slow, "Measured on this computer" if measured else "A first guess"
+        if pace := self.per_minute.value():
+            return (each := speed.Speed(0, 60 / pace)), each, f"{pace} requests a minute"
+        return None
+
+    def _reading(self):
+        """(seconds to find the pauses in an hour of sound, whether that was measured)"""
+        known = _number("pace_reading")
+        return known or 20, bool(known)
 
     def _time(self, model=None):
-        """(usual seconds, most seconds, where that comes from), with 0 for what nobody knows. With a model, it is for that
-        one instead of what is chosen."""
-        few, most = self._places()
-        usual = few if self.checks else speed.usual_places(few, most, _number("usual_share") or speed.USUAL_SHARE)
-        known = _number("pace_reading")
-        reading = (known or 20) * self._to_read() / 3600
-        slowly = reading * (1.3 if known else 3)
-        if model or self.is_local:
-            testing = self.testing and (not model or self.testing == self._pace_name(model))
-            model = model or self.local_model.currentData()
-            typical, slow, measured = self.speed(model)
-            if not model.effort and not measured:
-                return 0, 0, "Not known yet for your own model"
-            return reading + typical.seconds(usual), slowly + slow.seconds(most), (
-                "Testing the speed…" if testing else "Measured on this computer" if measured else "A first guess")
-        if pace := self.per_minute.value():
-            return reading + usual / pace * 60, slowly + most / pace * 60, f"{pace} requests a minute"
-        return 0, 0, "Usually a few minutes" if self.service.base else "Not known for this address"
+        """(usual seconds, seconds that few runs go beyond, where that comes from), with 0 for what nobody knows. With a
+        model, it is for that one instead of what is chosen. It is for all books together."""
+        if not (each := self._each(model)):
+            return 0, 0, "Not known yet for your own model" if self.is_local else \
+                "Usually a few minutes" if self.service.base else "Not known for this address"
+        (usual, slow, about), (reading, measured), low, high = each, self._reading(), 0, 0
+        for plan in self._plans():
+            low += plan.to_read / 3600 * reading + usual.seconds(speed.usually(plan.most, plan.shares), speed.SMALL_STEPS)
+            high += plan.to_read / 3600 * reading * (1.3 if measured else 3) + slow.seconds(
+                speed.seldom_more(plan.most, plan.shares), speed.SMALL_STEPS)
+        return low, high, about
+
+    def _forecast(self):
+        """What tells how long the run still takes."""
+        each = self._each()
+        known = each[0].seconds(speech.TOGETHER) / speech.TOGETHER if each else 2
+        sure = bool(each) and each[2] != "A first guess"
+        forecast = speed.Forecast(self._plans(), speed.Pace(known, speed.CERTAIN if sure else 2), self._reading()[0])
+        if self.better and self.is_local:
+            usual, _, measured = self.speed(self.better)
+            forecast.paces[self.better.key] = speed.Pace(usual.seconds(speech.TOGETHER) / speech.TOGETHER,
+                                                         speed.CERTAIN if measured else 2)
+        return forecast
 
     def _if_missing(self):
         """(value, more) about how long the search takes for an hour of the book, or None."""
@@ -787,19 +879,20 @@ class ListenDialog(QDialog):
         usual, slow, measured = self.speed(model)
         if not model.effort and not measured:
             return None
-        twice = 1 if self.card else 2       # a long piece takes longer without a graphics card
-        low, high = usual.seconds(pieces) * twice, slow.seconds(pieces) * twice
-        return minutes(low, high), "more per hour"
+        work = pieces * speed.work(listening.Spot(0, 0, listening.LONG), model, self.card)
+        return minutes(usual.seconds(work), slow.seconds(work)), "more per hour"
 
     def _time_fact(self, model=None):
         usual, most, about = self._time(model)
         few, places = self._places()
         tip = (f"It listens to {few} to {places} places of {listening.CLIP} seconds."
+               + (" If chapters seem to be missing, it also searches the hours where they should be, which can take much "
+                  "longer." if self.way else "")
                + (" Before that it reads all of the sound once to find the pauses." if self._to_read() else ""))
         if not most:
             return Fact("waiting", "Time", about, tip=tip)
         low, high = speed.how_long(usual), speed.how_long(most, True)
-        return Fact("waiting", "Time", f"About {low}", f"at most {high}" if high != low else "", about,
+        return Fact("waiting", "Time", f"About {low}", f"seldom over {high}" if high != low else "", about,
                     ((SOFT, 0, 1), (FULL, 0, usual / most)), tip)
 
     def _memory_fact(self, *models):
@@ -848,7 +941,7 @@ class ListenDialog(QDialog):
             return
         service, model = self.service, self.model.currentText().strip()
         few, most = self._places()
-        usual = few if self.checks else speed.usual_places(few, most, _number("usual_share") or speed.USUAL_SHARE)
+        usual = min(most, max(few, round(sum(speed.usually(plan.most, plan.shares) for plan in self._plans()))))
         if service.base or _number(_name(service, "own_price", model)) is not None:
             yield self._cost_fact(service, model, usual, most)
         sound, length = most * listening.CLIP, self._length()
@@ -939,6 +1032,7 @@ class ListenDialog(QDialog):
         self.shows_more = not self.shows_more
         _save("more", "yes" if self.shows_more else "")
         self._show_more()
+        self._line_up()             # other names are the longest now
 
     def _show_more(self):
         """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
@@ -1030,7 +1124,6 @@ class ListenDialog(QDialog):
             ready = self.get_list.isEnabled() and bool(self.model.currentText().strip() or service.kind == "deepseek")
         self.go.setEnabled(ready and not busy)
         self._can_grow(self.HAS_LIST or listening_now or not self.heard.isHidden() or bool(self.likely))
-        self._test_speed()
         self.refreshed.emit()
 
     # ---- listening
@@ -1113,9 +1206,12 @@ class ListenDialog(QDialog):
         model = self.local_model.currentData()
         task = _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
                      self.words.text().split(","), self.way,
-                     self._pace_name(model))
+                     pace_name(model, self.card))
         task.jingle = self.jingle.currentData() if self.finds else ""
         task.only_names = self.checks == ONLY_NAMES
+        if self.better and self.is_local:
+            task.pace_names[self.better.key] = pace_name(self.better, self.card)
+        self.forecast = task.forecast = self._forecast()
         return task
 
     def languages(self):
@@ -1156,12 +1252,9 @@ class ListenDialog(QDialog):
 
     def _begin(self, job, then, names=()):
         self.asking = False
-        self.trying.stop()
-        self.tested.discard(self.testing)
-        self.testing = ""
         self.note.setText("")
         self.stage_name, self.stage_began, self.shows_left = "", 0, False
-        self.live.begin(self.words.text().split(","), names, self.language.currentData() or "")
+        self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast)
         self.work.start(job, then)
         self._show_stage("Starting", 0)
         self._refresh()
@@ -1177,7 +1270,8 @@ class ListenDialog(QDialog):
             self.bar.setValue(round(share * 1000))
             left = time_left(now - self.stage_began, share, self.shows_left)
             self.shows_left = bool(left)
-            self.note.setText(f"{text}…" + (f"  {left}" if left else ""))
+            # The time for everything is above it.
+            self.note.setText(f"{text}…" + (f"  This step: {left[0].lower()}{left[1:]}" if left else ""))
             self.note.show()
 
     def reject(self):
@@ -1196,7 +1290,6 @@ class ListenDialog(QDialog):
         if self.likely:
             self.likely.stop()
         self.live.end()
-        self.trying.stop()
         self.looking.stop()
         self.pricing.stop()
         super().done(result)

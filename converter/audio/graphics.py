@@ -4,14 +4,14 @@ import ctypes
 import os
 import struct
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
 
 @dataclass(frozen=True)
 class Card:
-    """kind is what it is used with: cuda or vulkan. place is its place in the list of Vulkan."""
+    """kind is what it is used with: cuda or vulkan. place is its place in the list of that."""
     kind: str
     name: str
     place: int = 0
@@ -37,21 +37,25 @@ _DRIVER, _NEWER_DRIVER = (12000, "528.33"), (12040, "551.61")
 
 
 @lru_cache(1)
-def nvidia():
-    """(name, its generation as two numbers, the newest CUDA that the driver knows) of the best NVIDIA card, or None."""
+def nvidia_cards():
+    """[(name, its generation as two numbers, the newest CUDA that the driver knows)] of the NVIDIA cards, the best first."""
+    found = []
     try:
         library = ctypes.WinDLL("nvcuda.dll") if sys.platform == "win32" else ctypes.CDLL("libcuda.so.1")
         version, count, device = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
-        name, first, second = ctypes.create_string_buffer(200), ctypes.c_int(), ctypes.c_int()
         if (library.cuInit(0) or library.cuDriverGetVersion(ctypes.byref(version))
-                or library.cuDeviceGetCount(ctypes.byref(count)) or not count.value
-                or library.cuDeviceGet(ctypes.byref(device), 0) or library.cuDeviceGetName(name, len(name), device)
-                or library.cuDeviceGetAttribute(ctypes.byref(first), 75, device)
-                or library.cuDeviceGetAttribute(ctypes.byref(second), 76, device)):
-            return None
+                or library.cuDeviceGetCount(ctypes.byref(count))):
+            return []
+        for place in range(count.value):
+            name, first, second = ctypes.create_string_buffer(200), ctypes.c_int(), ctypes.c_int()
+            if (library.cuDeviceGet(ctypes.byref(device), place) or library.cuDeviceGetName(name, len(name), device)
+                    or library.cuDeviceGetAttribute(ctypes.byref(first), 75, device)
+                    or library.cuDeviceGetAttribute(ctypes.byref(second), 76, device)):
+                break           # the places of the others have to stay right
+            found.append((name.value.decode("utf-8", "replace"), (first.value, second.value), version.value))
     except (OSError, AttributeError):
-        return None
-    return name.value.decode("utf-8", "replace"), (first.value, second.value), version.value
+        return []
+    return found
 
 
 def cuda_problem():
@@ -60,9 +64,14 @@ def cuda_problem():
         return "There is no NVIDIA card here, or its driver is missing."
     if sys.platform != "win32":
         return ""           # the user made or chose that program
-    if not (found := nvidia()):
+    if not (found := nvidia_cards()):
         return "The driver of the NVIDIA card does not offer CUDA."
-    name, generation, version = found
+    problems = [_too_old(*card) for card in found]
+    return "" if "" in problems else problems[0]
+
+
+def _too_old(name, generation, version):
+    """Why CUDA cannot work with this NVIDIA card, or an empty text."""
     if generation < _OLDEST_CARD:
         return f"The {name} is too old for it."
     needed, called = _DRIVER if generation in _READY_MADE else _NEWER_DRIVER
@@ -156,6 +165,20 @@ def _sorted(facts):
     return sorted(cards, key=lambda card: card.built_in)
 
 
+def cuda_cards():
+    """The NVIDIA cards that CUDA can work with, the best first."""
+    if cuda_problem():
+        return []
+    # On Linux, the user chose the program, so nobody knows here what it needs.
+    found = [Card("cuda", card[0], place) for place, card in enumerate(nvidia_cards())
+             if sys.platform != "win32" or not _too_old(*card)]
+    return found or [CUDA]
+
+
 def cards():
-    """All ways to use a graphics card, the best first."""
-    return [CUDA] * (not cuda_problem()) + vulkan_cards()
+    """All ways to use a graphics card, the best first. Two that are the same get a number."""
+    found = []
+    for card in cuda_cards() + vulkan_cards():
+        same = sum((other.kind, other.name.partition(" #")[0]) == (card.kind, card.name) for other in found)
+        found.append(replace(card, name=f"{card.name} #{same + 1}") if same else card)
+    return found
