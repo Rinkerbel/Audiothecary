@@ -685,10 +685,11 @@ def test_transcribing_and_names(editor, tmp_path, monkeypatch):  # noqa: F811
     assert not words.busy and not words.spinner.isActive()
     run = editor.transcript.runs[0]
     first, last = engine.asked[0], engine.asked[-1]
-    # From one pause to another, near the 30 seconds.
-    assert start - 3 <= first.listen <= start and first.listen == run.start
-    assert start + 24 < last.listen + last.length == run.end <= start + 33
-    assert any(pause.start < run.end < pause.end for pause in editor.near.pauses())
+    # From one longer pause to another, around the 30 seconds.
+    assert start - 13 <= first.listen <= start and first.listen == run.start
+    assert start + 24 < last.listen + last.length == run.end <= start + 46
+    for edge in (run.start, run.end):
+        assert any(pause.start < edge < pause.end and pause.length >= transcript.LONG for pause in editor.near.pauses())
     seen = pills(editor)
     at = seen.index("Name 3")
     assert seen[at - 1:at + 2] == [BEFORE, "Name 3", MORE] and HERE not in seen
@@ -712,19 +713,43 @@ def test_transcribing_and_names(editor, tmp_path, monkeypatch):  # noqa: F811
     assert editor.chapters[2][1] == "Name 3"
     words.choose((named, named + 1))
     words.bubble.divide.click()
-    assert editor.chapters[3][1] == "Drowned Bell" and editor._row() == 3
+    assert editor.chapters[editor._row()][1] == "Drowned Bell"
     editor.go_back()
 
     editor.go_to(start)
     before = editor.transcript.runs[0].start
     press(editor, BEFORE)
     wait(lambda: not editor.hearing.busy, 20)
-    # It did not begin in a pause, so a little of it comes along.
-    assert engine.asked[-1].listen + engine.asked[-1].length == pytest.approx(before + 3)
+    assert engine.asked[-1].listen + engine.asked[-1].length == pytest.approx(before)      # because that is in a pause
     press(editor, BEFORE)
     wait(lambda: not editor.hearing.busy, 20)
     assert "no connection" in editor.note.text() and not words.busy and BEFORE in pills(editor)
     assert any("no connection" in line and not debug for line, debug in lines)
+
+
+def test_a_small_gap(editor, monkeypatch):  # noqa: F811
+    """More than the gap is heard, but what was known around it stays."""
+    place = editor.chapters[2][0]
+    for part in range(int(place // 120) - 1, int(place // 120) + 2):
+        editor.near.add(part, editor.near.listen(editor.book, part, TOOLS))
+    marks = [(pause.start + pause.end) / 2 for pause in editor.near.pauses() if pause.start > place - 30]
+    before, start, end, after = marks[0], marks[4], marks[5], marks[9]
+    editor.transcript.runs = [Run(before, start, [(start - 2, "Zedd")]), Run(end, after, [(end + 1, "Denna")])]
+
+    class Whole:
+        def hear(self, book, spots, tools, progress=None):
+            self.spots = spots
+            times = [start - 2, start + 0.5, end + 1]
+            return [Heard.of("Zed new Denner", [(time - spots[0].listen, time - spots[0].listen + 0.2, word)
+                                                for time, word in zip(times, ("Zed", "new", "Denner"))])]
+    engine = Whole()
+    monkeypatch.setattr(transcript, "HOLE", 99)
+    monkeypatch.setattr(listen_dialog, "saved_engine", lambda book: (engine, "a test"))
+    editor.go_to(start)
+    editor.transcribe(MORE, start)
+    wait(lambda: not editor.hearing.busy, 20)
+    assert len(engine.spots) == 1 and engine.spots[0].listen < start - 3 and engine.spots[0].length <= transcript.LONGEST
+    assert [text(run) for run in editor.transcript.runs] == ["Zedd new Denna"]
 
 
 def test_silence_is_not_transcribed(window, tmp_path, monkeypatch):  # noqa: F811
@@ -942,6 +967,33 @@ def test_a_higher_transcript(window, tmp_path, monkeypatch):  # noqa: F811
     assert again.words.height() == high + 80
 
 
+def test_both_times_go_on_together(editor):  # noqa: F811
+    start, seen = editor.chapters[1][0], []
+    for step in range(30):
+        editor.go_to(start + step / 10)
+        seen.append((editor.time.text(), editor.time_in_book.text()))
+    assert len(set(seen)) == len({time for time, _ in seen}) == 3
+    assert "." not in seen[0][1] and " in the book" in seen[0][1] and seen[0][1].endswith("%")
+
+
+def test_enough_around_what_is_transcribed():
+    around = transcript.with_context
+    long, short = [Pause(80, 81), Pause(126, 127.4)], [Pause(n, n + 0.45) for n in range(1, 300, 4)]
+    known = sorted(long + short, key=lambda pause: pause.start)
+    # 4 seconds that are left over: with what is before and after it, from one longer pause to another.
+    first, last = around(100, 104, [Pause(91, 91.8), Pause(98, 98.4), Pause(112, 113)])
+    assert (first, last) == (pytest.approx(91.4), 112.5)
+    # Without a longer one, a short pause is better than the middle of a word.
+    first, last = around(100, 104, short)
+    assert any(pause.start < first < pause.end for pause in short) and 85 < first < 97 and 107 < last < 120
+    assert around(100, 104, []) == (92, 112)
+    # Enough by itself, and in long pauses already.
+    assert around(80.5, 126.5, known) == (80.5, 126.5)
+    assert around(80.5, 124, long, 125)[1] == 125 and around(1, 40, known, 127)[0] == 0
+    assert around(50, 80.5, known)[0] < 47.1 and around(50, 80.5, known)[1] == 80.5
+    assert around(5, 9, known, 14) == (0, 14)
+
+
 def test_no_two_words_at_one_moment(tmp_path, monkeypatch):
     by = [(4.53, "1,"), (5.12, "by"), (5.12, "Terry"), (5.43, "Goodkind.")]
     assert transcript.apart(by) == [(4.53, "1,"), (4.97, "by"), (5.12, "Terry"), (5.43, "Goodkind.")]
@@ -1097,10 +1149,11 @@ def test_the_keys_belong_to_the_page(window, tmp_path, monkeypatch):  # noqa: F8
     QApplication.processEvents()
     QTest.keyClick(dialog.chapters.table, Qt.Key_Space)
     assert pressed == ["play"]
-    button = dialog.chapters.number_button              # reached with Tab
+    dialog.chapters.set_names(["Other"])
+    button = dialog.chapters.undo_button               # reached with Tab
     button.setFocus(Qt.TabFocusReason)
     QTest.keyClick(button, Qt.Key_Space)
-    wait(lambda: dialog.chapters.past)
+    wait(lambda: len(dialog.chapters.past) == 2)
     assert pressed == ["play"]
     dialog.reject()
 

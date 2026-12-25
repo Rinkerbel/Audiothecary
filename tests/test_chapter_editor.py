@@ -60,7 +60,7 @@ def test_editing(window):  # noqa: F811
     table.selectRow(0)
     editor.remove()
     assert editor.chapters[0] == (0, "Three")
-    editor.number()
+    editor.set_names(["Chapter 1", "Chapter 2"])
     assert [name for _, name in editor.chapters] == ["Chapter 1", "Chapter 2"]
     editor.set_names(["Only this"])
     assert [name for _, name in editor.chapters] == ["Only this", "Chapter 2"]

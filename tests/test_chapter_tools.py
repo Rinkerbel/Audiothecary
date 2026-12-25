@@ -10,10 +10,12 @@ import pytest
 from PySide6.QtCore import Qt
 
 from converter.audio import chapter_fit, chapter_import, pauses
-from converter.audio.chapter_names import change_case, cut, in_voice, move, number_all, replace_text, roman, words
+from converter.audio.chapter_names import (
+    Unusable, change_case, cut, in_voice, move, number_all, replace_text, roman, shift_numbers, words,
+)
 from converter.audio.engine import Book
 from converter.books import kept_pauses
-from converter.window import chapter_editor, widgets
+from converter.window import chapter_editor
 from converter.window.chapter_editor import LOCK, NAME, START, ChapterEditor, NamesDialog
 from converter.window.names_dialog import ChangeNames
 from test_app import wait, window  # noqa: F401
@@ -144,7 +146,7 @@ def test_undo_and_redo(editor):
     editor.stepped.connect(said.append)
     editor.table.selectRow(1)
     editor.nudge(1)
-    editor.number()
+    editor.set_names([f"Chapter {n}" for n in range(1, len(editor.chapters) + 1)])
     last = list(editor.chapters)
     editor.go_back()
     editor.go_back()
@@ -187,6 +189,29 @@ def test_snapping_a_few_chapters(window, tmp_path, count):  # noqa: F811
     ready(editor)
     assert [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
     assert editor.note.text().startswith(f"{count - 1} chapter{'s' * (count > 2)} moved to a pause.")
+    editor.stop()
+
+
+def test_a_warning_for_a_chapter_that_moved_a_lot(window, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(kept_pauses, "folder", tmp_path / "pauses")
+    book, true = reading(tmp_path / "a.wav", 4)
+    book.chapters = [(0, "One"), (true[1] + 1, "Two"), (true[2] + 9, "Three"), (true[3] + 1, "Four")]
+    editor = ChapterEditor(book, TOOLS)
+    editor.fit()
+    editor._show_share(editor.work.number, 0.4)
+    assert editor.reading.isVisibleTo(editor) and editor.reading.share() == 0.4 and "40%" in editor.note.text()
+    ready(editor)
+    assert not editor.reading.isVisibleTo(editor) and [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
+    assert "Look at chapter 3, which moved a lot" in editor.note.text()
+    assert list(editor.doubtful) == [editor.chapters[2][0]] and "9 seconds earlier" in editor.doubtful[editor.chapters[2][0]]
+    editor.stop()
+    # The pauses are there already for the next time.
+    monkeypatch.setattr(pauses, "everywhere", None)
+    editor = ChapterEditor(book, TOOLS)
+    assert editor.near.missing(0, book.duration) is None
+    editor.fit()
+    ready(editor)
+    assert "moved to a pause" in editor.note.text()
     editor.stop()
 
 
@@ -253,28 +278,54 @@ def test_changing_names():
     assert number_all(["A"], "{title} {n}", 21, "One, Two, Three") == ["A Twenty-one"]
     assert [roman(n) for n in (4, 9, 14, 49, 90)] == ["IV", "IX", "XIV", "XLIX", "XC"]
     assert words(0) == "Zero" and words(342) == "Three hundred forty-two"
-    assert replace_text(["a.b", "AB"], "A.", "x\\1") == ["x\\1b", "AB"]
+    assert replace_text(["a.b", "AB"], "A.", "$1x\\1") == ["$1x\\1b", "AB"]
     assert replace_text(["1 - One"], r"^(\d+) - ", r"\1. ", pattern=True) == ["1. One"]
     assert replace_text(["Aa"], "a", "", match_case=True) == ["A"]
     assert change_case(["THE LORD OF THE RINGS", "chapter ii: a NEW hope", "don't look IN"], "Title Case") == [
         "The Lord of the Rings", "Chapter II: A New Hope", "Don't Look In"]
     assert change_case(["THE ÉND"], "Sentence case") == ["The énd"] and change_case([""], "Title Case") == [""]
-    assert cut(["abc", "a"], 2) == ["c", ""] and cut(["abc"], 1, True) == ["ab"] and cut(["ab"], 0, True) == ["ab"]
+    assert cut(["abc", "a"], 2) == ["c", ""] and cut(["abc"], 0, 1) == ["ab"] and cut(["abcd", "ab"], 1, 1) == ["bc", ""]
     assert move(["a", "b", "c"], 1) == ["", "a", "b"] and move(["a", "b", "c"], -1) == ["b", "c", ""]
     assert move(["a"], -5) == [""]
 
 
+def test_counters_and_groups():
+    names = ["Part 1 - One", "Break", "Part 2 - Two"]
+    assert replace_text(names, "Part", "${} Part") == ["1 Part 1 - One", "Break", "2 Part 2 - Two"]
+    assert replace_text(names, r"^Part (\d) - (.*)", "$2 (${start=10,increment=5,padding=3}) $1", pattern=True) == [
+        "One (010) 1", "Break", "Two (015) 2"]
+    assert replace_text(["ab"], "(a)(b)", r"$2\1$$$0 $12", pattern=True) == ["ba$ab a2"]
+    assert replace_text(["ab"], "a(x)?", "-$1", pattern=True) == ["-b"]
+    for new in ("$3", "${start=x}", "${stop=1}"):
+        with pytest.raises(Unusable):
+            replace_text(["ab"], "(a)", new, pattern=True)
+    assert shift_numbers(["Chapter 9: 5 men", "09", "Intro", "0"], 1) == ["Chapter 10: 5 men", "10", "Intro", "1"]
+    assert shift_numbers(["01. A", "0"], -1) == ["00. A", "0"]
+    assert number_all(["Intro", "A", "B"], "{n}. {title}", skip=1) == ["Intro", "1. A", "2. B"]
+
+
 def test_change_names_window(window):  # noqa: F811
     dialog = ChangeNames(["one", "two", "three"], [1, 2])
-    assert dialog.names() == ["one", "Chapter 1: two", "Chapter 2: three"]
-    dialog.what.setCurrentText("Find and replace")
-    assert not dialog.box.button(dialog.box.StandardButton.Ok).isEnabled()
+    ok = dialog.box.button(dialog.box.StandardButton.Ok)
+    assert dialog.names() == ["one", "two", "three"] and not ok.isEnabled() and not dialog.pattern.isEnabled()
+    dialog.numbered.setChecked(True)
+    assert dialog.names() == ["one", "Chapter 1", "Chapter 2"] and ok.isEnabled()
+    # Several at once, from top to bottom.
     dialog.old.setText("t")
-    dialog.new.setText("T")
-    assert dialog.names() == ["one", "Two", "Three"] and "2 of 2" in dialog.note.text()
+    dialog.new.setText("s")
+    dialog.case.setCurrentText("UPPER CASE")
+    dialog.from_end.setValue(1)
+    dialog.pattern.setEditText("{n}: {title}")
+    dialog.first.setValue(5)
+    assert dialog.names() == ["one", "5: SW", "6: SHRE"] and "2 of 2" in dialog.note.text()
+    dialog.begin.setValue(3)
+    assert dialog.names() == ["one", "SW", "5: SHRE"]
     dialog.old.setText("(")
     dialog.expression.setChecked(True)
-    assert "cannot be used" in dialog.note.text() and dialog.names() == ["one", "two", "three"]
+    assert "cannot be used" in dialog.note.text() and dialog.names() == ["one", "two", "three"] and not ok.isEnabled()
+    dialog.old.setText("(t)")
+    dialog.new.setText("$2")
+    assert "no group 2" in dialog.note.text()
 
 
 # ---------------------------------------------------------------- files
@@ -344,10 +395,10 @@ def test_files_without_chapters(tmp_path, name, text):
 
 def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     epub(tmp_path / "a.epub")
-    menus = []
-    monkeypatch.setattr(widgets, "open_menu", lambda menu, _: menus.append([a.text() for a in menu.actions()]))
+    asked = []
+    monkeypatch.setattr(chapter_editor.QFileDialog, "getOpenFileName", lambda *some: asked.append(some[2]) or ("", ""))
     editor.file_button.click()
-    assert menus[0][0] == "a.epub"
+    assert asked == [str(tmp_path / "a.epub")] and not editor.printed_button.isVisibleTo(editor)
     shown = []
 
     def accept(dialog):

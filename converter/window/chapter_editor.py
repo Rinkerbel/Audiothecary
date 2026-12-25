@@ -15,13 +15,14 @@ from converter.audio.chapter_import import seconds as read_time
 from converter.audio.chapter_names import in_voice
 from converter.audio.engine import EXTENSIONS, chapter_problem, read_book
 from converter.audio.listening import ESTIMATED, Spot
-from converter.books import transcripts
+from converter.books import kept_pauses, transcripts
 from converter.window import listen_dialog, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.compare_dialog import CompareDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.names_dialog import ChangeNames
 from converter.window.names_online import NamesOnline
+from converter.window.progress import ProgressBar
 from converter.window.sound import Sound
 from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
@@ -36,7 +37,8 @@ WORDS_HEIGHT = "Window/height_of_transcript"
 FIT = "Snap all to pauses"
 AGAIN = "again"             # what is busy if no button is
 NO_MODEL = "Choose a speech model first, in Find by listening"
-PIECE = 28                  # seconds that are transcribed together at most
+ROOM = 25                   # seconds around what is transcribed in which its pauses are needed
+PIECE = transcript.LONGEST
 UNCLEAR = "There was no clear pause here."
 SHORTEST = 0.001
 
@@ -44,15 +46,18 @@ SHORTEST = 0.001
 time_text = exact       # 1:02:03.450
 
 
+def seconds_text(seconds):
+    return f"{seconds:.0f} seconds" if seconds < 100 else clock(seconds)
+
+
 class NamesDialog(QDialog):
-    """All names as one text, to paste a list or to copy it."""
+    """All names as one text, to change them there, to paste a list or to copy it."""
 
     def __init__(self, names, parent=None, count=None, about=""):
         super().__init__(parent)
-        self.setWindowTitle("Names of the chapters")
+        self.setWindowTitle("Chapter names as text")
         self.count = len(names) if count is None else count
         self.edit = QPlainTextEdit("\n".join(names), lineWrapMode=QPlainTextEdit.NoWrap)
-        self.edit.selectAll()       # so that pasting replaces everything
         self.edit.textChanged.connect(self._show_count)
         self.note = QLabel(wordWrap=True)
         box = OkCancel(self)
@@ -150,12 +155,18 @@ class ChapterEditor(QWidget):
         self.table.setItemDelegateForColumn(LOCK, CenteredTicks(self.table))
         self.table.itemChanged.connect(self._edited)
         self.table.itemSelectionChanged.connect(self._chose)
-        self.number_button = self._button("Number all", self.number)
-        self.change_button = self._button("Change names…", self.change_names)
-        self.names_button = self._button("Paste names…", self.ask_names, "A list with one name on every line")
-        self.file_button = self._button("From a file…", self.ask_file)
-        self.file_button.setToolTip(wrap("Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
-                                         "CSV, JSON or another copy of this book"))
+        self.change_button = self._button("Change names…", self.change_names,
+                                          "Numbers, finds and replaces, and more, for all chapters or the selected ones")
+        self.names_button = self._button("Edit as text…", self.ask_names,
+                                         "All names in one text, with a line for each chapter. You can paste a list there too.")
+        self.file_button = self._button("From a file…", self.choose_file,
+                                        "Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
+                                        "CSV, JSON or another copy of this book")
+        self.printed = [source for source in self.sources if source.has_names]
+        where = " and ".join(source.name for source in self.printed)
+        self.printed_button = self._button("Printed book…", self.look_for_names,
+                                           f"Looks for the chapter names of the printed book on {where}")
+        self.printed_button.setVisible(bool(self.printed))
         self.fit_button = self._button(
             FIT, self.fit, "Moves every chapter that is not locked to a pause. For when the times come from a site or "
                            "from another copy of the book, and are a little off.")
@@ -163,7 +174,7 @@ class ChapterEditor(QWidget):
                                           "Finds chapters that the reader announces, with speech recognition")
         self.undo_button = self._button("Undo all", self.undo, "Back to the chapters that the file has")
         side = QVBoxLayout()
-        for buttons in ((self.change_button, self.number_button, self.names_button, self.file_button),
+        for buttons in ((self.change_button, self.names_button), (self.file_button, self.printed_button),
                         (self.fit_button, self.listen_button)):
             for button in buttons:
                 side.addWidget(button)
@@ -183,6 +194,7 @@ class ChapterEditor(QWidget):
         self.sound.ended.connect(self._ended)
         self._make_keys()
         self.setAcceptDrops(True)
+        self._know(kept_pauses.load(book))
         self._draw(say=" ".join(filter(None, (
             book.not_heard, "Listen to the chapters with a warning sign." if self.doubtful else ""))))
 
@@ -264,8 +276,15 @@ class ChapterEditor(QWidget):
         self.player.addWidget(self.bar)
         self.player.addWidget(self.close_up)
         self.player.addLayout(words)
-        self.player.addWidget(self.about_words)
-        self.player.addWidget(self.note)
+        self.reading = ProgressBar(12)          # while the whole book is read
+        self.reading.setFixedWidth(160)
+        self.reading.hide()
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        line.addWidget(self.reading)
+        line.addWidget(self.about_words, 1)
+        line.addWidget(self.note, 1)
+        self.player.addLayout(line)
 
     def _set_words_height(self, high):
         self.words.setFixedHeight(min(900, max(self.words.height_for(self.words.LEAST), high)))
@@ -414,9 +433,10 @@ class ChapterEditor(QWidget):
         self.table.setEnabled(not fitting)
         self.add_button.setEnabled(not busy)
         self.remove_button.setEnabled(bool(self.table.selectedIndexes()) and not busy)
-        for button in (self.number_button, self.names_button, self.change_button):
+        for button in (self.names_button, self.change_button):
             button.setEnabled(some and not busy)
-        self.file_button.setEnabled(not busy)
+        for button in (self.file_button, self.printed_button):
+            button.setEnabled(not busy)
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
         self.listen_button.setEnabled(sound and not busy)
         self.undo_button.setEnabled(self.chapters != self.original and not busy)
@@ -489,6 +509,19 @@ class ChapterEditor(QWidget):
         if self.is_changed:
             book.chapters = list(self.chapters)
             book.unsure, book.lost = dict(self.doubtful), self.lost
+
+    def kept(self):
+        """What is worth keeping for when this book is shown again: the steps, and what was found out about the sound."""
+        return {name: getattr(self, name) for name in ("chapters", "locked", "past", "future", "near", "pauses", "heard", "exact")}
+
+    def bring_back(self, kept):
+        """What kept() gave, if nothing else changed the book since then."""
+        self.near, self.pauses, self.heard = kept["near"], kept["pauses"], kept["heard"]
+        if fits := self.chapters == kept["chapters"]:
+            self.past, self.future, self.exact = kept["past"], kept["future"], kept["exact"]
+            self.locked = kept["locked"]
+        self._draw(say=self.note.text())
+        return fits
 
     def finish(self):
         """Take over a cell that is still being typed in."""
@@ -599,10 +632,6 @@ class ChapterEditor(QWidget):
 
     # ---- names
 
-    def number(self):
-        self.finish()
-        self.set_names([f"Chapter {number}" for number in range(1, len(self.chapters) + 1)])
-
     def set_names(self, names):
         """New names for the first chapters, or for all."""
         names = [*names, *(name for _, name in self.chapters[len(names):])]
@@ -622,27 +651,13 @@ class ChapterEditor(QWidget):
         if dialog.exec():
             self.set_names(dialog.names())
 
-    def ask_file(self):
-        self.finish()
-        near = chapter_import.beside(self.book.originals)
-        online = [source for source in self.sources if source.has_names]
-        if not near and not online:
-            self.choose_file()
-            return
-        menu = QMenu(self)
-        for file in near[:12]:
-            menu.addAction(file.name.replace("&", "&&"), lambda f=file: self.read_file(f))
-        if near:
-            menu.addSeparator()
-        menu.addAction("Choose a file…", self.choose_file)
-        if online:
-            menu.addAction("Look for the printed book…", lambda: self.look_for_names(online))
-        widgets.open_menu(menu, self.file_button.mapToGlobal(self.file_button.rect().bottomLeft()))
-
     def choose_file(self):
+        """Begins in the folder of the book, with the most likely file there."""
+        self.finish()
         kinds = " ".join("*" + kind for kind in [*chapter_import.KINDS, *sorted(EXTENSIONS)])
-        path, _ = QFileDialog.getOpenFileName(self, "Chapters from a file", str(self.book.originals[0].parent),
-                                              f"Files with chapters ({kinds})")
+        near = chapter_import.beside(self.book.originals)
+        path, _ = QFileDialog.getOpenFileName(self, "Chapters from a file", str(near[0] if near else
+                                              self.book.originals[0].parent), f"Files with chapters ({kinds})")
         if path:
             self.read_file(Path(path))
 
@@ -688,9 +703,10 @@ class ChapterEditor(QWidget):
                 about += " Already left out: " + ", ".join(found.left_out[:8]) + "."
             self.ask_names(found.names, about)
 
-    def look_for_names(self, sources):
+    def look_for_names(self):
         """The names that a printed book has. The recording may leave some out, so they can be changed."""
-        dialog = NamesOnline(self.book, sources, self)
+        self.finish()
+        dialog = NamesOnline(self.book, self.printed, self)
         if not dialog.exec():
             return
         found = dialog.chosen()
@@ -742,6 +758,7 @@ class ChapterEditor(QWidget):
     def _begin(self, job, then):
         """Run job(tools, progress) in the background, with tools that stop with it."""
         def answer(result, problem):
+            self.reading.hide()
             self.fit_button.setText(FIT)
             self._refresh()
             if problem:
@@ -805,7 +822,12 @@ class ChapterEditor(QWidget):
         early = first - self.place
         self.time.setText(f"<b>{early:.0f} s</b> before the start" if early >= 0.5 else
                           f"<b>{clock(max(0, -early))}</b> of {clock(after - first)}")
-        self.time_in_book.setText(f"{(clock if self.sound.playing else exact)(self.place)} in the book")
+        # Both go on at the same moment, also if the chapter does not start at a whole second.
+        in_book = int(first) + int(max(0, -early)) if early <= 0 else self.place
+        whole, share = "", ""
+        if self.duration:
+            whole, share = f" of {clock(self.duration)}", f"  ·  {min(1, self.place / self.duration):.0%}"
+        self.time_in_book.setText(f"{clock(in_book)}{whole} in the book{share}")
         self.bar.show_place(self.chapters, self._shown, self.duration, self.place)
         self.close_up.turn_to(self.place, start, self.sound.playing)
         self._look_for_pauses()
@@ -953,33 +975,19 @@ class ChapterEditor(QWidget):
                                      "Nothing was transcribed around here yet")
 
     def _stretch(self, kind, at, known):
-        """(start, end) of what is transcribed for a button: about half a minute, from one pause to another, so that no
-        word is cut in two."""
+        """(start, end) of what a button asks for: about half a minute, to a longer pause if there is one."""
         before = max((run.end for run in self.transcript.runs if run.end <= at + 0.01), default=0)
         after = min((run.start for run in self.transcript.runs if run.start >= at - 0.01), default=self.duration or at + 999)
-
-        def pause_near(place, low, high):
-            marks = [(pause.start + pause.end) / 2 for pause in known]
-            return min((mark for mark in marks if low <= mark <= high), key=lambda mark: abs(mark - place), default=None)
-
-        def edge(place, way):
-            """What is known goes along for a moment, if that did not end in a pause."""
-            inside = transcript.in_pause(place, known) or place <= 0 or self.duration and place >= self.duration - 0.01
-            return place if inside else place + way * transcript.OVERLAP
-        if kind == BEFORE:
-            start, end = at - AT_ONCE, at if at < after - 0.01 else edge(at, 1)
-            if start <= before + 1:
-                start = edge(before, -1) if before else 0
-            else:
-                start = pause_near(start, start - 2, start + 5) or start
+        way = -1 if kind == BEFORE else 1
+        limit, place = before if kind == BEFORE else after, at + way * AT_ONCE
+        if (limit - place) * way <= 5:          # not so little left over that another click would be needed for it
+            place = limit
         else:
-            end = at + AT_ONCE
-            start = edge(at, -1) if kind == MORE else pause_near(at, max(before, at - 3), at) or max(before, at - 0.3)
-            if end >= after - 1:
-                end = edge(after, 1)
-            else:
-                end = pause_near(end, end - 5, end + 2) or end
-        return max(0, start), min(end, self.duration or end)
+            marks = [((pause.start + pause.end) / 2, pause.length) for pause in known]
+            near = [mark for mark in marks if abs(mark[0] - place) <= 5]
+            near = [mark for mark in near if mark[1] >= transcript.LONG] or near
+            place = min(near, key=lambda mark: abs(mark[0] - place))[0] if near else place
+        return (place, at) if kind == BEFORE else (at, place)
 
     @staticmethod
     def _pieces(start, end, known):
@@ -987,14 +995,16 @@ class ChapterEditor(QWidget):
         if end - start <= PIECE:
             return [Spot(start, start, end - start)]
         if end - start > 2 * PIECE - 2 * transcript.OVERLAP:
-            marks = [(pause.start + pause.end) / 2 for pause in known]
-            cut = max((mark for mark in marks if start + PIECE / 2 <= mark <= start + PIECE), default=None)
+            marks = [((pause.start + pause.end) / 2, pause.length) for pause in known]
+            marks = [mark for mark in marks if start + PIECE / 2 <= mark[0] <= start + PIECE]
+            cut = max((mark for mark, length in marks if length >= transcript.LONG), default=max(marks, default=(None,))[0])
             until, since = (start + PIECE, start + PIECE - transcript.OVERLAP) if cut is None else (cut, cut)
             return [Spot(start, start, until - start), *ChapterEditor._pieces(since, end, known)]
         middle = (start + end) / 2
-        marks = [(pause.start + pause.end) / 2 for pause in known]
-        cut = min((mark for mark in marks if end - PIECE <= mark <= start + PIECE), key=lambda mark: abs(mark - middle),
-                  default=None)
+        marks = [((pause.start + pause.end) / 2, pause.length) for pause in known if pause.start > start and pause.end < end]
+        # Rather in a longer pause than in the very middle, because that is between two sentences.
+        cut = max(((min(length, 2) - abs(mark - middle) / 10, mark) for mark, length in marks
+                   if end - PIECE <= mark <= start + PIECE), default=(0, None))[1]
         half = transcript.OVERLAP / 2
         one, two = (middle + half, middle - half) if cut is None else (cut, cut)
         return [Spot(start, start, one - start), Spot(two, two, end - two)]
@@ -1011,10 +1021,26 @@ class ChapterEditor(QWidget):
         if kind == HERE:            # the player can be a bit further than when the button was drawn
             at = self.unknown = self.place
 
+        asked = []
+
+        def stretch(known):
+            asked[:] = self._stretch(kind, at, known)
+            return asked
+
         def then(known, said):
-            self._add_words(self.transcript, known, said)
+            start, end = asked
+            heard = transcript.Transcript()
+            self._add_words(heard, known, said)
+            new = heard.taken(start, end)
+            most = self.duration or float("inf")
+            if (len(new) == 1 and new[0].start < start + 0.01 and new[0].end > end - 0.01
+                    and all(place <= 0 or place >= most or transcript.in_pause(place, known) for place in asked)):
+                self.transcript.put(start, end, new)        # what was known around it stays exactly as it was
+            else:
+                for run in heard.runs:
+                    self.transcript.join(run)
             transcripts.save(self.book, self.transcript)
-        self._hear(*found, (at - AT_ONCE - 10, at + AT_ONCE + 10), lambda known: self._stretch(kind, at, known), then)
+        self._hear(*found, (at - AT_ONCE, at + AT_ONCE), stretch, then)
         self.words.show_busy((kind, at))
         self._show_words()
 
@@ -1031,13 +1057,11 @@ class ChapterEditor(QWidget):
         whole = [start, end]
 
         def stretch(known):
-            """In the middle of the pauses around it, or with a little of what stays, to find where they meet."""
+            """In the middle of the pauses around it."""
             for side, place in enumerate((start, end)):
                 pause = next((pause for pause in known if pause.start - 0.1 <= place <= pause.end + 0.1), None)
                 whole[side] = place if pause is None else (pause.start + pause.end) / 2
-            most = self.duration or whole[1] + transcript.OVERLAP
-            return (max(0, whole[0] - (0 if transcript.in_pause(whole[0], known) else transcript.OVERLAP)),
-                    min(most, whole[1] + (0 if transcript.in_pause(whole[1], known) else transcript.OVERLAP)))
+            return whole
 
         def then(known, said):
             new = transcript.Transcript(self.transcript.runs)
@@ -1045,7 +1069,7 @@ class ChapterEditor(QWidget):
             self._add_words(new, known, said)
             first, last = said[0][0].listen, said[-1][0].listen + said[-1][0].length
             self._change_words(first, last, new.taken(first, last), "transcribed again")
-        self._hear(engine, name, (start - 10, end + 10), stretch, then)
+        self._hear(engine, name, (start, end), stretch, then)
         self.words.show_busy((AGAIN, -1))
         self._show_words()
 
@@ -1085,18 +1109,20 @@ class ChapterEditor(QWidget):
                              f"{'' if getattr(text, 'words', None) else ' without times'}", True)
 
     def _hear(self, engine, name, around, stretch, take):
-        """Transcribes a stretch, which stretch gives once the pauses around it are known. take gets those pauses and
-        [(Spot, text)]."""
+        """Transcribes a stretch, which stretch gives once the pauses around it are known, with enough before and after it.
+        take gets those pauses and [(Spot, text)]."""
         near, tools = self.near.copy(), self.tools
 
         def job(stopped, _):
             own = tools.until(stopped)
-            while (part := near.missing(*around)) is not None:
+            while (part := near.missing(around[0] - ROOM, around[1] + ROOM)) is not None:
                 near.add(part, near.listen(self.book, part, own))
             known = near.pauses()
             start, end = stretch(known)
-            spots = self._pieces(start, end, known)
             # Whisper makes up words if there is only silence.
+            if transcript.sound_in(start, end, known) < transcript.LEAST:
+                return known, [(Spot(start, start, end - start), "")]
+            spots = self._pieces(*transcript.with_context(start, end, known, self.duration), known)
             spoken = [spot for spot in spots
                       if transcript.sound_in(spot.listen, spot.listen + spot.length, known) >= transcript.LEAST]
             texts = dict(zip(spoken, engine.hear(self.book, spoken, own))) if spoken else {}
@@ -1168,12 +1194,15 @@ class ChapterEditor(QWidget):
 
     def _show_share(self, number, share):
         if number == self.work.number and self.work.busy:
+            self.reading.show_parts([(share, 1)])
+            self.reading.show()
             self.note.setText(f"Listening for pauses in the whole book: {share:.0%}")
 
     def fit(self):
         """Move all chapters that are not locked to the pauses that fit best."""
         if self.work.busy:
             self.work.stop()
+            self.reading.hide()
             self.fit_button.setText(FIT)
             self._draw(say="Stopped. Nothing was changed.")
             return
@@ -1184,8 +1213,8 @@ class ChapterEditor(QWidget):
         known = self.pauses
 
         def job(tools, progress):
-            found = pauses.everywhere(self.book, tools, progress) if known is None else known
-            return found, chapter_fit.fit(starts, found, self.duration, locked, others)
+            found = kept_pauses.of(self.book, tools, progress) if known is None else known
+            return found, chapter_fit.snap(starts, found, self.duration, locked, others)
 
         def then(answer):
             found, result = answer
@@ -1194,7 +1223,6 @@ class ChapterEditor(QWidget):
             if whole := result.fits:
                 self.logged.emit("The chapters match the pauses of the book as a whole", True)
             else:
-                result = chapter_fit.each(starts, found, self.duration, locked)
                 if len(starts) >= chapter_fit.FEWEST:
                     say = ("The chapters do not match this recording as a whole, so each one only went to the best pause "
                            "nearby. Listen to a few. ")
@@ -1205,6 +1233,10 @@ class ChapterEditor(QWidget):
             doubtful = {new: why for new, old in zip(result.starts, starts)
                         if (why := self.doubtful.get(old, "").replace(ESTIMATED, "").replace(UNCLEAR, "").strip())}
             doubtful |= {start: f"{doubtful.get(start, '')} {UNCLEAR}".strip() for start in unclear}
+            for row in result.far:
+                start, by = result.starts[row], result.starts[row] - starts[row]
+                why = f"This moved {seconds_text(abs(by))} {'later' if by > 0 else 'earlier'}, unlike the chapters around it."
+                doubtful[start] = f"{doubtful.get(start, '')} {why}".strip()
             now_locked = {result.starts[row] for row in locked}
             self.exact = {result.starts[row]: self.exact[start] for row, start in enumerate(starts)
                           if start in self.exact}
@@ -1214,6 +1246,11 @@ class ChapterEditor(QWidget):
             elif unclear:
                 say += (f" {len(unclear)} {'has' if len(unclear) == 1 else 'have'} a warning sign, because the "
                         "pause there is not clear. Listen to those.")
+            if result.far:
+                rows, one = [str(row + 1) for row in result.far], len(result.far) == 1
+                some = rows[0] if one else f"{', '.join(rows[:-1][:9])} and {rows[-1] if len(rows) <= 10 else 'others'}"
+                say += (f" Look at chapter{'' if one else 's'} {some}, which moved a lot, unlike the chapters around "
+                        f"{'it' if one else 'them'}.")
             self.show_chapters([(new, name) for new, (_, name) in zip(result.starts, self.chapters)],
                                say=say, locked=now_locked, doubtful=doubtful, what="snap all to pauses")
         self.fit_button.setText("Stop")

@@ -266,6 +266,41 @@ def test_another_book_has_its_own_steps(editor):
     assert editor.in_list[0].title == "Better" and editor.at == 1 and editor.arrows.said.text() == "Nothing to undo"
 
 
+def test_steps_stay_for_when_a_book_is_shown_again(editor):
+    book, title, cover = editor.books[0], editor.books[0].title, b"picture"
+    write(editor, "title", "Better")
+    editor.use_found({0: Choice({"author": "Somebody"}, cover)})
+    editor.chapters.show_chapters([(0, "New")], what="chapters")
+    write(editor, "title", "Best")
+    editor.undo()
+    editor.next.click()
+    assert not editor.done_steps and (book.title, book.author, book.new_cover) == ("Better", "Somebody", cover)
+    editor.back.click()
+    assert editor.books[0] is book and not editor._is_changed() and not editor.note.isVisibleTo(editor)
+    assert [step.what for step in editor.done_steps] == ["title", "values from the online lookup", "chapters"]
+    editor.undo(redo=True)
+    assert editor.fields["title"].text() == "Best" and editor._is_changed()
+    editor.undo(count=4)
+    assert editor.fields["title"].text() == title and not editor.done_steps and editor._is_changed()
+    editor.next.click()
+    assert (book.title, book.new_cover) == (title, None) and book.chapters == book.file_chapters
+    assert not book.is_edited()
+    editor.back.click()
+    assert not editor._is_changed()
+    editor.undo(redo=True, count=9)
+    editor.accept()
+    assert (book.title, book.new_cover, book.chapters) == ("Best", cover, [(0, "New")])
+
+
+def test_no_steps_if_something_else_changed_the_book(editor):
+    book = editor.books[0]
+    write(editor, "title", "Better")
+    editor.next.click()
+    book.set("title", "Other")
+    editor.back.click()
+    assert editor.fields["title"].text() == "Other" and not editor.done_steps and not editor._is_changed()
+
+
 def test_saved_books_are_steps_of_the_list(window, editor):  # noqa: F811
     assert window.arrows is not editor.arrows
     write(editor, "title", "Better")
