@@ -155,6 +155,8 @@ The text under a version becomes the text of its release on GitHub.
   and loudness, and who bought it and when. **Update files** also takes them out of books that you converted before. Everything about
   the book stays, and unknown texts in `.m4b` files are now visible under Other tags.
 - Line breaks in a description are the same in every converted file.
+- **The app could end by itself, without a message.** That was possible when a window was closed while something was still
+  loading in the background, and very rarely at other moments.
 - **Update files does four books at the same time.** The status is **Updating** and then **Updated**.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
   longer bold in the list. The original stays the source and is not changed.

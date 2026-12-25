@@ -326,10 +326,9 @@ def test_debug_log_during_a_run(window, m4b, tmp_path):
     assert not window.debug.isChecked()
     drop(window, m4b)
     window.split.setChecked(False)
-    start = window.signals.progress.connect(lambda *_: window.debug.setChecked(True))
+    window.signals.progress.connect(lambda *_: window.debug.setChecked(True))
     window.start_button.click()
     assert finish(window) == ["Done"]
-    window.signals.progress.disconnect(start)
     command = next(line for line in window.log.toPlainText().splitlines() if "libopus" in line)
     assert "-progress pipe:1" in command and str(m4b) in command and command.endswith('.part"')
     assert command in (tmp_path / "converter.log").read_text(encoding="utf-8")
@@ -857,11 +856,15 @@ def test_after_a_stop(window, m4b, tmp_path):
     drop(window, tmp_path / "in")
     window.replace.setChecked(True)
     window.processes.setValue(1)
-    stopping = window.signals.log.connect(
-        lambda text: "Done in" in text and window.stop.set(), Qt.DirectConnection)
+    log = window.signals.log.emit
+
+    def stopping(text):         # in the thread of the conversion, before it goes on
+        if "Done in" in text:
+            window.stop.set()
+        log(text)
+    window.signals.log.emit = stopping
     window.start_button.click()
     assert finish(window) == ["Done", "Stopped"]
-    window.signals.log.disconnect(stopping)
     assert not window.total.parts and not window.total.isVisible()
     assert not window.total_percent.text()
     assert "1 of 2 books are finished and 1 not" in window.left.text()

@@ -1,20 +1,69 @@
 """Runs what takes long outside the window, and gives the answer to it."""
 
+import inspect
 import threading
 import time
+import weakref
 
-from PySide6.QtCore import QObject, Signal
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal
 
 from converter.audio.engine import Cancelled
 
 
+class _Post(QObject):
+    """Brings messages from threads to the thread of the windows. There is one, and it is never deleted."""
+    sent = Signal(object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.sent.connect(self._arrived, Qt.QueuedConnection)
+
+    def _arrived(self, message, values):
+        message.deliver(values)
+
+
+_post = _Post()
+
+
+def deliver():
+    """Everything that threads have sent until now."""
+    QCoreApplication.sendPostedEvents(_post)
+
+
+class Message:
+    """Like a signal, but any thread can send it at any moment, also while the window that it is for is being closed.
+
+    With a signal of the window itself, Qt would look at an object that is deleted at that moment, and the app would end
+    without a message.
+    """
+
+    def __init__(self, owner):
+        """Nothing arrives any more once owner is deleted."""
+        self.owner, self.wanted = weakref.ref(owner), []
+
+    def connect(self, wanted):
+        self.wanted.append(weakref.WeakMethod(wanted) if inspect.ismethod(wanted) else lambda: wanted)
+
+    def emit(self, *values):
+        if threading.current_thread() is threading.main_thread():
+            self.deliver(values)
+        else:
+            _post.sent.emit(self, values)
+
+    def deliver(self, values):
+        for wanted in list(self.wanted):
+            owner = self.owner()
+            if owner is not None and shiboken6.isValid(owner) and (call := wanted()):
+                call(*values)
+
+
 class Work(QObject):
     """Runs one thing at a time in a thread and gives the answer to the window."""
-    ready = Signal(int, object, object)
-    share = Signal(int, float)
 
     def __init__(self, parent):
         super().__init__(parent)
+        self.ready, self.share = Message(self), Message(self)
         self.number, self.stopped, self.then = 0, threading.Event(), None
         self.ready.connect(self._answered)
 
@@ -31,10 +80,7 @@ class Work(QObject):
 
         def tell(signal, *values):
             if not stopped.is_set():
-                try:
-                    signal.emit(number, *values)
-                except RuntimeError:
-                    pass            # the window is gone
+                signal.emit(number, *values)
 
         def work():
             result = problem = None
@@ -64,10 +110,10 @@ class Soon(QObject):
     Only the newest question counts, so one that waits for another is replaced.
     """
     PATIENCE = 0.05         # seconds. Less than what a person sees as waiting.
-    ready = Signal(object)
 
     def __init__(self, parent):
         super().__init__(parent)
+        self.ready = Message(self)
         self.asked, self.waiting, self.slow = None, None, False
         self.ready.connect(self._answer)
 
@@ -90,10 +136,7 @@ class Soon(QObject):
                 one["problem"] = error
             one["took"] = time.monotonic() - began
             one["done"].set()
-            try:
-                self.ready.emit(one)
-            except RuntimeError:
-                pass            # the window is gone
+            self.ready.emit(one)
         threading.Thread(target=work, daemon=True).start()
         # After a slow answer, the next one is not waited for either.
         if not self.slow and one["done"].wait(self.PATIENCE):

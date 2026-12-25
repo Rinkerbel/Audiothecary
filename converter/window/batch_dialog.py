@@ -4,7 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton, QSplitter,
@@ -17,6 +17,7 @@ from converter.books.fields import as_shown
 from converter.books import settings
 from converter.online import combine, lookup
 from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_up, picture_info, wrap
+from converter.window.work import Message
 
 TICK, BOOK, RESULT, MATCH, FILLS = range(5)
 SITES = 4           # the first column of a site in the table with the changes
@@ -27,11 +28,9 @@ LABELS = {COVER: "Cover", CHAPTERS: "Chapter names"}
 AT_ONCE = 3         # so many books are looked up at the same time
 
 
-class _Signals(QObject):
-    done = Signal(int, object)
-    finished = Signal()
-    covered = Signal(int, object)
-    all_covered = Signal()
+class _Signals:
+    def __init__(self, window):
+        self.done, self.finished, self.covered, self.all_covered = (Message(window) for _ in range(4))
 
 
 @dataclass
@@ -209,7 +208,7 @@ class BatchDialog(QDialog):
         self.answers, self.offers, self.by_hand = {}, {}, {}
         self.covers, self.failed = {}, {}       # (row, address): picture, and name of a site: why it did not answer
         self.stopped, self.count, self.running, self.covering = threading.Event(), 0, True, False
-        self.signals = _Signals()
+        self.signals = _Signals(self)
         self.signals.done.connect(self._show)
         self.signals.finished.connect(self._finished)
         self.signals.covered.connect(self._covered)
@@ -315,19 +314,12 @@ class BatchDialog(QDialog):
             except Exception as error:
                 answer = str(error) if isinstance(error, lookup.LookupFailed) else f"{type(error).__name__}: {error}"
             if not self.stopped.is_set():
-                self._tell(self.signals.done, number, answer)
+                self.signals.done.emit(number, answer)
 
         one(0)          # alone, because it gets lists that all of them need
         with ThreadPoolExecutor(AT_ONCE) as pool:
             list(pool.map(one, range(1, len(self.books))))
-        self._tell(self.signals.finished)
-
-    @staticmethod
-    def _tell(signal, *what):
-        try:
-            signal.emit(*what)
-        except RuntimeError:
-            pass        # the window is gone
+        self.signals.finished.emit()
 
     def _look(self, book):
         """An Answer, or None."""
@@ -499,11 +491,11 @@ class BatchDialog(QDialog):
                         data = lookup.download_cover(self.source, found, self.gone)
                     except Exception as error:
                         journal.say(f"The cover for {self.books[row].title} could not be loaded: {error}")
-                    self._tell(self.signals.covered, row, (found.cover, data if picture_info(data) else None))
+                    self.signals.covered.emit(row, (found.cover, data if picture_info(data) else None))
             with ThreadPoolExecutor(AT_ONCE) as pool:
                 list(pool.map(one, wanted))
             if not self.gone.is_set():
-                self._tell(self.signals.all_covered)
+                self.signals.all_covered.emit()
         threading.Thread(target=load, daemon=True).start()
 
     def _covered(self, row, found):

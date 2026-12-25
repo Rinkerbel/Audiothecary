@@ -5,15 +5,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 ROOT = Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 from converter.online import source_files
 from converter.books import phone
-from converter.window import app, widgets, work
+from converter.window import app, garbage, widgets, work
 
+garbage.start()
 work.Soon.PATIENCE = 30     # other tests run at the same time, and those about slow drives set it themselves
 app.Window._usual_places = staticmethod(lambda: [])     # never the real desktop
 phone.temporary_folders = lambda: []        # that is where the files of the tests are
@@ -46,6 +47,15 @@ def no_real_sites():
         places = "\n".join(dict.fromkeys(reached))
         reached.clear()
         pytest.fail("Tests may only connect to this computer. Something wanted to connect to:\n" + places)
+
+
+@pytest.fixture(autouse=True)
+def clean_up():
+    """As the app does it, also for tests without windows."""
+    garbage.start(QApplication.instance())
+    yield
+    garbage.start(QApplication.instance())
+    garbage.look()
 
 
 @pytest.fixture

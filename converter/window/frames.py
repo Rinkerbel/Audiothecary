@@ -26,10 +26,15 @@ class Frames(QTimer):
 
     The animations of Qt itself only move 60 times a second.
     """
+    moved = 0.0         # when anything moved last, for garbage.py
 
     def __init__(self, widget, tick):
-        super().__init__(widget, timerType=Qt.PreciseTimer, timeout=lambda: self.tick())
+        super().__init__(widget, timerType=Qt.PreciseTimer, timeout=lambda: self._next())
         self.widget, self.tick = widget, tick
+
+    def _next(self):
+        Frames.moved = time.monotonic()
+        self.tick()
 
     def start(self):
         if not self.isActive():

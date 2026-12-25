@@ -4,7 +4,7 @@ It is the only place that downloads and deletes them."""
 import html
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
@@ -18,7 +18,7 @@ from converter.window import look
 from converter.window.theme import follow
 from converter.window.tiles import FULL, SOFT, Bar, Fact, Tiles
 from converter.window.widgets import MessageBox, wrap
-from converter.window.work import Work
+from converter.window.work import Message, Work
 
 SOURCE = "https://github.com/openai/whisper#available-models-and-languages"
 
@@ -204,7 +204,6 @@ class _Languages(QFrame):
 class ModelsWindow(QDialog):
     """Belongs to the window for listening, which knows the book, the graphics card and what is chosen."""
 
-    share = Signal(float)
 
     def __init__(self, listener):
         super().__init__(listener)
@@ -275,6 +274,7 @@ class ModelsWindow(QDialog):
         both.addLayout(right, 11)
 
         self.total, self.bar, self.note = _label(small=True), QProgressBar(maximum=1000), QLabel(wordWrap=True)
+        self.share = Message(self)
         self.share.connect(lambda share: self.bar.setValue(round(share * 1000)))
         self.open = self._button("Open folder", self._open_folder)
         self.remove = self._button("Delete download", self._remove)

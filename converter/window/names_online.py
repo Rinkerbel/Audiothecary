@@ -4,7 +4,7 @@ browser."""
 import html
 import threading
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
@@ -16,11 +16,7 @@ from converter.books import settings
 from converter.online import ask_names, lookup
 from converter.window.listen_dialog import _save, _saved
 from converter.window.widgets import OkCancel, wrap
-from converter.window.work import Work
-
-
-class _Signals(QObject):
-    ready = Signal(int, object, str)
+from converter.window.work import Message, Work
 
 
 class NamesOnline(QDialog):
@@ -31,8 +27,8 @@ class NamesOnline(QDialog):
         self.setWindowTitle("Look online for chapter names")
         self.count, self.sources = len(book.chapters), sources
         self.lists, self.number, self.stopped = [], 0, threading.Event()
-        self.signals = _Signals()
-        self.signals.ready.connect(self._answered)
+        self.answers = Message(self)
+        self.answers.connect(self._answered)
         self.book = book
         self.title, self.author = QLineEdit(lookup._simple(book.title)), QLineEdit(book.author)
         self.title.setPlaceholderText("Title")
@@ -253,10 +249,7 @@ class NamesOnline(QDialog):
                 except Exception as error:
                     problems.append(str(error) if isinstance(error, lookup.LookupFailed)
                                     else f"{source.name} does not work: {type(error).__name__}: {error}")
-            try:
-                self.signals.ready.emit(number, found, " ".join(problems))
-            except RuntimeError:
-                pass        # the window is gone
+            self.answers.emit(number, found, " ".join(problems))
         threading.Thread(target=work, daemon=True).start()
 
     def _answered(self, number, found, problems):

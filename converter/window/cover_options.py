@@ -2,12 +2,13 @@
 
 import threading
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QComboBox, QGridLayout, QLabel, QSlider, QSpinBox, QWidget
 
 from converter.books import settings
 from converter.window.widgets import picture_info, wrap
+from converter.window.work import Message
 
 ORIGINAL, JPEG, PNG = "Original", "JPEG", "PNG"
 SIZES = [0, 2400, 2000, 1500, 1000, 600]      # pixels on the longest side, 0 for no limit
@@ -44,10 +45,6 @@ def convert(data, kind=ORIGINAL, quality=90, longest=0):
     # Saving a JPEG once more can make it larger, and never better.
     same = data.startswith(b"\xff\xd8" if kind == JPEG else b"\x89PNG")
     return data if same and not smaller and len(result) >= len(data) else result.data()
-
-
-class _Results(QObject):
-    ready = Signal(int, object)
 
 
 class CoverOptions(QWidget):
@@ -89,8 +86,8 @@ class CoverOptions(QWidget):
         # Converting takes a moment, so wait until the slider rests, and do it in another thread.
         self.pause = QTimer(self, singleShot=True, interval=250)
         self.pause.timeout.connect(self._convert)
-        self.results = _Results()
-        self.results.ready.connect(self._converted)
+        self.ready = Message(self)
+        self.ready.connect(self._converted)
 
     def _load(self, usual):
         read = settings.store.value if settings.store is not None else lambda _, usual, *kind: usual
@@ -141,14 +138,10 @@ class CoverOptions(QWidget):
 
     def _convert(self):
         self.number += 1
-        number, choice, ready = self.number, self._choice(), self.results.ready
+        number, choice, ready = self.number, self._choice(), self.ready
 
         def work():
-            result = convert(*choice)
-            try:
-                ready.emit(number, result)
-            except RuntimeError:
-                pass        # the window is gone
+            ready.emit(number, convert(*choice))
 
         threading.Thread(target=work, daemon=True).start()
 

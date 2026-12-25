@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
@@ -32,6 +32,7 @@ from converter.window.table import clock, natural
 from converter.window.theme import follow
 from converter.window.widgets import (
     CutTips, MessageBox, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap)
+from converter.window.work import Message
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match", "From"]
 MATCH, SITES = 6, 7      # the last columns of the results
@@ -121,10 +122,6 @@ class View:
     names: lookup.Chapters | None   # with what the user typed
     chapters: set                   # the numbers of those that are ticked
     own: bool                       # whether the user typed the text of the search
-
-
-class _Answers(QObject):
-    ready = Signal(int, object, object)     # number of the job, result, exception
 
 
 def _hours(minutes):
@@ -266,8 +263,8 @@ class LookupDialog(QDialog):
         self.waiting, self.covers_only = False, covers_only
         self.views, self.here, self.restoring, self.last = {}, None, None, None
         self.reader, self.again, self.clear, self.way = None, None, False, None
-        self.answers = _Answers()
-        self.answers.ready.connect(self._answered)
+        self.answers = Message(self)        # number of the job, result, exception
+        self.answers.connect(self._answered)
 
         self.heading, self.status = QLabel(), QLabel(wordWrap=True)
         self.heading.setTextFormat(Qt.PlainText)
@@ -519,7 +516,7 @@ class LookupDialog(QDialog):
     def _start(self, job, then):
         """Run job(stopped) in a thread and then(result, exception) here, unless it was stopped."""
         self.number += 1
-        number, stopped, ready = self.number, threading.Event(), self.answers.ready
+        number, stopped, ready = self.number, threading.Event(), self.answers
         self.jobs[number] = then, stopped
 
         def work():
@@ -529,10 +526,7 @@ class LookupDialog(QDialog):
             except Exception as error:
                 problem = error
             if not stopped.is_set():
-                try:
-                    ready.emit(number, result, problem)
-                except RuntimeError:
-                    pass        # the window is gone
+                ready.emit(number, result, problem)
 
         threading.Thread(target=work, daemon=True).start()
         # With a window for a check, a person has to do something first.

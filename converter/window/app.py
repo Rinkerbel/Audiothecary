@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QFile, QSettings, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPalette, QShortcut,
 )
@@ -42,7 +42,7 @@ from converter.books.made import MadeStore, TaggedStore
 from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
-from converter.window import check_window, listen_dialog, theme, widgets
+from converter.window import check_window, garbage, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, PathValue, Value
 from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
@@ -68,7 +68,7 @@ from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
 from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import MessageBox, Notice, Splitter
-from converter.window.work import Soon, Work
+from converter.window.work import Message, Soon, Work, deliver
 
 NAME = "Audiothecary"
 TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
@@ -120,23 +120,25 @@ def open_log(folder):
     return handler
 
 
-class Signals(QObject):
+class Signals:
     """Carries news from the worker threads to the window."""
-    book_read = Signal(object)
-    read_failed = Signal(str, str)
-    reading_done = Signal(int)
-    progress = Signal(object, object)
-    stage = Signal(object, str)
-    finished = Signal(object, str, str)
-    replaced = Signal(object, object)
-    renamed = Signal(object, object, bool)
-    all_done = Signal()
-    log = Signal(str)
-    sources_checked = Signal(int, object)
-    list_loaded = Signal(object, int, object)
-    files_checked = Signal(object)
-    remarks = Signal(int, object)
-    adding = Signal(str, object)        # see Window._added_news
+
+    def __init__(self, window):
+        self.book_read = Message(window)
+        self.read_failed = Message(window)
+        self.reading_done = Message(window)
+        self.progress = Message(window)
+        self.stage = Message(window)
+        self.finished = Message(window)
+        self.replaced = Message(window)
+        self.renamed = Message(window)
+        self.all_done = Message(window)
+        self.log = Message(window)
+        self.sources_checked = Message(window)
+        self.list_loaded = Message(window)
+        self.files_checked = Message(window)
+        self.remarks = Message(window)
+        self.adding = Message(window)    # see Window._added_news
 
 
 @dataclass
@@ -239,7 +241,7 @@ class Window(QMainWindow):
         self.stop, self.closing = threading.Event(), threading.Event()
         self.settings, _ = settings.load_encoders(self.store)
 
-        self.signals = Signals()
+        self.signals = Signals(self)
         self.signals.book_read.connect(self._book_read)
         self.signals.read_failed.connect(self._read_failed)
         self.signals.reading_done.connect(self._reading_done)
@@ -3346,7 +3348,7 @@ class Window(QMainWindow):
                 return
         self._save_list()
         self._say_output()
-        QApplication.sendPostedEvents(self.signals)
+        deliver()
         self.log_file.flush()
         self.closing.set()
         self.copy_reader.shutdown(wait=False, cancel_futures=True)
@@ -3394,6 +3396,7 @@ def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
+    garbage.start(app)
     try:
         store, notes = open_store()
     except OSError as error:

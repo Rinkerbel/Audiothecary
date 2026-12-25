@@ -19,6 +19,7 @@ from converter.window.frames import Turning, is_calm
 from converter.window.progress import sections
 from converter.window.theme import follow
 from converter.window.widgets import wrap
+from converter.window.work import Message
 
 # ---------------------------------------------------------------- icons, on 24 x 24
 
@@ -506,7 +507,6 @@ class Thumbs(QObject):
     """
 
     ready = Signal()
-    _read = Signal(object, object)
     SIDE, MOST, WAITING = 128, 500, 60
 
     def __init__(self, read, parent=None, folder=None):
@@ -516,6 +516,7 @@ class Thumbs(QObject):
         self.known, self.asked, self.paused = OrderedDict(), OrderedDict(), False
         self.busy, self.scaled = False, {}
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="small cover")
+        self._read = Message(self)
         self._read.connect(self._done)
 
     @staticmethod
@@ -596,10 +597,7 @@ class Thumbs(QObject):
             pass
         if not image or image.isNull():
             image = self._make(book, copy)
-        try:
-            self._read.emit(key, image)
-        except RuntimeError:
-            pass                            # the window is gone
+        self._read.emit(key, image)
 
     def _make(self, book, copy):
         """Read the cover of the book, and keep a small copy of it."""

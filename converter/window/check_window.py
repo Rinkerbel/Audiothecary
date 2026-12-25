@@ -19,10 +19,11 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from converter.online.lookup import NeedsPerson, Stopped
+from converter.window.work import Message
 
 CHECK = re.compile(r"captcha|challenge-platform|not a robot|verify (?:that )?you"
                    r"|are you (?:a )?human", re.IGNORECASE)
@@ -78,14 +79,13 @@ class _Job:
 class WindowsReader(QObject):
     """Uses the web view that comes with Windows, through Qt."""
 
-    wanted = Signal(object)
-
     def __init__(self, view_class, parent=None):
         super().__init__(parent)
         self.view_class, self.window, self.job = view_class, None, None
         self.one = threading.Lock()         # one page at a time
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self._look)
+        self.wanted = Message(self)
         self.wanted.connect(self._open)
 
     def read(self, address, stopped, is_page=lambda page: True):

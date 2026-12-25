@@ -137,13 +137,8 @@ def rounded(window):  # noqa: F811
     before = qt.style().name()
 
     def use(style):
-        # A new style goes through all widgets. Python must not clean up those of other tests during that.
-        gc.collect()
-        gc.disable()
-        try:
-            style()
-        finally:
-            gc.enable()
+        gc.collect()        # a new style goes through all widgets, also those of other tests
+        style()
     use(lambda: app.use_style(qt))
     yield window
     use(lambda: qt.setStyle(before))

@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from converter.window.widgets import picture_info
+from converter.window.work import Message
 
 MOST_KEPT, LARGEST, WAIT = 50, 720, 50      # previews, pixels on each side, milliseconds
 
@@ -15,7 +16,6 @@ class Covers(QObject):
     """Gives small previews. Only the book that was asked for last gets an answer."""
 
     ready = Signal(object, object, str)     # the book, a QImage or None, what is known about it
-    _read = Signal(object, object, object, str)
 
     def __init__(self, read, parent=None):
         super().__init__(parent)
@@ -24,6 +24,7 @@ class Covers(QObject):
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="cover")
         self.timer = QTimer(self, singleShot=True, interval=WAIT)
         self.timer.timeout.connect(self._start)
+        self._read = Message(self)
         self._read.connect(self._done)
 
     @staticmethod
@@ -61,10 +62,7 @@ class Covers(QObject):
                                      Qt.SmoothTransformation)
         except Exception:
             pass                            # only the preview; converting reports real problems
-        try:
-            self._read.emit(book, key, image, about)
-        except RuntimeError:
-            pass                            # the window is gone
+        self._read.emit(book, key, image, about)
 
     def _done(self, book, key, image, about):
         self.kept[key] = image, about

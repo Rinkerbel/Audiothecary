@@ -14,6 +14,7 @@ from converter.window import widgets
 from converter.window.look import accent, faint, give_icon, icon, tone
 from converter.window.theme import follow
 from converter.window.widgets import MessageBox, OkCancel, puzzle_icon, wrap
+from converter.window.work import Message
 
 ICON = 40               # the side of the picture of a site
 NARROWEST = 290         # a card
@@ -149,10 +150,9 @@ class OptionsDialog(QDialog):
 class _Icons(QObject):
     """Loads the pictures of the sites in the background, each once."""
 
-    ready = Signal(str, object)
-
     def __init__(self, parent):
         super().__init__(parent)
+        self.ready = Message(self)
         self.pictures = {}      # address: the data, or None for as long as there is none
 
     def ask(self, address):
@@ -165,10 +165,7 @@ class _Icons(QObject):
                 data = lookup.site_icon(address)
             except Exception:
                 return          # the letter stays
-            try:
-                self.ready.emit(address, data)
-            except RuntimeError:
-                pass            # the window is gone
+            self.ready.emit(address, data)
         threading.Thread(target=load, daemon=True).start()
 
 
