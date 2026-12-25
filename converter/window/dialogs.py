@@ -896,7 +896,8 @@ class TagEditor(QDialog):
             room.deleteLater()      # with the editor in it
             self.chapters = None
         if len(self.books) == 1:
-            self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values())
+            self.chapters = ChapterEditor(self.books[0], self.tools, self.lookup.sources.values(),
+                                          self.lookup.region)
             self.chapters.changed.connect(self._count_chapters)
             self.chapters.stepped.connect(self._chapters_stepped)
             self.chapters.logged.connect(journal.say)

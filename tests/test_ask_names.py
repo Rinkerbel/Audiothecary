@@ -49,7 +49,7 @@ def services(site, monkeypatch):  # noqa: F811
 
 def ask(which, title="The Lamp, Vol. 2"):
     searcher = next(one for one in ask_names.SEARCHERS if one.key == which)
-    return ask_names.ask(searcher, "made-up", "", ask_names.Wanted(title, "Mara Ellison"), threading.Event())
+    return ask_names.ask(searcher, "made-up", "", title, "Mara Ellison", threading.Event())
 
 
 @pytest.mark.parametrize("which, content, path, sources", [
@@ -95,12 +95,10 @@ def test_a_copied_list(text, names):
 
 
 def test_the_question():
-    """Tags can be the wrong way round, so a model must not stop at the people."""
-    asked = ask_names.for_browser(ask_names.Wanted("The Lamp", "Tom Reader", "Mara Ellison", "Lights", "2"))
-    assert "Tom Reader as the author and Mara Ellison as the narrator" in asked and "wrong way round" in asked
-    assert "part 2 of the series “Lights”" in asked and "appendix" in asked and "nothing but the list" in asked
-    alone = ask_names.question(ask_names.Wanted("The Lamp"))
-    assert "audiobook names" not in alone and "series" not in alone
+    asked = ask_names.for_browser("The Lamp", "Mara Ellison")
+    assert "“The Lamp” by Mara Ellison on the web" in asked and "audiobook" not in asked and "narrator" not in asked
+    assert "only have numbers" in asked and "appendix" in asked and "nothing but the list" in asked
+    assert "“The Lamp” on the web" in ask_names.question("The Lamp", "")
 
 
 def test_the_window(window, services, monkeypatch):  # noqa: F811
