@@ -73,14 +73,20 @@ The text under a version becomes the text of its release on GitHub.
 
 - **The chapters have a real player,** with pause, 10 seconds back and on, and a bar to drag. The bar is
   the whole book, cut into its chapters. A close-up shows one minute with its pauses, where you drag the start of any
-  chapter to the right one. The mouse wheel and the middle button move the close-up.
+  chapter to the right one. The mouse wheel and the middle button move the close-up,
+  and Ctrl with the wheel shows more or less of it. It follows the player, until you look somewhere else. Then **Back to the
+  player** or the play button brings you back.
 - **Keys for the player:** the space bar, the left and right arrows for a second, `,` and `.` for a tenth, and
   Ctrl with an arrow for the pause before or after.
-- **The words of the reader are below the player,** and scroll along while it plays. Select some of them to use them as the
+- **The words of the reader are below the player,** and scroll along while it plays, until you scroll
+  away. **Back to the player** then brings you back. A higher box shows more of them. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
   With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
   It listens to whole sentences and only replaces the words that you selected. The line at the bottom shows how far it is.
+- **Double-click a word to select it,** click a third time for its sentence, and copy it with Ctrl+C.
+- **The selected chapter is always the one where the player is.** The bar of the book shows the names of the chapters when the mouse
+  is on it, and names on flags and between the words are no longer cut off when there is room for them.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
   estimated times. It warns about chapters that moved a lot, and reads each book only once.

@@ -218,25 +218,33 @@ the list, right-click it and choose **Remove missing books**.
   it is a close-up of one minute, where the gaps are pauses, so you can also be precise in a book of 20 hours. Click or drag
   in either of them. While it plays, the list follows to the next chapter.
 - **To look around in the close-up,** turn the mouse wheel or drag with the middle button. With Ctrl, the wheel shows more or
-  less of the book.
+  less of the book. While it is
+  playing, the close-up follows the player until you look somewhere else. **Back to the player** in its corner or the play
+  button brings you back.
 - **Keys for the player:** the space bar plays and pauses, the left and right arrows go one second back and on, and `,` and
   `.` a tenth of a second. With Ctrl, the arrows go to the pause before or after.
+- **The selected chapter** is always the one where the player is. Select another one, and the player goes to its start. You can
+  still select several in the list, to delete them or change their names together. Keep the mouse on the bar of the book to see
+  the name of the chapter there.
 - **To go to a chapter,** click its flag in the close-up, or its name between the words.
 - **To move the start of a chapter,** drag its flag in the close-up, or its name between the words. The flag jumps to pauses
   that are near, unless you hold Shift. The row of buttons below the player also changes the selected chapter: to the pause
-  before or after, by a second or a tenth, to the best pause nearby, or to where the player is. The last two make a
+  before or after, by a second or a tenth, to the best pause nearby, or to where the player is. That last one moves the
+  chapter that starts nearest, so also the next one if the player is just before it. The last two make a
   new chapter where the player is, and delete the selected one. The right mouse button on a flag or a name deletes too.
-- **The words of the reader** are below that: about two minutes before the player and four after it, as far as something
-  listened to them. A line with `~` says how much is missing in between. Click a word to play from there, and drag the line
+- **The words of the reader** are below that: about five minutes before the player and ten after it, or more if the box has
+  room for it, as far as something listened to them. They scroll along with the player. If you scroll away, they stay where they
+  are until you click **Back to the player**, play again or go somewhere else. A line with `~` says how much is missing in between. Click a word to play from there, and drag the line
   above the box to make it higher. Select some words, and they become the name of the chapter, are added to it, or begin a
-  new chapter. The right mouse button on a word makes a new chapter there.
+  new chapter. A double click selects a word and a third click its sentence, a click with Shift goes on to there, and Ctrl+C
+  copies.
   **+ 30s more**, **+ 30s before** and **+ 30s from here** listen to that much more, or to what is left, with the model or
   service that you chose the last time in **Find by listening…**. Click it again to stop. It always listens from one longer
   pause to another, about 20 seconds or more. If the words that were there end in the middle of a sentence, it hears that
-  sentence again as a whole. With a model on this computer,
+  sentence again as a whole. The new words end with a sentence too, if the model writes full stops and the times are known. With a model on this computer,
   and with the Whisper models at Groq and OpenAI, the time of every word is known. With other services it is an estimate, so
   the marked word can be a little off.
-  With the right mouse button you can also transcribe the selected words, or those in view, once more, or clear the
+  With the right mouse button you can also transcribe the selected words, or the sentences that you see in the box, once more, or clear the
   transcript of the book. A click uses the model of the last time, and if you have more of them, they are in a menu beside
   it. It listens to whole sentences, but only replaces the words that you selected. The old words stay until the new ones are there, and undo brings them back.
   Chapters and names never change with that.

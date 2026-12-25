@@ -26,7 +26,7 @@ from converter.window.chapter_editor import LOCK, ChapterEditor
 from converter.window.chapter_player import BookBar, CloseUp
 from converter.window.dialogs import TagEditor
 from converter.window.transcript_bar import BEFORE, BUSY, HERE, MORE, Gap, Pill, Tag, Word
-from converter.window.transcript_view import about, arrange
+from converter.window.transcript_view import about, around, arrange
 from test_app import wait, window  # noqa: F401
 from test_chapter_tools import editor, reading, recording  # noqa: F401
 from test_engine import TOOLS
@@ -375,8 +375,7 @@ def test_the_list_follows(editor, played):  # noqa: F811
     editor.to_start.click()
     assert played[-1] == (starts[4], None) and editor._row() == 4
     editor.back.click()
-    assert played[-1][0] == pytest.approx(starts[4] - 10) and editor._row() == 4
-    assert "before the start" in editor.time.text()
+    assert played[-1][0] == pytest.approx(starts[4] - 10) and editor._row() == 3      # that is in the chapter before
     editor.play_button.click()
     assert editor.play_button.text() == "Play" and editor.place == pytest.approx(starts[4] - 10)
 
@@ -384,7 +383,7 @@ def test_the_list_follows(editor, played):  # noqa: F811
 def test_a_click_on_a_flag_or_tag_opens_its_chapter(editor, played):  # noqa: F811
     editor.resize(900, 700)
     editor.show()
-    editor.show_chapters([(0, "Opening"), (18, "One"), *((60 + 10 * n, f"Name {n}") for n in range(40))], 1)
+    editor.show_chapters([(0, "Opening"), (18, "One"), *((60 + 10 * n, f"Name {n}") for n in range(40))])
     flags, words, chapters = editor.close_up, editor.words, list(editor.chapters)
     flags.show_from(0, smoothly=False)
 
@@ -406,13 +405,174 @@ def test_a_click_on_a_flag_or_tag_opens_its_chapter(editor, played):  # noqa: F8
     editor.table.scrollToBottom()
     click(0)
     assert editor.table.verticalScrollBar().value() == 0
-    # A click at the beginning of a short chapter before the selected one is not just before that.
     editor.table.selectRow(1)
-    editor.go_to(0)
-    assert is_open(0)
-    editor.table.selectRow(1)
-    editor.go_to(15)
-    assert editor._row() == 1 and "before the start" in editor.time.text()
+    editor.go_to(17.9)
+    assert editor._row() == 0
+
+
+def test_a_chapter_is_always_selected(editor, played):  # noqa: F811
+    editor.show()
+    assert editor._row() == 0
+    editor.table.clearSelection()
+    assert editor._row() == 0
+    start = editor.chapters[3][0]
+    editor.go_to(start + 5)
+    editor.add_button.click()
+    editor.finish()
+    assert editor._row() == 4 and editor.chapters[4][1] == "New chapter"
+    editor.go_to(start + 9)
+    editor.go_back()
+    assert editor._row() == 3 and editor.place == start + 9         # it does not go to the start of a chapter
+    editor.go_to(start)
+    editor.nudges[3].click()
+    assert editor.place == editor.chapters[3][0] == pytest.approx(start + 1, abs=0.001) and editor._row() == 3
+    editor.go_back()
+    assert editor.place == start and editor._row() == 3             # it was at the start, so it still is
+    # Several can still be selected, and the player leaves them alone.
+    editor.table.selectAll()
+    editor.go_to(start + 20)
+    assert len(editor.table.selectionModel().selectedRows()) == len(editor.chapters)
+    editor.table.selectRow(2)
+    editor.play_button.click()
+    editor.nudges[3].click()                    # it would be in the chapter before otherwise
+    assert editor._row() == 2 and editor.place == editor.chapters[2][0]
+    editor.divide(editor.chapters[4][0] + 10, "Later")
+    assert editor._row() == 2 and editor.chapters[5][1] == "Later"          # it goes on playing
+
+
+def test_starting_the_next_chapter_a_little_earlier(editor, played):  # noqa: F811
+    start = editor.chapters[2][0]
+    editor.go_to(start - 3)
+    assert editor._row() == 1 and "Name 3" in editor.here_button.toolTip()
+    editor.here_button.click()
+    assert editor.chapters[2][0] == pytest.approx(start - 3, abs=0.001) and editor._row() == 2
+
+
+def test_selecting_as_in_other_texts(editor, played):  # noqa: F811
+    _, words = with_words(editor)
+    view = words.viewport()
+
+    def click(text, keys=Qt.NoModifier, double=False):
+        point = middle_of(words, text)
+        kind = QMouseEvent.MouseButtonDblClick if double else QMouseEvent.MouseButtonPress
+        for one, held in ((kind, Qt.LeftButton), (QMouseEvent.MouseButtonRelease, Qt.NoButton)):
+            QApplication.sendEvent(view, QMouseEvent(one, point, view.mapToGlobal(point), Qt.LeftButton, held, keys))
+    click("Drowned")
+    assert words.chosen is None
+    click("Drowned", double=True)
+    assert words.chosen_text() == "Drowned" and words.bubble.isVisible()
+    click("Drowned")
+    assert words.chosen_text(whole=True) == "The Drowned Bell."
+    QApplication.clipboard().clear()
+    QTest.keyClick(editor, Qt.Key_C, Qt.ControlModifier)
+    assert QApplication.clipboard().text() == "The Drowned Bell."
+    words.clicked = None, -9, None
+    click("Chapter")
+    click("Chapter", double=True)
+    click("Bell.", Qt.ShiftModifier)
+    assert words.chosen_text(whole=True) == "Chapter Three. The Drowned Bell."
+    words.choose(None)
+    editor._copy()
+    assert QApplication.clipboard().text() == editor.chapters[editor._row()][1]
+    # What is in view goes on to the ends of its sentences.
+    words.setFixedHeight(words.height_for(2))
+    first, last = words.stretch()
+    assert first in [words.times[start] for start in words._starts()] and words.times.index(last) + 1 in [
+        *words._starts(), len(words.times)]
+
+
+def test_sentences():
+    ends = transcript.ends_sentence
+    assert ends("No.", "He") and ends("no.") and not ends("No.", "5")
+    assert ends("Bell.") and ends("“Run!”") and ends("what?") and ends("終わり。") and ends("so…", "Then")
+    assert not ends("Mr.", "Smith") and not ends("J.", "Smith") and not ends("so…", "then") and not ends("bell,")
+    said = [(1, "He"), (2, "left."), (4, "Then"), (5, "Mr."), (5.5, "Fox"), (6, "came."), (6.4, "And")]
+    assert transcript.between_sentences(said, 7, 6, [Pause(2.4, 3.8)]) == pytest.approx(6.35)
+    assert transcript.between_sentences(said, 7, 3, [Pause(2.4, 3.8)]) == pytest.approx(3.1)
+    assert transcript.between_sentences(said[:-1], 7, 9, []) == 7
+    assert transcript.between_sentences([(1, "no"), (2, "marks")], 3, 2, []) is None
+
+
+def test_transcribing_ends_with_a_sentence(editor, monkeypatch):  # noqa: F811
+    class Speaker:
+        def hear(self, book, spots, tools, progress=None):
+            """A sentence of 7 words every 7.7 seconds."""
+            found = []
+            for spot in spots:
+                words = [(n * 1.1, "One" if n % 7 == 0 else "end." if n % 7 == 6 else "word") for n in range(400)]
+                inside = [(time - spot.listen, time - spot.listen + 0.3, word) for time, word in words
+                          if spot.listen <= time < spot.listen + spot.length]
+                found.append(Heard.of(" ".join(word for *_, word in inside), inside))
+            return found
+    monkeypatch.setattr(transcript, "HOLE", 99)
+    monkeypatch.setattr(listen_dialog, "saved_engine", lambda book: (Speaker(), "a test"))
+    editor.go_to(100)
+    for kind, at in ((HERE, 100), (MORE, None), (BEFORE, None), (MORE, None)):
+        runs = editor.transcript.runs
+        editor.transcribe(kind, at or (runs[0].start if kind == BEFORE else runs[-1].end))
+        wait(lambda: not editor.hearing.busy, 20)
+        assert len(editor.transcript.runs) == 1
+        said = text(editor.transcript.runs[0]).split()
+        assert said[-1] == "end." and (kind != BEFORE or said[0] == "One")
+    assert editor.transcript.runs[0].end - editor.transcript.runs[0].start > 90
+    times = [time for time, _ in editor.transcript.runs[0].words]
+    assert all(0 < two - one < 5 for one, two in zip(times, times[1:]))
+
+
+def test_names_at_the_edge_do_not_cover_each_other(editor):  # noqa: F811
+    editor.resize(1000, 700)
+    editor.show()
+    editor.show_chapters([(0, "Opening"), (100, "The Long Road Home"), (107, "The Bridge at the End of the World")])
+    flags = editor.close_up
+    flags.show_from(48.5, smoothly=False)
+    (_, one, first, _), (_, two, second, _) = [label for label in flags.labels() if label[0] > 0]
+    assert first.right() < second.left() and first.width() > 40 and one[:2] == "Th" and two[:2] == "Th"
+
+
+def test_one_chapter_is_selected_also_with_ctrl_down(editor):  # noqa: F811
+    editor.show()
+    QTest.keyPress(editor.table, Qt.Key_Control, Qt.ControlModifier)
+    try:
+        for row in (2, 4, 1):
+            editor._select(row)
+            assert {index.row() for index in editor.table.selectedIndexes()} == {row}
+    finally:
+        QTest.keyRelease(editor.table, Qt.Key_Control)
+
+
+def test_long_names_run_on(editor):  # noqa: F811
+    long = "The Knight Who Was Late for the Feast and Lost His Horse on the Way"
+    editor.resize(1500, 700)
+    editor.show()
+    editor.show_chapters([(0, "Opening"), (100, long), (140, "Next"), (200, "x" * 900)])
+    flags = editor.close_up
+
+    def shown():
+        return {row: (name, place) for row, name, place, _ in flags.labels()}
+    flags.show_from(95, smoothly=False)
+    assert shown()[1][0] == long
+    flags.show_from(105, smoothly=False)
+    assert shown()[1][0] == long and shown()[1][1].left() < 0           # its start is out of view
+    editor.show_chapters([(0, "Opening"), (100, long), (110, "Next"), (200, "x" * 900)])
+    flags.show_from(95, smoothly=False)
+    assert shown()[1][0].endswith("…") and shown()[1][1].right() < flags.x(110)
+    editor.transcript.runs = [Run(190, 230, [(195, "He"), (205, "left.")])]
+    editor.go_to(202)
+    words = editor.words
+    [tag] = [item for item in words.items if isinstance(item, Tag) and item.row == 3]
+    assert words.text_of(tag).endswith("…") and words._width_of(tag) <= words.viewport().width() - 2 * words.SIDE + 1
+    bar = editor.bar
+
+    def over(time_):
+        point = QPointF(bar.x(time_), 10)
+        QApplication.sendEvent(bar, QMouseEvent(QMouseEvent.MouseMove, point, bar.mapToGlobal(point), Qt.NoButton, Qt.NoButton,
+                                                Qt.NoModifier))
+        return bar.tip.x() + bar.tip.time_left() - bar.x(time_)
+    at = over(104)
+    assert bar.tip.isVisible() and bar.tip.title == long and bar.tip.text.startswith("0:01:4")
+    assert over(130) == pytest.approx(at, abs=1.5) and bar.tip.wide.moving      # the time stays above the mouse
+    wait(lambda: not bar.tip.wide.moving, 5)
+    assert bar.tip.title == "Next" and bar.tip.width() < 100 and over(130) == pytest.approx(at, abs=1.5)
 
 
 def test_where_the_player_is(editor, played):  # noqa: F811
@@ -514,11 +674,64 @@ def test_looking_around_in_the_close_up(editor, played):  # noqa: F811
                                              Qt.MiddleButton, Qt.NoModifier))
     QTest.mouseRelease(view, Qt.MiddleButton, Qt.NoModifier, point.toPoint())
     assert view.begin == pytest.approx(begin + 4, abs=0.1) and not view.grabbed
+    editor.play_button.click()
     middle = view.time(view.width() / 2)
     wheel(view, 2, Qt.ControlModifier)
     assert view.span == pytest.approx(60 * 0.64) and view.time(view.width() / 2) == pytest.approx(middle, abs=0.1)
     wait(lambda: editor.near.missing(view.begin, view.end) is None, 20)
     assert view.known and view.pauses
+
+
+def test_back_to_the_player_in_the_close_up(editor, played):  # noqa: F811
+    view, start = editor.close_up, editor.chapters[3][0]
+
+    def calm():
+        wait(lambda: not view.glide.moving)
+
+    def in_view():
+        return view.begin <= view.place <= view.end
+    editor.show()
+    editor.table.selectRow(3)
+    calm()
+    wheel(view, 9)
+    calm()
+    begin = view.begin
+    editor._show_place()                        # such as after something else changed
+    calm()
+    assert not in_view() and view.home.isVisible() and view.begin == begin
+    editor.play_button.click()                  # playing goes back to the player at once
+    calm()
+    assert in_view() and view.home.isHidden()
+    for steps in (-12, 5, -20, 9):              # further out and in again it stays in view
+        wheel(view, steps, Qt.ControlModifier)
+        assert in_view() and not view.away
+    wheel(view, 20)
+    calm()
+    move(editor, start + 5)
+    assert not in_view() and view.home.isVisible()
+    editor.play_button.click()                  # and pausing does not move it
+    calm()
+    assert not in_view()
+    view.home.click()
+    calm()
+    assert in_view() and view.home.isHidden()
+    editor.play_button.click()
+    calm()
+    view.show_from(start + 5 - 0.5 * view.span, smoothly=False)
+    wheel(view, 1)                              # only a little, so the player is still in view
+    calm()
+    begin = view.begin
+    move(editor, start + 5 + 0.2 * view.span)
+    calm()
+    assert view.begin == begin and view.away and in_view()
+    view.looked_at -= 10
+    move(editor, start + 5.1 + 0.2 * view.span)
+    calm()
+    assert view.begin > begin and not view.away
+    wheel(view, 20)
+    editor.back.click()                         # so does going somewhere
+    calm()
+    assert in_view()
 
 
 def test_the_sound_moves_along(editor, played):  # noqa: F811
@@ -906,7 +1119,7 @@ def test_the_menus_of_a_tag_and_a_word(editor, monkeypatch):  # noqa: F811
     monkeypatch.setattr(widgets, "open_menu", lambda menu, _: menu.actions()[0].trigger())
     steps = []
     editor.stepped.connect(steps.append)
-    QTest.mouseClick(words.viewport(), Qt.RightButton, Qt.NoModifier, middle_of(words, "Drowned").toPoint())
+    editor.divide(editor._start_before(start + 5.5), "New chapter")
     assert editor.chapters[3][1] == "New chapter" and start + 5 < editor.chapters[3][0] <= start + 5.5
     QTest.mouseClick(words.viewport(), Qt.RightButton, Qt.NoModifier, middle_of(words, "New chapter").toPoint())
     assert editor.chapters == editor.original and steps == ["new chapter", "deleted chapter"]
@@ -931,14 +1144,61 @@ def test_the_text_follows_the_player(editor, played):  # noqa: F811
         move(editor, start + place)
         wait(lambda: not words.glide.moving)
         assert in_view() and bar.value() > 0
-    wheel(words.viewport(), 20)                     # somebody reads something else, so it stays there for a moment
+    assert words.home.isHidden()
+    wheel(words.viewport(), 20)                     # somebody reads something else, so it stays there
     wait(lambda: not words.glide.moving)
-    move(editor, start + 40.3)
-    assert not in_view()
     words.scrolled_at -= 10
-    move(editor, start + 40.6)
+    move(editor, start + 40.3)
+    assert not in_view() and words.home.isVisible()
+    words.home.click()
+    wait(lambda: not words.glide.moving)
+    assert in_view() and words.home.isHidden()
+    move(editor, start + 50)
     wait(lambda: not words.glide.moving)
     assert in_view()
+    wheel(words.viewport(), 1)                      # only a little, so it goes on by itself
+    wait(lambda: not words.glide.moving)
+    words.scrolled_at -= 10
+    assert in_view() and words.away
+    move(editor, start + 50.3)
+    assert not words.away
+    wheel(words.viewport(), 20)
+    editor.go_to(start + 30)
+    wait(lambda: not words.glide.moving)
+    assert in_view() and words.home.isHidden()
+
+
+def test_how_much_text_there_is(editor):  # noqa: F811
+    def book(*parts):
+        return [Run(start, end, [(at, "word") for at in range(int(start), int(end))]) for start, end in parts]
+    assert around([], 1000, 9000, 500) == (700, 1600)
+    assert around(book((0, 9000)), 1000, 9000, 200) == (700, 1600)
+    assert around(book((0, 9000)), 4000, 9000, 1000) == (4000 - 1200, 4000 + 1200)      # a high box shows more
+    first, last = around(book((0, 100), (4000, 4010), (8000, 8100)), 4005, 9000, 50)     # little is transcribed
+    assert first <= 50 and last >= 8050
+    editor.show()
+    start = editor.chapters[2][0]
+    editor.transcript.runs = book((start, start + 100))
+    editor.go_to(start + 50)
+    before = editor.stretch
+    editor.words.setFixedHeight(editor.words.height() * 3)
+    QApplication.processEvents()
+    assert editor.stretch[0] <= before[0] and editor.stretch[1] >= before[1]
+    assert editor.filled[0] == editor.words.words_in_view()
+
+
+def test_what_somebody_reads_is_not_taken_away(editor, played):  # noqa: F811
+    editor.show()
+    editor.duration = 9000
+    editor.transcript.runs = [Run(0, 9000, [(at, "word") for at in range(0, 9000)])]
+    editor.go_to(1000)
+    editor.play_button.click()
+    wheel(editor.words.viewport(), 100)
+    for place in range(1000, 2000, 50):
+        move(editor, place)
+    assert editor.words.away and editor.words.items[0].time <= 700 and editor.words.items[-1].time > 2000
+    editor.words.home.click()
+    assert not editor.words.away
 
 
 def test_the_text_still_follows_after_a_change_of_its_size(editor, played):  # noqa: F811
@@ -1025,7 +1285,7 @@ def test_other_words_for_a_stretch():
     assert not known.runs
 
 
-def menu_of(editor, monkeypatch, time=-1):
+def menu_of(editor, monkeypatch):
     """{text: action} of what the right mouse button shows on the words, with the models as 'more > name'."""
     shown = {}
 
@@ -1036,7 +1296,7 @@ def menu_of(editor, monkeypatch, time=-1):
                 shown["> " + model.text()] = model
         shown["menu"] = menu
     monkeypatch.setattr(widgets, "open_menu", look)
-    editor.words.word_menu.emit(time, QPoint())
+    editor.words.word_menu.emit(QPoint())
     return shown
 
 
@@ -1054,8 +1314,8 @@ def test_transcribing_again(editor, tmp_path, monkeypatch):  # noqa: F811
     engines = [(Engine(OSError("no memory")), "Small"), (Engine(said), "Large & new")]
     monkeypatch.setattr(listen_dialog, "ready_engines", lambda book: engines)
     monkeypatch.setattr(transcript, "HOLE", 99)
-    menu = menu_of(editor, monkeypatch, start + 5)
-    assert "New chapter here" in menu and any("the selection again (about 1" in name for name in menu)
+    menu = menu_of(editor, monkeypatch)
+    assert "Copy" in menu and any("the selection again (about 1" in name for name in menu)
     assert menu["> Small"].isChecked() and not menu["> Large && new"].isChecked()       # the first is that of the last search
     menu["> Small"].trigger()
     assert editor.reading.isVisibleTo(editor) and "%" in editor.about_words.text()

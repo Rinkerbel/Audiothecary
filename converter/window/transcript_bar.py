@@ -6,19 +6,20 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPalette, QPen
-from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QFrame, QHBoxLayout
+from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QApplication, QFrame, QHBoxLayout
 
-from converter.window.chapter_player import CALM, QUICK, smaller
+from converter.audio.transcript import ends_sentence
+from converter.window.chapter_player import BACK, CALM, PATIENCE, QUICK, Choice, smaller
 from converter.window.frames import Glide
 from converter.window.look import accent, faint, is_dark, mix, tone, working
+from converter.window.widgets import wrap
 
 ENDS = " \t\n.,;:!?…\"“”„«»-–—"     # left out around selected words
 BEFORE, MORE, HERE = "before", "more", "here"
 TEXTS = {BEFORE: "+ {}s before", MORE: "+ {}s more", HERE: "+ {}s from here"}
 BUSY = "Transcribing…"
-LONGEST = 28            # letters of a name that are shown
+LONGEST = 28            # letters of a name that are shown on a button
 GRIP = 5                # pixels beside the end of a selection where it can be dragged
-PATIENCE = 4            # seconds after which it follows the player again when somebody scrolled
 
 
 @dataclass(frozen=True)
@@ -70,52 +71,13 @@ def _from_right(text):
     return any("\u0590" <= letter <= "\u08ff" for letter in text)
 
 
-class _Choice(QAbstractButton):
-    """One of the buttons for the selected words."""
-
-    def __init__(self, text, main, action):
-        super().__init__()
-        self.main = main
-        self.setText(text)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.clicked.connect(lambda: action())
-
-    def sizeHint(self):
-        size = self.fontMetrics().size(Qt.TextShowMnemonic, self.text())
-        return size.grownBy(self.contentsMargins()) + type(size)(22, 10)
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self.update()
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self.update()
-
-    def paintEvent(self, event):
-        painter, palette = QPainter(self), self.palette()
-        painter.setRenderHint(QPainter.Antialiasing)
-        room, strong = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.underMouse() or self.hasFocus()
-        if self.main:
-            color = accent().lighter(112) if strong else accent()
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(color.darker(115) if self.isDown() else color)
-        else:
-            painter.setPen(QPen(faint(palette, 0.6 if strong else 0.35), 1))
-            painter.setBrush(mix(palette.color(QPalette.Text), palette.color(QPalette.Base), 0.12 if strong else 0.03))
-        painter.drawRoundedRect(room, 5, 5)
-        painter.setPen(Qt.white if self.main else palette.color(QPalette.Text))
-        painter.drawText(self.rect(), Qt.AlignCenter | Qt.TextShowMnemonic, self.text())
-
-
 class Bubble(QFrame):
     """The buttons that float below the selected words."""
 
     def __init__(self, parent, use, add, divide):
         super().__init__(parent)
-        self.use, self.add = _Choice("Use as name", True, use), _Choice("", False, add)
-        self.divide = _Choice("New chapter", False, divide)
+        self.use, self.add = Choice("Use as name", True, use), Choice("", False, add)
+        self.divide = Choice("New chapter", False, divide)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(5)
@@ -138,7 +100,7 @@ class TranscriptBar(QAbstractScrollArea):
     sought: a word was clicked. named: the selected words, and whether they are added to the name that there is.
     divided: a new chapter at a place, with the selected words as its name. wanted: the kind of a small button, and the
     place that it is about. tag_dragged: a chapter is dragged between two words that are said at these times, or None at an
-    end. tag_dropped: it is let go. tag_menu and word_menu: the right button on a chapter or a word, with the point on the
+    end. tag_dropped: it is let go. tag_menu and word_menu: the right button on a chapter or elsewhere, with the point on the
     screen.
     """
 
@@ -150,7 +112,9 @@ class TranscriptBar(QAbstractScrollArea):
     tag_dragged = Signal(int, object, object)
     tag_dropped = Signal()
     tag_menu = Signal(int, object)
-    word_menu = Signal(float, object)       # with -1 beside the words
+    word_menu = Signal(object)
+    returned = Signal()                     # it has to follow the player again
+    resized = Signal()
     LINES, LEAST = 4, 2
     SPREAD = 1.4        # of the lines, so that there is room for the small buttons
     SIDE = 8            # pixels beside the text
@@ -169,7 +133,10 @@ class TranscriptBar(QAbstractScrollArea):
         self.name, self.chosen = None, None     # chosen: the first and the last word, as places in words
         self.busy, self.over, self.turn = None, None, 0
         self.pressed, self.doing, self.fixed = None, None, 0
+        self.clicked = None, -9, None       # the time of the word that was clicked last, when, and where
+        self.picked = False                 # whether that was a double click
         self.scrolled_at = -PATIENCE
+        self.away = False                       # whether somebody scrolled away from the player
         self.widths = {}
         self.line = round(self.fontMetrics().lineSpacing() * self.SPREAD)
         self.setAccessibleName("What the reader says")
@@ -186,8 +153,35 @@ class TranscriptBar(QAbstractScrollArea):
         self.bubble = Bubble(self.viewport(), lambda: self._take(False), lambda: self._take(True), self._divide)
         bar = self.verticalScrollBar()
         bar.valueChanged.connect(self._place_bubble)
+        bar.valueChanged.connect(self._show_home)
         bar.sliderPressed.connect(self._scrolled)
         bar.actionTriggered.connect(self._scrolled)
+
+        self.home = Choice(BACK, False, self.returned.emit)
+        self.home.setParent(self.viewport())
+        self.home.setFocusPolicy(Qt.NoFocus)
+        self.home.adjustSize()
+        self.home.hide()
+
+    def words_in_view(self):
+        """About how many words fit in the box, or a few more, in steps so that it does not change with every pixel."""
+        words = self.viewport().height() / self.line * self.viewport().width() / max(1, self._wide("word ", self.font()))
+        return 50 * (int(words / 50) + 1)
+
+    def _place_in_view(self):
+        """Whether what is said now is in view."""
+        times = [item.time for item in self.items]
+        if not times:
+            return True
+        room, top = self.rooms[max(0, bisect_right(times, self.place + 0.02) - 1)], self.verticalScrollBar().value()
+        return room.bottom() > top and room.top() < top + self.viewport().height()
+
+    def _show_home(self, *_):
+        self.home.setVisible(self.away and not self._place_in_view())
+        if not self.home.isHidden():
+            room = self.viewport().size()
+            self.home.move(room.width() - self.home.width() - 6, room.height() - self.home.height() - 6)
+            self.home.raise_()
 
     def height_for(self, lines):
         return self.line * lines + 2 * self.ABOVE + 2 * self.frameWidth()
@@ -205,7 +199,11 @@ class TranscriptBar(QAbstractScrollArea):
     def text_of(self, item):
         if isinstance(item, Pill):
             return BUSY if self.is_busy(item) else TEXTS[item.kind].format(item.seconds)
-        return short(item.text) if isinstance(item, Tag) else item.text
+        if isinstance(item, Tag):           # as long as a line, because a name is hardly ever longer
+            most = self.viewport().width() - 2 * self.SIDE - 14
+            if self._wide(item.text, smaller(self.font())) > most:
+                return QFontMetricsF(smaller(self.font())).elidedText(item.text, Qt.ElideRight, most)
+        return item.text
 
     def _width_of(self, item):
         if isinstance(item, Word):
@@ -298,6 +296,8 @@ class TranscriptBar(QAbstractScrollArea):
         super().resizeEvent(event)
         self.old_items = self.items
         self._lay_out()
+        self._show_home()
+        self.resized.emit()
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -307,16 +307,17 @@ class TranscriptBar(QAbstractScrollArea):
     # ---- the word that is said now
 
     def show_place(self, place, playing):
-        """Marks the word that is said now, and scrolls to it, unless somebody just scrolled somewhere else."""
+        """Marks the word that is said now, and scrolls to it, unless somebody scrolled away from it."""
         moved, began = place != self.place, playing and not self.playing
         self.place, self.playing = place, playing
         self._find_now()
         if not moved and not began:
             return
-        if not playing or began:
-            self.scrolled_at = -PATIENCE
-        if self.doing is None and self.chosen is None and clocks.monotonic() - self.scrolled_at > PATIENCE:
+        if not playing or began or clocks.monotonic() - self.scrolled_at > PATIENCE and self._place_in_view():
+            self.away = False
+        if self.doing is None and self.chosen is None and not self.away:
             self.follow()
+        self._show_home()
 
     def _find_now(self):
         row = bisect_right(self.times, self.place + 0.02) - 1
@@ -351,14 +352,14 @@ class TranscriptBar(QAbstractScrollArea):
 
     def _scrolled(self, *_):
         self.glide.stop()
-        self.scrolled_at = clocks.monotonic()
+        self.scrolled_at, self.away = clocks.monotonic(), True
 
     def wheelEvent(self, event):
         bar = self.verticalScrollBar()
         if not bar.maximum():
             event.ignore()
             return
-        self.scrolled_at = clocks.monotonic()
+        self.scrolled_at, self.away = clocks.monotonic(), True
         start = self.glide.aim if self.glide.moving else bar.value()
         self._scroll_to(start - event.angleDelta().y() / 120 * 2 * self.line)
         event.accept()
@@ -447,22 +448,61 @@ class TranscriptBar(QAbstractScrollArea):
             if isinstance(item, Tag):
                 self.tag_menu.emit(item.row, event.globalPosition().toPoint())
             else:
-                self.word_menu.emit(item.time if isinstance(item, Word) else -1, event.globalPosition().toPoint())
+                self.word_menu.emit(event.globalPosition().toPoint())
             return
         if event.button() != Qt.LeftButton:
             return
         self.pressed = point
-        if (grip := self._grip(point)) is not None:
+        again, picked = self._clicked_before(point), self.picked
+        self.picked = False
+        if again is not None and picked:            # the third click
+            self.doing = "picked"
+            self.choose(self.sentence(again), floating=False)
+        elif (grip := self._grip(point)) is not None:
             self.doing, self.fixed = "select", self.chosen[1 - grip]
         elif isinstance(item, Pill):
             self.doing = item
         elif isinstance(item, Tag):
             self.doing = item
+        elif isinstance(item, Word) and event.modifiers() & Qt.ShiftModifier and self.chosen:
+            row = self.words.index(number)          # from the end that is further away
+            self.doing, self.fixed = "select", max(self.chosen, key=lambda end: abs(end - row))
+            self.choose((min(self.fixed, row), max(self.fixed, row)), floating=False)
         elif isinstance(item, Word):
             self.doing, self.fixed = "word", self.words.index(number)
+            self.clicked = item.time, clocks.monotonic(), point
         else:
             self.doing = None
             self.choose(None)
+
+    def _clicked_before(self, point):
+        """The word that was clicked just before at the same place, as a place in words, or None. The text can have moved
+        since then, because the player went there."""
+        time, when, where = self.clicked
+        soon = QApplication.doubleClickInterval() * (2 if self.picked else 1) / 1000
+        if time not in self.times or clocks.monotonic() - when > soon or (point - where).manhattanLength() > 2 * GRIP:
+            return None
+        return self.times.index(time)
+
+    def mouseDoubleClickEvent(self, event):
+        """Selects the word, and a third click its sentence."""
+        row = self._clicked_before(event.position()) if event.button() == Qt.LeftButton else None
+        if row is None or self.picked:
+            self.mousePressEvent(event)
+            return
+        self.pressed, self.doing, self.picked = event.position(), "picked", True
+        self.choose((row, row), floating=False)
+
+    def _starts(self):
+        """The words with which a sentence begins, as places in words. A chapter or a gap begins one too."""
+        return [row for row, number in enumerate(self.words) if not row or self.words[row - 1] != number - 1 or ends_sentence(
+            self.items[number - 1].text, self.items[number].text)]
+
+    def sentence(self, row):
+        """The first and the last word of the sentence with this one."""
+        starts = self._starts()
+        at = bisect_right(starts, row)
+        return starts[at - 1], starts[at] - 1 if at < len(starts) else len(self.words) - 1
 
     def mouseMoveEvent(self, event):
         point = event.position()
@@ -511,7 +551,7 @@ class TranscriptBar(QAbstractScrollArea):
         elif doing == "word":
             self.choose(None)
             self.sought.emit(self.times[self.fixed])
-        elif doing == "select":
+        elif doing in ("select", "picked"):
             self._show_bubble()
         self._hover(event.position())
 
@@ -521,6 +561,8 @@ class TranscriptBar(QAbstractScrollArea):
         over = number if isinstance(item, (Pill, Tag, Word)) else None
         if over != self.over:
             self.over = over
+            whole = isinstance(item, Tag) and self.text_of(item) != item.text
+            self.viewport().setToolTip(wrap(item.text) if whole else "")
             self.viewport().update()
         shape = Qt.ArrowCursor
         if self._grip(point) is not None:
@@ -654,21 +696,23 @@ class TranscriptBar(QAbstractScrollArea):
             self.bubble.hide()
 
     def stretch(self):
-        """The times of the first and the last of the selected words, or of those in view. None if there are none."""
+        """The times of the first and the last of the selected words, or of those in view with the rest of their sentences.
+        None if there are none."""
         if self.chosen:
             return self.times[self.chosen[0]], self.times[self.chosen[1]]
         room = QRectF(self.viewport().rect())
-        seen = [time for number, time in zip(self.words, self.times) if room.contains(self.seen(number).center())]
-        return (seen[0], seen[-1]) if seen else None
+        seen = [row for row, number in enumerate(self.words) if room.contains(self.seen(number).center())]
+        return (self.times[self.sentence(seen[0])[0]], self.times[self.sentence(seen[-1])[1]]) if seen else None
 
-    def chosen_text(self):
+    def chosen_text(self, whole=False):
+        """What is selected, without the marks around it unless whole."""
         if not self.chosen:
             return ""
         text = ""
         for number in self.words[self.chosen[0]:self.chosen[1] + 1]:
             word = self.items[number].text
             text += word if not text or _tight(word) and _tight(text[-1]) else " " + word
-        return text.strip(ENDS)
+        return text if whole else text.strip(ENDS)
 
     def _show_bubble(self):
         useful = bool(self.chosen_text())

@@ -5,7 +5,7 @@ from bisect import bisect_left
 from converter.window.transcript_bar import BEFORE, HERE, MORE, Gap, Pill, Tag, Word
 
 AT_ONCE = 30                # seconds that a small button adds
-BACK, AHEAD = 120, 240      # seconds around the player that are shown
+BACK, AHEAD = 300, 600      # seconds around the player that are shown, or more if that does not fill the box
 QUIET = 8                   # seconds without a word that are pointed out
 EARLY = 0.1                 # seconds that a word can seem to be before the start of its chapter
 
@@ -38,6 +38,24 @@ def arrange(runs, chapters, row, place, duration, first, last, busy=None, ready=
             _run(items, run, tags, first, last, begin, end, final=run is runs[-1] and run.end >= duration - 1)
         before = run
     return items
+
+
+def _words_until(run, time):
+    return bisect_left(run.words, time, key=lambda word: word[0])
+
+
+def around(runs, place, duration, words):
+    """(first, last) of what is shown around the player: far enough on both sides for this many words, if there are that many."""
+    def enough(span, first, last, edge):
+        while not edge(span) and sum(_words_until(run, last(span)) - _words_until(run, first(span)) for run in runs) < words:
+            span *= 2
+        return span
+    if not any(run.words for run in runs):
+        return place - BACK, place + AHEAD
+    begin, end = min(run.start for run in runs), max(duration, max(run.end for run in runs))
+    back = enough(BACK, lambda span: place - span, lambda span: place, lambda span: place - span <= begin)
+    ahead = enough(AHEAD, lambda span: place, lambda span: place + span, lambda span: place + span >= end)
+    return place - back, place + ahead
 
 
 def _run(items, run, tags, first, last, begin, end, final):

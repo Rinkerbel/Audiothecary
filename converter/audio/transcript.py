@@ -242,6 +242,31 @@ def sentence_edge(place, way, pauses, reach=12):
     return min(marks, key=lambda mark: abs(mark - place), default=place)
 
 
+_SHORT = {"mr", "mrs", "ms", "dr", "st", "prof", "rev", "hon", "capt", "col", "gen", "lt", "sgt", "jr", "sr", "vs", "vol"}
+
+
+def ends_sentence(word, after=""):
+    """Whether a sentence ends with this word. after is the next one."""
+    if not re.search(r"[.!?…。！？][\"'”’»)\]」』]*$", word) or after[:1].islower():
+        return False
+    if word.lower().endswith("no.") and after[:1].isdigit():         # number 5, and not the answer
+        return False
+    bare = word.strip("\"'“”‘’«»()[]")
+    return not (bare.endswith(".") and (bare[:-1].lower() in _SHORT or re.fullmatch(r"(?:[A-Z]\.)+", bare) and bare != "I."))
+
+
+def between_sentences(words, end, place, pauses, reach=12):
+    """The moment between two sentences that is closest to a place, or None. words are (time, word) of what was heard until
+    end. In the pause between them if there is one."""
+    found = []
+    for (one, word), (two, after) in zip(words, [*words[1:], (end, "")]):
+        if ends_sentence(word, after) and one < two and abs(two - place) <= reach:
+            quiet = [pause for pause in pauses or () if one < (pause.start + pause.end) / 2 < two]
+            pause = max(quiet, key=lambda pause: pause.length, default=None)
+            found.append((pause.start + pause.end) / 2 if pause else end if not after else max((one + two) / 2, two - 0.05))
+    return min(found, key=lambda moment: abs(moment - place), default=None)
+
+
 def _counterpart(codes, new, at, time, first):
     """Where in new the place at of the old words is. first says whether it is the start of what is replaced, and then
     words that were missed right there belong to it, just as at its end."""
