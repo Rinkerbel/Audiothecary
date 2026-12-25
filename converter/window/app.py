@@ -3417,6 +3417,9 @@ def main():
         import ctypes
         # Otherwise the taskbar shows the icon of Python.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Audiothecary")
+    # Qt gives way to the other threads with nearly everything that it does. While one of them computes, it would then wait this
+    # long every time, and the usual 5 ms add up to a window that stands still.
+    sys.setswitchinterval(0.0005)
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)

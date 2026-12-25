@@ -770,6 +770,15 @@ def titled(heads):
     return [f"{head.name}: {head.short}" if head.short and share >= SURELY_TITLED else head.name for head in heads], 0
 
 
+def _unsure_title(head, name):
+    """What to say about a title that may be the first sentence of the chapter, or the other way around."""
+    if head.bare and head.bare == name:
+        return f"“{head.name.removeprefix(head.bare).strip(' :')}” was left out of the name, because most chapters have no title."
+    if head.short and name.endswith(f": {head.short}") and (len(head.short.split()) > FIRST_WORDS or _PRONOUN.match(head.short)):
+        return "The title may also be the first sentence of the chapter."
+    return ""
+
+
 def _why(head, lost, names=()):
     """Why a chapter is not sure. lost has the numbers that are missing before it, if there are any."""
     why = [] if head.sure else ["Only a number was heard here, without a word such as “chapter”."]
@@ -791,7 +800,12 @@ def result_of(hits, duration, names=()):
     after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
     doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
                 if not head.sure or start in after_gap}
-    given, dropped = ([head.name for _, head in found], 0) if names else titled([head for _, head in found])
+    heads = [head for _, head in found]
+    given, dropped = ([head.name for head in heads], 0) if names else titled(heads)
+    if not names and not names_first(heads):
+        for (start, head), name in zip(found, given):
+            if title := _unsure_title(head, name):
+                doubtful[start] = f"{doubtful.get(start, '')} {title}".strip()
     chapters = [(start, name) for (start, _), name in zip(found, given)]
     if chapters[0][0] <= OPENING:
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
@@ -873,12 +887,18 @@ class _Search:
         if names:
             self.listed = Names(names, self.words, openings)
         self.heard, self.texts, self.unsure = set(), [], set()
-        self.links, self.with_list = [], False
+        self.links, self.with_list, self.heads = [], False, {}
 
     def hits(self, by):
-        return [(mark, head) for mark, text in self.texts if (head := (
-            self.words.heading(text, number) if (number := self.numbers.get((mark, text))) and by == self.words.heading
-            else by(text)))]
+        found = []
+        for mark, text in self.texts:
+            number = self.numbers.get((mark, text), 0) if by == self.words.heading else 0
+            key = by, mark, text, number
+            if key not in self.heads:       # it is asked for again after every round
+                self.heads[key] = self.words.heading(text, number) if number else by(text)
+            if head := self.heads[key]:
+                found.append((mark, head))
+        return found
 
     @property
     def by(self):

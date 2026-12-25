@@ -3,7 +3,7 @@
 import pytest
 
 from converter.audio import listening, speech
-from converter.audio.engine import Book
+from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Spot
 from converter.audio.pauses import Pause
 from converter.books import kept_heard, kept_pauses
@@ -209,3 +209,33 @@ def test_a_missed_last_chapter_long_before_the_end():
         return [names.get(spot.mark, "Chapter 1." if not spot.mark else "He went out, and it was dark.") for spot in spots]
     result = listening.find(pauses, 12000, hear)
     assert [name for _, name in result.chapters] == [f"Chapter {n}" for n in range(1, 8)]
+
+
+# ---------------------------------------------------------------- stopped halfway
+
+def test_the_chapters_until_it_was_stopped(folder, monkeypatch, window):  # noqa: F811
+    memory = {}
+    found = [Pause(n * 300 - 3.12345, n * 300 + 0.00123) for n in range(1, 10)]
+    monkeypatch.setattr(listen_dialog.pauses, "everywhere", lambda *_: found)
+    engine = Engine(dies_after=6)
+    monkeypatch.setattr(_Task, "_engine", lambda *_: engine)
+    task = _Task(speech.Shelf(folder / "speech"), None, None, None, "", (), "same", "pace")
+    assert task.so_far(a_book(folder), None, memory) == (None, None, None)
+    with pytest.raises(KeyboardInterrupt):
+        task.listen(a_book(folder), None, memory, TOOLS, lambda *_: None)
+    asked = len(engine.asked)
+    _, result, _ = task.so_far(a_book(folder), None, memory)
+    assert 3 < len(result.chapters) <= asked + 1 and len(engine.asked) == asked and all(text for _, text in result.heard)
+
+
+def test_what_was_heard_of_a_portion_that_is_stopped(folder):
+    class Stops:
+        name, together, unfinished = "stops", 40, {}
+
+        def hear(self, book, spots, tools, progress):
+            self.unfinished = {spots[0]: speech.Heard.of("Chapter 1", [(0, 0.1, "Chapter"), (0.3, 0.4, "1")]), spots[1]: speech.Heard("no times")}
+            raise Cancelled
+    memory, kept = {}, []
+    with pytest.raises(Cancelled):
+        speech.Remembering(Stops(), memory, lambda: kept.append(1)).hear(None, [Spot(0, 0), Spot(9, 9), Spot(20, 20)], TOOLS)
+    assert list(memory["stops"]) == [Spot(0, 0)] and kept == [1]

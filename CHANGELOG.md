@@ -162,6 +162,11 @@ The text under a version becomes the text of its release on GitHub.
 - **The language of a book is worked out once.** If a book has no language and you choose none, Whisper used to guess it again for
   every short piece, and not always the same one. Now some pieces decide it for the whole book.
 - **A last chapter that was missed is looked for,** also if it begins long before the end of the book.
+- **If you stop halfway, the chapters that were found until then can be used,** for one book and for several.
+- **After listening to several books, there is a list of the places to look at.** A double click opens that chapter in the chapter
+  editor. A title that was left out, or that may be the first sentence of the chapter, is now in it too.
+- The window no longer stands still at the end of a round, or after listening to a long book.
+- **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

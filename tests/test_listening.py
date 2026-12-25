@@ -1370,6 +1370,7 @@ def test_stop_keeps_the_books_that_are_done(several, monkeypatch):
     wait(lambda: 0 in several.results and several.known.get(1, 0) is None, 20)
     several.reject()
     assert "are kept" in several.note.text() and not several.use.isHidden() and list(several.results) == [0]
+    wait(lambda: not several.work.busy, 20)
     go_on.set()
     several.start()
     wait(lambda: not several.work.busy, 20)
@@ -1569,3 +1570,57 @@ def test_models_that_are_deleted_by_hand(listener):
     assert listener.local_model.currentText() == "Whisper Small (not downloaded yet)"
     assert "No longer in the folder: small-q5_1, mine." in listener.note.text()
     listener.look_again()
+
+
+def test_the_chapters_found_until_stop_can_be_used(listener, monkeypatch):
+    hear, asked = speech.Cloud.hear, []
+    monkeypatch.setattr(listening, "ROUND", 4)
+
+    def slow(self, book, spots, tools, progress):
+        asked.append(spots)
+        while len(asked) > 1 and not listener.work.stopped.is_set():
+            time.sleep(0.02)
+        if len(asked) > 1:
+            raise Cancelled
+        return hear(self, book, spots, tools, progress)
+    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    monkeypatch.setattr(speech.Cloud, "together", 4, raising=False)
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.start()
+    wait(lambda: len(asked) > 1, 20)
+    listener.reject()
+    wait(lambda: not listener.looking_back.busy, 20)
+    assert "were found until then" in listener.note.text() and not listener.use_likely.isHidden() and listener.go.isEnabled()
+    listener.use_likely.click()
+    assert listener.result() == ListenDialog.Accepted and len(listener.result_.chapters) >= 3
+
+
+def test_the_places_to_look_at(several, monkeypatch):
+    listener_said = several.said
+    first = next(mark for mark, text in listener_said.items() if "2" in text or "two" in text.lower())
+    listener_said[first] = "2. And then he went"
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert not several.unsure.isHidden() and several.places
+    opened = []
+
+    def look(dialog):
+        opened.append(dialog.editor.place)
+        return True
+    monkeypatch.setattr("converter.window.listen_books.SnapReview.exec", look)
+    several.unsure.doubleClicked.emit(several.unsure.model().index(0, 2))
+    row, start, *_ = several.places[0]
+    assert opened == [start] and several.results[row].chapters
+
+
+def test_a_language_that_the_model_does_not_know(listener, monkeypatch):
+    monkeypatch.setattr(ListenDialog, "must_install", False)
+    monkeypatch.setattr(ListenDialog, "_needed", lambda *_: [])
+    downloaded(listener, "large-v3-turbo-q5_0")
+    listener._fill_local()
+    listener.language.setCurrentIndex(listener.language.findData("ja"))
+    before = listener.go.isEnabled()
+    listener._unknown = lambda: ["Japanese"]
+    listener._refresh()
+    assert before and not listener.go.isEnabled() and "does not know Japanese" in listener.told()

@@ -39,6 +39,7 @@ from converter.online.lookup import _security
 
 RATE = 16000                # what the models were made for
 WHISPER, PARAKEET, SPEECH_FINDER = "whisper-cli", "parakeet-cli", "whisper-vad-speech-segments"
+SECOND_LISTENER = 0.2       # of the progress bar, for a model that listens where the first one heard nothing
 TOGETHER = 40               # pieces for one start of the program, because a command can only be so long
 SOUND = 768                 # of 1500: how much of its 30 seconds the model looks at. This is 15 seconds
 _BLOCK = 1 << 18
@@ -740,10 +741,11 @@ class Local:
         self.timed = _TIMED.get(re.sub(r"-q\d\w*$", "", key))
         self.tells_times = True         # until the program turns out to be too old for that
         self.name = f"{key} {language}"
+        self.unfinished = {}            # what was heard since hear() was called, in case it is stopped
 
     def hear(self, book, spots, tools, progress=lambda share: None):
         """What was Heard at every spot."""
-        said = []
+        said, self.unfinished = [], {}
         for first in range(0, len(spots), TOGETHER):
             some = spots[first:first + TOGETHER]
             said += self._some(book, some, tools,
@@ -760,19 +762,21 @@ class Local:
                     path.write_bytes(content)
             command, times = self._command(spots, sounds)
             options = _options(self.card)
-
-            told = 0
+            said = []
 
             def tell(count):
-                nonlocal told
-                for spot, path in zip(spots[told:count], texts[told:count]):
-                    self.tell_heard(spot, _said(path))
-                told = max(told, count)
+                # The moments of the words take a while to work out, so that is done while the program listens on.
+                for spot, path in zip(spots[len(said):count], texts[len(said):count]):
+                    said.append(self._heard(path))
+                    self.unfinished[spot] = said[-1]
+                    self.tell_heard(spot, said[-1])
+                    if tools.stopped():
+                        return
 
             def look():
                 there = sum(path.exists() for path in texts)
                 tell(max(0, there - 1))    # the last one may not be complete
-                progress(there)
+                progress(len(said))
                 return tools.stopped()
             try:
                 code, _, messages = _execute(command + times, replace(tools, stopped=look), "Speech recognition",
@@ -791,7 +795,7 @@ class Local:
                 self.used_card = self.used_card is not False and _used(self.card, messages)
             tell(len(spots))
             progress(len(spots))
-            return self._all_heard(texts, messages)
+            return self._all_heard(said, messages)
 
     @staticmethod
     def _text_of(sound):
@@ -810,8 +814,9 @@ class Local:
         # The exact times do not go together with flash attention.
         return command, ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
 
-    def _all_heard(self, texts, messages):
-        return [self._heard(path) for path in texts]
+    def _all_heard(self, said, messages):
+        """What was Heard, with what only the messages at the end say."""
+        return said
 
     def _heard(self, path):
         text = _said(path)
@@ -861,12 +866,15 @@ class Parakeet(Local):
         self.helper = Local(shelf, best, language, card) if best and shelf.program(card) else None
 
     def hear(self, book, spots, tools, progress=lambda share: None):
-        said = super().hear(book, spots, tools, progress)
+        last = SECOND_LISTENER if self.helper else 0        # that part of the work is for the helper
+        said = super().hear(book, spots, tools, lambda share: progress(share * (1 - last)))
         empty = [number for number, text in enumerate(said) if not text.strip()]
         if empty and self.helper:
             self.helper.tell_heard = self.tell_heard
-            for number, text in zip(empty, self.helper.hear(book, [spots[number] for number in empty], tools)):
+            for number, text in zip(empty, self.helper.hear(book, [spots[number] for number in empty], tools,
+                                                            lambda share: progress(1 - last + share * last))):
                 said[number] = text
+        progress(1)
         return said
 
     @staticmethod
@@ -879,11 +887,12 @@ class Parakeet(Local):
             command += ["-f", str(path)]
         return command, []
 
-    def _all_heard(self, texts, messages):
+    def _heard(self, path):
+        return Heard(_said(path))
+
+    def _all_heard(self, said, messages):
         words = _tokens_of(messages)
-        if len(words) != len(texts):
-            words = [None] * len(texts)
-        return [Heard.of(_said(path), some) for path, some in zip(texts, words)]
+        return [Heard.of(text, some) for text, some in zip(said, words)] if len(words) == len(said) else said
 
 
 def on_this_computer(shelf, model, language="", card=None):
@@ -1145,9 +1154,16 @@ class Remembering:
         # In small portions, so that not everything is lost if it ends halfway.
         for first in range(0, len(new), self.engine.together):
             some = new[first:first + self.engine.together]
-            said = self.engine.hear(book, some, tools,
-                                    lambda share, first=first, some=some: progress(
-                                        (first + share * len(some)) / len(new)))
+            try:
+                said = self.engine.hear(book, some, tools,
+                                        lambda share, first=first, some=some: progress(
+                                            (first + share * len(some)) / len(new)))
+            except Cancelled:
+                if unfinished := {spot: text for spot, text in getattr(self.engine, "unfinished", {}).items()
+                                  if text.words and spot in some}:
+                    self.memory.update(unfinished)
+                    self.kept()
+                raise
             self.memory.update(zip(some, said))
             self.kept()
         return [self.memory[spot] for spot in spots]
