@@ -71,7 +71,8 @@ class _Corners(QObject):
 
     @staticmethod
     def _parts(area):
-        return [part for part in area.children() if isinstance(part, QWidget)]
+        # A menu of a list is a window of its own, with its place on the screen instead of in the list.
+        return [part for part in area.children() if isinstance(part, QWidget) and not part.isWindow()]
 
     def cut(self, area):
         if area.isWindow():

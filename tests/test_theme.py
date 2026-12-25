@@ -3,7 +3,7 @@
 import gc
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -241,3 +241,28 @@ def test_a_page_does_not_cover_the_round_corners(rounded):
     filled = picture()
     tabs.widget(0).setAutoFillBackground(False)
     assert picture() == filled
+
+
+def test_a_menu_of_a_list_is_not_cut(rounded):
+    """However small the list is, and wherever it is on the screen."""
+    holder = QWidget()
+    table = QTableWidget(3, 3, holder)
+    for place, height in ((QPoint(0, 0), 60), (QPoint(20, 100), 200), (QPoint(100, 300), 110)):
+        holder.setGeometry(QRect(place, QSize(300, height)))
+        table.resize(holder.size())
+        holder.show()
+        QApplication.processEvents()
+        menu = QMenu(table)
+        for number in range(31):
+            menu.addAction(f"Column {number}")
+        menu.popup(table.mapToGlobal(QPoint(20, 10)))
+        QApplication.processEvents()
+        assert menu.mask().isEmpty()
+        room = menu.screen().availableGeometry()
+        assert room.contains(menu.geometry())
+        for action in menu.actions():
+            assert menu.rect().contains(menu.actionGeometry(action))
+        # What is in the list itself still gets round corners.
+        assert any(not part.mask().isEmpty() for part in table.findChildren(QWidget, options=Qt.FindDirectChildrenOnly))
+        menu.close()
+    holder.close()

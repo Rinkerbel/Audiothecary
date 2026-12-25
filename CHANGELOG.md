@@ -27,6 +27,7 @@ The text under a version becomes the text of its release on GitHub.
 - The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
   the books in the list.
 - The window no longer opens a little lower after every start.
+- The menu of the columns is no longer cut off when the list has little room, and neither is any other menu of a list.
 - No small white window flashes any more when **Fill in from files** and a few other windows open.
 - There is one bar for the progress of everything, only while there is work. Each book has its own in the list, with
   its parts.
