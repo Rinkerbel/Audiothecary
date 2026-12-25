@@ -145,9 +145,10 @@ class ChapterEditor(QWidget):
     stepped = Signal(str)
     logged = Signal(str, bool)
 
-    def __init__(self, book, tools=None, sources=()):
+    def __init__(self, book, tools=None, sources=(), region=""):
         super().__init__()
         self.book, self.tools, self.sources, self.sound = book, tools, list(sources), Sound(self)
+        self.region = region        # of the lookup, for sites that have one
         self.duration = book.duration
         self.original, self.before = list(book.file_chapters), list(book.chapters)
         self.chapters = list(book.chapters)
@@ -195,8 +196,8 @@ class ChapterEditor(QWidget):
         self.file_button = self._button("From a file…", self.choose_file,
                                         "Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
                                         "CSV, JSON or another copy of this book")
-        self.printed = [source for source in self.sources if source.has_names]
-        where = ", ".join([*(source.name for source in self.printed), "a model that searches the web"])
+        self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
+        where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
         self.online_button = self._button("Look online…", self.look_for_names,
                                           f"Looks for the chapter names of the book, with {where}, or in the browser")
         self.fit_button = self._button(
@@ -876,9 +877,9 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book has, from a site or a model. The recording may leave some out, so they can be changed."""
+        """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.printed, self)
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region)
         if not dialog.exec():
             return
         found = dialog.chosen()

@@ -115,8 +115,8 @@ The text under a version becomes the text of its release on GitHub.
   its pauses.
 - A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
-- **Look online…** finds the names of the chapters on Open Library, or lets a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter
-  search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
+- **Look online…** finds the names of the chapters on every site that has them, such as Audnexus, AudioSilo and Open Library, or on those that
+  you choose. It can also let a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
   a key, it asks Google or a chatbot in your browser, and takes the list that you copy there.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
