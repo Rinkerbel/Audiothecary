@@ -381,7 +381,7 @@ def test_another_source(server, pictures):
     search(dialog)                                  # it searches by itself
     wait(dialog.use.isEnabled)
     assert rows(dialog.found)[0][4] == "11:00 (-4 min)"
-    assert dialog.ticked()["PUBLISHER"] == "Seven Seas Entertainment"
+    assert dialog.ticked()["PUBLISHER"] == "Seven Seas Siren"
     dialog._set_value(row_of(dialog, "Publisher"), "Mine", True)
     asked = len(server.asked)
     dialog.place.setCurrentText("Audnexus")

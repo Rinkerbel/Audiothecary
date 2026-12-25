@@ -35,7 +35,7 @@ def _people(editions, role, language):
 
 class RanobeDB(Source):
     name = "RanobeDB"
-    version = 4
+    version = 5
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/ranobedb.py")
@@ -57,8 +57,8 @@ class RanobeDB(Source):
         title, editions = release.get("title") or "", book.get("editions") or []
         series = book.get("series") or {}
         picture = (release.get("image") or book.get("image") or {}).get("filename") or ""
-        # An imprint such as Yen Audio is part of a publisher, which comes first.
-        publishers = sorted(release.get("publishers") or [], key=lambda p: p.get("publisher_type") != "publisher")
+        # An imprint such as Yen Audio is what Audible and the other sites call the publisher of an audiobook.
+        publishers = sorted(release.get("publishers") or [], key=lambda p: p.get("publisher_type") != "imprint")
         # The genres first, then what the site calls tags.
         genres = [tag["name"] for tag in series.get("tags") or []
                   if tag.get("name") and tag.get("ttype") == "genre"]

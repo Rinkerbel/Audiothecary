@@ -400,7 +400,7 @@ def test_seven_seas(server):
     assert found.values == {
         "title": "Some Tale Vol. 13", "part": "13", "author": "Hitoma I.",
         "narrator": "A. Reader", "series": "Some Tale", "DATE": "2026-12-03",
-        "PUBLISHER": "Seven Seas Entertainment",
+        "PUBLISHER": "Seven Seas Siren",
         "DESCRIPTION": "About Some Tale (Audiobook) Vol. 13"}
 
 
@@ -463,7 +463,7 @@ def test_newer_pages_of_seven_seas(server, tmp_path):
     found = lookup.saved_page(sevenseas.source, path.read_bytes(), path)
     assert found.values == {
         "title": "Some Tale Vol. 1", "part": "1", "author": "An Author", "narrator": "Some Reader",
-        "series": "Some Tale", "DATE": "2023-09-28", "PUBLISHER": "Seven Seas Entertainment",
+        "series": "Some Tale", "DATE": "2023-09-28", "PUBLISHER": "Seven Seas Siren",
         "DESCRIPTION": "First of all.\n\nThen more."}      # the link of Audible goes to Amazon
     assert found.minutes == 438 and lookup.download_cover(sevenseas.source, found) == b"picture"
     assert server.asked == []

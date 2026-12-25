@@ -78,7 +78,7 @@ def test_ranobedb():
                             "ISBN": "9781975337490"}
     full = lookup._checked(ranobedb.source, ranobedb.source.details(found, web))
     assert full.values == {**found.values, "author": "Kugane Maruyama", "narrator": "Chris Guerrero",
-                           "series": "Overlord", "part": "1", "GENRE": "Action", "PUBLISHER": "Yen Press",
+                           "series": "Overlord", "part": "1", "GENRE": "Action", "PUBLISHER": "Yen Audio",
                            "DESCRIPTION": "For twelve years"}
     assert full.cover == "https://images.ranobedb.org/32dZdjBbklrmdmTI.jpg"
     assert lookup.browser_address(ranobedb.source, full) == "https://ranobedb.org/release/18221"

@@ -216,6 +216,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Back and Next in the lookup** also work when you opened it for one book. They go through the other books of the list.
 - **Tick the chapters that you want,** one by one, instead of all names or none. A book without chapters can get some of
   those that were found, too.
+- **The publisher is the label of the audiobook,** as on Audible: Seven Seas Siren instead of Seven Seas Entertainment, and
+  Yen Audio instead of Yen Press, also from RanobeDB.
 - **Seven Seas has covers and complete descriptions.** The ASIN and the ISBN are left out, because the site is not
   consistent: its ASIN can be of Audible or of Amazon, and some ISBNs in the names of its sound clips are wrong.
 - **The window with the plugins has a card for every site,** with its icon, what it is good for and its status. The button

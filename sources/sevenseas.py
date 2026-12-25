@@ -12,6 +12,7 @@ from lookup import (
 SITE = "https://sevenseasentertainment.com"
 BOOKS, MEDIA = "/wp-json/wp/v2/audio_books", "/wp-json/wp/v2/media"
 FIELDS = "id,link,title,content"
+IMPRINT = "Seven Seas Siren"        # of all its audiobooks, and what Audible calls the publisher
 MOST_COVERS = 100       # that the site gives at once
 SMALL = {"a", "an", "and", "in", "of", "the", "to"}      # words that say little about a book
 # What comes before the description in the same part of a page.
@@ -51,7 +52,7 @@ def _description(about):
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 7
+    version = 8
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/sevenseas.py")
@@ -178,7 +179,7 @@ class SevenSeas(Source):
                 "series": re.sub(r"\s*\((?:light novel|audiobook|novel)\)$", "", series,
                                  flags=re.IGNORECASE),
                 "DATE": iso_date(one_line(between(about, "Release Date:</b>", "</p>"))),
-                "PUBLISHER": "Seven Seas Entertainment"})})      # an ASIN there can be of any store
+                "PUBLISHER": IMPRINT})})      # an ASIN there can be of any store
 
 
 source = SevenSeas()
