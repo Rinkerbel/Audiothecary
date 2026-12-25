@@ -86,6 +86,8 @@ The text under a version becomes the text of its release on GitHub.
   Gemini, DeepSeek, OpenRouter or any address that works like OpenAI. The window says how long it takes, what it costs
   and what leaves your computer before you start. It can also listen for your own words, and for the names in a list,
   and it looks for the place where the last chapter ends and the credits begin.
+- **Titles of chapters are found by the silence after them,** so also if the speech recognition writes no full stop there. The
+  same goes for a prologue or epilogue with a title.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
