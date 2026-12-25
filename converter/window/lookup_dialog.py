@@ -73,7 +73,7 @@ class Online:
     folder: Path | None = None                      # where the files of the sources are
     load: Callable = dict                           # reads them again
     left_out: set = field(default_factory=set)      # the sites that are not asked together with others
-    rules: dict = field(default_factory=dict)       # when All clear matches uses a field, see batch_dialog
+    rules: dict = field(default_factory=dict)       # when Look up all books uses a field, see batch_dialog
     taste: combine.Taste = field(default_factory=combine.Taste)     # which of those the user wants what from
 
 
@@ -276,6 +276,8 @@ class LookupDialog(QDialog):
         self.text = QLineEdit()
         self.text.setPlaceholderText("Words, an ASIN or an ISBN")
         self.text.returnPressed.connect(self._enter)
+        self.tip = QLabel("This book has no ASIN or ISBN. If you know one, search for it first. Most books are then found "
+                          "with more certainty, also on the other sites.", wordWrap=True)
         self.place, self.region = QComboBox(), QComboBox()
         self.sources = places(self.online)      # new ones are for the next window
         for name, source in self.sources.items():
@@ -481,7 +483,8 @@ class LookupDialog(QDialog):
             cancel.setToolTip(wrap("Changes nothing for this book. The covers of the books before it "
                                    "are saved." if covers_only else "Leaves out all of these books"))
         bottom = QHBoxLayout()
-        self.at_once = QPushButton("All clear matches…")
+        self.at_once = QPushButton("Look up all books…")
+        self.at_once.setToolTip(wrap("Looks up all books that are left in one go, and ticks those with one clear match"))
         self.at_once.clicked.connect(self.take_all)
         self.at_once.setAutoDefault(False)
         if covers_only or not several:
@@ -501,6 +504,7 @@ class LookupDialog(QDialog):
         said = QHBoxLayout()
         said.addWidget(self.warning, 0, Qt.AlignTop)
         said.addWidget(self.status, 1)
+        layout.addWidget(self.tip)
         layout.addLayout(said)
         layout.addWidget(self.person)
         layout.addWidget(self.dividers, 1)
@@ -705,6 +709,7 @@ class LookupDialog(QDialog):
         self._read_current()
         self.here = self._place()
         self.ways = lookup.searches(self.book, self.source)
+        self.tip.setVisible(not any(lookup.numbers(self.book)))
         self.person.hide()
         if view := self.views.get(self.here):
             self.text.setText(view.text)

@@ -13,6 +13,7 @@ from converter.online.lookup import Found, Source
 NAME = "Several sites"
 FEWEST = 2          # sites, or there is nothing to combine
 PATIENCE = 45       # seconds for one site, so that a slow one does not keep the others waiting
+SHORTER = 20        # seconds for a second search. Both together have to fit in the patience of the lookup window.
 LONGEST = {"DESCRIPTION"}       # where the longest text says the most
 
 
@@ -156,19 +157,73 @@ class Several(Source):
         if problems and not answers:
             raise lookup.LookupFailed("No site answered. " + " ".join(problems.values()))
         answers = {site: answers[site] for site in self.sources if site in answers}
+        results = self._merged(answers, book)
+        if more := self._ask_further(answers, results, book, region, stopped or Event(), fresh):
+            answers |= more
+            results = self._merged(answers, book)
         self.said = {site: (len(found), used.by if used and found else "") for site, (used, found) in answers.items()}
-        pairs = [(site, one) for site, (_, found) in answers.items() for one in found]
-        results = sorted((merge(group, book, self._sure()) for group in self._groups(pairs, book)),
-                         key=lambda found: lookup.score(found, book), reverse=True)
         way = way or next(iter(lookup.searches(book, self)), None)
         return (way if results else None), results[:lookup.MOST_RESULTS]
+
+    def _merged(self, answers, book):
+        pairs = [(site, one) for site, (_, found) in answers.items() for one in found]
+        return sorted((merge(group, book, self._sure()) for group in self._groups(pairs, book)),
+                      key=lambda found: lookup.score(found, book), reverse=True)
+
+    def _ask_further(self, answers, results, book, region, stopped, fresh):
+        """Other answers of the sites that did not find the best result, with what the others know about it.
+
+        That is its ASIN or ISBN. If it was found by such a number itself, a site that has none is asked for its title
+        and author, because the tags of the book may say little. Only for a result that is certain.
+        """
+        if not results:
+            return {}
+        best = results[0]
+        there = {site for site, _ in best.parts}
+        by_number = any(answers[site][0] and answers[site][0].exact for site in there)
+        if not by_number and not lookup.is_clear(results, book):
+            return {}
+        asins, isbn = lookup.numbers(book)
+        ways = {}
+        for site, source in self.sources.items():
+            if site not in answers or site in there:
+                continue
+            tried = {way.text for way in lookup.searches(book, source)}
+            ways[site] = [
+                lookup.Search(name, text, name.lower(), next(
+                    (theirs.region for _, theirs in best.parts if theirs.values.get(name) == text), ""))
+                for name in ("ASIN", "ISBN") if name.lower() in source.exact
+                for text in dict.fromkeys(text for text, _ in best.choices.get(name, ())) if text not in (*asins, isbn)]
+            if by_number and (title := best.values.get("title")):
+                author = lookup._people(best.values.get("author", ""))[:1] if source.by_people else []
+                way = lookup.Search("title and author" if author else "title", " ".join([title, *author]))
+                ways[site] += [way] if way.text not in tried else []
+
+        def one(source, stop):
+            for way in ways[source.name]:
+                found = lookup.search(source, way, self._region(source, region), book, stop, fresh)
+                if not way.exact:       # words can find anything
+                    found = [one for one in found if all(same_edition(one, theirs) for _, theirs in best.parts)]
+                if found:
+                    return way, found
+            return None, []
+
+        asked = {site: self.sources[site] for site in ways if ways[site]}
+        found, _ = self._all_at_once(one, stopped, asked, SHORTER) if asked else ({}, {})
+        more = {}
+        for site, (way, theirs) in found.items():
+            if theirs:
+                keys = {one.key for one in theirs}
+                more[site] = way, theirs + [one for one in answers[site][1] if one.key not in keys]
+        return more
 
     def _sure(self):
         return [name for name, source in self.sources.items() if "asin" in source.exact]
 
-    def _all_at_once(self, ask, stopped):
+    def _all_at_once(self, ask, stopped, sources=None, patience=None):
         """(site: results, site: why there are none). Raises Stopped if the user does not want it any more."""
-        answers, problems, stops = {}, {}, {site: Event() for site in self.sources}
+        sources = sources or self.sources
+        answers, problems, stops = {}, {}, {site: Event() for site in sources}
 
         def work(site, source):
             try:
@@ -180,10 +235,10 @@ class Several(Source):
                                   else f"{site} does not work: {type(error).__name__}: {error}")
 
         threads = {site: Thread(target=work, args=(site, source), daemon=True)
-                   for site, source in self.sources.items()}
+                   for site, source in sources.items()}
         for thread in threads.values():
             thread.start()
-        last = monotonic() + PATIENCE
+        last = monotonic() + (patience or PATIENCE)
         while any(thread.is_alive() for thread in threads.values()):
             if stopped.wait(0.05) or monotonic() > last:
                 for stop in stops.values():

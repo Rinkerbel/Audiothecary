@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSplitter, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton, QSplitter,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -202,7 +202,7 @@ class BatchDialog(QDialog):
 
     def __init__(self, books, fields, source, region="", parent=None, rules=None, taste=None):
         super().__init__(parent)
-        self.setWindowTitle("All clear matches")
+        self.setWindowTitle("Look up all books")
         self.books, self.fields, self.source, self.region = books, {f.name: f for f in fields}, source, region
         self.rules, self.taste = {} if rules is None else rules, taste or combine.Taste()
         # By row: what was found, what would be used of it, and the ticks that the user set.
@@ -215,6 +215,8 @@ class BatchDialog(QDialog):
         self.signals.covered.connect(self._covered)
         self.signals.all_covered.connect(self._all_covered)
         self.status = QLabel(f"Searching {source.name}…", wordWrap=True)
+        self.bar = QProgressBar(maximum=len(books), textVisible=False)
+        self.bar.setAccessibleName("Progress")
         self.table = QTableWidget(len(books), 5)
         self.table.setHorizontalHeaderLabels(["", "Book", "Found", "Match", "Fills in"])
         line_up(self.table)
@@ -278,6 +280,7 @@ class BatchDialog(QDialog):
         bottom.addWidget(self.box)
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
+        layout.addWidget(self.bar)
         layout.addWidget(self.sides, 1)
         layout.addLayout(bottom)
         self.resize(1360, 740)
@@ -359,6 +362,7 @@ class BatchDialog(QDialog):
         self.count += 1
         if not self.covering:
             self.status.setText(f"Searching {self.source.name}… {self.count} of {len(self.books)}")
+            self.bar.setValue(self.count)
         name = self.books[row].title or self.books[row].path.name
         if answer is None or isinstance(answer, str):
             journal.say(f"  {name}: {answer or 'nothing was found'}", not answer)
@@ -447,6 +451,7 @@ class BatchDialog(QDialog):
             text += "\nNot every site answered each time. " + " ".join(dict.fromkeys(self.failed.values()))
         if not self.covering:
             self.status.setText(text)
+            self.bar.hide()
 
     def _ticked(self, item=None):
         if item is not None and item.column() == TICK:
@@ -481,6 +486,9 @@ class BatchDialog(QDialog):
         for thing in (self.sides, self.stop_button, self.box.button(OkCancel.Ok)):
             thing.setEnabled(False)
         self.status.setText(f"Getting covers… 0 of {len(wanted)}")
+        self.bar.setRange(0, len(wanted))
+        self.bar.setValue(0)
+        self.bar.show()
 
         def load():
             def one(pair):
@@ -501,6 +509,7 @@ class BatchDialog(QDialog):
     def _covered(self, row, found):
         address, data = found
         self.covers[row, address] = data
+        self.bar.setValue(self.bar.value() + 1)
         self.status.setText(f"Getting covers… {len(self.covers)} of {self.to_cover}")
 
     def _all_covered(self):

@@ -719,17 +719,23 @@ def volume(title):
     return (match[1] or match[2]) if match else ""
 
 
-def searches(book, source):
-    """All ways to look for this book that its tags allow, the most certain one first."""
-    ways, author = [], _people(book.author)[:1] if source.by_people else []
+def numbers(book):
+    """(ASINs, ISBN) that the book has in its tags or its name."""
     tags = [book.tag(name).strip().upper() for name in ("ASIN", "AUDIBLE_ASIN", "CDEK")]
     asins = [tag for tag in tags if ASIN_IN_TAG.fullmatch(tag)]
     asins += ASIN.findall(book.path.stem.upper()) + ASIN.findall(book.path.parent.name.upper())
+    isbn = re.sub(r"[\s-]", "", book.tag("ISBN")).upper()
+    return asins, isbn if ISBN.fullmatch(isbn) else ""
+
+
+def searches(book, source):
+    """All ways to look for this book that its tags allow, the most certain one first."""
+    ways, author = [], _people(book.author)[:1] if source.by_people else []
+    asins, isbn = numbers(book)
     if asins and "asin" in source.exact:
         ways.append(Search("ASIN", asins[0], "asin",
                            book.tag("AUDIBLE_LOCALE").strip().lower()))
-    isbn = re.sub(r"[\s-]", "", book.tag("ISBN")).upper()
-    if ISBN.fullmatch(isbn) and "isbn" in source.exact:
+    if isbn and "isbn" in source.exact:
         ways.append(Search("ISBN", isbn, "isbn"))
     if title := _simple(book.title):
         narrator = _people(book.narrator)[:1] if source.by_people else []

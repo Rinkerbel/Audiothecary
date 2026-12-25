@@ -404,7 +404,10 @@ follow when you change the title, author, series or part:
   counts, or else that of the best match. The column **From** says which site has a result, and the list beside each value
   has what the other sites say. **Take everything from** prefers one site. The app remembers these choices for the
   next book, so a whole series can come from the same site, until you click **Forget**.
-- **All clear matches…** does the lookup for many books. For every field you choose whether it is never filled, filled if
+- **An ASIN or ISBN finds a book best.** If you know one, add it to the tags or type it in the lookup first. **Several
+  sites** then also finds the book on sites that only know titles. The other way round, an ASIN or ISBN that one site
+  has for a clear match is used to find the book on the others.
+- **Look up all books…** does the lookup for many books. For every field you choose whether it is never filled, filled if
   it is empty or always replaced, and from which site. Below the books, you see what would change
   in the selected one, and what every site says about it. Your choices are kept for the next time. Books without a clear match are not ticked.
 
@@ -476,7 +479,7 @@ without running the file. A source can build on another one with `from sources.s
 `about` is a short sentence and `icon` the `https` address of a small square picture, such as the favicon of the site. Both
 are on the card of the source. Write them as plain values too. Without an icon, the card has the first letter.
 
-`gives` has the names of the values that the site can have, and `"cover"` if it has covers. **All clear matches…** then only
+`gives` has the names of the values that the site can have, and `"cover"` if it has covers. **Look up all books…** then only
 offers the site for those. Without it, the site is offered for everything.
 
 A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.

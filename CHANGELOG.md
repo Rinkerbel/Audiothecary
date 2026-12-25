@@ -203,7 +203,9 @@ The text under a version becomes the text of its release on GitHub.
   site each one is from, and beside every value is a list with what the other sites say.
 - **The app remembers which site you prefer,** for everything or for one field, so a whole series can come from the same
   site. **Forget** ends that.
-- **All clear matches…** looks up all selected books. For every field you choose whether it is never filled, filled if
+- **An ASIN or ISBN that one site knows** helps to find the book on the others. If you type one, **Several sites** also
+  looks for the title and author that belong to it.
+- **Look up all books…** looks up all selected books and shows how far it is. For every field you choose whether it is never filled, filled if
   it is empty or always replaced, and from which site. You see what would change before you use it, beside
   what every site says. The app keeps your choices for the next time.
 - **Back and Next in the lookup** also work when you opened it for one book. They go through the other books of the list.

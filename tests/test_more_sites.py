@@ -287,6 +287,40 @@ def test_a_site_that_fails_or_is_slow(monkeypatch):
         lookup.find(Several([slow]), book(), "", stopped)
 
 
+class Shop(Site):
+    """Finds a book by the number in exact, or by the words in knows."""
+
+    def __init__(self, name, exact, knows, *results):
+        super().__init__(name, *results)
+        self.exact, self.knows, self.asked = exact, knows, []
+
+    def search(self, way, region, web):
+        self.asked.append(way.text)
+        return super().search(way, region, web) if way.exact or way.text == self.knows else []
+
+
+def test_a_number_of_one_site_finds_the_book_on_another():
+    one = Site("One", (600, {**TALE, "ASIN": "B000000001"}))
+    two = Shop("Two", ("asin",), "", (600, {**TALE, "title": "Another name", "ASIN": "B000000001"}))
+    source = Several([one, two])
+    _, results = lookup.find(source, book(), "")
+    assert [site for site, _ in results[0].parts] == ["One", "Two"] and two.asked[-1] == "B000000001"
+    assert source.said == {"One": (1, "title and author"), "Two": (1, "ASIN")}
+    # What is not certain is not asked further.
+    two.asked.clear()
+    lookup.find(source, make_book(title="The Tall Tail", author="Nobody"), "")
+    assert "B000000001" not in two.asked
+
+
+def test_a_typed_number_finds_the_book_on_sites_without_numbers():
+    shop = Shop("Shop", ("asin",), "", (600, {**TALE, "ASIN": "B000000001"}))
+    words = Shop("Words", (), "The Tale A Writer", (600, TALE), (300, {**TALE, "narrator": "Someone Else"}))
+    source, unknown = Several([shop, words]), make_book(title="track 01")
+    results = lookup.search(source, lookup.typed("B000000001", source), "", unknown)
+    assert len(results) == 1 and {site for site, _ in results[0].parts} == {"Shop", "Words"}
+    assert words.asked == ["The Tale A Writer"]
+
+
 def test_sources_that_are_not_ready_are_left_out():
     assert not Several([hardcover.Hardcover(), openlibrary.source]).sources
 
@@ -453,7 +487,7 @@ def test_only_some_of_the_chapters(window, no_pictures, own, chosen):
     assert mine.chapter_names == chosen[0]
 
 
-def test_all_clear_matches(window):
+def test_all_books(window):
     clear, unclear, nothing = book(), make_book(title="The Tall Tail", author="Nobody"), make_book(title="")
     clear.set("narrator", "")
     nothing.path = nothing.path.with_name(".m4b")
@@ -462,10 +496,11 @@ def test_all_clear_matches(window):
     wait(lambda: not dialog.stop_button.isEnabled())
     taken = dialog.taken()
     assert list(taken) == [0] and taken[0][0] == {"narrator": "R Eader", "PUBLISHER": "Pod"}
+    assert dialog.bar.value() == 2 and not dialog.bar.isVisibleTo(dialog)
     dialog.reject()
 
 
-def test_all_clear_matches_from_the_lookup(window, monkeypatch):
+def test_all_books_from_the_lookup(window, monkeypatch):
     books = [book(), book()]
     site = Site("One", (600, {**TALE, "PUBLISHER": "Pod"}))
     dialog = LookupDialog(books, default_fields(), Online(sources={"One": site}, source="One"), window)
@@ -489,7 +524,7 @@ def choose(box, data):
     box.activated.emit(box.currentIndex())
 
 
-def test_rules_for_all_clear_matches(window, no_pictures, cover):  # noqa: F811
+def test_rules_for_all_books(window, no_pictures, cover):  # noqa: F811
     books, rules, taste = series(), {}, combine.Taste()
     books[1].set("PUBLISHER", "Mine")
     dialog = batch(window, books, Volumes("One"), Volumes("Two"), rules=rules, taste=taste)
@@ -564,7 +599,7 @@ def test_the_sources_say_what_they_have(own_modules):  # noqa: F811
             assert set(source.gives) == filled | {"cover"}, path.name
 
 
-def test_covers_and_chapters_of_all_clear_matches(window, monkeypatch, cover):  # noqa: F811
+def test_covers_and_chapters_of_all_books(window, monkeypatch, cover):  # noqa: F811
     monkeypatch.setattr(lookup, "download_cover", lambda *_: cover if isinstance(cover, bytes) else cover.read_bytes())
     books = series(2)
     books[0].set_chapters([(0, "1"), (1000, "2")])
