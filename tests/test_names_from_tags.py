@@ -296,7 +296,7 @@ def test_zeros_for_the_whole_series(window, folder, tmp_path):  # noqa: F811
     window.names.setCurrentText("{part:0} - {title}")
     assert window.result.name == "2 - Tale.m4b"
     window.names.setCurrentText("{part:x} - {title}")
-    assert window.result.full.startswith("{part:x} is not known. Zeros")
+    assert window.result.full.startswith("{part:x} is not known. The number of zeros")
     window.names.setCurrentText("{title}")
     window.output.setText(str(tmp_path / "out" / "{part:x}"))
     window.start_button.click()

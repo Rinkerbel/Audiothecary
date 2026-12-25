@@ -13,13 +13,14 @@ from converter.books import name_parser
 PLACES = {"author": "Author", "series": "Series", "part": "Part", "title": "Title", "year": "Year",
           "narrator": "Narrator", "genre": "Genre", "publisher": "Publisher", "asin": "ASIN", "isbn": "ISBN"}
 # Without a series, the first one only leaves the title.
-# A part gets zeros in front of it, so that names sort well: as many as its series needs, or as many digits as this says.
-PARTS = {"part:0": "Part without zeros, such as 1", "part:00": "Part with two digits, such as 01",
-         "part:000": "Part with three digits, such as 001"}
+# A part gets zeros in front of it, so that names sort well: as many as its series needs, or as many as a part of one digit
+# gets here. Part 10 is as long as 01, so it has one less. In patterns that were saved before, :00 is 01 and :000 is 001.
+_PART = re.compile(r"part:(?:\d|0{2,3})", re.ASCII)
+PARTS = "{part:0} gives 1, {part:1} gives 01, {part:2} gives 001"
 FILE_NAMES = ["{series} {part} - {title}", "{title}", "{author} - {title}", "{author} - {series} {part} - {title}",
               "{part} - {title}"]
 UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
-_PLACE = re.compile(r"\{(\w+(?::[^{}]*)?)\}")       # the second part is only for {part:00}
+_PLACE = re.compile(r"\{(\w+(?::[^{}]*)?)\}")       # the second part is only for {part:1}
 _NUMBER = re.compile(r"0*([0-9]+)([.,][0-9]+)?")
 _DEVICE = re.compile(r"(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])\s*(\..*)?", re.IGNORECASE)
 _MOST, _LEAST, _BYTES = 80, 20, 200     # letters in a level, where making it shorter ends, and what Linux can hold
@@ -36,7 +37,7 @@ _NOTHING = re.compile(rf"(?:\b{name_parser._WORD}[\s._#]*|#\s*)?{_EMPTY}", re.IG
 
 
 def _is_place(name):
-    return name.casefold() in PLACES or name.casefold() in PARTS
+    return name.casefold() in PLACES or bool(_PART.fullmatch(name.casefold()))
 
 
 def has_places(text):
@@ -52,7 +53,7 @@ def about_unknown(text):
     """What is wrong with the first of them, or an empty text."""
     if not (wrong := unknown(text)):
         return ""
-    zeros = " Zeros say how many digits a part has, such as {part:00}." if ":" in wrong[0] else ""
+    zeros = " The number of zeros goes behind a part, such as {part:1} for 01." if ":" in wrong[0] else ""
     return f"{wrong[0]} is not known.{zeros}"
 
 
@@ -97,7 +98,7 @@ def _value(book, name, digits=Digits()):
     else:
         text = book.get(name_parser.PLACES[name])
         if name == "part":
-            text = padded(text, len(form) or digits(book))
+            text = padded(text, int(form) + 1 if len(form) == 1 else len(form) or digits(book))
     return " ".join(re.sub("[\ue000-\uf8ff]", "", UNSAFE.sub(" ", text)).split())
 
 

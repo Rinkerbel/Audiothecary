@@ -190,7 +190,7 @@ The text under a version becomes the text of its release on GitHub.
   new file gets a number, and one that is there already keeps its name. Only originals that you replace are shown to you first.
   **Ctrl+Z** gives the old names back.
 - **Parts in names get zeros,** such as `Saga 02 - Title`, so that they sort well. A series with a part of 100 or a hundred
-  books gets three digits. `{part:0}` gives a part without zeros, and `{part:00}` and `{part:000}` always as many digits.
+  books gets three digits. A number says how many zeros instead: `{part:0}` gives 1, `{part:1}` gives 01 and `{part:2}` gives 001.
 - The button **Update tags** is now called **Update files**, because it can also give files their new names.
 - The status of a book in its details is always two lines high. A longer text is shortened, and its tooltip has all of it.
 - Beside the library, the line above the description moves room between the cover and the description, and stays within limits.

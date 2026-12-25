@@ -89,8 +89,8 @@ def fitting(books, more=()):
 
 
 def modern(pattern):
-    """The same pattern with {title} for %title%, and {part} for {part:00}, which only says something about new names."""
-    pattern = re.sub(r"\{part:0{1,3}\}", "{part}", pattern, flags=re.IGNORECASE)
+    """The same pattern with {title} for %title%, and {part} for {part:1}, which only says something about new names."""
+    pattern = re.sub(r"\{part:(?:[0-9]|0{2,3})\}", "{part}", pattern, flags=re.IGNORECASE)
     return _OLD.sub(lambda match: f"{{{match[1].casefold()}}}", pattern)
 
 

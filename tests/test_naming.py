@@ -55,7 +55,8 @@ def test_nothing_is_left_of_what_a_book_lacks(pattern, without, result):
 @pytest.mark.parametrize("pattern, part, result", [
     ("{part}", "2", "02"), ("{part}", "1.5", "01.5"), ("{part}", "12", "12"), ("{part}", "007", "07"), ("{part}", "100", "100"),
     ("{part}", "Prologue", "Prologue"), ("{part}", "1-3", "1-3"), ("{part:0}", "2", "2"), ("{part:0}", "02", "2"),
-    ("{Part:00}", "2", "02"), ("{part:000}", "2.5", "002.5"), ("{part:000}", "1234", "1234"), ("{part:00}", "", "Tale")])
+    ("{Part:00}", "2", "02"), ("{part:000}", "2.5", "002.5"), ("{part:000}", "1234", "1234"), ("{part:00}", "", "Tale"),
+    ("{part:1}", "2", "02"), ("{part:1}", "10", "10"), ("{part:2}", "2", "002"), ("{Part:3}", "1.5", "0001.5")])
 def test_zeros_in_front_of_a_part(pattern, part, result):
     assert name(pattern + " - {title}", part=part, title="Tale") == (f"{result} - Tale" if part else "Tale")
 
@@ -75,7 +76,7 @@ def test_a_series_decides_how_many_zeros():
 
 
 def test_an_unknown_form_of_a_part():
-    for wrong in ("{part:x}", "{part:0000}", "{part:}", "{title:00}"):
+    for wrong in ("{part:x}", "{part:0000}", "{part:10}", "{part:-1}", "{part:}", "{title:00}"):
         assert naming.problem(wrong + "{title}").startswith(f"{wrong} is not known.")
     assert not naming.problem("{part:00} - {title}") and "cannot have :" in naming.problem("{title}: {part:00}")
 
