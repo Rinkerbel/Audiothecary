@@ -190,8 +190,9 @@ class _Task:
         if self.missing:
             thorough = listening.Thorough(hearing(self._engine(book, self.better)) if self.better else None, voiceless)
         try:
-            result = (listening.check(found, book.duration, check, hearing(usual), tell, self.words) if check else
-                      listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough))
+            result = (listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language) if check else
+                      listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
+                                     engine.language))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
         if not check and engine.language in ("", "en"):         # other languages write titles in another way
@@ -1030,7 +1031,7 @@ class ListenDialog(QDialog):
         self.testing = ""
         self.note.setText("")
         self.stage_name, self.stage_began, self.shows_left = "", 0, False
-        self.live.begin(self.words.text().split(","), names)
+        self.live.begin(self.words.text().split(","), names, self.language.currentData() or "")
         self.work.start(job, then)
         self._show_stage("Starting", 0)
         self._refresh()
