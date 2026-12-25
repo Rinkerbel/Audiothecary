@@ -122,7 +122,8 @@ class RememberedBooks(QDialog):
         self.about, self.note, self.space = QLabel(), QLabel(wordWrap=True), QLabel(wordWrap=True)
         self.space.setForegroundRole(QPalette.PlaceholderText)
         self.space.setText(self._about_space())
-        self.space.setVisible(bool(self.space.text()))
+        if not self.space.text():
+            self.space.hide()
         if book:
             self.box = OkCancel(self)
             self.table.doubleClicked.connect(lambda _: self.accept())

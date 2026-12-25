@@ -182,8 +182,9 @@ class FillDialog(QDialog):
         for button, which in ((empty, lambda offer: offer.fills), (everything, lambda offer: True),
                               (nothing, lambda offer: False)):
             button.clicked.connect(lambda _=False, w=which: self.tick(w))
-            button.setVisible(not only_pattern)
             bottom.addWidget(button)
+            if only_pattern:
+                button.hide()
         for button in (self.fitting, empty, everything, nothing):
             button.setAutoDefault(False)
         bottom.addStretch()

@@ -199,6 +199,7 @@ def test_why_a_book_failed(books):
     (41, 940, 1), (41, 290, 1), (120, 470, 2), (120, 290, 5), (400, 940, 5), (400, 290, 10), (9000, 290, 200)])
 def test_many_chapters_share_blocks(window, count, width, together):  # noqa: F811
     strip = ChapterStrip()
+    strip.setParent(window)
     strip.resize(width, 40)
     strip.show_chapters([60.0] * count)
     blocks = strip.blocks(width)
@@ -431,6 +432,7 @@ def test_grouping_in_the_view(books):
 
 def test_a_short_chapter_is_no_sliver(window):  # noqa: F811
     strip = ChapterStrip()
+    strip.setParent(window)
     strip.resize(600, 40)
     lengths = [10, 3600, 3000, 5, 5, 3300, 9000, 20]
     strip.show_chapters(lengths, ["Intro", "One", "Two", "Part 2", "Note", "Three", "Four", ""])

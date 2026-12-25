@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox, QWidget
 
 ROOT = Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
@@ -68,6 +68,23 @@ def own_modules():
         del sys.modules[name]
     sys.modules.update(before)
     source_files._Finder.folder = folder
+
+
+@pytest.fixture(autouse=True)
+def no_loose_parts(monkeypatch):
+    """A button that is shown before it has a place in a window is a small white window of its own for a moment."""
+    loose, usual = [], QWidget.setVisible
+
+    def set_visible(widget, on):
+        code = sys._getframe(1).f_code
+        if on and widget.isWindow() and not isinstance(widget, (QDialog, QMainWindow, QMenu)) \
+                and Path(code.co_filename).is_relative_to(ROOT / "converter"):
+            loose.append(f"{type(widget).__name__} in {code.co_qualname}")
+        usual(widget, on)
+    monkeypatch.setattr(QWidget, "setVisible", set_visible)
+    yield
+    if loose:
+        pytest.fail("Shown before it was in a window:\n" + "\n".join(loose))
 
 
 @pytest.fixture(autouse=True)

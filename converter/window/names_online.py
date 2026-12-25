@@ -35,7 +35,8 @@ class NamesOnline(QDialog):
         self.author.setPlaceholderText("Author")
         self.go = QPushButton("Search")
         self.go.setToolTip(wrap("Looks for the printed book on " + " and ".join(source.name for source in sources)))
-        self.go.setVisible(bool(sources))
+        if not sources:
+            self.go.hide()
         self.go.clicked.connect(self.search)
         self._make_asking()
         line = QHBoxLayout()
@@ -69,6 +70,7 @@ class NamesOnline(QDialog):
         layout.addWidget(self.status)
         layout.addWidget(halves, 1)
         layout.addWidget(self.box)
+        self._other_service()       # shows and hides buttons, which are windows of their own until they are in a layout
         self.resize(860, 580)
         settings.keep_size(self, "names_online_2", halves=halves)
         self._show(-1)
@@ -125,7 +127,6 @@ class NamesOnline(QDialog):
         self.where.currentIndexChanged.connect(self._other_service)
         self.key.textChanged.connect(self._can_ask)
         self.title.textChanged.connect(self._can_ask)
-        self._other_service()
 
     @property
     def searcher(self):

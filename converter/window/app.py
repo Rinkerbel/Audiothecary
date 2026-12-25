@@ -478,7 +478,8 @@ class Window(QMainWindow):
             policy = widget.sizePolicy()
             policy.setRetainSizeWhenHidden(True)        # so that nothing below it moves
             widget.setSizePolicy(policy)
-            widget.setVisible(self.also_rename.isChecked())
+            if not self.also_rename.isChecked():
+                widget.hide()
             self.also_rename.toggled.connect(widget.setVisible)
         self.names.editTextChanged.connect(self._names_changed)
         self.also_rename.toggled.connect(self._refresh)

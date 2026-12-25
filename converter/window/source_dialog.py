@@ -232,7 +232,8 @@ class Card(QWidget):
         self.options.setToolTip(wrap(f"Settings of {name}"))
         self.options.setAccessibleName(f"Settings of {name}")
         self.options.clicked.connect(lambda: self.asked.emit(self.state))
-        self.options.setVisible(state.version is not None)
+        if state.version is None:
+            self.options.hide()
         # An icon says how it is, and the words beside it say why.
         self.kind, text = self._status(state, source)
         self.sign, self.status = QLabel(), QLabel(" ".join(text.split())[:300], wordWrap=True, textFormat=Qt.PlainText)
