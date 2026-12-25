@@ -649,6 +649,25 @@ def test_the_close_up_glides_with_the_screen(window):  # noqa: F811
     assert len({round(texts["2.0 s"] % 1, 2) for _, texts in drawn}) > 5
 
 
+def test_the_close_up_does_not_wait_for_the_sound(window):  # noqa: F811
+    view, began = CloseUp(), time.monotonic()
+    view.resize(900, view.height())
+    view.show()
+    view.clock, drawn = lambda: 100 + max(0, time.monotonic() - began - 0.1), []      # the sound begins a little later
+    view.show_from(30, smoothly=False)
+    paint = view.paintEvent
+    view.paintEvent = lambda event: (drawn.append((time.monotonic() - began, view.begin, view.place)), paint(event))
+    view.turn_to(100, playing=True)
+    wait(lambda: drawn and drawn[-1][0] > 0.8, 10)
+    begins = [begin for _, begin, _ in drawn]
+    assert begins == sorted(begins)
+    later = [place - begin for at, begin, place in drawn if at > 0.4]
+    assert later == pytest.approx([0.6 * view.span] * len(later), abs=0.02)
+    # Once the sound goes on, it never stands still.
+    steps = [(two[2] - one[2], two[1] - one[1]) for one, two in zip(drawn, drawn[1:]) if two[2] > one[2]]
+    assert steps and all(moved > 0.9 * played for played, moved in steps)
+
+
 def wheel(view, steps, keys=Qt.NoModifier):
     point = QPointF(view.width() / 2, 20)
     QApplication.sendEvent(view, QWheelEvent(point, view.mapToGlobal(point), QPoint(), QPoint(0, 120 * steps),

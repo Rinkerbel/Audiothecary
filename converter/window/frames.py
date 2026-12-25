@@ -64,6 +64,11 @@ class Glide:
         self.stop()
         self.now = self.aim = float(value)
 
+    def shift(self, by):
+        """Where it goes to moves too, and it moves along."""
+        self.aim += by
+        self.first += by
+
     def to(self, value):
         if abs(value - self.aim) < 1e-6:
             return

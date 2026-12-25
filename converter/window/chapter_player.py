@@ -482,7 +482,7 @@ class CloseUp(_Line):
         self.known, self.pauses = [], []        # the parts that were listened to, as (start, end), and all their pauses
         self.duration, self.span, self.movable = 0, SPAN, False
         self.away, self.looked_at = False, -PATIENCE        # whether somebody looks at another part than the player, since when
-        self.playing = False
+        self.playing, self.catching = False, False      # catching: whether it glides to the player, which goes on meanwhile
         self.end = SPAN
         self.glide = Glide(self, self._glided, CALM)
         self.clock, self.frames = None, Frames(self, self._play_on)     # clock gives the place while it is playing
@@ -536,7 +536,7 @@ class CloseUp(_Line):
         return max(0, min(begin, self.duration - self.span) if self.duration else begin)
 
     def show_from(self, begin, smoothly=True):
-        begin = self._inside(begin)
+        begin, self.catching = self._inside(begin), False
         # Something far away would only be a blur on the way.
         if not smoothly or not self.isVisible() or abs(begin - self.begin) > 3 * self.span:
             self.glide.jump(begin)
@@ -576,13 +576,19 @@ class CloseUp(_Line):
             if not self.begin <= self.place <= self.end or clocks.monotonic() - self.looked_at < PATIENCE:
                 return
             self.away = False
+        if self.glide.moving and self.catching:         # not to a place worked out before, because the sound can begin later
+            self.glide.shift(self._inside(self.place - 0.6 * self.span) - self.glide.aim)
+            return
         if self.glide.moving and self.glide.aim <= self.place <= self.glide.aim + self.span:
             return          # it is on its way there
         middle = self.begin + 0.6 * self.span
         if middle < self.place < middle + 1.5:
             self.show_from(self.place - 0.6 * self.span, smoothly=False)
-        elif not self.begin <= self.place <= middle:        # where it will be once it has moved there
-            self.show_from(self.place + CALM / 1000 - (0.6 if self.place > middle else 0.2) * self.span)
+        elif self.place > middle:
+            self.show_from(self.place - 0.6 * self.span)
+            self.catching = True
+        elif self.place < self.begin:
+            self.show_from(self.place - 0.2 * self.span)
 
     def _play_on(self):
         """For every picture. In between, turn_to only comes a few times a second."""
