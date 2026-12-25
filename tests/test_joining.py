@@ -224,7 +224,7 @@ def test_replacing_several_originals(tmp_path):
     with pytest.raises(ConversionError, match=r"1.mp3 could not be moved.*1 of the 3 files"):
         engine.replace_original(files, new, target, refuse)
     assert files[1].exists() and files[2].exists() and not target.exists()
-    assert (tmp_path / "Book (Opus).m4b").read_bytes() == b"new"
+    assert (tmp_path / "Book (Audiothecary).m4b").read_bytes() == b"new"
 
 
 # ---------------------------------------------------------------- what belongs together

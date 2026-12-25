@@ -209,11 +209,13 @@ def test_names_next_to_the_originals(m4b, tmp_path):  # noqa: F811
     shutil.copy(m4b, folder / "a.m4b")
     book = read_book(folder / "a.m4b", TOOLS)
     [target] = plan_targets([book], "", AacSettings(), engine.NEXT_TO)
-    assert target.name == "a (AAC).m4b"
+    assert target.name == "a (Audiothecary).m4b"
     convert(book, target, AacSettings(), TOOLS)
     assert [path.name for path, _ in find_books([folder])] == ["a.m4b"]
-    # An original that only has such a name is still found.
-    shutil.copy(m4b, target)
+    # Until version 1.6 it was called this. An original that only has such a name is still found.
+    old = target.rename(folder / "a (AAC).m4b")
+    assert [path.name for path, _ in find_books([folder])] == ["a.m4b"]
+    shutil.copy(m4b, old)
     assert [path.name for path, _ in find_books([folder])] == ["a (AAC).m4b", "a.m4b"]
 
 
@@ -223,11 +225,11 @@ def test_replacing(m4b, tmp_path):  # noqa: F811
     assert target == m4b
     new, gone = engine.unfinished(target), []
     convert(book, new, aac, TOOLS)
-    engine.replace_original([m4b], new, target, lambda path: gone.append(path) or path.unlink() or True, " (AAC)")
+    engine.replace_original([m4b], new, target, lambda path: gone.append(path) or path.unlink() or True)
     assert gone == [m4b] and engine.is_converted(read_book(m4b, TOOLS), aac)
     convert(book, new, aac, TOOLS)
-    with pytest.raises(engine.ConversionError, match=r"\(AAC\)\.m4b"):
-        engine.replace_original([m4b], new, target, lambda path: False, " (AAC)")
+    with pytest.raises(engine.ConversionError, match=r"\(Audiothecary\)\.m4b"):
+        engine.replace_original([m4b], new, target, lambda path: False)
 
 
 def test_the_list_remembers_who_made_a_file(m4b, tmp_path):  # noqa: F811
@@ -302,17 +304,17 @@ def test_converting_with_aac(window, m4b, monkeypatch):  # noqa: F811
     window.save_to(engine.NEXT_TO)
     window.encoder_button.click()
     assert window.settings == AacSettings(48) and "AAC in .m4b, 48 kbps" in window.summary.text()
-    assert window.about_place.text() == "The new files get (AAC) in their names."
+    assert window.about_place.text() == "The new files get (Audiothecary) in their names."
     [row] = window.rows
     assert row.status == "Ready" and window._made_with(None)[1] == {"bitrate": 48, "cutoff": 0}
     window.start_button.click()
     assert finish(window) == ["Done"]
-    made = m4b.with_name(f"{m4b.stem} (AAC).m4b")
+    made = m4b.with_name(f"{m4b.stem} (Audiothecary).m4b")
     assert read_book(made, TOOLS).made_here
-    # Back to Opus, there is no converted file yet.
+    # The name no longer says the codec, so as in the output folder, the book is converted already.
     window.settings = OpusSettings()
     window._refresh()
-    assert row.status == "Ready"
+    assert row.status == "Done" and window.places[row].target == made
 
 
 def test_replacing_with_aac_in_the_window(window, m4b, monkeypatch):  # noqa: F811

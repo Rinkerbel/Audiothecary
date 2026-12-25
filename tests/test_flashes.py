@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMenu, QWidget
 
 from converter.audio import graphics
 from converter.audio.engine import OpusSettings
+from converter.books.renaming import Item
 from converter.window import app, curtain, listen_dialog
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import EncoderDialog, TagEditor
@@ -16,6 +17,7 @@ from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
 from converter.window.metadata_dialog import MetadataDialog
 from converter.window.models_window import ModelsWindow
+from converter.window.rename_dialog import RenameDialog
 from converter.window.rounded import Rounded
 from test_app import wait, window  # noqa: F401
 from test_lookup import make_book
@@ -50,6 +52,7 @@ WINDOWS = {
     "tags": lambda _: TagEditor([book()]),
     "tags of two": lambda _: TagEditor([book(1), book(2)]),
     "encoder": lambda _: EncoderDialog(OpusSettings()),
+    "rename": lambda _: RenameDialog([Item(book(), book().path)], {book().path.parent: [book().path.name]}, ""),
     "join": lambda _: JoinDialog([book(1), replace(book(2), chapters=[])]),
     "metadata": lambda window: MetadataDialog([book()], [], None, of=window.library),
     "lookup": lambda _: open_dialog(book()),

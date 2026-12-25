@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
-from converter.books import book_list, checks, copying, data_folder, drives, fill, phone, settings, suggestions, transcripts
+from converter.books import book_list, checks, copying, data_folder, drives, fill, naming, phone, renaming, settings, suggestions, transcripts
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
@@ -51,7 +51,9 @@ from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.metadata_dialog import MetadataDialog
+from converter.window.places import PlacesButton
 from converter.window.progress import BottomLine
+from converter.window.rename_dialog import RenameDialog
 from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
 from converter.window.source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
@@ -66,7 +68,7 @@ from converter.window.work import Soon, Work
 NAME = "Audiothecary"
 TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
-UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
+UPDATED, SAME, OTHER, FAILED, ONLY_NAME = "updated", "same", "other length", "failed", "only its name"
 UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
 # Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
 PHONE = {True: "phone or media device", False: "phone, media device or another program"}
@@ -121,6 +123,7 @@ class Signals(QObject):
     stage = Signal(object, str)
     finished = Signal(object, str, str)
     replaced = Signal(object, object)
+    renamed = Signal(object, object, bool)
     all_done = Signal()
     log = Signal(str)
     sources_checked = Signal(int, object)
@@ -179,6 +182,8 @@ class Window(QMainWindow):
         self.library_work = ThreadPoolExecutor(1)
         # What the window asks of the disk, each kind by itself.
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
+        self.naming, self.renaming = Soon(self), False      # see _names_back
+        self.renames, self.own_files, self.new_places, self.rename_batch = {}, set(), {}, None      # of the job, see _start_with
         self.places = {}            # row: engine.Place, as of the last look
         self.adding = None          # see Adding
         self.phone_jobs, self.phone_asking, self.phone_threads = [], False, []      # see _bring_over
@@ -231,6 +236,7 @@ class Window(QMainWindow):
         self.signals.finished.connect(self._finished)
         self.signals.stage.connect(self._show_stage)
         self.signals.replaced.connect(self._replaced)
+        self.signals.renamed.connect(self._renamed)
         self.signals.all_done.connect(self._all_done)
         self.signals.log.connect(self._log)
         self.signals.adding.connect(self._added_news)
@@ -381,6 +387,7 @@ class Window(QMainWindow):
         self.output.textChanged.connect(self._refresh)
         self.output.textChanged.connect(lambda: self.saying_output.start())
         self.browse, self.open_output = QPushButton("Select…"), QPushButton("Open")
+        self.insert_place = PlacesButton(self.output, folders=True)
         self.browse.clicked.connect(self._choose_output)
         self.open_output.clicked.connect(self._open_output)
         give_icon(self.open_output, "folder")
@@ -397,9 +404,12 @@ class Window(QMainWindow):
         saving = QHBoxLayout()
         saving.addWidget(self.place)
         saving.addWidget(self.output, 1)
+        saving.addWidget(self.insert_place)
         saving.addWidget(self.browse)
         saving.addWidget(self.open_output)
         saving.addWidget(self.about_place, 1)
+        self.example = Value(Qt.ElideMiddle)        # where the selected book goes, if that depends on its tags
+        self.example.setForegroundRole(QPalette.PlaceholderText)
         self.keep_folders = QCheckBox("Keep folder structure")
         self.keep_folders.setChecked(self.store.value("Conversion/keep_folders", False, bool))
         self.keep_folders.toggled.connect(
@@ -429,11 +439,16 @@ class Window(QMainWindow):
         self.remove_done.setChecked(self.store.value("Conversion/remove_done", False, bool))
         self.remove_done.toggled.connect(
             lambda on: self.store.setValue("Conversion/remove_done", on))
-        for box in (self.keep_folders, self.replace, self.split, self.remove_done):
+        self.also_rename = QCheckBox("Update tags also renames the files")
+        self.also_rename.setChecked(self.store.value("Names/rename", False, bool))
+        self.also_rename.toggled.connect(lambda on: self.store.setValue("Names/rename", on))
+        self.also_rename.toggled.connect(lambda: self._count_selected())
+        self.also_rename.setToolTip(widgets.wrap("The files get names from their tags. You see the new names first."))
+        for box in (self.keep_folders, self.replace, self.split, self.remove_done, self.also_rename):
             box.toggled.connect(lambda on, box=box: journal.say(f"{box.text()}: {'on' if on else 'off'}"))
         self.processes.valueChanged.connect(lambda n: journal.say(f"At once: {n}", True))
         options = QHBoxLayout()
-        for box in (self.keep_folders, self.replace, self.remove_done):
+        for box in (self.keep_folders, self.replace, self.remove_done, self.also_rename):
             options.addWidget(box)
             options.addSpacing(20)
         options.addStretch()
@@ -495,8 +510,10 @@ class Window(QMainWindow):
         grid.setColumnStretch(1, 1)
         for row, (text, line) in enumerate((
                 ("Save to:", saving), ("", options), ("Encoder:", encoder))):
+            row += row > 0          # below the folder is the example
             grid.addWidget(QLabel(text), row, 0)
             grid.addLayout(line, row, 1)
+        grid.addWidget(self.example, 1, 1)
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
             buttons.addWidget(widget)
@@ -1100,7 +1117,7 @@ class Window(QMainWindow):
                 first = Path(paths[0])
                 output = str((first if first.is_dir() else first.parent) / engine.OUTPUT_FOLDER)
                 say("output", output)
-            books = engine.find_books(paths, output, tell)
+            books = engine.find_books(paths, naming.OutputFolder(output).root, tell, self.made.is_beside)
             say("searched", None)
             searched = True
             for path, subfolder in books:
@@ -1402,12 +1419,14 @@ class Window(QMainWindow):
 
     def undo(self, redo=False, count=1):
         """Some steps back, or forth again. Nothing in a file changes."""
-        if self.running or self.reading and self.restoring:
+        if self.running or self.renaming or self.reading and self.restoring:
             return
-        said, touched, rows, look = [], [], [], False
+        said, touched, rows, look, names = [], [], [], False, []
         while len(said) < count and (step := self.history.go(redo)):
             said.append(step.about())
-            rows = [row for row, *_ in step.changed]
+            rows = [row for row, *_ in step.changed or step.renames]
+            names += step.renames if redo else [
+                (row, [(new, old) for old, new in moves], own) for row, moves, own in step.renames]
             out, into = step.moves(redo)
             if out:
                 self.model.remove(out)
@@ -1431,6 +1450,8 @@ class Window(QMainWindow):
         self.table.show_row(rows[0]) if len(rows) == 1 else self.table.select_rows(rows)
         self._edited(list(dict.fromkeys(touched)))
         self._refresh()
+        if names:
+            self._names_back(names)
         if look:
             self.check_files()
 
@@ -2138,9 +2159,13 @@ class Window(QMainWindow):
         self.clear.setEnabled(not self.running and bool(self.rows))
         self.check.setEnabled(not self.running and bool(self.rows))
         for widget in (self.encoder_button, self.replace, self.split, self.processes, self.place,
-                       self.output, self.browse, self.change_copies):
+                       self.output, self.browse, self.insert_place, self.change_copies, self.also_rename):
             widget.setEnabled(not self.running)
-        self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER)
+        made_of_tags = naming.has_places(self.output.text())
+        self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER and not made_of_tags)
+        self.keep_folders.setToolTip(widgets.wrap("The placeholders in the output folder already say which folders are made."
+                                                  if made_of_tags else ""))
+        self._show_example()
         self.start_button.setText("Stop" if self.running else "Convert all")
         change_icon(self.start_button, "stop" if self.running else "start")
         self.thumbs.pause(self.running and self._where() == engine.REPLACE)
@@ -2156,6 +2181,8 @@ class Window(QMainWindow):
             return "Wait until the books are finished."
         if not self._is_ready():
             return "There are no books yet." if not self.reading else "Wait until all files are read."
+        if self.also_rename.isChecked() and any(row.status != MISSING and engine.can_hold_tags(row.book) for row in rows):
+            return ""
         if not any(row.status != MISSING and (row.there or self._has_own_edits(row)) for row in rows):
             return ("There is nothing to update: no book has a converted file, and no .m4b, .m4a, .mp4 or "
                     ".opus file was edited.")
@@ -2184,12 +2211,28 @@ class Window(QMainWindow):
     def _show_place(self):
         """Only the output folder needs a path. For the others, a few words say what happens."""
         in_folder = self._where() == engine.FOLDER
-        for widget in (self.output, self.browse, self.open_output):
+        for widget in (self.output, self.insert_place, self.browse, self.open_output):
             widget.setVisible(in_folder)
         self.about_place.setVisible(not in_folder)
-        self.about_place.setText(f"The new files get{engine.beside(self.settings)} in their names."
+        self.about_place.setText(f"The new files get{engine.BESIDE} in their names."
                                  if self._where() == engine.NEXT_TO else
                                  "The originals go to the recycle bin.")
+        self._show_example()
+
+    def _show_example(self):
+        """Where the selected book goes, if there are placeholders in the output folder."""
+        text = self.output.text().strip()
+        shown = self._where() == engine.FOLDER and naming.has_places(text)
+        self.example.setVisible(shown)
+        if not shown:
+            return
+        row = next(iter([*self.table.selected_rows()[:1], *self.rows[:1]]), None)
+        book = row.book if row else engine.Book(Path("The Glass Harbour"), tags={
+            "ALBUM": ["The Glass Harbour"], "ARTIST": ["Ann Example"], "COMPOSER": ["Bob Example"], "SERIES": ["Harbour"],
+            "SERIES-PART": ["1"], "DATE": ["2020"], "GENRE": ["Fantasy"], "PUBLISHER": ["Example House"]})
+        wrong, name = naming.unknown(text), f"{book.path.stem}.{self.settings.container}"
+        self.example.show_text((f"{wrong[0]} is not known. " if wrong else "")
+                               + f"Example: {naming.OutputFolder(text).of(book, name) / name}")
 
     def _made_with(self, target):
         return target, asdict(self.settings)
@@ -2242,6 +2285,7 @@ class Window(QMainWindow):
 
     def _selection_changed(self):
         self._show_details()
+        self._show_example()
         self._count_selected()
 
     def _count_selected(self):
@@ -2257,7 +2301,7 @@ class Window(QMainWindow):
             why or "Writes the tags without converting the books again."))
 
     def _is_ready(self):
-        return bool(not self.running and self.rows and self.tools and not self.reading)
+        return bool(not self.running and not self.renaming and self.rows and self.tools and not self.reading)
 
     def _show_log(self, on):
         self.log_button.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
@@ -2313,10 +2357,11 @@ class Window(QMainWindow):
     # ---- output folder
 
     def _choose_output(self):
+        now = naming.OutputFolder(self.output.text())
         folder = QFileDialog.getExistingDirectory(self, "Where should the converted books go?",
-                                                  self.output.text())
+                                                  str(now.root) if self.output.text() else "")
         if folder:
-            self.output.setText(str(Path(folder)))
+            self.output.setText(str(Path(folder, *now.levels)))
             self._remember_output()
 
     def _remember_output(self):
@@ -2331,7 +2376,7 @@ class Window(QMainWindow):
             journal.say(f"Output folder: {self.output_said or 'none'}")
 
     def _open_output(self):
-        folder = Path(self.output.text().strip())
+        folder = naming.OutputFolder(self.output.text().strip()).root
 
         def then(there, _):
             if there:
@@ -2353,14 +2398,15 @@ class Window(QMainWindow):
         again says whether books are encoded again that are converted already.
         """
         again = self.replace.isChecked() if again is None else again
-        output = Path(self.output.text().strip()).expanduser()
+        place = naming.OutputFolder(self.output.text().strip())
+        output = place.root
         if self._where() == engine.FOLDER and not output.is_absolute():
             return [], list
         # Next to a file that is gone, there is nothing to find.
         rows = [row for row in self.rows
                 if row.status != MISSING or self._where() == engine.FOLDER]
         about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
-                 self.made, again)
+                 self.made, again, place.of if place.levels else None)
         return rows, lambda: engine.plan_targets(*about)
 
     def convert_selected(self):
@@ -2394,18 +2440,53 @@ class Window(QMainWindow):
                     self._start(rows, chosen, update)       # something else was chosen while the drive was slow
                 else:
                     there = set(self.rows)
-                    self._start_with([row for row in rows if row in there], places, chosen, update)
+                    still = [row for row in rows if row in there]
+                    if update and self.also_rename.isChecked():
+                        self._ask_names(still, places, chosen)
+                    else:
+                        self._start_with(still, places, chosen, update)
         choices = self._choices()
         self.starting.ask(self._ask_targets(False if update else None), then)
         if self.starting.busy:
             self.left.setText("Looking at the files…")
 
+    def _ask_names(self, rows, places, chosen):
+        """Before tags are updated, show which names the files get. A book of several files keeps the names of those."""
+        items = {}
+        for row in rows:
+            place = places.get(row)
+            if row.status == MISSING:
+                continue
+            if place and place.size and not place.is_original:
+                match = re.search(r" \((?:Audiothecary|Opus|AAC)\)$", place.target.stem)
+                beside = match and place.target.parent == row.book.originals[0].parent
+                items[row] = renaming.Item(row.book, place.target, match[0] if beside else "")
+            elif engine.can_hold_tags(row.book):
+                items[row] = renaming.Item(row.book, row.book.path)
+        if not items:
+            self._start_with(rows, places, chosen, True)
+            return
+        choices = self._choices()
+
+        def then(names, problem):
+            if problem:
+                self.left.setText(f"The files could not be looked at. {problem}")
+                return
+            if not self._is_ready() or self._choices() != choices:
+                self.left.setText("The list has changed, so press Update tags again.")
+                return
+            dialog = RenameDialog(list(items.values()), names, self.store.value("Names/pattern", "", str), self)
+            if dialog.exec():
+                self.store.setValue("Names/pattern", dialog.text())
+                self._start_with(rows, places, chosen, True, dict(zip(items, dialog.plan)))
+        self.starting.ask(lambda: renaming.look(items.values()), then)
+
     def _choices(self):
         return (self.settings, self.output.text(), self._where(), self.keep_folders.isChecked(), self.replace.isChecked(),
                 [row.status == MISSING for row in self.rows], [id(row.book) for row in self.rows])
 
-    def _start_with(self, rows, places, chosen, update):
-        """places has what is where the books would go."""
+    def _start_with(self, rows, places, chosen, update, renames=None):
+        """places has what is where the books would go, and renames a renaming.Rename for files that also get a name."""
         targets = {row: place.target for row, place in places.items()}
         replacing = self._where() == engine.REPLACE and not update
         if not update and not targets and any(row.status != MISSING for row in rows):
@@ -2413,13 +2494,17 @@ class Window(QMainWindow):
             return
         self.job, self.left_out, self.updating = [], 0, update
         self.not_converted = self.no_edits = 0
-        self.outcome = {}
+        self.outcome, self.renames, self.own_files, self.new_places = {}, renames or {}, set(), {}
+        self.rename_batch = object()
         for row in rows:
             target, place = targets.get(row), places.get(row)
             if update and row.status != MISSING:
                 if not (place and place.size and not place.is_original):
                     # There is no converted file, so it is about the file of the book itself.
-                    target = row.book.path if self._has_own_edits(row) else None
+                    new_name = row in self.renames and (self.renames[row].moves or self.renames[row].why)
+                    target = row.book.path if self._has_own_edits(row) or new_name else None
+                    if target:
+                        self.own_files.add(row)
                 if target:
                     self.outcome[row] = row.status
                     row.seconds, row.started, row.parts, row.share = 0, 0, None, 0
@@ -2516,8 +2601,12 @@ class Window(QMainWindow):
         text += books(ends.count(OTHER), "was left alone, because its converted file has another length.",
                       "were left alone, because their converted files have another length.")
         text += books(bad, "failed. Select it to see why.", "failed. Select one to see why.")
+        if renamed := len(self.new_places):
+            text += f" Renamed {renamed} file{'' if renamed == 1 else 's'}."
+        if kept := sum(bool(one.why) for row, one in self.renames.items() if row in self.outcome):
+            text += f" {kept} could not be renamed. Select {'it' if kept == 1 else 'one'} to see why."
         if self.stop.is_set() and self.job:
-            left = len(self.job) - good - bad - gone - ends.count(SAME) - ends.count(OTHER)
+            left = len(self.job) - good - bad - gone - ends.count(SAME) - ends.count(OTHER) - ends.count(ONLY_NAME)
             text = "Stopped. " + text + books(left, "was not looked at.", "were not looked at.")
         return text + self._say_left_out()
 
@@ -2533,6 +2622,28 @@ class Window(QMainWindow):
             else:
                 turns[number].wait()
                 stage = lambda text: self.signals.stage.emit(row, text)
+            def rename(path):
+                """The path that the file has then, and what to say about it."""
+                change = self.renames.get(row)
+                if not change:
+                    return path, ""
+                if change.moves:
+                    try:
+                        done = renaming.carry_out(change.moves)
+                    except OSError as error:
+                        change.why, change.moves = renaming.why_not(error), []
+                    else:
+                        for old, new in done:
+                            log(f"Renamed {old} to {new.name}")
+                        engine.real(done[0][1])         # looked up here, because the drive can be slow
+                        if row.made:
+                            row.made = done[0][1], row.made[1]
+                        self.signals.renamed.emit(row, done, row in self.own_files)
+                        return done[0][1], f" It was called {path.name}."
+                if change.why:
+                    log(f"Not renamed: {change.why}")
+                return path, f" It was not renamed. {change.why}" if change.why else ""
+
             began = time.monotonic()
             place = engine.unfinished(target) if replacing else target
             before = self.outcome.pop(row, "")
@@ -2544,18 +2655,24 @@ class Window(QMainWindow):
                     log(about)
                     self.signals.finished.emit(row, MISSING, about)
                     return
-                if replacing or update and target == row.book.path:
+                own = update and row in self.own_files
+                if replacing or own and row.book.is_edited():
                     covers[row] = self.history.cover_in_file(row, tools)
                 same_file = row.made and row.made[0] == target
                 # Not for what follows once a finished file is in its place.
                 can_stop = tools.until(self.stop, log)
-                if update and target == row.book.path:
-                    log("Writing the tags into the file itself")
-                    stage(engine.WRITING)
-                    engine.save_tags(row.book, can_stop)
-                    self.outcome[row] = UPDATED
-                    self.signals.replaced.emit(row, engine.read_book(target, tools, row.book.subfolder))
-                    self.signals.finished.emit(row, TAGS_UPDATED, f"The tags were written into {target}")
+                if own:
+                    subfolder, edited, about = row.book.subfolder, row.book.is_edited(), "There were no edits."
+                    if edited:
+                        log("Writing the tags into the file itself")
+                        stage(engine.WRITING)
+                        engine.save_tags(row.book, can_stop)
+                    new, renamed = rename(target)
+                    if edited:
+                        self.signals.replaced.emit(row, engine.read_book(new, tools, subfolder))
+                        about = f"The tags were written into {new}{'.' if renamed else ''}"
+                    self.outcome[row] = UPDATED if edited else SAME if new == target else ONLY_NAME
+                    self.signals.finished.emit(row, TAGS_UPDATED if edited or new != target else before, about + renamed)
                     return
                 if update:
                     stage(engine.CHECKING)
@@ -2572,7 +2689,9 @@ class Window(QMainWindow):
                         self.outcome[row] = SAME
                         row.new_size = target.stat().st_size
                         row.made = row.made if same_file else (target, None)
-                        self.signals.finished.emit(row, "Done", "The tags were already up to date.")
+                        new, renamed = rename(target)
+                        self.signals.finished.emit(row, "Done" if new == target else TAGS_UPDATED,
+                                                   f"The tags were already up to date.{renamed}")
                         return
                 if only_tags:
                     log("Updating the tags and the cover")
@@ -2596,8 +2715,7 @@ class Window(QMainWindow):
                 if replacing:
                     stage(engine.REPLACING)
                     originals = row.book.originals
-                    engine.replace_original(originals, place, target, self._trash,
-                                            engine.beside(settings))
+                    engine.replace_original(originals, place, target, self._trash)
                     log("Moved the original to the recycle bin" if len(originals) == 1
                         else f"Moved {len(originals)} files to the recycle bin")
                     self.signals.replaced.emit(
@@ -2611,9 +2729,10 @@ class Window(QMainWindow):
                     facts += f", {rate:.1f} kbps, {length / took:.0f}x speed"
                 log(f"Done in {engine.time_text(took)}: {facts}, saved as {target}")
                 self.outcome[row] = UPDATED
+                new, renamed = rename(target) if update else (target, "")
                 self.signals.finished.emit(
                     row, TAGS_UPDATED if update else "Done", f"All tags, chapters and the cover were checked. "
-                                 f"Saved as {target}")
+                                 f"Saved as {new}{'.' if renamed else ''}{renamed}")
             except engine.Cancelled:
                 log("Stopped")
                 self.signals.finished.emit(row, before if update else "Stopped", "")
@@ -2719,9 +2838,79 @@ class Window(QMainWindow):
         self.history.rewritten(row, self.old_covers.pop(row, None), written)
         self.saving.start()
 
+    def _renamed(self, row, moves, own):
+        """A file got its name from tags. If it is not the book's own, it is the converted one."""
+        self.new_places[row] = moves[0][1]
+        self._follow_name(row, moves, own)
+        self.history.renamed(row, moves, own, self.rename_batch)
+        self.arrows.refresh()
+
+    def _follow_name(self, row, moves, own):
+        """Everything that is remembered about the file goes along."""
+        (old_path, new_path), old = moves[0], row.book
+        key = EditStore.key(old)
+        if own:
+            new = copy.copy(old)
+            new.path = new_path
+            if copy_of := self._copy_of(old):
+                self._note("Adding/copies", new_path)
+                if copy_of[1]:
+                    self._note("Adding/direct_copies", new_path)
+            self.history.settled(row)
+            self.edits.move(old, new)
+            transcripts.move(old, new)
+            self._remember_joins(self.joins.move, {old_path: new_path})
+            self._in_library(lambda: self.library.move({old_path: new_path}))
+            row.use(new)
+            self.thumbs.forget()
+            self.covers.forget()
+        try:
+            if not own:
+                self.made.remember(old, old_path)       # it may be from before the app remembered this
+            self.made.move(old_path, new_path)
+            self.written.move(key, EditStore.key(row.book), old_path, new_path)
+        except OSError as error:
+            self._log(f"The new name could not be remembered: {error}")
+        self.saving.start()
+        self.model.refresh(row)
+
+    def _names_back(self, steps):
+        """Undo or redo renames. steps has (row, moves, whether it is the book's own file)."""
+        self.renaming = True
+        self._refresh(look=False)
+
+        def work():
+            found = []
+            for row, moves, own in steps:
+                try:
+                    done, problem = renaming.carry_out(moves), ""
+                    engine.real(done[0][1])
+                except OSError as error:
+                    done, problem = [], renaming.why_not(error)
+                found.append((row, moves, done, own, problem))
+            return found
+
+        def then(found, problem):
+            self.renaming, bad = False, [str(problem)] if problem else []
+            for row, moves, done, own, wrong in found or ():
+                if wrong:
+                    bad.append(wrong)
+                    journal.say(f"{moves[0][0]} could not be renamed: {wrong}")
+                    continue
+                for old, new in done:
+                    journal.say(f"Renamed {old} to {new.name}")
+                self._follow_name(row, done, own)
+                if row.made and row.made[0] == done[0][0]:
+                    row.made = done[0][1], row.made[1]
+            self._refresh()
+            self._show_details()
+            if bad:
+                self.left.setText(f"{len(bad)} file{'' if len(bad) == 1 else 's'} could not be renamed. {bad[0]}")
+        self.naming.ask(work, then)
+
     def _finished(self, row, status, detail):
-        target = next((target for one, target, _ in self.job if one is row), None)
-        own = self.updating and target == row.book.path     # the tags are in the file of the book itself
+        target = self.new_places.get(row) or next((target for one, target, _ in self.job if one is row), None)
+        own = self.updating and row in self.own_files       # the tags are in the file of the book itself
         if status in FINISHED and not own and (self.updating or self._where() == engine.REPLACE) and (copy_of := self._copy_of(row.book)):
             detail += (" The app cannot change files on the phone or media device." if copy_of[1] else
                        f" The app cannot change the file where it came from, a {PHONE[False]}.")

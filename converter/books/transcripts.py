@@ -39,6 +39,15 @@ def load(book):
     return Transcript()
 
 
+def move(old, new):
+    """The file of this book has another name now."""
+    if folder is not None:
+        try:
+            os.replace(_file(old), _file(new))
+        except OSError:
+            pass            # nothing was heard yet
+
+
 def save(book, transcript):
     if folder is None or book.path is None:
         return

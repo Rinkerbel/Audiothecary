@@ -125,6 +125,14 @@ The text under a version becomes the text of its release on GitHub.
   **Updating** and then **Updated**.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
   longer bold in the list. The original stays the source and is not changed.
+- **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and the line
+  below shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
+  converted already stays where it is when its tags change. With tags in the folder, **Keep folder structure** does nothing.
+- **Update tags can also rename the files,** for example to `{series} {part} - {title}`. It is off until you tick it, and you
+  see all new names first. A file is never replaced: if a name is taken, or two books would get the same one, they keep their
+  names and only get their tags. **Ctrl+Z** gives the old names back.
+- **Next to the originals,** new files now get ` (Audiothecary)` in their names instead of ` (Opus)` or ` (AAC)`. Books with
+  the old names are still recognized.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
   in the field, in its own tag.

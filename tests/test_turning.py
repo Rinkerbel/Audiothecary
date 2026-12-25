@@ -17,7 +17,7 @@ def busy(request, window, monkeypatch):  # noqa: F811
     """A window with three books, of which the first two are converted, one of them selected."""
     monkeypatch.setattr(frames, "is_calm", lambda: False)
     monkeypatch.setattr("converter.window.look.is_calm", lambda: False)
-    window.resize(1200, 900)
+    window.resize(1700, 900)
     window.model.add(make("A", status="Converting, 10%"), make("B", status="Checking"), make("C", status="Waiting"))
     window._refresh()
     if request.param == "series":
@@ -35,7 +35,7 @@ def picture(window):  # noqa: F811
 def test_it_turns_without_painting_the_rows(busy, monkeypatch):
     turning, view = busy.table.turning, busy.view.viewport()
     wait(lambda: len(turning.places.get(view, ())) == 2)
-    assert turning.frames.isActive() and busy.width() == 1200
+    assert turning.frames.isActive() and busy.width() == 1700
     monkeypatch.setattr(Turning, "angle", classmethod(lambda _: 0))
     whole, seen, painted = picture(busy), [], []
     paint = turning.draw

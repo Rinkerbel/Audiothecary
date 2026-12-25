@@ -40,14 +40,15 @@ class Step:
     text: str = ""          # what it is called, if the removed ones became the added ones: the same files
     joins: tuple = ()       # and what JoinStore had about them, before and after
     why: str = ""           # what the user did, for the log
-    batch: object = None    # added books of the same batch are one step
+    batch: object = None    # what was added or renamed in the same batch is one step
+    renames: list = field(default_factory=list)     # (row, [(path before, path after)], whether it is the book's own file)
 
     @property
     def rows(self):
         """Those that it is about, for the user."""
         if self.removed and self.added:
             return [row for _, row in min(self.removed, self.added, key=len)]
-        return [row for row, *_ in self.changed] or [row for _, row in self.removed or self.added]
+        return [row for row, *_ in self.changed or self.renames] or [row for _, row in self.removed or self.added]
 
     def moves(self, redo):
         """(rows that leave the list, (place, row) that come into it)"""
@@ -75,8 +76,13 @@ class Step:
     def __str__(self):
         if self.text:
             return self.text
+        if self.renames:
+            return f"renaming {self._files()}"
         how = "removing " if self.removed else "adding " if self.added else f"{self.what()} of "
         return how + books(len(self.rows))
+
+    def _files(self):
+        return f"{len(self.renames)} file{'' if len(self.renames) == 1 else 's'}"
 
     def names(self):
         return [row.book.title or row.book.path.stem for row in self.rows]
@@ -90,6 +96,9 @@ class Step:
             return f"separated: {name}" if count == 1 else self.text.replace("separating", "separated")
         if self.text:
             return f"{self.text} of {name}"
+        if self.renames:
+            old, new = self.renames[0][1][0]
+            return f"renamed {short(old.name, 40)} to {short(new.name, 40)}" if count == 1 else f"renamed {self._files()}"
         if not self.changed:
             how = "removed" if self.removed else "added"
             return f"{how}: {name}" if count == 1 else f"{how} {books(count)}"
@@ -207,6 +216,13 @@ class History:
         else:
             self._add(Step(added=[entry], batch=batch))
 
+    def renamed(self, row, moves, own, batch):
+        """The file of this book has another name now. Those of the same batch are one step."""
+        if self.done and self.done[-1].batch is batch:
+            self.done[-1].renames.append((row, moves, own))
+        else:
+            self._add(Step(renames=[(row, moves, own)], batch=batch))
+
     def exchanged(self, before, rows, text, joins=()):
         """The rows in before, from places(), became these: the same files as one book or as several."""
         self._add(Step(removed=before, added=self.places(rows), text=text, joins=joins))
@@ -222,7 +238,7 @@ class History:
         for steps in (self.done, self.undone) if others else ():
             for step in steps:
                 step.changed = [entry for entry in step.changed if entry[0] not in others]
-            steps[:] = [step for step in steps if (step.changed or step.removed or step.added)
+            steps[:] = [step for step in steps if (step.changed or step.removed or step.added or step.renames)
                         and not others & {one for _, one in (*step.removed, *step.added)}]
 
     # ---- a file that gets new content
@@ -255,8 +271,9 @@ class History:
         while steps:
             step = steps[-1]
             step.changed = [entry for entry in step.changed if entry[0] in there]
+            step.renames = [entry for entry in step.renames if entry[0] in there]
             out, into = step.moves(redo)
-            if step.changed or (all if step.text else any)(row in there for row in out) and out or into and not out:
+            if step.changed or step.renames or (all if step.text else any)(row in there for row in out) and out or into and not out:
                 return step
             steps.pop()
         return None

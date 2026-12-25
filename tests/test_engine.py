@@ -574,7 +574,7 @@ def test_where_books_go(tmp_path):
 
     assert names([one, two]) == ["out/a.m4b", "out/a (2).m4b"]
     assert names([one, two], keep_folders=True) == ["out/x/a.m4b", "out/y/a.m4b"]
-    assert names([one, two], where=engine.NEXT_TO) == ["x/a (Opus).m4b", "y/a (Opus).m4b"]
+    assert names([one, two], where=engine.NEXT_TO) == ["x/a (Audiothecary).m4b", "y/a (Audiothecary).m4b"]
     assert names([one, opus], where=engine.REPLACE) == ["x/a.m4b", "x/b.opus"]
     assert names([opus], where=engine.REPLACE, again=True) == ["x/b.m4b"]    # encoded once more
     mka = Book(touch(tmp_path / "x" / "c.mka"), codec="opus")
@@ -629,8 +629,8 @@ def test_replacing_an_original(tmp_path):
     with pytest.raises(engine.ConversionError, match="recycle bin"):
         engine.replace_original([original], new, tmp_path / "b.m4b", lambda path: False)
     assert original.read_bytes() == b"old"
-    assert (tmp_path / "a (Opus).m4b").read_bytes() == b"new"
-    assert (tmp_path / "b (Opus).m4b").read_bytes() == b"new"
+    assert (tmp_path / "a (Audiothecary).m4b").read_bytes() == b"new"
+    assert (tmp_path / "b (Audiothecary).m4b").read_bytes() == b"new"
 
 
 @pytest.mark.parametrize("seconds, text", [
