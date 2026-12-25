@@ -131,6 +131,8 @@ class LikelyList(QWidget):
                     continue
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 item.setToolTip(wrap(text))
+                if column in (START, PAUSE):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(row, column, item)
 
     def _show_name(self, row):

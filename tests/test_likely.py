@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import Qt
 
 from converter.audio.engine import Book
-from converter.audio.listening import CLIP, WITH_TITLE, Place, Spot, find, names_at, usual_weight
+from converter.audio.listening import CLIP, WITH_TITLE, Place, Spot, Words, find, names_at, place_of, usual_weight
 from converter.audio.pauses import Pause
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.likely_dialog import NAME, TICK, LikelyDialog, LikelyList, MissingDialog
@@ -163,7 +163,7 @@ def test_playing_a_place(window, tmp_path, monkeypatch):  # noqa: F811
     assert likely.playing is None and likely.play.text() == "Play"
 
 
-@pytest.mark.parametrize("pauses, least", [([], 0), ([3, 3.1, 2.9, 3, 3, 0.9, 1, 1], 2.4)])
+@pytest.mark.parametrize("pauses, least", [([], 0), ([3, 3.1, 2.9, 3, 3, 0.9, 1, 1], 2.7)])
 def test_the_usual_pause(pauses, least):
     assert usual_weight([Place(n + 1, pause, "", "") for n, pause in enumerate(pauses)], 3600) == pytest.approx(least)
 
@@ -262,3 +262,12 @@ def test_a_missing_chapter_without_a_model(window, tmp_path):  # noqa: F811
     dialog = MissingDialog(book(reader, tmp_path), (0, "One"), 900, reader.pauses, lambda *_: None, None, TOOLS, None)
     assert not dialog.more.isEnabled() and "model" in dialog.more.toolTip() and not dialog.use.isEnabled()
     dialog.reject()
+
+
+@pytest.mark.parametrize("heard, name, credits", [
+    ("I love you, Yellow River Culture. The day was", "I love you, Yellow River Culture", False),
+    ("Afterword. Thank you very much for", "Afterword", False), ("This concludes the book by", "End credits", True),
+    ("Then he went down to the river and saw a boat that", "Then he went down to the", False)])
+def test_the_name_of_a_place(heard, name, credits):
+    place = place_of(900, 3, heard, Words(), 1000)
+    assert (place.name, place.credits) == (name, credits)

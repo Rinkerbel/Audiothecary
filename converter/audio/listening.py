@@ -45,9 +45,9 @@ LONGEST_EPIGRAPH = 120  # seconds
 SILENT = "‖"            # stands for that silence in what was heard
 LONGER = SILENT * 2     # the same, if it is longer than the pause before what was heard
 _LINE = "\u200b"        # nobody sees this. It follows a full stop that only stands for a new line
-LIKELY = 0.8            # of the usual pause before a chapter: from here on, a place without a number seems to be one
+LIKELY = 0.9            # of the usual pause before a chapter: from here on, a place without a number seems to be one
 STANDS_ALONE = 1.25     # how much longer a pause counts if a short text follows it and then a silence, because that looks like a title
-FIRST_WORDS = 6         # of a sentence, as a name for a place without a title
+FIRST_WORDS = 6         # of a sentence, as a name for a place without a title. A longer "title" is often a first sentence
 GRID = 2                # seconds between the places where such a piece is then looked at closely
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
@@ -120,7 +120,8 @@ class Place:
     @property
     def weight(self):
         """How much it looks like a chapter, in seconds of silence."""
-        return 0 if self.credits else self.pause * (STANDS_ALONE if self.sure else 1)
+        is_title = self.sure and len(self.name.split()) <= FIRST_WORDS
+        return 0 if self.credits else self.pause * (STANDS_ALONE if is_title else 1)
 
 
 def usual_weight(places, duration):
@@ -459,14 +460,16 @@ def place_of(mark, pause, text, words, duration):
     """The Place for what was heard after a pause."""
     text = _clean(text)
     shown, title, head = _shown(text), _ended(text), words.heading(text)
-    if words.is_ending(text) or words.has_credits(shown[:120]):
-        return Place(mark, pause, shown, "End credits" if mark > duration / 2 else "Opening credits", credits=True)
-    if head and head.sure:
+    ends = words.is_ending(text)
+    if head and head.sure and not ends:     # first, because an afterword can thank the listener too
         return Place(mark, pause, shown, head.name, True)
+    if ends or words.has_credits(shown[:120]):
+        return Place(mark, pause, shown, "End credits" if mark > duration / 2 else "Opening credits", credits=True)
     if title and not _PRONOUN.match(title):
         return Place(mark, pause, shown, title, True)
-    sentence = re.split(rf"[{END}?;…]", shown, maxsplit=1)[0].split()
-    name = " ".join(sentence[:FIRST_WORDS]).strip(" ,-–—\"“”")
+    sentence = re.split(r"[.:!?;…。！？।]", shown, maxsplit=1)[0].split()
+    # A short sentence can be the title, so it stays whole.
+    name = " ".join(sentence if len(sentence) <= FIRST_WORDS + 3 else sentence[:FIRST_WORDS]).strip(" ,-–—\"“”")
     return Place(mark, pause, shown, name[:1].upper() + name[1:])
 
 

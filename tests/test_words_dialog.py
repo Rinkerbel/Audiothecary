@@ -36,6 +36,8 @@ def test_trying_it_before_saving(file):
     dialog = WordsDialog({}, "de")
     dialog.sentence.setText("Drittes Kapitel. Der Hafen.")
     assert dialog.found.text() == "This is Kapitel 3, with the title “Der Hafen”."
+    dialog.sentence.setText("Drittes Kapitel. Der Weg nach Hause")
+    assert "“Der Weg nach Hause”" in dialog.found.text()
     dialog.sentence.setText("Drittes Stück")
     assert "does not begin" in dialog.found.text()
     dialog.lines["chapter"].edit.setText("Stück")

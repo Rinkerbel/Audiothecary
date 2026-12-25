@@ -198,8 +198,8 @@ class WordsDialog(QDialog):
             return
         some = {code: self.lists[code] for code in ("en", self.code)}
         words = listening.Words(language=self.code, there=chapter_words.built(some))
-        # A title only counts if the reader goes on after it.
-        head = words.heading((text if text[-1] in chapter_words.END else text + ".") + " Then")
+        # As if the reader is silent after it, because then all that follows the number is the title.
+        head = words.heading(f"{text if text[-1] in chapter_words.END else text + '.'} {listening.SILENT} Then")
         if head:
             name, _, title = head.name.partition(": ")
             told = [f"This is {name}" + (f", with the title “{title}”." if title else ".")]
