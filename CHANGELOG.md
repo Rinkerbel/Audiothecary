@@ -141,6 +141,10 @@ The text under a version becomes the text of its release on GitHub.
 - **You can change the words and numbers that announce a chapter, and add a language.** **Words…** behind the language of the book has
   them for every language. Type a sentence there to see what the app makes of it. Your changes are in `chapter words.json` in the
   data folder.
+- **Chapters without numbers can be chosen from a list.** If the reader says no "Chapter 5", you see every place with a long pause
+  before it, what was heard there, and a name. Those that look like chapters have a tick, and **Fewer** and **More** change how many.
+  You can listen to a place, change its name, and tick it yourself. Nothing is saved before **Use these chapters**. For several
+  books at once, **Look at the places…** opens the list of one of them.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

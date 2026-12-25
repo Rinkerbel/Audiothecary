@@ -184,7 +184,7 @@ def test_find_goes_from_long_to_short_pauses():
 def test_find_without_announcements():
     found, said, duration = book_of(5, random.Random(1))
     result = find(found, duration, lambda spots, _: ["Then it rained."] * len(spots))
-    assert not result.chapters and "may not announce" in result.note and result.heard[0] == (0, "Then it rained.")
+    assert not result.chapters and "No numbers were heard" in result.note and len(result.places) > 4 and result.heard[0] == (0, "Then it rained.")
 
 
 @pytest.mark.parametrize("text", [
@@ -893,8 +893,10 @@ def test_window_without_announcements(listener):
     listener.key.setText("made-up")
     listener.start()
     wait(lambda: not listener.work.busy, 20)
-    assert not listener.result() and "may not announce" in listener.note.text()
-    assert "And then he" in listener.heard.toPlainText() and listener.go.isEnabled()
+    assert not listener.result() and listener.heard.isHidden() and "no numbers" in listener.likely.about.text()
+    assert listener.likely.table.item(1, 3).text() == "And then he" and listener.use_likely.isEnabled()
+    listener.go.click()             # back to the settings
+    assert not listener.likely and not listener.settings.isHidden() and listener.use_likely.isHidden()
 
 
 def test_window_stops(listener, monkeypatch):

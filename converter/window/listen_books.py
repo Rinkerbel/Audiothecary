@@ -1,5 +1,7 @@
 """The window that finds the chapters of several books by listening, one book after another."""
 
+from dataclasses import replace
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
 
@@ -7,6 +9,7 @@ from converter import journal
 from converter.audio import listening, speech
 from converter.books import settings, transcripts
 from converter.window.compare_dialog import CompareDialog
+from converter.window.likely_dialog import LikelyDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
 
@@ -114,8 +117,10 @@ class ListenToBooks(ListenDialog):
         self.about.setVisible(not self.results)
         self.use.setVisible(bool(self.results) and not self.work.busy)
         self.use.setEnabled(bool(self.taken()))
+        likely = self._likely()
+        self.compare_button.setText("Compare…" if likely is None else "Look at the places…")
         self.compare_button.setVisible(bool(self.results))
-        self.compare_button.setEnabled(self._comparable() is not None)
+        self.compare_button.setEnabled(likely is not None or self._comparable() is not None)
         self.go.setVisible(self.go.isVisibleTo(self) and len(self.results) < len(self.books))
         if self.results and self.go.text() == "Start":
             self.go.setText("Go on with the others")
@@ -182,8 +187,25 @@ class ListenToBooks(ListenDialog):
             self._fill(row, str(len(result.chapters)), remark,
                        result.chapters != now if checked else len(now) < 2)
         else:
-            self._fill(row, "None", result.note)
+            self._fill(row, "None", result.note + (" Click Look at the places." if result.places else ""))
         self.table.scrollToItem(self.table.item(row, BOOK))
+
+    def _likely(self):
+        """The row of the one selected book in which no numbers were heard, but that has places to look at, or None."""
+        rows = [index.row() for index in self.table.selectionModel().selectedRows()]
+        good = len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].places
+        return rows[0] if good else None
+
+    def look_at_places(self, row):
+        """The user chooses which of them are chapters. The places stay, so that the choice can be made again."""
+        book, result = self.books[row], self.results[row]
+        dialog = LikelyDialog(book, result.places, self.tools, self)
+        if dialog.exec():
+            chapters = dialog.list.chapters()
+            self.results[row] = replace(result, chapters=chapters, doubtful=dialog.list.doubtful(),
+                                        note=f"{len(chapters)} chapters were chosen by their pauses.")
+            self._fill(row, str(len(chapters)), "Chosen by their pauses, without numbers.", True)
+            self._refresh()
 
     def _comparable(self):
         """The row of the one selected book that has something to compare, or None."""
@@ -193,6 +215,9 @@ class ListenToBooks(ListenDialog):
 
     def compare(self):
         """Shows the old and the new chapters of one book. The answer is its tick."""
+        if (row := self._likely()) is not None:
+            self.look_at_places(row)
+            return
         if (row := self._comparable()) is None:
             return
         book, result = self.books[row], self.results[row]

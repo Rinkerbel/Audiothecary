@@ -2,6 +2,7 @@
 
 import math
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, Qt, QUrl, Signal
@@ -18,6 +19,7 @@ from converter.audio.engine import audio_language, processors
 from converter.books import kept_pauses, settings
 from converter.books.languages import LANGUAGES
 from converter.window import look
+from converter.window.likely_dialog import LikelyList
 from converter.window.live import Live
 from converter.window.models_window import ModelsWindow
 from converter.window.progress import time_left
@@ -328,6 +330,7 @@ class ListenDialog(QDialog):
         self.bar, self.note = QProgressBar(maximum=1000), QLabel(wordWrap=True)
         self.heard = QPlainTextEdit(readOnly=True)
         self.heard.hide()
+        self.likely = None          # the list of places that may be chapters, if no numbers were heard
         self.live = Live()
         self.one_heard.connect(self._show_said)
         self.go, self.cancel = QPushButton(), QPushButton("Cancel")
@@ -335,7 +338,8 @@ class ListenDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         buttons = QHBoxLayout()
         buttons.addStretch()
-        for button in (self.go, self.cancel):
+        self.use_likely = self._button("Use these chapters", self.take_likely)
+        for button in (self.use_likely, self.go, self.cancel):
             button.setAutoDefault(False)
             buttons.addWidget(button)
         layout = QVBoxLayout(self)
@@ -917,12 +921,15 @@ class ListenDialog(QDialog):
             self._fill_local()
         self._fill_missing()
         self.form.setRowVisible(self.what, self.what.count() > 1 and self.can_check)
-        self.settings.setVisible(not listening_now)
+        self.settings.setVisible(not listening_now and not self.likely)
         self.settings.setEnabled(not busy)
         self.form.setRowVisible(self.local_line, local)
         self.form.setRowVisible(self.model_line, not local and service.kind != "deepseek")
         self.form.setRowVisible(self.address_line, not local and not service.base)
         self.form.setRowVisible(self.key_line, not local)
+        self.use_likely.setVisible(bool(self.likely) and not busy)
+        if self.likely:
+            self.use_likely.setEnabled(not self.likely.problem)
         self._show_more()
         self._show_rates()
         self._line_up()
@@ -934,7 +941,7 @@ class ListenDialog(QDialog):
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
-        self.go.setText("Choose what to download…" if not self.must_install and self._needed() else "Start")
+        self.go.setText("Listen again…" if self.likely else "Choose what to download…" if not self.must_install and self._needed() else "Start")
         if local:
             ready = not self.must_install
         else:
@@ -944,13 +951,17 @@ class ListenDialog(QDialog):
             self.get_list.setEnabled(has_key if service.base else bool(self.address.text().strip()))
             ready = self.get_list.isEnabled() and bool(self.model.currentText().strip() or service.kind == "deepseek")
         self.go.setEnabled(ready and not busy)
-        self._can_grow(self.HAS_LIST or listening_now or not self.heard.isHidden())
+        self._can_grow(self.HAS_LIST or listening_now or not self.heard.isHidden() or bool(self.likely))
         self._test_speed()
         self.refreshed.emit()
 
     # ---- listening
 
     def start(self):
+        if self.likely:             # back to the settings
+            self._drop_likely()
+            self._refresh()
+            return
         self.look_again()
         if self._needed():
             self.manage_models()
@@ -976,15 +987,42 @@ class ListenDialog(QDialog):
                 self.accept()
                 return
             self.note.setText(str(problem) if problem else self.result_.note)
-            if self.result_:
+            if self.result_ and self.result_.places:
+                self.note.setText("")       # the list says it
+                self._show_likely()
+            elif self.result_:
                 self.heard.setPlainText("What was heard after the long pauses:\n\n" + "\n".join(
                     f"{clock(start)}  {text or '(nothing)'}" for start, text in self.result_.heard))
-            self.heard.setVisible(bool(self.result_))
+            self.heard.setVisible(bool(self.result_) and not self.likely)
             self._fill_local(self.local_model.currentData().key)
             self._refresh()
         self.heard.hide()
+        self._drop_likely()
         self._say_start(task, [book], check)
         self._begin(job, then, names if not check else [name for _, name in check])
+
+    def _show_likely(self):
+        """The list takes the place of the settings, which can be shown again with the button for another try."""
+        self._drop_likely()
+        self.likely = LikelyList(self.book, self.result_.places, self.tools, self)
+        self.likely.changed.connect(lambda: self.use_likely.setEnabled(not self.likely.problem))
+        self.layout().insertWidget(self.layout().indexOf(self.heard), self.likely, 1)
+
+    def _drop_likely(self):
+        if self.likely:
+            self.likely.stop()
+            self.layout().removeWidget(self.likely)
+            self.likely.hide()
+            self.likely.deleteLater()
+            self.likely = None
+
+    def take_likely(self):
+        """The ticked places become the chapters."""
+        chapters, doubtful = self.likely.chapters(), self.likely.doubtful()
+        self.result_ = replace(self.result_, chapters=chapters, doubtful=doubtful, places=[],
+                               note=f"{len(chapters)} chapters were chosen by their pauses.")
+        journal.say(f"{len(chapters)} chapters were chosen from places without numbers")
+        self.accept()
 
     def _task(self):
         """What does the listening with the settings of now, or None if something is wrong with them."""
@@ -1074,6 +1112,8 @@ class ListenDialog(QDialog):
             super().reject()
 
     def done(self, result):
+        if self.likely:
+            self.likely.stop()
         self.live.end()
         self.trying.stop()
         self.looking.stop()

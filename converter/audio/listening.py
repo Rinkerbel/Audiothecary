@@ -43,6 +43,9 @@ LONGEST_EPIGRAPH = 120  # seconds
 SILENT = "‖"            # stands for that silence in what was heard
 LONGER = SILENT * 2     # the same, if it is longer than the pause before what was heard
 _LINE = "\u200b"        # nobody sees this. It follows a full stop that only stands for a new line
+LIKELY = 0.8            # of the usual pause before a chapter: from here on, a place without a number seems to be one
+STANDS_ALONE = 1.25     # how much longer a pause counts if a short text follows it and then a silence, because that looks like a title
+FIRST_WORDS = 6         # of a sentence, as a name for a place without a title
 GRID = 2                # seconds between the places where such a piece is then looked at closely
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
@@ -102,6 +105,30 @@ class Spot:
     length: float = CLIP
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where a chapter may begin in a book whose reader says no numbers."""
+    start: float
+    pause: float            # seconds of silence before it
+    text: str               # what was heard
+    name: str               # what the chapter can be called
+    sure: bool = False      # whether the name ends in a silence, as a title does
+    credits: bool = False   # whether this is said around the book
+
+    @property
+    def weight(self):
+        """How much it looks like a chapter, in seconds of silence."""
+        return 0 if self.credits else self.pause * (STANDS_ALONE if self.sure else 1)
+
+
+def usual_weight(places, duration):
+    """From which weight on a place is likely to be a chapter. The longest pauses of a book are between its chapters, about
+    one for an hour."""
+    longest = sorted((place.pause for place in places if place.start and not place.credits), reverse=True)
+    longest = longest[:max(5, round(duration / 3600))]
+    return LIKELY * median(longest) if longest else 0
+
+
 @dataclass
 class Result:
     chapters: list          # (start, name)
@@ -110,6 +137,7 @@ class Result:
     note: str = ""
     heard: list = field(default_factory=list)   # (time, text) of every place
     right: list = field(default_factory=list)   # after a check: the starts where the name was heard
+    places: list = field(default_factory=list)  # every Place, if no chapters with a number were heard
 
     def with_chapters(self, chapters, doubtful):
         """The same after the user changed something about the chapters."""
@@ -120,6 +148,9 @@ class Result:
     def not_heard(self):
         """The part of the note about missing chapters, which is still useful once these chapters are in the book."""
         return self.note[self.note.index("Not heard: "):] if self.missing and "Not heard: " in self.note else ""
+
+
+_PRONOUN = re.compile(r"(?:I|he|she|it|they|we|you|there|this|that)\b", re.IGNORECASE)
 
 
 def _title(text, strict=True):
@@ -143,7 +174,7 @@ def _title(text, strict=True):
             strict and sum(word[0].isupper() for word in important) < len(important)):
         return ""
     # "He ran." has capitals too, but it is a sentence.
-    if re.match(r"(?:I|he|she|it|they|we|you|there|this|that)\b", title, re.IGNORECASE):
+    if _PRONOUN.match(title):
         return ""
     return title
 
@@ -838,6 +869,39 @@ class _Search:
         self.texts = [(mark, better(mark, text)) for mark, text in self.texts]
         self.look()
 
+    def places(self):
+        """Every Place that was listened to. Where nothing was heard after a long pause, it listens again with more sound,
+        because speech recognition often leaves out a single word."""
+        length = {pause.mark: pause.length for pause in self.pauses}
+
+        def all_places():
+            texts = {}
+            for mark, text in self.texts:
+                if len(_clean(text)) > len(texts.setdefault(mark, "")):
+                    texts[mark] = _clean(text)
+            return [self._place(mark, length.get(mark, 0), text) for mark, text in sorted(texts.items())]
+        found = all_places()
+        least = usual_weight(found, self.duration)
+        listen = {spot.mark: spot.listen for spot in self.heard}
+        empty = [Spot(listen[place.start], place.start, WITH_TITLE) for place in found
+                 if place.start in listen and not re.search(r"\w", place.text) and place.pause >= least > 0]
+        if empty:
+            self.listen(empty, f"Listening again in {len(empty)} places where nothing was heard")
+            found = all_places()
+        return found
+
+    def _place(self, mark, pause, text):
+        shown, title, head = _shown(text), _ended(text), self.words.heading(text)
+        if self.words.is_ending(text) or self.words.has_credits(shown[:120]):
+            return Place(mark, pause, shown, "End credits" if mark > self.duration / 2 else "Opening credits", credits=True)
+        if head and head.sure:
+            return Place(mark, pause, shown, head.name, True)
+        if title and not _PRONOUN.match(title):
+            return Place(mark, pause, shown, title, True)
+        sentence = re.split(rf"[{END}?;…]", shown, maxsplit=1)[0].split()
+        name = " ".join(sentence[:FIRST_WORDS]).strip(" ,-–—\"“”")
+        return Place(mark, pause, shown, name[:1].upper() + name[1:])
+
     def missing(self):
         return stretches(self.links, self.duration, self.count) if len(self.links) >= FEWEST else []
 
@@ -1014,6 +1078,13 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if end is not None:
             result.chapters.append((end, "End credits"))
             result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
+    else:
+        result.places = search.places()
+        if likely := sum(place.weight >= usual_weight(result.places, duration) > 0 for place in result.places):
+            result.note = (f"No numbers were heard. {likely} place{' looks' if likely == 1 else 's look'} like "
+                           f"{'a chapter' if likely == 1 else 'chapters'}.")
+        else:
+            result.places = []
     result.heard = sorted((mark, _shown(text)) for mark, text in search.texts)
     return result
 
