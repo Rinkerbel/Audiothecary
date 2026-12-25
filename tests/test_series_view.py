@@ -5,16 +5,17 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QHelpEvent, QImage, QMouseEvent, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QImage, QMouseEvent, QPainter, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from converter.audio import engine
 from converter.audio.engine import Book
 from converter.window import app, look
 from converter.window.look import ChapterStrip, Thumbs
 from converter.window.series_view import ABOUT, DETAILS, SeriesView, groups, in_lines
 from converter.window.table import Row
-from converter.window.widgets import wrap
+from converter.window.widgets import PADDING, wrap
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover               # noqa: F401  (a fixture)
 
@@ -818,6 +819,26 @@ def test_small_copies_of_the_covers(window, cover, tmp_path):  # noqa: F811
     wait(lambda: len(list(folder.iterdir())) == 2)
 
 
+def test_copies_are_there_when_the_list_is_painted(window, cover, tmp_path):  # noqa: F811
+    books = [make(name).book for name in "ABCDEF"]
+    for number, book in enumerate(books):
+        book.has_cover, book.modified = True, number
+    first = Thumbs(lambda book: cover, folder=tmp_path)
+    for book in books:
+        first.find(book)
+    wait(lambda: len(first.known) == len(books))
+    again = Thumbs(lambda book: cover, folder=tmp_path)
+    assert all(again.find(book) for book in books) and not again.asked
+    slow = Thumbs(lambda book: cover, folder=tmp_path)      # a slow drive does not stop the window for long
+    slow.AT_ONCE = 0
+    assert not slow.find(books[0])
+    wait(lambda: slow.known)
+    slow.AT_ONCE = 1e-6
+    assert slow.find(books[1]) and not slow.find(books[2])
+    QApplication.processEvents()
+    assert slow.find(books[3])
+
+
 def test_a_chosen_cover_is_copied_too(window, cover, tmp_path):  # noqa: F811
     asked = []
     book = make("A").book
@@ -890,3 +911,47 @@ def test_all_details_have_the_full_colour(books, monkeypatch, name):
     books.as_table.click()
     books.table.viewport().grab()
     assert ("Ready", full) in texts and ("Waiting", full) in texts
+
+
+def test_progress_does_not_look_at_the_whole_library(books, monkeypatch):
+    """That takes long with many books, and there is progress many times a second."""
+    view, rows = books.series, books.model.rows
+    QApplication.processEvents()
+    looked, painted = [], []
+    monkeypatch.setattr(view, "arrange", lambda *_: looked.append(1))
+    view.soon.timeout.disconnect()
+    view.soon.timeout.connect(lambda: view.arrange())
+    monkeypatch.setattr(books, "_progress", lambda row, parts: painted.append((row, parts)))
+    for done in range(1, 9):
+        books.signals.progress.emit(rows[0], [(done, 100)])
+    wait(lambda: painted)
+    assert painted == [(rows[0], [(8, 100)])]           # only the newest one
+    for number in range(3):
+        rows[0].status = f"Converting, {number}%"
+        books.model.refresh(rows[0])
+        QApplication.processEvents()
+    assert not looked
+    rows[0].book.set("series", "Another")
+    rows[0].status = "Ready"
+    books.model.refresh(rows[0])
+    QApplication.processEvents()
+    assert looked
+
+
+def test_a_stage_is_newer_than_the_progress_before_it(books):
+    row = books.model.rows[0]
+    books.signals.progress.emit(row, [(99, 100)])
+    books._show_stage(row, engine.JOINING)
+    books._tell_progress()
+    assert row.status == engine.JOINING
+    row.status = "Ready"
+
+
+def test_the_names_of_the_steps_are_not_cut_off(books):
+    view, longest = books.series, max(engine.STAGES, key=len)
+    room = view.viewport().width() - view._columns(view.viewport().width())[2] - PADDING - 26
+    assert view.fontMetrics().horizontalAdvance(longest) <= room
+    font = books.font()
+    wide = QFontMetrics(font).horizontalAdvance(longest)
+    assert look.fitting(font, longest, wide).pointSizeF() == font.pointSizeF()
+    assert QFontMetrics(look.fitting(font, longest, wide * 0.86)).horizontalAdvance(longest) <= wide * 0.86

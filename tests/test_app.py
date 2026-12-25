@@ -16,7 +16,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOpt
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 from converter.audio import engine
 from converter.audio.engine import OpusSettings
-from converter.books import settings
+from converter.audio.pauses import Pause
+from converter.books import kept_pauses, settings
 from converter.books.fields import Field, default_columns, default_fields, info_column, problem
 from converter.online import lookup, source_files
 from converter.window import app
@@ -1301,3 +1302,17 @@ def test_show_converted_file_only_with_one(window, m4b, monkeypatch):
     window.output.setText(folder)
     window.start_button.click()
     assert finish(window) == ["Done"] and is_offered()
+
+
+def test_converting_knows_the_pauses_that_were_kept(window, m4b, monkeypatch):
+    drop(window, m4b)
+    found, given, usual = [Pause(1.0, 2.0)], [], engine.convert
+    kept_pauses.save(window.rows[0].book, found)
+
+    def look(*args):
+        given.append(args[-1])
+        return usual(*args)
+    monkeypatch.setattr(engine, "convert", look)
+    window.start_button.click()
+    finish(window)
+    assert given == [found] and window.rows[0].status == "Done"

@@ -4,13 +4,14 @@ import hashlib
 import math
 import os
 import re
+import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from converter.audio import engine
@@ -436,6 +437,16 @@ def paint_text(painter, rect, text, color, font, align=Qt.AlignLeft):
                      painter.fontMetrics().elidedText(text, Qt.ElideRight, int(rect.width()) + 1))
 
 
+def fitting(font, text, width):
+    """The same font, or a somewhat smaller one if the text would be cut off."""
+    for percent in range(100, 75, -5):
+        smaller = QFont(font)
+        smaller.setPointSizeF(font.pointSizeF() * percent / 100)
+        if QFontMetrics(smaller).horizontalAdvance(text) <= width:
+            break
+    return smaller
+
+
 def halves(rect, metrics):
     """Room for two lines of text in a row."""
     height = metrics.height()
@@ -462,7 +473,7 @@ def paint_status(painter, rect, row, palette, font, small, seen=lambda place, co
         first, second = halves(room, metrics)
         words = row.status.split(", ")
         if len(words) == 1:             # a step such as joining the parts
-            paint_text(painter, first, words[0], strong, font)
+            paint_text(painter, first, words[0], strong, fitting(font, words[0], first.width()))
         else:
             bold = QFont(font)
             bold.setBold(True)
@@ -503,18 +514,20 @@ class Thumbs(QObject):
     """The covers for the lists. They are read one after the other, and only once they come into view.
 
     Small copies are kept in folder, because reading one of those takes far less time than opening the audiobook and
-    decoding the whole picture.
+    decoding the whole picture. That is so quick that the copies for what is in view are read while it is painted. In a thread,
+    the covers would appear one by one.
     """
 
     ready = Signal()
     SIDE, MOST, WAITING = 128, 500, 60
+    AT_ONCE = 0.1       # seconds that reading them may take before the window reacts again. The others come from the thread
 
     def __init__(self, read, parent=None, folder=None):
         super().__init__(parent)
         self.folder = folder and Path(folder)
         self.read = read                    # gives the bytes of the cover of a book, or None
         self.known, self.asked, self.paused = OrderedDict(), OrderedDict(), False
-        self.busy, self.scaled = False, {}
+        self.busy, self.scaled, self.spent = False, {}, 0
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="small cover")
         self._read = Message(self)
         self._read.connect(self._done)
@@ -561,12 +574,32 @@ class Thumbs(QObject):
         if key in self.known:
             self.known.move_to_end(key)
             return self.known[key]
+        if image := self._at_once(book):
+            self._keep(key, image)
+            return image
         self.asked[key] = book
         self.asked.move_to_end(key)
         while len(self.asked) > self.WAITING:       # scrolled past long ago
             self.asked.popitem(last=False)
         self._next()
         return None
+
+    def _at_once(self, book):
+        """The small copy, if there is one and there is still time for it."""
+        if not self.folder or self.spent >= self.AT_ONCE or book.files and book.cover_file:
+            return None             # a picture beside the book can be on a drive that has to start first
+        if not self.spent:
+            QTimer.singleShot(0, self, self._go_on)
+        began, image = time.monotonic(), None
+        try:
+            image = QImage(str(self._copy(book)))
+        except OSError:
+            pass
+        self.spent += max(time.monotonic() - began, 1e-6)
+        return None if image is None or image.isNull() else image
+
+    def _go_on(self):
+        self.spent = 0
 
     def forget(self):
         self.known.clear()
@@ -618,11 +651,14 @@ class Thumbs(QObject):
                 pass                        # it is only slower the next time
         return image
 
-    def _done(self, key, image):
-        self.busy = False
+    def _keep(self, key, image):
         self.known[key] = image
         while len(self.known) > self.MOST:
             self.known.popitem(last=False)
+
+    def _done(self, key, image):
+        self.busy = False
+        self._keep(key, image)
         self._next()
         self.ready.emit()
 
