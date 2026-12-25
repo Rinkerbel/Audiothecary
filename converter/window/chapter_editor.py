@@ -1057,7 +1057,6 @@ class ChapterEditor(QWidget):
         if self.pauses is None:
             def then(found):
                 self._know(found)
-                kept_pauses.save(self.book, found)
                 self.listen_yourself()
             self._begin(lambda tools, progress: kept_pauses.of(self.book, tools, progress), then)
             return

@@ -77,7 +77,8 @@ def skip(book, places):
         save(book, found, places)
 
 
-def save(book, found, places=()):
+def save(book, found, places=None):
+    """places are those that were skipped. Without them, those that were known already stay."""
     if folder is None or book.path is None:
         return
     try:
@@ -86,7 +87,7 @@ def save(book, found, places=()):
         new = file.with_suffix(".tmp")
         times = [round(time * 100) for pause in found for time in (pause.start, pause.end)]
         new.write_text(json.dumps({"version": VERSION, "book": str(book.path), "size": book.size, "duration": book.duration,
-                                   "pauses": times, "skipped": sorted(places)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                                   "pauses": times, "skipped": sorted(skipped(book) if places is None else places)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(new, file)
     except OSError:
         pass            # they only have to be found again

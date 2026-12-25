@@ -68,6 +68,7 @@ def test_going_through_the_pauses(editor, played, tmp_path, monkeypatch):  # noq
         QTest.keyClick(bar.name, Qt.Key_Escape)
     assert editor.round is None and not bar.isVisible() and not editor.sound.playing
     assert kept_pauses.skipped(editor.book) == {round(editor.pauses[1].mark, 2)}
+    kept_pauses.save(editor.book, editor.pauses)
     editor.listen_yourself()                                            # it goes on where it was
     assert editor.round.at.mark == pytest.approx(editor.pauses[2].mark, abs=0.02)
 
