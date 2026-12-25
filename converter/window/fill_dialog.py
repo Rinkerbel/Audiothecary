@@ -1,15 +1,15 @@
 """The window that fills in tags from the names of the files and from the files next to them."""
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
-    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+    QAbstractItemView, QApplication, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
+    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidgetAction,
 )
 
 from converter.books import fill, name_parser, naming, settings, side_files
 from converter.books.fields import as_shown, default_fields
-from converter.window.widgets import CutTips, OkCancel, Ticks, line_up, wrap
+from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_up, wrap
 
 LABELS = {field.name: field.label for field in default_fields()} | {
     "SUBTITLE": "Subtitle", fill.COVER: "Cover", fill.CHAPTERS: "Chapters"}
@@ -46,6 +46,76 @@ class _Name(QLineEdit):
         self.setPalette(colors)
 
 
+class _Fitting(QMenu):
+    """The patterns with what they read, each column as wide as it needs. The columns of a normal menu cannot be told apart
+    from the space for keys, which makes it far too wide."""
+
+    chosen = Signal(str)
+    MOST = 420          # pixels for what a pattern reads. The rest is in its tooltip
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.table = QTableWidget(0, 3)
+        self.table.setAccessibleName("Patterns that fit")
+        self.table.horizontalHeader().hide()
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setMinimumSectionSize(1)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setFrameShape(QFrame.NoFrame)
+        self.table.setMouseTracking(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setItemDelegate(WholeRows(self.table))
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.entered.connect(lambda index: self.table.selectRow(index.row()))
+        self.table.clicked.connect(lambda index: self.take(index.row()))
+        self.table.installEventFilter(self)
+        CutTips(self.table)
+        action = QWidgetAction(self)
+        action.setDefaultWidget(self.table)
+        self.addAction(action)
+        self.patterns = []
+
+    def show_rows(self, rows):
+        rows = [("Automatic", "", ""), *(rows or [("None of the usual ones", "", "")])]
+        self.patterns = ["", *(pattern for pattern, fits, _ in rows[1:] if fits)]
+        self.table.clearSelection()
+        self.table.setRowCount(len(rows))
+        for row, texts in enumerate(rows):
+            for column, text in enumerate(texts):
+                item = QTableWidgetItem(text)
+                item.setToolTip(wrap(text))
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable if row < len(self.patterns) else Qt.NoItemFlags)
+                self.table.setItem(row, column, item)
+        self.table.resizeColumnsToContents()
+        self.table.resizeRowsToContents()
+        for column, room in enumerate((14, 14, 6)):
+            self.table.setColumnWidth(column, min(self.table.columnWidth(column) + room, self.MOST))
+        self.table.setFixedSize(self.table.horizontalHeader().length(), self.table.verticalHeader().length())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.table.setFocus()
+        self.table.selectRow(0)
+
+    def eventFilter(self, table, event):
+        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.take(self.table.currentRow())
+            return True
+        if event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            self.close()
+            return True
+        return super().eventFilter(table, event)
+
+    def take(self, row):
+        if 0 <= row < len(self.patterns):
+            self.close()
+            self.chosen.emit(self.patterns[row])
+
+
 class FillDialog(QDialog):
     """A row for every book with its file name, and a column for every field that something was found for.
 
@@ -70,8 +140,9 @@ class FillDialog(QDialog):
         self.later.timeout.connect(self.refresh)
         self.pattern.textChanged.connect(lambda: self.later.start())
         self.fitting = QPushButton("Patterns that fit")
-        self.fitting.setMenu(QMenu(self.fitting))
+        self.fitting.setMenu(_Fitting(self.fitting))
         self.fitting.menu().aboutToShow.connect(self._fill_menu)
+        self.fitting.menu().chosen.connect(self.pattern.setText)
         top = QHBoxLayout()
         top.addWidget(QLabel("File names:"))
         top.addWidget(self.pattern, 1)
@@ -132,16 +203,11 @@ class FillDialog(QDialog):
 
     def _fill_menu(self):
         """Each says what it would read, so that nobody has to know how a pattern is written."""
-        menu, count = self.fitting.menu(), len(self.books)
-        menu.clear()
-        menu.addAction("Automatic", lambda: self.pattern.setText(""))
-        menu.addSeparator()
+        rows, count = [], len(self.books)
         for pattern, fits, values in name_parser.fitting(self.books, settings.load_patterns(settings.store))[:10]:
             read = ", ".join(f"{LABELS[name]}: {text}" for name, text in values.items())
-            text = f"{pattern}\t{f'{fits} of {count}. ' if count > 1 else ''}{read}"
-            menu.addAction(text.replace("&", "&&"), lambda pattern=pattern: self.pattern.setText(pattern))
-        if len(menu.actions()) < 3:
-            menu.addAction("None of the usual ones").setEnabled(False)
+            rows.append((pattern, f"{fits} of {count}", read))
+        self.fitting.menu().show_rows(rows)
 
     def _only_selection(self, name):
         """One part of one name is selected at a time."""
@@ -172,21 +238,25 @@ class FillDialog(QDialog):
     # ---- the list
 
     def refresh(self, *_):
-        pattern, problem, unread = self._pattern(), "", set()
+        pattern, problem, unread, clashes = self._pattern(), "", set(), {}
         try:
             self.offers = fill.offers(self.books, pattern, self.beside)
             if pattern:
                 unread = {id(book) for book in self.books if not name_parser.with_pattern(book, pattern)}
+                clashes = {row: found for row, book in enumerate(self.books) if id(book) in unread
+                           and (found := name_parser.clashes(book, pattern))}
         except ValueError as error:
             self.offers, problem = [], str(error)
         self.readable = not problem
         fits = len(self.books) - len(unread)
         self.about.setText(problem or (
-            f"The pattern fits {fits} of {len(self.books)} file names. The other names are grey." if unread else
+            f"The pattern fits {fits} of {len(self.books)} file names. The other names are grey."
+            + (" Where a field has two values, the list shows both." if clashes else "") if unread else
             "The pattern fits every file name." if pattern else
             "The names are read automatically. If that is wrong, select a part of a file name in the list and press "
             "the button for it, or choose a pattern."))
-        names = sorted({offer.name for offer in self.offers}, key=fill.ORDER.index)
+        names = sorted({offer.name for offer in self.offers} | {name for found in clashes.values() for name in found},
+                       key=fill.ORDER.index)
         self.table.blockSignals(True)
         before = [self.table.horizontalHeaderItem(column).data(Qt.UserRole) for column in range(self.table.columnCount())]
         self.table.setColumnCount(1 + len(names))
@@ -203,6 +273,12 @@ class FillDialog(QDialog):
         for row, book in enumerate(self.books):
             self.names[row].show_name(name_parser.shown(book, pattern, LEVELS), id(book) not in unread)
             for column, name in enumerate(names, 1):
+                if name in clashes.get(row, ()):
+                    cell = QTableWidgetItem(" or ".join(f"“{text}”" for text in clashes[row][name]))
+                    cell.setToolTip(wrap(f"The file name says two things, so it is not used: {cell.text()}"))
+                    cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                    self.table.setItem(row, column, cell)
+                    continue
                 self.table.setItem(row, column, self._cell(places.get((id(book), name)), book, name, row, column))
         self.table.blockSignals(False)
         self._count()

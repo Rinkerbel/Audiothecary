@@ -220,14 +220,17 @@ The text under a version becomes the text of its release on GitHub.
   from it, and a part that is not the number in the title. The new column **Fix** shows what would solve it, and **Fix**
   does that for all selected books in one step. **Edit books…** opens several at once.
 - **Prepare… does a whole series in one go:** fill in from files, look up online, shrink covers and snap chapters. It only
-  uses what is sure, then lists the books that still need a look. One Undo takes all of it back.
+  uses what is sure, then says what every step did and lists the books that still need a look. One Undo takes all of it back.
+  Every step shows how far it is and how long it still takes, and you choose which sites are asked. It remembers
+  the steps that you ticked.
 - **Change all books** is a new button for a whole series at once: fill in from files, look up online, edit, covers,
   chapters by listening and snapping. If several books are selected, it is about those.
 - **Covers can be converted or shrunk for many books at once,** with a list of what they are now and what they become.
 - **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Compare…** plays the
   old and the new place.
 - **Fill in from files… shows the names of all files,** with what is read from each in columns beside it. It offers patterns
-  that fit your files, and you can make one: select a part of a name in the list and press the button for it. It also understands names that
+  that fit your files, and you can make one: select a part of a name in the list and press the button for it. The
+  same field can be there more than once, and if it says two different things, the list shows both. It also understands names that
   end with something like `[ABC]`.
 - Covers can also be limited to 2400 pixels, the size that publishers use for Audible.
 

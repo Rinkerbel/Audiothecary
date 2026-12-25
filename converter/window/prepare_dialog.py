@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -17,16 +18,18 @@ from converter.audio import chapter_fit, engine
 from converter.books import fill, kept_pauses, name_parser, settings
 from converter.books.checks import Remark
 from converter.books.history import State, Step, change
+from converter.books.sizes import size_text
 from converter.online import lookup
 from converter.window import cover_options
-from converter.window.batch_dialog import AT_ONCE, RulesTable, about_rules, look, offered
+from converter.window.batch_dialog import AT_ONCE, CHAPTERS as CHAPTER_NAMES, COVER, RulesTable, about_rules, look, offered
 from converter.window.check_dialog import ONLINE, SNAP
 from converter.window.cover_options import CoverOptions
 from converter.window.covers_dialog import USUAL, Found
 from converter.window.fill_dialog import FillDialog
 from converter.window.lookup_dialog import Choice, all_fields, places
 from converter.window.many_books import title_of
-from converter.window.progress import ProgressBar
+from converter.window.progress import ProgressBar, time_left
+from converter.window.sites_button import SitesButton
 from converter.window.snap_dialog import snapped
 from converter.window.widgets import picture_info, wrap
 from converter.window.work import Work
@@ -43,6 +46,10 @@ class Result:
     books: list
     remarks: list = field(default_factory=list)     # (number of the book, Remark)
     problems: dict = field(default_factory=dict)    # name of a site: why it did not answer
+    fields: dict = field(default_factory=dict)      # step: how many books got something, and Counter of the fields
+    sites: Counter = field(default_factory=Counter)     # name of a site: how many books got something from it
+    covers: list = field(default_factory=list)      # (bytes before, bytes after) of every cover that was converted
+    moved: list = field(default_factory=list)       # how many chapters moved, for every book where some did
 
 
 @dataclass
@@ -66,12 +73,16 @@ def _copy(book):
 
 
 def run(books, plan, tools, stopped, tell):
-    """The Result of all steps. tell(step, how many books are done) says how far it is. Raises Cancelled."""
+    """The Result of all steps. tell(step, how many books are done, share) says how far it is, where the share
+    also counts a part of a book. Raises Cancelled."""
     result = Result([_copy(book) for book in books])
     for step in plan.steps:
-        tell(step, 0)
+        tell(step, 0, 0)
+        before = [State.of(book) for book in result.books]
         {NAMES: _names, LOOKUP: _online, COVERS: _covers, CHAPTERS: _chapters}[step](
-            result, plan, tools, stopped, lambda done, step=step: tell(step, done))
+            result, plan, tools, stopped, lambda done, share=None, step=step: tell(step, done, done / len(books) if share is None else share))
+        changed = [Step([(None, old, new)]).fields() for old, book in zip(before, result.books) if (new := State.of(book)) != old]
+        result.fields[step] = len(changed), Counter(name for names in changed for name in names)
     return result
 
 
@@ -100,7 +111,8 @@ def _online(result, plan, tools, stopped, tell):
         _go_on(stopped)
         book = result.books[number]
         try:
-            said = _look_up(book, plan, stopped)
+            said, sites = _look_up(book, plan, stopped)
+            result.sites.update(sites)
         except lookup.Stopped:
             raise engine.Cancelled() from None
         except Exception as error:      # the other books can still be found
@@ -117,17 +129,17 @@ def _online(result, plan, tools, stopped, tell):
 
 
 def _look_up(book, plan, stopped):
-    """Fills in what is clear. Gives what somebody has to look at, or an empty text."""
+    """Fills in what is clear. Gives what somebody has to look at, or an empty text, and the sites that something is from."""
     answer = look(plan.source, book, plan.region, stopped)
     if answer is None:
-        return f"{plan.source.name} found nothing."
+        return f"{plan.source.name} found nothing.", ()
     offer = offered(answer, book, [one.name for one in plan.fields], plan.rules, plan.taste)
     if not offer:
-        return ""
+        return "", ()
     if not answer.clear:
         about = ", ".join(filter(None, map(answer.result.values.get, ("title", "author", "narrator"))))
         return (f"There is no clear match on {plan.source.name}. The best one is {lookup.score(answer.result, book):.0%}: "
-                f"{about}.")
+                f"{about}."), ()
     cover, said = None, ""
     if offer.pictured:
         try:
@@ -140,15 +152,18 @@ def _look_up(book, plan, stopped):
             cover, said = None, "The cover that was found could not be loaded."
     for name, text in offer.values.items():
         book.set(name, text)
+    used = {*offer.values}
     if cover:
         book.set_cover(cover)
+        used.add(COVER)
     if offer.chapters:
         names = offer.chapters
         try:
             Choice(chapters=names.names, starts=names.starts or None).use_chapters(book)
+            used.add(CHAPTER_NAMES)
         except ValueError as error:
             said = f"{said} The chapters that were found do not fit. {error}".strip()
-    return said
+    return said, {offer.sites.get(name) or plan.source.name for name in used}
 
 
 def _covers(result, plan, tools, stopped, tell):
@@ -161,6 +176,7 @@ def _covers(result, plan, tools, stopped, tell):
                 new = cover_options.convert(old, *plan.cover)
                 if new != old and Found(None, len(old), new, cover_options.can_stay(old)).worth_it:
                     book.set_cover(new)
+                    result.covers.append((len(old), len(new)))
         except engine.Cancelled:
             raise
         except Exception as error:      # a broken file must not keep the others from being read
@@ -170,33 +186,39 @@ def _covers(result, plan, tools, stopped, tell):
 
 def _chapters(result, plan, tools, stopped, tell):
     tools = tools.until(stopped)
+    # Only reading the sound takes long, so the longest books count most, and one that was read before does not.
+    work = [book.duration if len(book.chapters) > 1 and kept_pauses.load(book) is None else 0 for book in result.books]
+    total, before = sum(work), 0
     for number, book in enumerate(result.books):
         _go_on(stopped)
         if len(book.chapters) > 1:
             try:
-                pauses = kept_pauses.of(book, tools, lambda share: tell(number + share))
+                pauses = kept_pauses.of(book, tools, lambda share: tell(
+                    number, (before + share * work[number]) / total if total else None))
                 new, moved, _, remark, good = snapped(book, pauses)
                 if not good or remark and not moved:
                     result.remarks.append((number, Remark("snapping", f"The chapters were not snapped to pauses. {remark}",
                                                           SNAP)))
                 elif moved:
                     book.set_chapters(new.chapters)
+                    result.moved.append(moved)
                     book.unsure = dict(new.doubts)
                 else:           # they were right already, also those that came from a site
                     book.unsure = {start: why for start, old in book.doubts.items()
                                    if (why := chapter_fit.without_these(old))}
             except (engine.ConversionError, OSError, ValueError) as error:
                 result.remarks.append((number, Remark("snapping", f"The pauses could not be found. {error}", SNAP)))
-        tell(number + 1)
+        before += work[number]
+        tell(number + 1, before / total if total and number + 1 < len(work) else None)
 
 
 class PrepareDialog(QDialog):
     """apply() changes the books, after the work came to its end. Until then nothing has changed.
 
-    The ticks are remembered, and then it starts by itself.
+    The ticks are remembered. It only starts with the button, because another selection can need other steps.
     """
 
-    told = Signal(int, str, float)          # the number of the work, a step and how many books are done
+    told = Signal(int, str, int, float)     # the number of the work, a step, how many books are done, and the share
 
     def __init__(self, books, fields, online, tools, parent=None):
         super().__init__(parent)
@@ -213,19 +235,22 @@ class PrepareDialog(QDialog):
         ready = {NAMES: "", LOOKUP: "" if self.places else "There are no sites to look books up at yet.",
                  COVERS: "" if tools else "This needs ffmpeg.", CHAPTERS: "" if tools else "This needs ffmpeg."}
         self.chosen = {*STEPS} if chosen is None else chosen       # also those that cannot be done now
-        self.ticks, self.notes, self.buttons = {}, {}, {}
+        self.ticks, self.notes, self.bars, self.buttons = {}, {}, {}, {}
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(16)
         for row, (step, label) in enumerate(STEPS.items()):
-            tick, note = QCheckBox(label), QLabel()
+            tick, note, bar = QCheckBox(label), QLabel(), ProgressBar()
             note.setTextFormat(Qt.PlainText)
+            bar.setAccessibleName(f"Progress: {label}")
             tick.setEnabled(not ready[step])
             tick.setChecked(not ready[step] and step in self.chosen)
             tick.clicked.connect(lambda on, step=step: self._choose(step, on))
-            self.ticks[step], self.notes[step] = tick, note
+            self.ticks[step], self.notes[step], self.bars[step] = tick, note, bar
             grid.addWidget(tick, row, 0)
             grid.addWidget(note, row, 1)
+            grid.addWidget(bar, row, 1)         # it takes the place of the note
+            grid.setRowMinimumHeight(row, 26)
         self.not_ready = ready
         last = name_parser.modern(settings.store.value("Prepare/pattern", "", str)) if settings.store is not None else ""
         self.pattern = last if self._fits_all(last) else ""      # one of another series would read nonsense
@@ -241,7 +266,7 @@ class PrepareDialog(QDialog):
         about = QLabel("Every book gets the ticked steps, in this order. Only what is sure is used. Afterwards you see what "
                        "still needs a look. Undo takes all of it back at once, and the original files stay as they are.",
                        wordWrap=True)
-        self.bar, self.status = ProgressBar(10), QLabel(wordWrap=True)
+        self.status = QLabel(wordWrap=True)
         self.start_button, self.stop_button, self.close_button = (QPushButton(text) for text in ("Start", "Stop", "Cancel"))
         self.start_button.setDefault(True)
         self.start_button.clicked.connect(self.start)
@@ -256,13 +281,10 @@ class PrepareDialog(QDialog):
         layout.addSpacing(6)
         layout.addLayout(grid)
         layout.addStretch()
-        layout.addWidget(self.bar)
         layout.addLayout(bottom)
         self.resize(760, 300)
         settings.keep_size(self, "prepare")
         self._running(False)
-        if chosen and self._steps():
-            self.start()
 
     # ---- what to do
 
@@ -277,6 +299,10 @@ class PrepareDialog(QDialog):
     def source(self):
         return self.places.get(self.online.source) or next(iter(self.places.values()), None)
 
+    def _site_text(self):
+        possible = getattr(self.source, "possible", None)
+        return self.source.name + (f" ({len(self.source.sources)} of {len(possible)})" if possible else "")
+
     def _cover_text(self):
         kind, quality, longest = CoverOptions(False, False, USUAL).choice()
         size = f"At most {longest} pixels" if longest else "The same size"
@@ -285,7 +311,7 @@ class PrepareDialog(QDialog):
     def _show_notes(self, *_):
         """What every step will do, with the settings that it has now."""
         notes = {NAMES: f"{self.pattern or 'Automatic'}. Only empty fields are filled.",
-                 LOOKUP: f"{self.source.name}. {about_rules(self.online.rules, self.fields)}" if self.source else "",
+                 LOOKUP: f"{self._site_text()}. {about_rules(self.online.rules, self.fields)}" if self.source else "",
                  COVERS: f"{self._cover_text()}.", CHAPTERS: "Not where a chapter would move far."}
         for step, note in self.notes.items():
             note.setText(self.not_ready[step] or notes[step])
@@ -320,12 +346,17 @@ class PrepareDialog(QDialog):
 
     # ---- the work
 
+    def _show_bar(self, step, on):
+        self.bars[step].setVisible(on)
+        self.notes[step].setVisible(not on)
+
     def _running(self, on):
         for step, tick in self.ticks.items():
             tick.setEnabled(not on and not self.not_ready[step])
             if step in self.buttons:
                 self.buttons[step].setEnabled(not on and not self.not_ready[step])
-        self.bar.setVisible(on)
+        for step in STEPS:
+            self._show_bar(step, False)
         self.stop_button.setVisible(on)
         self.start_button.setVisible(not on)
         self.start_button.setEnabled(bool(self._steps()))
@@ -345,7 +376,8 @@ class PrepareDialog(QDialog):
                     self.fields, dict(self.online.rules), copy.deepcopy(self.online.taste),
                     CoverOptions(False, False, USUAL).choice())
         self.before = [State.of(book) for book in self.books]
-        self.progress = dict.fromkeys(steps, 0)
+        self.progress = {}          # step: (books done, share)
+        self.began, self.shows_left = {}, set()
         for step in STEPS:
             self.notes[step].setText("Waits" if step in steps else "")
         self._running(True)
@@ -353,23 +385,28 @@ class PrepareDialog(QDialog):
         number, tools = self.work.number + 1, self.tools
 
         def job(stopped, _):
-            def tell(step, done):
+            def tell(step, done, share):
                 if not stopped.is_set():
                     try:
-                        self.told.emit(number, step, done)
+                        self.told.emit(number, step, done, share)
                     except RuntimeError:
                         pass            # the window is gone
             return run(self.books, plan, tools, stopped, tell)
         journal.say(f"Preparing {journal.books(len(self.books))}: {', '.join(STEPS[step] for step in steps)}")
         self.work.start(job, self._finished)
 
-    def _told(self, number, step, done):
+    def _told(self, number, step, done, share):
         if number != self.work.number or not self.work.busy:
             return
-        count = len(self.books)
-        self.progress[step] = max(done, self.progress[step])       # several books are looked up at the same time
-        self.notes[step].setText("Done" if self.progress[step] >= count else f"{int(self.progress[step])} of {count}")
-        self.bar.show_parts([(part, count) for part in self.progress.values()])
+        now, count = time.monotonic(), len(self.books)
+        self.began.setdefault(step, now)
+        # Several books are looked up at the same time, so an older answer can come last.
+        done, share = self.progress[step] = tuple(map(max, self.progress.get(step, (0, 0)), (done, share)))
+        left = time_left(now - self.began[step], share, step in self.shows_left)
+        if left:
+            self.shows_left.add(step)
+        self.bars[step].show_parts([(share, 1)], "Done" if done >= count else f"{done} of {journal.books(count)}. {left}".strip())
+        self._show_bar(step, True)
 
     def _finished(self, result, problem):
         if problem:
@@ -387,23 +424,39 @@ class PrepareDialog(QDialog):
 
     def apply(self):
         """Gives the numbers of the books that are different now. remarks and said are about what was done."""
-        counted, changed = Counter(), []
+        changed = []
         for number, (book, before, new) in enumerate(zip(self.books, self.before, self.result_of.books)):
             now = State.of(new)
             if now != before:
                 change(book, before, now)
                 changed.append(number)
-                counted.update(Step([(None, before, now)]).fields())
         self.remarks = [(self.books[number], remark) for number, remark in self.result_of.remarks]
-        what = ", ".join(f"{WRITTEN.get(name, name)} ({count})" for name, count in counted.items())
-        self.said = (f"{len(changed)} of {journal.books(len(self.books))} changed: {what}. Undo takes all of it back at once."
-                     if changed else "Nothing had to change.")
+        self.said = "\n".join([*(f"{STEPS[step]}: {self._summary(step)}" for step in self.result_of.fields),
+                               "Undo takes all of it back at once." if changed else "Nothing had to change."])
         if self.result_of.problems:
             self.said += "\nNot every site answered each time. " + " ".join(self.result_of.problems.values())
-        journal.say(self.said)
+        for line in self.said.splitlines():
+            journal.say(line)
         for book, remark in self.remarks:
             journal.say(f"  {title_of(book)}: {remark.text}", True)
         return changed
+
+    def _summary(self, step):
+        """What a step did, in a sentence."""
+        result = self.result_of
+        count, fields = result.fields[step]
+        if step == COVERS and result.covers:
+            was, new = (size_text(sum(sizes)) for sizes in zip(*result.covers))
+            return f"{len(result.covers)} cover{'s' if len(result.covers) > 1 else ''}, {was} became {new}."
+        if step == CHAPTERS and result.moved:
+            total = sum(result.moved)
+            return f"{total} chapter{'s' if total > 1 else ''} moved in {journal.books(len(result.moved))}."
+        if step in (COVERS, CHAPTERS) or not count:
+            return {NAMES: "nothing new.", LOOKUP: "nothing new.", COVERS: "no cover got clearly smaller.",
+                    CHAPTERS: "no chapter moved."}[step]
+        what = ", ".join(f"{WRITTEN.get(name, name)} ({number})" for name, number in fields.items())
+        sites = f" from {journal.listed([name for name, _ in result.sites.most_common()], 4)}" if step == LOOKUP else ""
+        return f"{count} of {journal.books(len(self.books))} got something{sites}: {what}."
 
     def done(self, result):
         self.work.stop()
@@ -424,18 +477,30 @@ class LookupRules(QDialog):
             self.place.setItemData(self.place.count() - 1, wrap(one.about), Qt.ToolTipRole)
         self.place.setCurrentText(source.name)
         self.place.activated.connect(self._other_place)
+        self.which = SitesButton(online, self._other_sites)
         self.note = QLabel(wordWrap=True)
         box = QDialogButtonBox(QDialogButtonBox.Close)
         box.rejected.connect(self.reject)
+        top = QHBoxLayout()
+        top.addWidget(self.place, 1)
+        top.addWidget(self.which)
         layout = self.inside = QVBoxLayout(self)
-        layout.addWidget(self.place)
+        layout.addLayout(top)
         layout.addWidget(self.note)
         layout.addWidget(box)
         self.resize(430, 680)
-        self._show_table()
+        self._show_place()
 
     def _other_place(self):
         self.online.source = self.place.currentText()
+        self._show_place()
+
+    def _other_sites(self):
+        self.which.use()
+        self._show_table()
+
+    def _show_place(self):
+        self.which.show_source(self.places[self.place.currentText()])
         self._show_table()
 
     def _show_table(self):

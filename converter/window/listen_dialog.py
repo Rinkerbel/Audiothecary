@@ -20,6 +20,7 @@ from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.live import Live
 from converter.window.models_window import ModelsWindow
+from converter.window.progress import time_left
 from converter.window.table import clock
 from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import wrap
@@ -125,24 +126,6 @@ def minutes(low, high):
 
 def _minutes(count):
     return f"{count} minute{'' if count == 1 else 's'}"
-
-
-def time_left(spent, share, shown=False):
-    """What is left of this step, going by what it took so far. Nothing if it is too early to say, or almost done.
-
-    shown says whether there is a time already. If not, a step that ends soon does not get one any more.
-    """
-    if spent < 3 or not 0.05 <= share < 1:
-        return ""
-    left = spent * (1 - share) / share
-    if left < (5 if shown else 15):
-        return ""
-    seconds, whole = 5 * round(left / 5), round(left / 60)
-    if seconds < 60:
-        return f"About {seconds} seconds left."
-    if whole < 60:
-        return f"About {whole} minute{'s' if whole > 1 else ''} left."
-    return f"About {whole // 60} h {whole % 60:02} min left."
 
 
 READING = "Reading the book to find its pauses"

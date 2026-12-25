@@ -101,43 +101,76 @@ def check(pattern, books):
             raise ValueError(f"{name} is not known.")
 
 
-def compile_pattern(pattern):
-    """The expression for a pattern such as {author} - {title}. A / stands for a folder.
+def compile_pattern(pattern, alike=False):
+    """The expression for a pattern such as {author} - {title}, with a group for every field in it. A / stands for a folder.
 
-    Raises ValueError with what is wrong with it.
+    A field can be there more than once. With alike, it only fits if it says the same everywhere. Raises ValueError with what
+    is wrong with the pattern.
     """
     pattern = modern(pattern)
     used = [name.casefold() for name in _FIELD.findall(pattern) if name.casefold() != "skip"]
     if not used:
         raise ValueError("The pattern needs a field, such as {title}.")
-    if len(set(used)) < len(used):
-        raise ValueError("Every field can be there once.")
     if re.search(rf"{_FIELD.pattern}{_FIELD.pattern}", pattern, re.IGNORECASE):
         raise ValueError("There must be something between two fields.")
-    text = ""
+    text, groups = "", {}
     for number, piece in enumerate(_FIELD.split(pattern.strip().strip("/\\"))):
         if number % 2:          # the name of a field
-            name = piece.casefold()
-            text += r"([^/]+?)" if name == "skip" else rf"(?P<{name}>{_SHAPES.get(name, '[^/]+?')})"
+            name, place = piece.casefold(), number // 2 + 1
+            text += rf"(\{groups[name]})" if alike and name in groups else f"({_SHAPES.get(name, '[^/]+?')})"
+            if name != "skip":
+                groups.setdefault(name, place)
         else:
             text += re.sub(r"(?:\\ )+", r"\\s+", re.escape(piece.replace("\\", "/")))
     return re.compile(text, re.IGNORECASE)
 
 
+def _bare(text):
+    """What counts when two values are compared: not the capitals, signs and spaces, and 02 is 2."""
+    return re.sub(r"\b0+(?=\d)", "", _simple(text)) or text.casefold().strip()
+
+
+def _unwrapped(name, text):
+    """{Some One} without its brackets. A title or series can have round and square ones of its own."""
+    kinds = r"\{([^{}]+)\}" if name in ("title", "series") else r"\{([^{}]+)\}|\[([^\[\]]+)\]|\(([^()]+)\)"
+    match = re.fullmatch(kinds, text.strip())
+    return next(filter(None, match.groups())) if match else text
+
+
+def _read(book, pattern):
+    """Name of a place in the pattern: what the name of this book has there, more than one if they differ."""
+    parts, names = all_levels(book)[-depth(pattern):], [name.casefold() for name in _FIELD.findall(modern(pattern))]
+    forms = "/".join(parts), "/".join(map(_tidy, parts))
+    # A name can often be split in several ways, so the one where everything agrees comes first.
+    for expression in (compile_pattern(pattern, True), compile_pattern(pattern)):
+        if match := next(filter(None, map(expression.fullmatch, forms)), None):
+            found = {}
+            for name, text in zip(names, match.groups()):
+                values = found.setdefault(name, [])
+                if name != "skip" and _bare(text := _tidy(_unwrapped(name, text))) not in map(_bare, values):
+                    values.append(text)
+            return found
+    return {}
+
+
 def with_pattern(book, pattern):
-    """Field: text for a book whose name has this form, or nothing."""
-    expression = compile_pattern(pattern)
-    parts = all_levels(book)[-depth(pattern):]
-    match = expression.fullmatch("/".join(parts)) or expression.fullmatch("/".join(map(_tidy, parts)))
-    if not match:
+    """Field: text for a book whose name has this form, or nothing. It does not fit if a field has two values."""
+    found = _read(book, pattern)
+    if any(len(values) > 1 for values in found.values()):
         return {}
-    return _checked({PLACES[name]: _tidy(text) for name, text in match.groupdict().items()})
+    return _checked({PLACES[name]: values[0] for name, values in found.items() if values})
+
+
+def clashes(book, pattern):
+    """Field: its values, for those that say something else in another place of the name."""
+    return {PLACES[name]: values for name, values in _read(book, pattern).items() if len(values) > 1}
 
 
 def mark(text, pattern, start, end, name):
     """The pattern with one more field: the part of the name from start to end. text is what shown gives.
 
-    The fields that the pattern already finds in this name stay, unless they are in the same place.
+    The fields that the pattern already finds in this name stay, unless they are in the same place. The same field can be there
+    twice if it says the same. If not, the new place is the right one.
     """
     chosen = text[start:end]
     start += chosen.rfind("/") + 1          # a field is in one level
@@ -155,7 +188,8 @@ def mark(text, pattern, start, end, name):
             match = None
         for number, old in enumerate(_FIELD.findall(modern(pattern)) if match else (), 1):
             first, last = (before + place for place in match.span(number))
-            if (last <= start or first >= end) and (old.casefold() == "skip" or old.casefold() != name):
+            same = name != "skip" and old.casefold() == name
+            if (last <= start or first >= end) and (not same or _bare(text[first:last]) == _bare(text[start:end])):
                 fields.append((first, last, old.casefold()))
     levels, place = [], 0
     for level in text.split("/"):

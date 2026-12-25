@@ -73,7 +73,7 @@ def test_patterns():
     assert name_parser.modern("{series} {part:00} - {Part:000}") == "{series} {part} - {part}"
     with pytest.raises(ValueError, match="{part:x} is not known"):
         name_parser.check("{part:x} - {title}", [book])
-    for wrong in ("{tittle}", "{title}{author}", "{title}%author%", "{title} %Title%", "nothing", "{skip}"):
+    for wrong in ("{tittle}", "{title}{author}", "{title}%author%", "nothing", "{skip}"):
         with pytest.raises(ValueError):
             name_parser.compile_pattern(wrong)
 
@@ -115,7 +115,14 @@ def test_a_pattern_from_a_file_name(window):
     # It is offered first the next time.
     again = FillDialog(lanterns(), window)
     again._fill_menu()
-    assert "4 of 4. Author: Some Writer, Series: Lantern: Nights, Part: 1" in again.fitting.menu().actions()[2].text()
+    menu = again.fitting.menu()
+    assert [menu.table.item(1, column).text() for column in range(3)] == [
+        "{author}/{series}, Vol. {part} [{skip}]", "4 of 4", "Author: Some Writer, Series: Lantern: Nights, Part: 1"]
+    assert not again.pattern.text()
+    assert menu.sizeHint().width() < sum(menu.table.sizeHintForColumn(column) for column in range(3)) + 60
+    menu.take(1)
+    assert again.pattern.text() == "{author}/{series}, Vol. {part} [{skip}]"
+    menu.take(0)
     assert not again.pattern.text()
 
 
@@ -123,7 +130,8 @@ def test_a_pattern_from_a_file_name(window):
     ("", "Tales 1", "title", "A Writer - {title}"),
     ("{author} - Tales 1", "Tales", "series", "{author} - {series} 1"),
     ("{author} - {title}", "Tales", "series", "{author} - {series} 1"),         # it takes the place of the title
-    ("{title} - Tales 1", "Tales 1", "title", "A Writer - {title}"),            # every field is there once
+    ("{title} - Tales 1", "Tales 1", "title", "A Writer - {title}"),            # another title, so it moves
+    ("{author} - Tales 1", "Writer", "author", "A {author} - Tales 1"),
     ("", "Some", "author", "{author} Folder/{skip}/{skip}"),
     ("{author} Folder/{skip}/{skip}", " Tales 1", "title", "{author} Folder/{skip}/A Writer - {title}"),
     ("{title} by {author}", "A Writer", "author", "{author} - Tales 1"),        # a pattern for other names
@@ -133,6 +141,42 @@ def test_marking_a_part_of_a_name(pattern, chosen, name, wanted):
     text = "Some Folder/Deep/A Writer - Tales 1"
     start = text.index(chosen)
     assert name_parser.mark(text, pattern, start, start + len(chosen), name) == wanted
+
+
+@pytest.mark.parametrize("name, pattern, wanted", [
+    ("Tales/TALES 02 - The Tale", "{series}/{series} {part} - {title}", {"series": "Tales", "part": "2", "title": "The Tale"}),
+    ("02 - Tales 2", "{part} - {series} {part}", {"part": "2", "series": "Tales"}),
+    ("02 - Tales 3", "{part} - {series} {part}", {}),
+    ("Tales - Other 1", "{series} - {series} {part}", {}),
+    ("A B - C - A B", "{series} - {title} - {series}", {"series": "A B", "title": "C"}),
+    ("A - B - C - A - B", "{series} - {title} - {series}", {"series": "A - B", "title": "C"}),      # another split agrees
+    ("Tale {Cliff Kirk}", "{title} {{narrator}}", {"title": "Tale", "narrator": "Cliff Kirk"}),
+    ("Tale {Cliff Kirk}", "{title} {narrator}", {"title": "Tale", "narrator": "Cliff Kirk"}),
+    ("{Cliff Kirk} - Tale", "{narrator} - {title}", {"title": "Tale", "narrator": "Cliff Kirk"}),
+    ("A Writer - [Tale]", "{author} - {title}", {"author": "A Writer", "title": "[Tale]"})])
+def test_a_field_more_than_once_and_brackets(name, pattern, wanted):
+    assert name_parser.with_pattern(named(name), pattern) == wanted
+
+
+def test_values_that_clash_are_shown(window):
+    books = [named("Tales/Tales 1"), named("Tales/Tells 2")]
+    dialog = FillDialog(books, window, pattern="{series}/{series} {part}")
+    assert "fits 1 of 2" in dialog.about.text() and "two values" in dialog.about.text()
+    assert dialog.table.item(1, 1).text() == "“Tales” or “Tells”" and {offer.book for offer in dialog.chosen()} == {books[0]}
+    dialog.reject()
+
+
+@pytest.mark.parametrize("selected", ["Cliff Kirk", "{Cliff Kirk}"])
+def test_a_name_in_curly_brackets_can_be_selected(window, selected):
+    books = [named("Tales 1 {Cliff Kirk}"), named("Tales 2 {Ann Lee}")]
+    dialog = FillDialog(books, window)
+    for text, name in (("Tales", "series"), ("1", "part"), (selected, "narrator")):
+        dialog.names[0].setSelection(dialog.names[0].text().rindex(text), len(text))
+        dialog.put(name)
+        dialog.refresh()
+    fill.apply(dialog.chosen())
+    assert [(book.series, book.part, book.narrator) for book in books] == [
+        ("Tales", "1", "Cliff Kirk"), ("Tales", "2", "Ann Lee")]
 
 
 def test_only_one_part_is_selected(window):
@@ -682,7 +726,7 @@ def test_names_and_tags_go_both_ways():
     for name, value in {"title": "The Tale", "author": "Some One", "series": "Tales", "part": "2", "narrator": "Ray Porter",
                         "DATE": "2012", "ASIN": "B012345678"}.items():
         book.set(name, value)
-    for pattern in [*naming.FILE_NAMES, "{author} - {series}, Vol. {part} - {title} ({year}) [{asin}] {{narrator}}"]:
+    for pattern in [*naming.FILE_NAMES, "{series} {part} - {series} - {title} {{narrator}}", "{title} {{narrator}} ({series} {part})", "{author} - {series}, Vol. {part} - {title} ({year}) [{asin}] {{narrator}}"]:
         made = named(naming.file_name(pattern, book, "x"))
         read = name_parser.with_pattern(made, pattern)
         assert read and all(book.get(name) == value or name == "DATE" for name, value in read.items()), pattern

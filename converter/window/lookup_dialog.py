@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit,
     QPushButton, QSizePolicy, QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton,
-    QVBoxLayout, QWidget, QWidgetAction,
+    QVBoxLayout, QWidget,
 )
 
 from converter import journal
@@ -26,6 +26,7 @@ from converter.online import combine, lookup
 from converter.window import check_window, widgets
 from converter.window.batch_dialog import BatchDialog
 from converter.window.cover_options import CoverOptions
+from converter.window.sites_button import SitesButton
 from converter.window.source_dialog import open_sources
 from converter.window.table import clock, natural
 from converter.window.theme import follow
@@ -286,10 +287,7 @@ class LookupDialog(QDialog):
         self.place.setCurrentIndex(max(0, self.place.findText(self.online.source)))
         self.place.currentIndexChanged.connect(self._other_source)
         self.region.activated.connect(lambda _: self._other_region())
-        self.which = QPushButton()
-        self.which.setAutoDefault(False)
-        self.which.setMenu(QMenu(self.which))
-        self.which.menu().aboutToHide.connect(self._other_sites)
+        self.which = SitesButton(self.online, self._other_sites)
         self.go = QPushButton("Search")
         self.go.clicked.connect(self.search)
         line = QHBoxLayout()
@@ -589,20 +587,7 @@ class LookupDialog(QDialog):
         self.region.setVisible(bool(self.source.regions))
 
     def _list_sites(self):
-        """The boxes for the sites to ask together. The menu stays open until all are chosen."""
-        menu, several = self.which.menu(), hasattr(self.source, "possible")
-        menu.clear()
-        self.boxes = {}
-        for name in self.source.possible if several else ():
-            box = self.boxes[name] = QCheckBox(name)
-            box.setContentsMargins(8, 2, 8, 2)
-            box.setChecked(name in self.source.sources)
-            box.toggled.connect(self._keep_enough)
-            action = QWidgetAction(menu)
-            action.setDefaultWidget(box)
-            menu.addAction(action)
-        self.which.setVisible(several)
-        self._keep_enough()
+        self.which.show_source(self.source)
         self._list_preferred()
 
     def _is_several(self):
@@ -649,23 +634,11 @@ class LookupDialog(QDialog):
             if self.names_from.currentData() != was:
                 self._load_names(result)
 
-    def _keep_enough(self, *_):
-        """Fewer than two are no combination, so the last ones cannot be left out."""
-        chosen = [box for box in self.boxes.values() if box.isChecked()]
-        for box in self.boxes.values():
-            box.setEnabled(not box.isChecked() or len(chosen) > combine.FEWEST)
-        self.which.setText(f"{len(chosen)} of {len(self.boxes)}")
-
     def _other_sites(self):
-        """The menu was closed. Another choice starts a new search."""
-        chosen = {name for name, box in self.boxes.items() if box.isChecked()}
-        if not chosen or chosen == set(self.source.sources):
-            return
+        """Another choice of sites starts a new search."""
         text = self._typed()
         self._leave()
-        # A source that is not there now, such as one without its key, stays as it was.
-        self.online.left_out = (self.online.left_out - set(self.boxes)) | (set(self.boxes) - chosen)
-        self.source.leave_out(self.online.left_out)
+        self.which.use()
         self._list_regions()
         self._arrive(text)
 

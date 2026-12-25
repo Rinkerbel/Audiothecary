@@ -1,8 +1,12 @@
 """Prepare: all steps for many books in one go."""
 
 import shutil
+import threading
+from types import SimpleNamespace
 
 import pytest
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel
 
 from test_app import drop, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
@@ -75,6 +79,11 @@ def test_everything_in_one_go(window, three, monkeypatch):  # noqa: F811
     remarks = [(book, remark.field) for book, remark in seen["dialog"].more]
     assert remarks == [(unclear, "online")]
     assert "no clear match" in seen["dialog"].more[0][1].text
+    said = [label.text() for label in seen["dialog"].findChildren(QLabel) if "Undo takes" in label.text()][0].splitlines()
+    assert said[0] == "Fill in from files: 3 of 3 books got something: author (3)."
+    assert said[1] == "Look up online: 2 of 3 books got something from Shop: narrator (2), publisher (2), cover (2)."
+    assert said[2].startswith("Convert or shrink covers: 2 covers, ") and " became " in said[2]
+    assert said[3] == "Snap chapters to pauses: 6 chapters moved in 3 books." and len(said) == 5
     # One step, and nothing in the files.
     assert len(window.history.done) == steps + 1
     window.undo()
@@ -82,7 +91,7 @@ def test_everything_in_one_go(window, three, monkeypatch):  # noqa: F811
     assert [digest(row.book.path) for row in three] == files
 
 
-def test_it_starts_by_itself_with_the_ticks_of_last_time(window, three):  # noqa: F811
+def test_it_keeps_the_ticks_and_never_starts_by_itself(window, three):  # noqa: F811
     books = [row.book for row in three]
     dialog = PrepareDialog(books, window.fields, window.lookup, TOOLS, window)
     assert not dialog.work.busy
@@ -90,8 +99,20 @@ def test_it_starts_by_itself_with_the_ticks_of_last_time(window, three):  # noqa
         dialog.ticks[step].click()
     dialog.start()
     wait(lambda: not dialog.work.busy)
-    again = PrepareDialog(books, window.fields, window.lookup, TOOLS, window)
-    assert again.work.busy and not again.ticks[NAMES].isChecked() and again.ticks[LOOKUP].isChecked()
+    dialog.apply()
+    again = PrepareDialog(books, window.fields, window.lookup, TOOLS, window)       # nothing is left to do
+    again.start()
+    wait(lambda: not again.work.busy)
+    again.apply()
+    assert again.said.splitlines()[-1] == "Nothing had to change." and "no chapter moved." in again.said
+    assert "Look up online: nothing new." in again.said and "Fill in" not in again.said
+    # Another selection after a run that was finished.
+    again = PrepareDialog(books[1:], window.fields, window.lookup, TOOLS, window)
+    again.show()
+    QTest.qWait(50)
+    assert not again.work.busy and again.start_button.isVisibleTo(again) and not again.ticks[NAMES].isChecked() and again.ticks[LOOKUP].isChecked()
+    again.start_button.click()
+    assert again.work.busy
     again.stop()
     assert "Nothing was changed" in again.status.text() and again.start_button.isVisibleTo(again)
     # What cannot be done now is ticked again when it can.
@@ -108,7 +129,7 @@ def test_stopping_changes_nothing(window, three, monkeypatch):  # noqa: F811
     window.lookup.sources, window.lookup.source = {"Slow": slow}, "Slow"
     dialog = PrepareDialog([row.book for row in three], window.fields, window.lookup, TOOLS, window)
     dialog.start()
-    wait(lambda: dialog.notes[LOOKUP].text().startswith("0 of"))
+    wait(lambda: dialog.bars[LOOKUP].text.startswith("0 of"))
     dialog.stop_button.click()
     assert not dialog.work.busy and [row.book.tags for row in three] == before
 
@@ -196,3 +217,53 @@ def test_how_the_names_are_read_can_be_changed(window, three, monkeypatch):  # n
     assert PrepareDialog(books, window.fields, window.lookup, TOOLS, window).pattern == dialog.pattern
     books[0].path = books[0].path.with_name("Other.m4b")
     assert not PrepareDialog(books, window.fields, window.lookup, TOOLS, window).pattern
+
+
+def test_every_step_says_how_far_it_is(window, three, monkeypatch):  # noqa: F811
+    books, clock = [row.book for row in three], [0.0]
+    books[2].duration = 6 * books[0].duration
+    monkeypatch.setattr(prepare_dialog, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(prepare_dialog.kept_pauses, "load", lambda book: [] if book.path == books[1].path else None)
+    seen, begun, waits = [], threading.Event(), threading.Event()
+
+    def slowly(book, tools, progress):
+        begun.wait(20)
+        clock[0] += 20
+        progress(0.5)
+        if book.path == books[2].path:
+            waits.wait(20)
+        return [Pause(150, 150.4)]
+    monkeypatch.setattr(kept_pauses, "of", slowly)
+    dialog = PrepareDialog(books, window.fields, window.lookup, TOOLS, window)
+    for step in (NAMES, LOOKUP, COVERS):
+        dialog.ticks[step].click()
+    dialog.told.connect(lambda number, step, done, share: seen.append((step, done, round(share, 2))))
+    dialog.start()
+    bar = dialog.bars[prepare_dialog.CHAPTERS]
+    wait(lambda: bar.isVisibleTo(dialog))
+    begun.set()
+    wait(lambda: (prepare_dialog.CHAPTERS, 2, 0.57) in seen and bar.share() > 0.5)
+    # The first is a seventh of the sound that has to be read, and the second was read before.
+    assert [entry[1:] for entry in seen] == [(0, 0), (0, 0.07), (1, 0.14), (1, 0.14), (2, 0.14), (2, 0.57)]
+    assert bar.isVisibleTo(dialog) and bar.text.startswith("2 of 3 books. About") and "left" in bar.text
+    assert not dialog.bars[LOOKUP].isVisibleTo(dialog)
+    waits.set()
+    wait(lambda: not dialog.work.busy)
+    assert bar.text == "Done" and bar.share() == 1
+
+
+def test_the_sites_to_ask_can_be_chosen(window, three):  # noqa: F811
+    books, online = [row.book for row in three], window.lookup
+    online.sources = {name: Site(name, (600, TALE)) for name in ("One", "Two", "Three")}
+    online.source, online.left_out = "Several sites", set()
+    dialog = PrepareDialog(books, window.fields, online, TOOLS, window)
+    assert dialog.notes[LOOKUP].text().startswith("Several sites (3 of 3). ")
+    rules = LookupRules(dialog.places, dialog.source, dialog.fields, online, dialog)
+    rules.which.boxes["Two"].setChecked(False)
+    rules.which.menu().aboutToHide.emit()
+    assert online.left_out == {"Two"} and "Two" not in rules.table.sites and rules.which.text() == "2 of 3"
+    dialog._show_notes()
+    assert dialog.notes[LOOKUP].text().startswith("Several sites (2 of 3). ") and set(dialog.source.sources) == {"One", "Three"}
+    rules.place.setCurrentText("One")
+    rules.place.activated.emit(rules.place.currentIndex())
+    assert not rules.which.isVisibleTo(rules)

@@ -25,6 +25,24 @@ def sections(parts, width):
     return found
 
 
+def time_left(spent, share, shown=False):
+    """What is left of this step, going by what it took so far. Nothing if it is too early to say, or almost done.
+
+    shown says whether there is a time already. If not, a step that ends soon does not get one any more.
+    """
+    if spent < 3 or not 0.05 <= share < 1:
+        return ""
+    left = spent * (1 - share) / share
+    if left < (5 if shown else 15):
+        return ""
+    seconds, whole = 5 * round(left / 5), round(left / 60)
+    if seconds < 60:
+        return f"About {seconds} seconds left."
+    if whole < 60:
+        return f"About {whole} minute{'s' if whole > 1 else ''} left."
+    return f"About {whole // 60} h {whole % 60:02} min left."
+
+
 class ProgressBar(QWidget):
     def __init__(self, height=22):
         super().__init__()

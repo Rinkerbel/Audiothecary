@@ -650,10 +650,10 @@ def test_choosing_the_sites_to_combine(window):
     dialog.show()
     wait(lambda: dialog.results and not dialog.searching)
     assert dialog.which.text() == "2 of 3" and [site for site, _ in dialog.results[0].parts] == ["One", "Two"]
-    assert not dialog.boxes["One"].isEnabled()          # two are needed
-    dialog.boxes["Three"].setChecked(True)
-    dialog.boxes["One"].setChecked(False)
-    dialog._other_sites()
+    assert not dialog.which.boxes["One"].isEnabled()          # two are needed
+    dialog.which.boxes["Three"].setChecked(True)
+    dialog.which.boxes["One"].setChecked(False)
+    dialog.which.menu().aboutToHide.emit()
     wait(lambda: dialog.results and not dialog.searching)
     assert [site for site, _ in dialog.results[0].parts] == ["Two", "Three"]
     assert online.left_out == {"One", "Gone"}
