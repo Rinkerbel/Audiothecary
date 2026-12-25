@@ -13,6 +13,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
+from converter.audio import engine
 from converter.window.drawing import draw
 from converter.window.frames import Turning, is_calm
 from converter.window.progress import sections
@@ -330,7 +331,7 @@ def soften_selection(view):
 
 # ---------------------------------------------------------------- the status and the size of a book
 
-ICONS = {"Done": "good", "Tags updated": "good", "Already converted": "good", "Waiting": "waiting",
+ICONS = {"Done": "good", "Updated": "good", "Already converted": "good", "Waiting": "waiting",
          "Failed": "bad", "Not converted": "bad", "File not found": "bad", "Stopped": "stopped"}
 
 
@@ -407,7 +408,7 @@ def paint_status(painter, rect, row, palette, font, small, seen=lambda place, co
     if kind == "busy":
         seen(place, color)
     room = QRectF(rect).adjusted(side + 8, 0, 0, 0)
-    if row.running:
+    if row.running and row.status != engine.UPDATING:
         first, second = halves(room, metrics)
         words = row.status.split(", ")
         if len(words) == 1:             # a step such as joining the parts

@@ -56,7 +56,7 @@ class Row:
 
     @property
     def running(self):
-        return self.status.startswith("Converting") or self.status in engine.STAGES
+        return self.status.startswith("Converting") or self.status in (*engine.STAGES, engine.UPDATING)
 
     def edits(self):
         return ({name: list(values) for name, values in self.book.tags.items()},
@@ -185,7 +185,9 @@ def by_date(text):
 # a book that is fine needs no attention.
 GREEN, RED = QColor(40, 180, 90, 28), QColor(230, 60, 50, 28)
 MISSING = "File not found"
-ROW_COLORS = {"Done": GREEN, "Tags updated": GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
+UPDATED = "Updated"             # only the tags, in the converted file or in that of the book itself
+FINISHED = "Done", UPDATED
+ROW_COLORS = {"Done": GREEN, UPDATED: GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
               MISSING: RED}
 ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items() if color == RED}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled

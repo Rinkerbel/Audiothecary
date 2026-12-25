@@ -2,6 +2,8 @@
 
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 from mutagen.mp4 import MP4
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine
 from converter.audio.engine import OpusSettings, convert, read_book
+from converter.books import drives
 from test_app import drop, window  # noqa: F401  (fixture)
 from test_app import wait
 from test_engine import TOOLS, cover, digest, make_source  # noqa: F401  (fixture)
@@ -57,7 +60,7 @@ def test_all_converted_books(window, books, no_encoding):  # noqa: F811
     assert run(window) == ("Updated 1 book. 1 was already up to date. 1 has not been converted yet.")
     assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Tale"]
     assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
-    assert [by_name(window)[name].status for name in "abc"] == ["Done", "Done", "Ready"]
+    assert [by_name(window)[name].status for name in "abc"] == ["Updated", "Done", "Ready"]
     assert run(window) == ("Updated 0 books. 2 were already up to date. 1 has not been converted yet.")
     assert {path: digest(path) for path in books.glob("*.flac")} == before
     # An edit is taken over, also when books that are converted already would be encoded again.
@@ -177,7 +180,7 @@ def test_edits_go_into_the_file_itself(window, own, cover, chapters, no_encoding
     window._edited([row])
     assert window.update_button.isEnabled() and window.edits.edits
     assert run(window) == "Updated 1 book."
-    assert (row.status, row.book.title, row.book.is_edited()) == ("Tags updated", "New", False)
+    assert (row.status, row.book.title, row.book.is_edited()) == ("Updated", "New", False)
     assert not window.edits.edits and list(own.parent.iterdir()) == [own]
     assert (row.book.size, row.book.modified) == (own.stat().st_size, own.stat().st_mtime_ns) and size
     found = read_book(own, TOOLS)
@@ -222,4 +225,79 @@ def test_both_kinds_and_a_file_that_cannot_be_written(window, books, no_encoding
     assert read_book(books / "Converted" / "z.m4b", TOOLS).title == "New z"
     alone.chmod(0o644)
     run(window)
-    assert rows["own"].status == "Tags updated" and read_book(alone, TOOLS).title == "New own"
+    assert rows["own"].status == "Updated" and read_book(alone, TOOLS).title == "New own"
+
+
+# ---------------------------------------------------------------- several at the same time
+
+@pytest.fixture
+def many(tmp_path, window):  # noqa: F811
+    """Six finished books, all edited."""
+    folder = tmp_path / "many"
+    folder.mkdir()
+    first = make_source(folder, "0.m4b", [5], "aac", extra=["-metadata", "album=Tale", "-metadata", "artist=A B"])
+    (folder / "meta.txt").unlink()
+    for number in range(1, 6):
+        shutil.copy(first, folder / f"{number}.m4b")
+    drop(window, folder)
+    for number, row in enumerate(window.rows):
+        row.book.set("title", f"New {number}")
+    window._edited(window.rows)
+    return folder
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_several_at_once_only_on_a_fast_drive(window, many, monkeypatch, fast):  # noqa: F811
+    monkeypatch.setattr(drives, "is_fast", lambda folder: fast)
+    real, lock, now, most, paths, seen = engine.save_tags, threading.Lock(), [], [], [], []
+
+    def slow(book, tools):
+        with lock:
+            assert book.path not in now
+            now.append(book.path)
+            most.append(len(now))
+            paths.append(book.path)
+        time.sleep(0.15)
+        try:
+            if book.path.stem == "2":
+                raise engine.ConversionError("This one is broken.")
+            real(book, tools)
+        finally:
+            with lock:
+                now.remove(book.path)
+    monkeypatch.setattr(engine, "save_tags", slow)
+    window.signals.stage.connect(lambda row, stage: seen.append((stage, row.status)))
+    assert run(window) == "Updated 5 books. 1 failed. Select it to see why."
+    assert max(most) == (drives.FAST if fast else 1) and len(paths) == len(set(paths)) == 6
+    assert {stage for stage, _ in seen} == {engine.UPDATING} and not any("%" in status for _, status in seen)
+    assert [row.status for row in window.rows] == ["Updated", "Updated", "Failed", "Updated", "Updated", "Updated"]
+    assert [read_book(row.book.path, TOOLS).title for row in window.rows] == [
+        "Tale" if n == 2 else f"New {n}" for n in range(6)]
+    assert window.rows[2].book.title == "New 2" and window.rows[2].book.is_edited()
+    window.undo()       # every book by itself, also with several at the same time
+    assert all(row.book.title == "Tale" for row in window.rows)
+
+
+def test_stopping_several_at_once(window, many, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(drives, "is_fast", lambda folder: True)
+    real = engine.save_tags
+
+    def stopping(book, tools):
+        if book.path.stem == "0":
+            real(book, tools)
+            window.stop.set()
+            return
+        window.stop.wait(10)
+        tools.go_on()
+    monkeypatch.setattr(engine, "save_tags", stopping)
+    assert run(window) == "Stopped. Updated 1 book. 5 were not looked at."
+    assert [row.status for row in window.rows] == ["Updated"] + ["Ready"] * 5
+    assert [read_book(row.book.path, TOOLS).title for row in window.rows] == ["New 0"] + ["Tale"] * 5
+    assert sorted(path.name for path in many.iterdir()) == [f"{n}.m4b" for n in range(6)]
+
+
+def test_what_a_drive_is(tmp_path, monkeypatch):
+    assert drives.is_fast(tmp_path) in (True, False) and not drives.is_fast(tmp_path / "?" / "no\0thing")
+    monkeypatch.setattr(drives, "is_fast", lambda folder: folder.name != "slow")
+    assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "b" / "2"]) == drives.FAST
+    assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "slow" / "2"]) == 1

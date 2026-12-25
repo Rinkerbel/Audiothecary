@@ -255,10 +255,10 @@ def test_an_older_layout_gets_one_column_for_both_sizes(window):  # noqa: F811
 def test_every_status_has_an_icon(window):  # noqa: F811
     rows = [make(status, status=status, detail="Why") for status in (
         "Ready", "Waiting", "Done", "Failed", "Stopped", "Converting, 5%", "Joining the parts", "File not found",
-        "Already converted", "Tags changed")]
+        "Already converted", "Tags changed", "Updating", "Updated")]
     window.model.add(*rows)
     assert [look.status_icon(row) for row in rows] == [
-        "ready", "waiting", "good", "bad", "stopped", "busy", "busy", "bad", "good", "ready"]
+        "ready", "waiting", "good", "bad", "stopped", "busy", "busy", "bad", "good", "ready", "busy", "good"]
     window.resize(1300, 900)
     window.model.refresh()
     assert not window.table.grab().isNull()
