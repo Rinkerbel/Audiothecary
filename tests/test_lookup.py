@@ -585,7 +585,7 @@ def test_unusable_answers():
 
 
 def test_readme_example_works(tmp_path, own_modules):
-    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    readme = (Path(__file__).parents[1] / "sources" / "README.md").read_text(encoding="utf-8")
     code = readme.partition("```python\n")[2].partition("```")[0]
     (tmp_path / "example.py").write_text(code, encoding="utf-8")
     log = []
