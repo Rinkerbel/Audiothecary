@@ -23,6 +23,7 @@ import uuid
 import wave
 import zipfile
 from array import array
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -60,9 +61,9 @@ class SpeechFailed(ConversionError):
 
 class Heard(str):
     """The text of a piece. words has (start, end of its first part, word) in seconds from the start of the piece, or is
-    None if whoever listened did not say when."""
+    None if whoever listened did not say when. language is the one that a model of Whisper took it for, if it was not told."""
 
-    words = None
+    words, language = None, ""
 
     @classmethod
     def of(cls, text, words):
@@ -76,6 +77,8 @@ def _spaceless(letter):
     return "\u3041" <= letter <= "\u30ff" or "\u3400" <= letter <= "\u9fff"
 
 
+ENOUGH_TEXT = 12        # letters of a piece, to know its language
+FEWEST_AGREE, AGREE = 3, 0.6    # how many pieces must be in the same language, and which part of them
 _BLANK = "[BLANK_AUDIO]"        # what the model writes for silence
 
 
@@ -813,8 +816,12 @@ class Local:
     def _heard(self, path):
         text = _said(path)
         try:
-            words = _words_of(path.with_suffix(".json").read_bytes())
-            return Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)
+            content = path.with_suffix(".json").read_bytes()
+            words = _words_of(content)
+            heard = Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)
+            if not self.language:
+                heard.language = json.loads(content.decode("latin-1")).get("result", {}).get("language", "")
+            return heard
         except (OSError, ValueError, KeyError, TypeError, wave.Error):
             return Heard(text)
 
@@ -1115,6 +1122,14 @@ class Cloud:
                 problem = f"{name} cannot be reached. Check the internet connection."
             self.pace.hold(wait)        # for all requests, because they have the same limit
         raise SpeechFailed(problem)
+
+
+def spoken_language(said):
+    """The language of a book from some pieces that were Heard, or "" if they do not agree. In a short piece, a model can
+    take it for another one."""
+    found = Counter(text.language for text in said if len(text.strip()) >= ENOUGH_TEXT and getattr(text, "language", ""))
+    language, count = found.most_common(1)[0] if found else ("", 0)
+    return language if count >= FEWEST_AGREE and count >= AGREE * found.total() else ""
 
 
 class Remembering:

@@ -17,6 +17,7 @@ VERSION = 1         # for when speech recognition gets other settings, so that i
 DAYS = 60           # after which nobody goes on with it
 folder = None       # the app says where. Without one, nothing is kept
 VOICELESS = "voiceless"     # the stretches without speech, among the names of what listened
+LANGUAGE = "language"       # and the language that was worked out, or "" if that did not work
 
 
 def load(book, memory):
@@ -30,11 +31,14 @@ def load(book, memory):
             return
         found = {name: {Spot(*spot): Heard.of(text, words and [tuple(word) for word in words]) for spot, text, words in pieces}
                  for name, pieces in kept["heard"].items()}
+        language = kept.get(LANGUAGE)
         parts = [Pause(*part) for part in kept[VOICELESS]] if kept.get(VOICELESS) else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return
     for name, pieces in found.items():
         memory[name] = {**pieces, **memory.get(name, {})}
+    if isinstance(language, str):
+        memory.setdefault(LANGUAGE, language)
     if parts:
         memory.setdefault(VOICELESS, parts)
 
@@ -43,9 +47,9 @@ def save(book, memory):
     if folder is None or book.path is None:
         return
     heard = {name: [[[spot.listen, spot.mark, spot.length], str(text), getattr(text, "words", None)]
-                    for spot, text in pieces.items()] for name, pieces in memory.items() if name != VOICELESS}
+                    for spot, text in pieces.items()] for name, pieces in memory.items() if name not in (VOICELESS, LANGUAGE)}
     kept = {"version": VERSION, "book": str(book.path), "size": book.size, "duration": book.duration, "heard": heard,
-            VOICELESS: [[part.start, part.end] for part in memory.get(VOICELESS) or ()]}
+            LANGUAGE: memory.get(LANGUAGE), VOICELESS: [[part.start, part.end] for part in memory.get(VOICELESS) or ()]}
     try:
         folder.mkdir(parents=True, exist_ok=True)
         file = folder / file_name(book)

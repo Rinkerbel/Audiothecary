@@ -120,3 +120,85 @@ def test_the_choice_moves_all_chapters(folder, monkeypatch, window):  # noqa: F8
     monkeypatch.setattr(speech, "voiceless", lambda *_: None)
     _, result, _ = listen(folder, Engine(), monkeypatch, "before")
     assert "needs a model" in result.note and len(result.chapters) == 10
+
+
+# ---------------------------------------------------------------- the language of the book
+
+class Guessing(speech.Local):
+    """Takes every fourth piece for another language, as long as nobody says which one it is."""
+    asked = []
+
+    def __init__(self, language="", clear=True):
+        self.language, self.card, self.used_card, self.clear = language, None, None, clear
+        self.name = f"made up {language}"
+
+    def hear(self, book, spots, tools, progress=lambda share: None):
+        said = []
+        for number, spot in enumerate(spots):
+            self.asked.append((self.language, spot))
+            heard = speech.Heard(f"Kapitel {round(spot.mark / 300) + 1}. Es war dunkel.")
+            if not self.language:
+                heard.language = ("nl" if number % 4 == 0 else "de") if self.clear else ("nl", "de", "da")[number % 3]
+            said.append(heard)
+        return said
+
+
+def listen_guessing(folder, monkeypatch, clear=True, check=()):
+    found = [Pause(n * 300 - 3, n * 300) for n in range(1, 20)]
+    monkeypatch.setattr(listen_dialog.pauses, "everywhere", lambda *_: found)
+    monkeypatch.setattr(_Task, "_engine", lambda self, book, model, language="": Guessing(language, clear))
+    monkeypatch.setattr(Guessing, "asked", [])
+    task = _Task(speech.Shelf(folder / "speech"), None, None, None, "", (), "", "pace")
+    memory = {}
+    _, result, problem = task.listen(Book(folder / "a.m4b", duration=6000, size=5), None, memory, TOOLS, lambda *_: None, check=check)
+    assert problem is None
+    return result, memory
+
+
+def test_the_language_is_worked_out_once(folder, monkeypatch, window):  # noqa: F811
+    result, memory = listen_guessing(folder, monkeypatch)
+    assert memory["language"] == "de" and "The language seems to be German." in result.note and len(result.chapters) == 20
+    guessed = [spot for language, spot in Guessing.asked if not language]
+    assert len(guessed) == listen_dialog.FOR_LANGUAGE and "made up " not in memory
+    again = [spot for language, spot in Guessing.asked if language and spot in guessed]
+    assert len(again) == 3                          # only what it took for another language
+    listen_guessing(folder, monkeypatch)
+    assert not Guessing.asked                       # it is kept, with all that was heard
+
+
+def test_an_unclear_language_stays_open(folder, monkeypatch, window):  # noqa: F811
+    result, memory = listen_guessing(folder, monkeypatch, clear=False)
+    assert memory["language"] == "" and "language" not in result.note
+    assert len({spot for _, spot in Guessing.asked}) == len(Guessing.asked) and not any(language for language, _ in Guessing.asked)
+
+
+def test_the_language_while_checking(folder, monkeypatch, window):  # noqa: F811
+    chapters = [(n * 300 - 0.25, f"Kapitel {n + 1}") for n in range(1, 8)]
+    result, memory = listen_guessing(folder, monkeypatch, check=chapters)
+    assert memory["language"] == "de" and not result.doubtful
+
+
+def test_the_language_that_whisper_writes():
+    def heard(language, text="Something was said"):
+        one = speech.Heard(text)
+        one.language = language
+        return one
+    assert speech.spoken_language([heard("en")] * 3 + [heard("nl")] * 2) == "en"
+    assert speech.spoken_language([heard("en")] * 2) == speech.spoken_language([]) == ""
+    assert speech.spoken_language([heard("en", "Hm.")] * 9) == ""
+
+
+# ---------------------------------------------------------------- the end of the book
+
+def test_a_missed_last_chapter_long_before_the_end():
+    """The last chapter begins 25 minutes before the end, after a pause that is shorter than those in the text."""
+    chapters = [Pause(n * 1800 - 2, n * 1800) for n in range(1, 6)]
+    others = [Pause(at, at + 1.5) for at in range(500, 9000, 97) if at % 1800 > 100]
+    last = Pause(10500 - 0.8, 10500)
+    pauses = sorted([*chapters, *others, last], key=lambda pause: pause.start)
+    names = {pause.mark: f"Chapter {number}." for number, pause in enumerate([*chapters, last], 2)}
+
+    def hear(spots, progress):
+        return [names.get(spot.mark, "Chapter 1." if not spot.mark else "He went out, and it was dark.") for spot in spots]
+    result = listening.find(pauses, 12000, hear)
+    assert [name for _, name in result.chapters] == [f"Chapter {n}" for n in range(1, 8)]

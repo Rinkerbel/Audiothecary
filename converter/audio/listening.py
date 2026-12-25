@@ -25,6 +25,8 @@ ROUND = 40              # places at a time. A round without anything new is the 
 FEWEST = 3              # chapters. With less, it was chance
 THE_END = 15 * 60       # seconds at the end of the book in which it looks for the credits
 END_SPOTS = 25
+LAST_SPOTS = 15
+ROOM_FOR_ONE = 1.2      # times the usual length of a chapter, from the start of the last one to the end of the book
 OPENING = 3             # seconds before the first chapter that are no chapter of their own
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
 LONG, STEP = 28, 24     # seconds of a piece when a whole stretch is searched, and from one to the next. They overlap
@@ -807,6 +809,21 @@ def end_spots(pauses, last, duration):
     return [_spot(pause) for pause in sorted(inside, key=lambda pause: -pause.length)[:END_SPOTS]]
 
 
+def last_spots(pauses, chain, duration):
+    """The longest pauses after the last chapter, if another one fits in there. That one can begin long before the end."""
+    steps = [later[0] - start for (start, _), later in zip(chain, chain[1:])]
+    last = chain[-1][0]
+    if not steps or duration - last < ROOM_FOR_ONE * median(steps):
+        return []
+    inside = [pause for pause in pauses if last + 20 < pause.mark < duration - 5 and pause.length >= SHORT_PAUSE]
+    return [_spot(pause) for pause in sorted(inside, key=lambda pause: -pause.length)[:LAST_SPOTS]]
+
+
+def start_spots(chapters, only_names=False):
+    """Where names_at() and check() listen first."""
+    return [Spot(max(0, start - (BEFORE if only_names else 0.2)), start, WITH_TITLE if only_names else CLIP) for start, _ in chapters]
+
+
 def music_spots(voiceless, pauses, duration):
     """Where speech begins again without a real pause before it, such as after music. The longest first."""
     ends = [pause.end for pause in pauses if pause.length >= SHORT_PAUSE]
@@ -905,6 +922,18 @@ class _Search:
         length = {pause.mark: pause.length for pause in self.pauses}
         found = [length[start] for start, _ in self.links if start in length]
         return median(found) if len(found) >= FEWEST else 0
+
+    def end(self):
+        """Listens after the last chapter. Between two chapters a missing number shows, but nothing tells that the last one
+        is missing. Goes on as long as there is a new last chapter."""
+        last = None
+        while len(self.links) >= FEWEST and self.links[-1][0] != last:
+            last = self.links[-1][0]
+            # Before an epilogue the pause is often shorter, and the end credits are also there.
+            spots = [*end_spots(self.pauses, last, self.duration), *last_spots(self.pauses, self.links, self.duration)]
+            self.listen([spot for spot in dict.fromkeys(spots) if spot not in self.heard],
+                        "Looking for the end of the last chapter")
+            self.guess()
 
     def names_before(self):
         """Listens longer where a name can be so long that the number after it was not in the clip. Also before a number
@@ -1155,10 +1184,7 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
     search.guess()
     search.titles()
     search.guess()          # again, because a longer text took the place of some
-    if len(search.links) >= FEWEST:
-        # Before an epilogue the pause is often shorter, and the end credits are also there.
-        search.listen([spot for spot in end_spots(pauses, search.links[-1][0], duration) if spot not in search.heard],
-                      "Looking for the end of the last chapter")
+    search.end()
     result = result_of(search.hits(search.by), duration, search.listed.names if search.with_list else ())
     if result.chapters and not search.with_list:
         more = {start: (name, "Only this name was heard here, without a word such as “chapter”.")
@@ -1202,7 +1228,7 @@ _NO_NAME = re.compile(r"\W*(?:track|chapter|section|part|file|dis[ck]|cd|kapitel
 def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None, words=(), language=""):
     """The names that the reader says at the starts that the book has. The starts stay."""
     words = Words(words, language)
-    spots = [Spot(max(0, start - BEFORE), start, WITH_TITLE) for start, _ in chapters]
+    spots = start_spots(chapters, only_names=True)
     said = hear(spots, lambda share: progress("Listening to the start of every chapter", share)) if spots else []
     texts = [with_silences(spot, text, pauses) for spot, text in zip(spots, said)]
     heads = [words.heading(text) for text in texts]
@@ -1252,7 +1278,7 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         other = listed.find(text)
         return bool(other and other.sure and other.number == row + 1)
     rows = [row for row in range(len(chapters)) if said_by[row]]
-    said = ask([Spot(max(0, chapters[row][0] - 0.2), chapters[row][0]) for row in rows], "Listening to every chapter")
+    said = ask(start_spots([chapters[row] for row in rows]), "Listening to every chapter")
     good = {row for row, text in zip(rows, said) if right(row, text)}
     places = []
     for row in rows:

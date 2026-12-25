@@ -159,6 +159,9 @@ The text under a version becomes the text of its release on GitHub.
 - **What was heard is kept while the app listens.** If the app or the computer stops halfway, start it again with the same model and it
   goes on from there. The same goes for closing the window.
 - **Chapters can start before or after a jingle,** the same for the whole book: **If there is a jingle, start** is under **More options**.
+- **The language of a book is worked out once.** If a book has no language and you choose none, Whisper used to guess it again for
+  every short piece, and not always the same one. Now some pieces decide it for the whole book.
+- **A last chapter that was missed is looked for,** also if it begins long before the end of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

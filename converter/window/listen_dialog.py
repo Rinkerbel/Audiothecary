@@ -30,6 +30,7 @@ from converter.window.words_dialog import WordsDialog
 from converter.window.work import Work
 
 QWIDGETSIZE_MAX = (1 << 24) - 1     # Qt has this only in C++
+FOR_LANGUAGE = 10       # pieces that decide the language of a book
 ONLY_NAMES = "names"        # what it does with the chapters of a book: True is to check them
 folder = Path("speech")     # the app says where
 
@@ -134,6 +135,12 @@ def _minutes(count):
 READING = "Reading the book to find its pauses"
 
 
+def languages_by_name():
+    """{two letters: name in English} of all that speech recognition can be told."""
+    return {short: next(word for word in names.split() if len(word) > 3).capitalize()
+            for code, names in LANGUAGES.items() if (short := speech.language_of(code))}
+
+
 class _Task:
     """Listens to one book after another with the same settings, outside the window. Without cloud, it does so on this
     computer. The language can be None, for that of each book. missing is how chapters that are missing are looked for:
@@ -152,11 +159,28 @@ class _Task:
     def better(self):
         return self.missing if isinstance(self.missing, speech.Model) else None
 
-    def _engine(self, book, model):
-        language = speech.language_of(audio_language(book)) if self.language is None else self.language
+    def _engine(self, book, model, language=""):
+        language = language or (speech.language_of(audio_language(book)) if self.language is None else self.language)
         engine = self.cloud.with_language(language) if self.cloud else speech.on_this_computer(self.shelf, model, language, self.card)
         engine.tell_heard = self.tell_heard
         return engine
+
+    def _worked_out(self, book, engine, found, memory, tools, tell, check):
+        """The language of a book that has none, from some pieces of it. A model of Whisper otherwise guesses it again for every
+        short piece, and not always the same one."""
+        if not isinstance(engine, speech.Local) or isinstance(engine, speech.Parakeet) or engine.language:
+            return ""
+        if memory.get("language") is None:
+            # Those that it listens to anyway, so that this costs no time. The start of the book is often music.
+            spots = (listening.start_spots(check, self.only_names) if check else
+                     listening.first_spots(found, book.duration)[1:])[:FOR_LANGUAGE]
+            said = engine.hear(book, spots, tools, lambda share: tell("Working out the language", share)) if spots else []
+            memory["language"] = language = speech.spoken_language(said)
+            name = self._engine(book, self.model, language).name
+            memory.setdefault(name, {}).update((spot, text) for spot, text in zip(spots, said)
+                                               if not language or text.language == language)
+            kept_heard.save(book, memory)
+        return memory["language"]
 
     def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
@@ -172,6 +196,13 @@ class _Task:
             # As they are the next time, because a piece is only known again by its exact times.
             found = kept_pauses.load(book) or found
             self.read, self.reading = self.read + book.duration, self.reading + time.monotonic() - began
+
+        try:
+            language = self._worked_out(book, engine, found, memory, tools, tell, check)
+        except (speech.ConversionError, OSError) as error:
+            return found, None, error
+        if language:
+            engine = self._engine(book, self.model, language)
 
         def hearing(engine):
             remembering = speech.Remembering(engine, memory, lambda: kept_heard.save(book, memory))
@@ -197,7 +228,7 @@ class _Task:
             return memory["voiceless"]
         usual, thorough = engine, None
         if self.missing:
-            thorough = listening.Thorough(hearing(self._engine(book, self.better)) if self.better else None, voiceless)
+            thorough = listening.Thorough(hearing(self._engine(book, self.better, language)) if self.better else None, voiceless)
         try:
             result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language)
                       if check and self.only_names else
@@ -210,6 +241,8 @@ class _Task:
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         if self.jingle and result.chapters and not check:
             self._to_jingle(book, result, found, tools, tell)
+        if language:
+            result.note += f" The language seems to be {languages_by_name().get(language, language)}."
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
         if not check and known is None and result.chapters:
@@ -294,10 +327,8 @@ class ListenDialog(QDialog):
                                         "long as it says."))
         self.language = QComboBox()
         self.language.addItem("Find out by itself", "")
-        for name, short in sorted((next(word for word in names.split() if len(word) > 3).capitalize(),
-                                   speech.language_of(code)) for code, names in LANGUAGES.items()):
-            if short:
-                self.language.addItem(name, short)
+        for short, name in sorted(languages_by_name().items(), key=lambda item: item[1]):
+            self.language.addItem(name, short)
         self.language.setCurrentIndex(max(0, self.language.findData(speech.language_of(audio_language(book)))))
         self.form = QFormLayout(fieldGrowthPolicy=QFormLayout.AllNonFixedFieldsGrow)
         self.form.addRow("What to do:", self.what)
