@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from converter.audio import engine
@@ -437,6 +437,16 @@ def paint_text(painter, rect, text, color, font, align=Qt.AlignLeft):
                      painter.fontMetrics().elidedText(text, Qt.ElideRight, int(rect.width()) + 1))
 
 
+def fitting(font, text, width):
+    """The same font, or a somewhat smaller one if the text would be cut off."""
+    for percent in range(100, 75, -5):
+        smaller = QFont(font)
+        smaller.setPointSizeF(font.pointSizeF() * percent / 100)
+        if QFontMetrics(smaller).horizontalAdvance(text) <= width:
+            break
+    return smaller
+
+
 def halves(rect, metrics):
     """Room for two lines of text in a row."""
     height = metrics.height()
@@ -463,7 +473,7 @@ def paint_status(painter, rect, row, palette, font, small, seen=lambda place, co
         first, second = halves(room, metrics)
         words = row.status.split(", ")
         if len(words) == 1:             # a step such as joining the parts
-            paint_text(painter, first, words[0], strong, font if metrics.horizontalAdvance(words[0]) <= first.width() else small)
+            paint_text(painter, first, words[0], strong, fitting(font, words[0], first.width()))
         else:
             bold = QFont(font)
             bold.setBold(True)

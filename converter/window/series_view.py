@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF,
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
+from converter.audio import engine
 from converter.books.fields import as_shown
 from converter.window import look
 from converter.window.look import faint, halves, paint_icon, paint_text
@@ -295,10 +296,11 @@ class SeriesView(QAbstractScrollArea):
         needed = [[self.wide[key][1] for key in group] for group in others]
         others, beside = sum(others, []), []
         self.names_width = room
-        widest = min(room * MOST, room - LEAST * letter - 2 * GAP)
+        apart = 24      # besides the 12 above, or the second column would look like one with the length
+        widest = min(room * MOST, room - LEAST * letter - 2 * GAP - apart)
         if others and widest >= min(26 * letter, max(sum(needed, []))):
             beside = in_lines(needed, widest)
-            self.names_width = room - max(left + wide for _, left, wide in beside) - 2 * GAP
+            self.names_width = room - max(left + wide for _, left, wide in beside) - 2 * GAP - apart
         first = (self.height_of_cover + 14) / 2 + line + 1      # the line below the two with the names, see halves
         places = [(key, first + number * line, left, wide) for key, (number, left, wide) in zip(
             about, in_lines([[self.wide[key][1] for key in about]], self.names_width))]
@@ -480,7 +482,9 @@ class SeriesView(QAbstractScrollArea):
     def _columns(self, width):
         """Where the length, the size and the status begin. In a narrow view, the first two are left out."""
         letters = self.fontMetrics().horizontalAdvance("0")
-        status = width - max(150, 18 * letters)
+        # The longest step, such as Finding quiet moments, fits beside its icon.
+        longest = max(map(self.fontMetrics().horizontalAdvance, engine.STAGES)) + 26 + PADDING + 4
+        status = width - max(150, 18 * letters, longest)
         size = status - max(166, 21 * letters)
         length = size - max(100, 12 * letters)
         return (length if length >= 260 else None), (size if size >= 260 else None), status

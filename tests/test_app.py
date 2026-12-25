@@ -992,7 +992,7 @@ def test_stages_in_the_status(window, m4b, monkeypatch):
     assert finish(window) == ["Done"]
     names = [s.split(",")[0] for s in seen]
     order = [name for i, name in enumerate(names) if i == 0 or name != names[i - 1]]
-    assert order == ["Preparing", "Finding pauses", "Converting", "Joining the parts",
+    assert order == ["Preparing", "Finding quiet moments", "Converting", "Joining the parts",
                      "Writing the tags", "Checking", "Done"]
 
     window._show_stage(row, engine.CHECKING)        # too late

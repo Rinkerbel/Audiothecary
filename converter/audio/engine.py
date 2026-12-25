@@ -1215,7 +1215,7 @@ def _keep_both(new, target):
 
 
 # What happens to a book besides the encoding.
-PREPARING, SEARCHING = "Preparing", "Finding pauses"
+PREPARING, SEARCHING = "Preparing", "Finding quiet moments"
 JOINING, WRITING = "Joining the parts", "Writing the tags"
 CHECKING, REPLACING = "Checking", "Replacing the original"
 STAGES = PREPARING, SEARCHING, JOINING, WRITING, CHECKING, REPLACING

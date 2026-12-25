@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QHelpEvent, QImage, QMouseEvent, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QImage, QMouseEvent, QPainter, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -15,7 +15,7 @@ from converter.window import app, look
 from converter.window.look import ChapterStrip, Thumbs
 from converter.window.series_view import ABOUT, DETAILS, SeriesView, groups, in_lines
 from converter.window.table import Row
-from converter.window.widgets import wrap
+from converter.window.widgets import PADDING, wrap
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover               # noqa: F401  (a fixture)
 
@@ -945,3 +945,13 @@ def test_a_stage_is_newer_than_the_progress_before_it(books):
     books._tell_progress()
     assert row.status == engine.JOINING
     row.status = "Ready"
+
+
+def test_the_names_of_the_steps_are_not_cut_off(books):
+    view, longest = books.series, max(engine.STAGES, key=len)
+    room = view.viewport().width() - view._columns(view.viewport().width())[2] - PADDING - 26
+    assert view.fontMetrics().horizontalAdvance(longest) <= room
+    font = books.font()
+    wide = QFontMetrics(font).horizontalAdvance(longest)
+    assert look.fitting(font, longest, wide).pointSizeF() == font.pointSizeF()
+    assert QFontMetrics(look.fitting(font, longest, wide * 0.86)).horizontalAdvance(longest) <= wide * 0.86
