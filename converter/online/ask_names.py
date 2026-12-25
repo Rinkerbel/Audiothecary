@@ -15,6 +15,7 @@ from converter.audio.speech import SERVICES, Cloud, Service, SpeechFailed
 from converter.online.lookup import MOST_CHAPTERS, LookupFailed, NameList
 
 LONGEST_NAME = 300
+NOTHING = "Not found"      # what a chatbot is told to say if there is no list
 
 
 @dataclass(frozen=True)
@@ -22,23 +23,23 @@ class Searcher:
     """A service whose models can search the web. If it can listen too, the key is the same."""
     key: str                # of the Service
     models: tuple           # the usual one first
-    cost: str
+    page: str               # where the service lists its models
+    about: str              # which of them can search
 
 
 # From the documentation of December 2026. Models that cannot search are not here.
 SEARCHERS = [
-    Searcher("gemini", ("gemini-3.8-flash", "gemini-3.5-flash-lite"),
-             "Google only lets accounts with billing search with these models. 5,000 searches a month are free, and "
-             "1,000 more cost $14. The text usually costs about a cent."),
-    Searcher("openai", ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"),
-             "Every search costs a cent, and the text a little. One question can need several searches."),
+    Searcher("gemini", ("gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"),
+             "https://aistudio.google.com/docs/models",
+             "All models in the list can search, but Google only allows it for accounts with billing."),
+    Searcher("openai", ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"),
+             "https://developers.openai.com/api/docs/models", "All models in the list can search."),
     Searcher("anthropic", ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),
-             "Every search costs a cent, at most 5 for a question, and the text comes on top."),
+             "https://platform.claude.com/docs/en/models/overview", "All models of Claude can search."),
     Searcher("groq", ("openai/gpt-oss-120b", "openai/gpt-oss-20b"),
-             "A search costs about half a cent. Groq may not say which pages were used, so check these names well."),
+             "https://console.groq.com/docs/browser-search", "Only the models in the list can search."),
     Searcher("openrouter", ("google/gemini-3.8-flash", "google/gemini-3.5-flash-lite"),
-             "It has the models of nearly every company, and you can type the name of any of them. A search costs a little "
-             "less than a cent, and the text depends on the model.")]
+             "https://openrouter.ai/models", "Every model there can search, so you can type the name of any of them.")]
 ANTHROPIC = Service("anthropic", "Claude", "https://api.anthropic.com/v1", "", {}, "https://platform.claude.com/settings/keys")
 
 # Pages where the user can ask it without a key. Only the first one gets the question with the address.
@@ -58,21 +59,41 @@ def service_of(searcher):
     return next(service for service in (*SERVICES, ANTHROPIC) if service.key == searcher.key)
 
 
-def question(title, author):
-    """What both a model and the search in the browser are asked."""
-    return (f"Find the table of contents of the book “{title}”{f' by {author}' if author else ''} on the web. List the names "
-            "of all chapters in the right order, exactly as they are printed, with a prologue, interludes, an epilogue and an "
-            "afterword if the book has them. If you cannot find the list for exactly this book and volume, say so. "
-            "Never make a name up.")
+@dataclass(frozen=True)
+class Wanted:
+    """The book that is asked about. All but the title can be empty."""
+    title: str
+    author: str = ""
+    narrator: str = ""
+    series: str = ""
+    part: str = ""
 
 
-def for_browser(title, author):
-    return question(title, author) + " Write one name on each line."
+def question(book):
+    """What both a model and the search in the browser are asked. Wrong tags must not be a reason to refuse."""
+    people = ""
+    if book.author or book.narrator:
+        named = " and ".join(filter(None, [book.author and f"{book.author} as the author",
+                                           book.narrator and f"{book.narrator} as the narrator"]))
+        people = (f" My audiobook names {named}, but those can be wrong or the wrong way round. Go by the title"
+                  f"{' and the series' if book.series else ''}, and do not refuse or ask because the people do not match.")
+    series = f", {f'part {book.part} of ' if book.part else 'of '}the series “{book.series}”" if book.series else ""
+    return (f"Find the table of contents of the book “{book.title}”{series} on the web.{people} List everything in it in the "
+            "right order, exactly as it is printed: all chapters, and every other part that has a name of its own, whatever "
+            "it is called. Examples are a prologue, interludes, side stories, an epilogue, an appendix and an afterword, but "
+            "there can be others. Do not leave such a part out, and do not ask or remark whether I want it. It has to be "
+            "exactly this book and volume. Never make a name up.")
 
 
-def browser_address(place, title, author):
+def for_browser(book):
+    return question(book) + (
+        " Answer with nothing but the list, in one code block, with one name on each line. No introduction, numbering of "
+        f"your own, remarks, sources or questions before or after it. If you cannot find the list, answer only: {NOTHING}")
+
+
+def browser_address(place, book):
     """The page to open. The one of Google is its search with AI, which works without an account."""
-    asked = "&" + urllib.parse.urlencode({"q": for_browser(title, author)}) if place == "Google" else ""
+    asked = "&" + urllib.parse.urlencode({"q": for_browser(book)}) if place == "Google" else ""
     return PLACES[place] + asked
 
 
@@ -121,9 +142,9 @@ class _Until:
             raise Cancelled()
 
 
-def ask(searcher, key, model, title, author, stopped):
+def ask(searcher, key, model, book, stopped):
     """An Answer. Raises LookupFailed with a text for the user."""
-    text = question(title, author) + (
+    text = question(book) + (
         " Always search the web first, and only use what you find there. Answer with nothing but JSON like this: "
         '{"edition": "publisher and year", "chapters": ["first name", "second name"]}. '
         "If you did not find the list, chapters is empty.")
@@ -216,6 +237,10 @@ def _names_in(text):
 
 def names_in_text(text):
     """The names in something that was copied from a page: one on every line, or those of a list if there is one."""
+    if block := re.search(r"(?ms)^\s*```[^\n`]*\n(.*?)^\s*```", text):
+        text = block[1]
+    if text.strip(" .`\n").lower() == NOTHING.lower():
+        return []
     lines = [" ".join(re.sub(r"\*\*|__|`", "", line).split()) for line in text.splitlines()]
     numbered = [re.fullmatch(r"(\d+)[.)] (.+)", line) for line in lines]
     bullets = [re.fullmatch(r"[-*•–] ?(.+)", line) for line in lines]

@@ -49,7 +49,7 @@ def services(site, monkeypatch):  # noqa: F811
 
 def ask(which, title="The Lamp, Vol. 2"):
     searcher = next(one for one in ask_names.SEARCHERS if one.key == which)
-    return ask_names.ask(searcher, "made-up", "", title, "Mara Ellison", threading.Event())
+    return ask_names.ask(searcher, "made-up", "", ask_names.Wanted(title, "Mara Ellison"), threading.Event())
 
 
 @pytest.mark.parametrize("which, content, path, sources", [
@@ -88,9 +88,19 @@ def test_no_answer(services, code, content, text):
     ("Prologue\n\n Chapter  1 \nEpilogue\n", ["Prologue", "Chapter 1", "Epilogue"]),
     ("Here is the list:\n1. **Prologue**\n2. The Lamp\n3) Epilogue\nIs there more?", ["Prologue", "The Lamp", "Epilogue"]),
     ("The chapters:\n* Prologue\n- The Lamp", ["Prologue", "The Lamp"]),
+    ("Sure:\n```text\nPrologue\nThe Lamp\n```\nDo you want the appendix?", ["Prologue", "The Lamp"]), ("Not found.", []),
     ("1984. A year\nAnother", ["1984. A year", "Another"]), ("  \n", [])])
 def test_a_copied_list(text, names):
     assert ask_names.names_in_text(text) == names
+
+
+def test_the_question():
+    """Tags can be the wrong way round, so a model must not stop at the people."""
+    asked = ask_names.for_browser(ask_names.Wanted("The Lamp", "Tom Reader", "Mara Ellison", "Lights", "2"))
+    assert "Tom Reader as the author and Mara Ellison as the narrator" in asked and "wrong way round" in asked
+    assert "part 2 of the series “Lights”" in asked and "appendix" in asked and "nothing but the list" in asked
+    alone = ask_names.question(ask_names.Wanted("The Lamp"))
+    assert "audiobook names" not in alone and "series" not in alone
 
 
 def test_the_window(window, services, monkeypatch):  # noqa: F811
@@ -111,7 +121,11 @@ def test_the_window(window, services, monkeypatch):  # noqa: F811
     dialog.ask.click()
     wait(lambda: "has a problem" in dialog.status.text())
     assert len(dialog.lists) == 2 and dialog.ask.isEnabled()
+    opened = []
+    monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     dialog.where.setCurrentIndex(0)
+    dialog.see_models.click()
+    assert opened == [dialog.searcher.page] and "gemini-4-hydrogen" in dialog.searcher.models
     assert not dialog.ask.isEnabled() and dialog.get_key.isVisibleTo(dialog)
     dialog.reject()
 

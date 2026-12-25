@@ -343,8 +343,9 @@ the list, right-click it and choose **Remove missing books**.
 - **Look online…** finds the names of the chapters in the printed book, in one of three ways:
   - **Open Library** is searched at once, but it only has the chapters of a few books.
   - **Ask** lets a model search the web, with your own key at Google Gemini, OpenAI, Claude, Groq or OpenRouter, which has
-    the models of nearly every company. A key that you use for finding chapters by listening is there already. Only the title and the author are sent, and the window says what it costs. A free account at
-    Google cannot do this.
+    the models of nearly every company. A key that you use for finding chapters by listening is there already. Only the
+    title, author, narrator and series are sent. The models in the list can all search the web, and **See models…** opens the
+    page of the service about them. A free account at Google cannot do this.
   - **Ask in the browser** needs no key. Google opens its search with AI, also without an account. For ChatGPT, Gemini, Claude
     and Perplexity the question is copied, so paste it there. Then copy the list and press **Paste the answer**.
 

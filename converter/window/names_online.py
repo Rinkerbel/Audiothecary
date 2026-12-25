@@ -33,6 +33,7 @@ class NamesOnline(QDialog):
         self.lists, self.number, self.stopped = [], 0, threading.Event()
         self.signals = _Signals()
         self.signals.ready.connect(self._answered)
+        self.book = book
         self.title, self.author = QLineEdit(lookup._simple(book.title)), QLineEdit(book.author)
         self.title.setPlaceholderText("Title")
         self.author.setPlaceholderText("Author")
@@ -62,12 +63,12 @@ class NamesOnline(QDialog):
         halves.addWidget(self.editions)
         halves.addWidget(right)
         self.box = OkCancel(self)
-        for button in (self.go, self.ask, self.get_key, self.browser, self.paste, *self.box.buttons()):
+        for button in (self.go, self.ask, self.get_key, self.see_models, self.browser, self.paste, *self.box.buttons()):
             button.setAutoDefault(False)
         layout = QVBoxLayout(self)
         layout.addLayout(line)
         layout.addLayout(self.asking)
-        layout.addWidget(self.cost)
+        layout.addWidget(self.about_models)
         layout.addLayout(self.browsing)
         layout.addWidget(self.status)
         layout.addWidget(halves, 1)
@@ -98,13 +99,16 @@ class NamesOnline(QDialog):
                                  "settings.ini, and given to nobody else."))
         self.get_key = QPushButton("Get one…")
         self.get_key.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ask_names.service_of(self.searcher).keys)))
+        self.see_models = QPushButton("See models…")
+        self.see_models.setToolTip(wrap("Opens the page where the service says which models it has"))
+        self.see_models.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.searcher.page)))
         self.ask = QPushButton("Ask")
         self.ask.clicked.connect(self.ask_model)
         self.asking = QHBoxLayout()
         self.asking.addWidget(QLabel("With your own key:"))
-        for thing, share in ((self.where, 0), (self.model, 0), (self.key, 1), (self.get_key, 0), (self.ask, 0)):
+        for thing, share in ((self.where, 0), (self.model, 0), (self.see_models, 0), (self.key, 1), (self.get_key, 0), (self.ask, 0)):
             self.asking.addWidget(thing, share)
-        self.cost = QLabel(wordWrap=True)
+        self.about_models = QLabel(wordWrap=True)
         self.place = QComboBox()
         self.place.setAccessibleName("Where to ask")
         self.place.addItems(list(ask_names.PLACES))
@@ -137,8 +141,13 @@ class NamesOnline(QDialog):
         self.model.addItems(one.models)
         self.model.setCurrentText(_saved(one.key + "_names_model") or one.models[0])
         self.key.setText(_saved(one.key + "_key"))
-        self.cost.setText(f"Only the title and the author are sent. {one.cost}")
+        self.about_models.setText(one.about)
         self._can_ask()
+
+    def _wanted(self):
+        """The book as it is typed here, with the rest of its tags."""
+        tags = {name: self.book.get(name) or "" for name in ("narrator", "series", "part")}
+        return ask_names.Wanted(self.title.text().strip(), self.author.text().strip(), **tags)
 
     def _can_ask(self):
         self.get_key.setVisible(not self.key.text().strip())
@@ -153,13 +162,13 @@ class NamesOnline(QDialog):
             self._can_ask()
             return
         one, key, model = self.searcher, self.key.text().strip(), self.model.currentText().strip()
-        title, author = self.title.text().strip(), self.author.text().strip()
+        book = self._wanted()
         journal.hide([key])
         _save("names_with", one.key)
         _save(one.key + "_key", key)
         _save(one.key + "_names_model", model if model != one.models[0] else "")
         name = ask_names.service_of(one).name
-        journal.say(f"Asking {name} for the chapters of {title} {author}")
+        journal.say(f"Asking {name} for the chapters of {book.title} {book.author}")
 
         def then(answer, problem):
             if problem:
@@ -173,21 +182,21 @@ class NamesOnline(QDialog):
                 self.status.setText("Compare these names with a source before you use them, because a model can be wrong.")
             self._can_ask()
         self.status.setText(f"{name} searches the web. This can take a minute.")
-        self.work.start(lambda stopped, _: ask_names.ask(one, key, model, title, author, stopped), then)
+        self.work.start(lambda stopped, _: ask_names.ask(one, key, model, book, stopped), then)
         self._can_ask()
 
     def ask_in_browser(self):
-        title, author = self.title.text().strip(), self.author.text().strip()
+        book = self._wanted()
         place = self.place.currentText()
         _save("names_place", place if place != "Google" else "")
-        QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
-        QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, title, author)))
+        QGuiApplication.clipboard().setText(ask_names.for_browser(book))
+        QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, book)))
         self.status.setText(("" if place == "Google" else "The question is copied, so paste it there. ")
                             + "Copy the list of names in the browser, and then press Paste the answer.")
 
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
-        asked = ask_names.question(self.title.text().strip(), self.author.text().strip())
+        asked = ask_names.question(self._wanted())
         names = [] if text.startswith(asked) else ask_names.names_in_text(text)
         if not names:
             self.status.setText("There is no list of names on the clipboard. Copy it in the browser first.")
