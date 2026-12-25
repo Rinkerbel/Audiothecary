@@ -28,7 +28,7 @@ class RenameDialog(QDialog):
         top.addWidget(self.pattern, 1)
         top.addWidget(PlacesButton(self.pattern.lineEdit()))
         self.about = QLabel("What a book does not have is left out. Files with the same name, such as a .cue or a cover, are "
-                            "renamed too.", wordWrap=True)
+                            "renamed too. A .cue that names the audio file gets the new name in its text.", wordWrap=True)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Now", "New", "Note"])
         line_up(self.table)

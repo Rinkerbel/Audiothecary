@@ -1,6 +1,8 @@
 """Gives files names from the tags of their books. An existing file is never replaced. No window code in here."""
 
+import codecs
 import os
+import re
 import sys
 import time
 import unicodedata
@@ -123,16 +125,62 @@ def why_not(error):
     return f"{error.strerror or error}".rstrip(".") + "."
 
 
+def _with_new_name(data, old, new):
+    """The bytes of a .cue whose FILE line has the new name, or nothing if it does not name the old one. All else stays."""
+    codings = (["utf-16-le"] if data.startswith(codecs.BOM_UTF16_LE) else ["utf-16-be"] if data.startswith(codecs.BOM_UTF16_BE)
+               else ["utf-8", "cp1252"])
+    for coding in codings:
+        try:
+            text = data.decode(coding)
+        except UnicodeDecodeError:
+            continue
+        line = re.compile(rf'(^\ufeff?[ \t]*(?i:FILE)[ \t]+)("?){re.escape(old)}\2(?=[ \t\r\n]|$)', re.MULTILINE)
+        # Upper and lower case count, so that undoing it gives exactly what was there.
+        changed = line.sub(lambda match: f"{match[1]}{match[2]}{new}{match[2]}", text)
+        if changed == text:
+            return None
+        try:
+            return changed.encode(coding)
+        except UnicodeEncodeError:
+            raise OSError("Its .cue file cannot hold the new name.") from None
+    return None
+
+
+def _change_cues(old, new, done):
+    """Every .cue in the folder that names the audio file, or other programs would no longer find it. done gets what they
+    were."""
+    for path in sorted(new.parent.iterdir()):
+        if path.suffix.lower() != ".cue" or path.stat().st_size > 1_000_000:
+            continue
+        before = path.read_bytes()
+        if (after := _with_new_name(before, old.name, new.name)) is not None:
+            _write(path, after)
+            done.append((path, before))
+
+
+def _write(path, data):
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_bytes(data)
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def carry_out(moves):
-    """All of them or none. Raises OSError. Files besides that of the book may be gone in the meantime. Gives what was done."""
-    done = []
+    """All of them or none, and the .cue files that name the book. Raises OSError. Files besides that of the book may be gone
+    in the meantime. Gives what was done."""
+    done, cues = [], []
     try:
         for number, (old, new) in enumerate(moves):
             if number and not old.exists():
                 continue
             _give_name(old, new)
             done.append((old, new))
+        _change_cues(*moves[0], cues)
     except OSError:
+        for path, before in cues:
+            _write(path, before)
         for old, new in reversed(done):
             _give_name(new, old)
         raise

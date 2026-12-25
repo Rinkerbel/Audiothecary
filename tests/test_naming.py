@@ -256,3 +256,38 @@ def test_a_file_that_is_still_read(tmp_path):
     with open(tmp_path / "New.m4b", "rb"), pytest.raises(PermissionError) as error:
         renaming.carry_out([(tmp_path / "New.m4b", tmp_path / "a.m4b")])
     assert str(tmp_path) not in renaming.why_not(error.value) and renaming.why_not(error.value).endswith(".")
+
+
+CUE = 'REM "a.m4b"\r\nPERFORMER "J\u00f6rg"\r\n  FILE "{}" MP4\n  TRACK 01 AUDIO\r\n    TITLE "a.m4b"\r\n'
+
+
+@pytest.mark.parametrize("coding", ["utf-8", "utf-8-sig", "cp1252", "utf-16"])
+def test_a_cue_names_the_new_file(tmp_path, coding):
+    make(tmp_path, "a.m4b", "a.cue", "disc.cue", "other.cue", "a.mp3")
+    before = CUE.format("a.m4b").encode(coding)
+    (tmp_path / "a.cue").write_bytes(before)
+    (tmp_path / "disc.cue").write_bytes(b"FILE a.m4b MP4")       # another name, and without quotes
+    others = CUE.format("a.mp3").encode(coding), CUE.format("A.m4b").encode(coding)
+    (tmp_path / "other.cue").write_bytes(others[0])
+    one, = renames(tmp_path, [book(tmp_path / "a.m4b", title="Caf\u00e9 & \\1")])
+    new = one.path.name
+    done = renaming.carry_out(one.moves)
+    # The .mp3 has the same name, so the .cue keeps its own, but it still names the right file.
+    assert (tmp_path / "a.cue").read_bytes() == CUE.format(new).encode(coding)
+    assert (tmp_path / "disc.cue").read_bytes().decode() == f"FILE {new} MP4"
+    assert (tmp_path / "other.cue").read_bytes() == others[0]
+    renaming.carry_out([(new, old) for old, new in done])
+    assert (tmp_path / "a.cue").read_bytes() == before and (tmp_path / "disc.cue").read_bytes() == b"FILE a.m4b MP4"
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_a_cue_that_cannot_be_changed_keeps_everything(tmp_path, monkeypatch):
+    make(tmp_path, "a.m4b", "a.cue")
+    (tmp_path / "a.cue").write_bytes(CUE.format("a.m4b").encode("cp1252"))
+    (tmp_path / "0.cue").write_bytes(b'FILE "a.m4b" MP4')
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    one, = renames(tmp_path, [book(tmp_path / "a.m4b", title="\u6f22")])      # not in the letters of that file
+    with pytest.raises(OSError) as error:
+        renaming.carry_out(one.moves)
+    assert renaming.why_not(error.value) == "Its .cue file cannot hold the new name."
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before

@@ -162,7 +162,8 @@ the list, right-click it and choose **Remove missing books**.
   a `.cue`, `.jpg`, `.opf`, `.json`, `.nfo` or `.txt`, get the new name too, but not if another audiobook has that name as well. Others, such as `cover.jpg` and e-books, keep
   theirs, and so do the files of a book that has several. No file is ever replaced: if a name is taken, also if only upper and lower case
   differ, or two books would get the same one, these books keep their names and only get their tags. **Ctrl+Z** gives the
-  old names back, until you close the app. The log has them too.
+  old names back, until you close the app. The log has them too. A `.cue` in that folder that names the audio file gets the new
+  name in its `FILE` line, and nothing else in it changes, so that other programs still find the audio.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only
