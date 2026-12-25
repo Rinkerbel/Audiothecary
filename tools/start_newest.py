@@ -1,6 +1,9 @@
 """Starts the newest version from GitHub without a build. "Start newest version.bat" calls this.
 
 The code is in a folder of its own, .newest, so the folder that is worked in does not matter and does not change.
+
+With --fresh, which "Start fresh.bat" uses, the app is as if it was just installed: its data is in .fresh, and the usual data
+folder is not needed and not changed.
 """
 
 import os
@@ -18,6 +21,8 @@ from converter.books import data_folder  # noqa: E402
 FOLDER, WHERE = ".newest", "data-folder.txt"        # both are not in git
 BACKUP = "backup before newest"
 WORTH_IT = "settings.ini", "edits.json", "book-list.json", "joined.json", "converted.json", "library.db"
+FRESH, MARKER = ".fresh", "made by Start fresh.txt"          # only a folder with this file is ever emptied
+MARK = "This folder is only for trying the app as if it was new. Start fresh.bat can delete everything in it.\n"
 QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
@@ -39,15 +44,92 @@ def git(*args, root=ROOT, limit=60):
     return done.stdout
 
 
-def data_of(root):
-    """The folder with the list, the edits and the settings: the one in the small file, or next to the app."""
+def named(root):
+    """The data folder in the small file, or None. It can be missing."""
     try:
         place = (root / WHERE).read_text(encoding="utf-8-sig").strip().strip('"')
     except FileNotFoundError:
         place = ""
-    if place and not Path(place).is_dir():
-        raise Problem(f"The data folder in {WHERE} is not there: {place}")
-    return Path(place) if place else data_folder.beside(root)
+    return Path(place) if place else None
+
+
+def data_of(root):
+    """The folder with the list, the edits and the settings: the one in the small file, or next to the app."""
+    place = named(root)
+    if place and not place.is_dir():
+        raise Problem(f"The folder with your list, edits and settings is not there: {place}\n"
+                      "If you moved or renamed it, put it back, or write its new place into "
+                      f"{root / WHERE}.\nTo try the app without it, as if it was new, use \"Start fresh.bat\".")
+    return place or data_folder.beside(root)
+
+
+# ---------------------------------------------------------------- a fresh start
+
+def own_folder(root):
+    """The folder for fresh starts, if it is there. Never another one that somebody put in its place."""
+    folder = root / FRESH
+    if not os.path.lexists(folder):
+        return None
+    usual = (named(root) or data_folder.beside(root)).resolve()
+    real = folder.resolve()
+    if folder.is_symlink() or folder.is_junction() or real != root.resolve() / FRESH or not folder.is_dir():
+        raise Problem(f"{folder} is a link or a file, so it is not used and not changed.")
+    if usual == real or real in usual.parents or usual in real.parents:
+        raise Problem(f"Your usual data folder is in {folder} or around it, so nothing is changed there.")
+    marker = folder / MARKER
+    if any(folder.iterdir()) and not (marker.is_file() and not marker.is_symlink()
+                                      and marker.read_text(encoding="utf-8", errors="replace") == MARK):
+        raise Problem(f"{folder} was not made by a fresh start, so it is not used and not changed.")
+    return folder
+
+
+def empty(folder):
+    """Deletes what a fresh start left. The marker goes last, so this can go on if something could not be deleted."""
+    for path in folder.iterdir():
+        if path.name == MARKER:
+            continue
+        if path.is_dir() and not path.is_symlink() and not path.is_junction():
+            shutil.rmtree(path)
+        elif path.is_junction():
+            path.rmdir()            # only the link
+        else:
+            path.unlink()
+
+
+def size_of(folder):
+    """Such as "1.5 GB"."""
+    total = sum(os.lstat(os.path.join(place, name)).st_size for place, _, names in os.walk(folder) for name in names)
+    return f"{total / 1e9:.1f} GB" if total >= 1e9 else f"{max(1, round(total / 1e6))} MB"
+
+
+def wants_empty(size):
+    print(f"\nThere is something from the last fresh start ({size}, with any speech models that you downloaded there).")
+    try:
+        answer = input("Go on with the last fresh start, or begin empty again?\n"
+                       "Press Enter to go on, or type E and press Enter to delete it and begin empty: ")
+    except EOFError:
+        return False
+    return answer.strip().casefold() in ("e", "empty")
+
+
+def fresh_data(root):
+    """The data folder of a fresh start, after the question whether it should be empty."""
+    folder = own_folder(root)
+    data = root / FRESH / data_folder.NAME
+    if folder and data_folder.in_use(data):
+        raise Problem("The fresh start is open already. Close it first.")
+    if folder and data.is_dir() and any(data.iterdir()) and wants_empty(size_of(folder)):
+        try:
+            empty(folder)
+        except OSError as error:
+            raise Problem(f"Not everything from the last fresh start could be deleted: {error}") from None
+    (root / FRESH).mkdir(exist_ok=True)
+    (root / FRESH / MARKER).write_text(MARK, encoding="utf-8", newline="\n")
+    data.mkdir(exist_ok=True)
+    return data
+
+
+# ---------------------------------------------------------------- the code
 
 
 def install(root, wanted):
@@ -119,29 +201,35 @@ def back_up(data):
     os.rename(unfinished, target)
 
 
-def prepare(root):
+def is_running(root):
+    """Whether one of the two apps that use the code is open, the usual one or a fresh start."""
+    return any(map(data_folder.in_use, (named(root) or data_folder.beside(root), root / FRESH / data_folder.NAME)))
+
+
+def prepare(root, fresh=False):
     """Everything before the start: the folder of the code, and what the app is told."""
-    data = data_of(root)
-    running = data_folder.in_use(data)
-    remarks = [update(root, running), about_ffmpeg(root)]
-    if not running:
+    data = fresh_data(root) if fresh else data_of(root)
+    remarks = [update(root, is_running(root)), about_ffmpeg(root)]
+    if not fresh and not data_folder.in_use(data):
         back_up(data)
     new = root / FOLDER
     return new, {"VOICE_CONVERTER_DATA": str(data), "VOICE_CONVERTER_BIN": str(root / "bin"),
                  "VOICE_CONVERTER_NEWEST": git("rev-parse", "--short=7", "HEAD", root=new).strip(),
+                 "VOICE_CONVERTER_FRESH": "1" if fresh else "",
                  "VOICE_CONVERTER_NOTE": " ".join(filter(None, remarks))}
 
 
 def main():
+    fresh, given = "--fresh" in sys.argv[1:], [one for one in sys.argv[1:] if one != "--fresh"]
     try:
-        new, told = prepare(ROOT)
+        new, told = prepare(ROOT, fresh)
     except (Problem, OSError) as error:
         print(f"\nThe newest version could not be started.\n{error}")
         return 1
     if told["VOICE_CONVERTER_NOTE"]:
         print(told["VOICE_CONVERTER_NOTE"])
     python = Path(sys.executable).with_name("pythonw.exe")
-    subprocess.Popen([str(python if python.exists() else sys.executable), str(new / "app.py"), *sys.argv[1:]],
+    subprocess.Popen([str(python if python.exists() else sys.executable), str(new / "app.py"), *given],
                      env={**os.environ, **told}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
     return 0

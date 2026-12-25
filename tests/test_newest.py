@@ -37,7 +37,7 @@ def repos(tmp_path, monkeypatch):
     run(github, "init", "-q", "-b", "main")
     (github / "app.py").write_text("one")
     (github / "requirements.txt").write_text("nothing")
-    (github / ".gitignore").write_text("/.newest/\n/bin/\n/data-folder.txt\n/Voice*/\n/voice*/\n/Audio*/\n/audio*/\n")
+    (github / ".gitignore").write_text("/.newest/\n/.fresh/\n/bin/\n/data-folder.txt\n/Voice*/\n/voice*/\n/Audio*/\n/audio*/\n")
     (github / "ffmpeg" / "build.sh").write_text("--enable-encoder=libopus,aac \\\n--enable-muxer=mp4\n")
     run(github, "add", ".")
     run(github, "commit", "-q", "-m", "one")
@@ -148,6 +148,148 @@ def test_the_data_from_before_the_new_name(repos):
     _, told = start.prepare(work)
     assert told["VOICE_CONVERTER_DATA"] == str(old) and (old / start.BACKUP / "edits.json").read_text() == "first"
     assert not (work / data_folder.NAME).exists()
+
+
+# ---------------------------------------------------------------- a fresh start
+
+def content(folder):
+    """Everything in it, with the times."""
+    return {str(path.relative_to(folder)): (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
+            for path in [folder, *folder.rglob("*")]}
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """What is typed at each question. More questions than answers are an error."""
+    given = []
+    monkeypatch.setattr("builtins.input", lambda _: given.pop(0))
+    return given
+
+
+@pytest.fixture
+def usual(repos, tmp_path):
+    """The data folder of every day, with something in it."""
+    data = tmp_path / "every day"
+    (data / "speech").mkdir(parents=True)
+    for name in ("settings.ini", "edits.json", "library.db", "converter.log", "speech/model.bin"):
+        (data / name).write_bytes(name.encode() * 50)
+    (repos[1] / "data-folder.txt").write_text(str(data), encoding="utf-8")
+    return data
+
+
+def test_a_fresh_start(repos, usual, answers, capsys):
+    _, work, _ = repos
+    before = content(usual)
+    _, told = start.prepare(work, True)
+    data = work / start.FRESH / data_folder.NAME
+    assert told["VOICE_CONVERTER_DATA"] == str(data) and told["VOICE_CONVERTER_FRESH"] and not list(data.iterdir())
+    start.prepare(work, True)       # nothing in it yet, so there is nothing to ask
+    (data / "settings.ini").write_text("mine")
+    (data / "speech").mkdir()
+    (data / "speech" / "model.bin").write_bytes(b"x" * 3_000_000)
+    for answer in ("", "no", "g"):
+        answers.append(answer)
+        start.prepare(work, True)
+        assert (data / "settings.ini").read_text() == "mine"
+    assert "3 MB" in capsys.readouterr().out
+    answers.append(" E ")
+    start.prepare(work, True)
+    assert not list(data.iterdir()) and not answers
+    assert content(usual) == before and not start.git("status", "--porcelain", root=work)
+    assert not start.prepare(work)[1]["VOICE_CONVERTER_FRESH"]
+
+
+def test_a_fresh_start_does_not_need_the_usual_data(repos, usual):
+    _, work, _ = repos
+    usual.rename(usual.with_name("moved"))
+    with pytest.raises(start.Problem, match="put it back(.|\n)*Start fresh"):
+        start.prepare(work)
+    start.prepare(work, True)
+    (work / "data-folder.txt").unlink()
+    start.prepare(work, True)
+    assert not usual.exists() and not (work / data_folder.NAME).exists()
+
+
+def test_only_what_it_made_is_emptied(repos, usual, answers):
+    _, work, _ = repos
+    fresh, before = work / start.FRESH, content(usual)
+    fresh.mkdir()
+    (fresh / data_folder.NAME).mkdir()
+    (fresh / data_folder.NAME / "edits.json").write_text("whose?")
+    whose = content(fresh)
+    with pytest.raises(start.Problem, match="not made by a fresh start"):
+        start.prepare(work, True)
+    assert content(fresh) == whose
+    (fresh / start.MARKER).write_text(start.MARK, newline="\n")
+    for place in (fresh, fresh / data_folder.NAME, work):       # it is, is in, or is around the usual one
+        (work / "data-folder.txt").write_text(str(place), encoding="utf-8")
+        with pytest.raises(start.Problem, match="usual data folder"):
+            start.prepare(work, True)
+    (work / "data-folder.txt").write_text(str(usual), encoding="utf-8")
+    assert (fresh / data_folder.NAME / "edits.json").read_text() == "whose?"
+    shutil.rmtree(fresh)
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(usual), str(fresh))
+    else:
+        fresh.symlink_to(usual)
+    with pytest.raises(start.Problem, match="is a link"):
+        start.prepare(work, True)
+    assert content(usual) == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="made with a junction")
+def test_a_link_in_it_is_not_followed(repos, usual, answers):
+    import _winapi
+    _, work, _ = repos
+    before = content(usual)
+    start.prepare(work, True)
+    data = work / start.FRESH / data_folder.NAME
+    _winapi.CreateJunction(str(usual), str(data / "speech"))
+    _winapi.CreateJunction(str(usual), str(work / start.FRESH / "other"))
+    answers.append("e")
+    start.prepare(work, True)
+    assert not list(data.iterdir()) and content(usual) == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a file can be locked by being open")
+def test_the_code_stays_while_one_of_both_is_open(repos, usual, answers):
+    github, work, _ = repos
+    start.prepare(work)
+    start.prepare(work, True)
+    data = work / start.FRESH / data_folder.NAME
+    for number, folder in enumerate((usual, data)):
+        log = app.open_log(folder)
+        log.emit(app.logging.makeLogRecord({"msg": "x"}))
+        publish(github, f"open {number}")
+        try:
+            new, _ = start.prepare(work, folder is usual)       # the other one
+            assert "open" not in (new / "app.py").read_text()
+            if folder is data:
+                with pytest.raises(start.Problem, match="open already"):
+                    start.prepare(work, True)
+        finally:
+            log.close()
+        if folder is usual:
+            publish(github, "between")
+            start.prepare(work)
+    start.prepare(work)
+    assert (new / "app.py").read_text() == "open 1"
+
+
+def test_what_the_app_does_with_it(tmp_path, monkeypatch):
+    """Like for a new user: nothing from the settings folder of the user, which the first versions used."""
+    old = tmp_path / "user" / "VoiceConverter"
+    old.mkdir(parents=True)
+    (old / "VoiceConverter.ini").write_text("[Window]\ntheme=dark\n")
+    monkeypatch.setenv(data_folder.CHOSEN, str(tmp_path / "fresh"))
+    store, _ = app.open_store(tmp_path / "app", app.QSettings(str(old / "VoiceConverter.ini"), app.QSettings.IniFormat))
+    assert not store.allKeys() and not list((tmp_path / "fresh").iterdir())
+    code = "from converter.window import app; print(app.TITLE)"
+    for fresh, title in (("1", "Audiothecary, fresh start (abc)"), ("", "Audiothecary, newest (abc)")):
+        said = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, env={
+            **os.environ, "VOICE_CONVERTER_NEWEST": "abc", "VOICE_CONVERTER_FRESH": fresh})
+        assert said.stdout.strip() == title
 
 
 # ---------------------------------------------------------------- one app for each data folder

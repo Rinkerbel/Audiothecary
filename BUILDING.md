@@ -30,6 +30,10 @@ Its list, edits and settings are in the data folder next to this file. To use th
 path of its data folder into `data-folder.txt`. Before the first start with it, the app copies the most important files
 there into `backup before newest`. Only one app at a time can use a data folder.
 
+`Start fresh.bat` starts the same version as if it was just installed: no list, settings, remembered books or speech models.
+Its data is in the folder `.fresh`, so your usual data folder is not needed and does not change, and both can be open at the
+same time. If there is something from the last time, it asks whether to go on with it or to begin empty again.
+
 The variable `VOICE_CONVERTER_DATA` also chooses the data folder, on Windows and on Linux.
 
 ## Run the tests

@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from converter import NEWEST, NOTE, ROOT, journal
+from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import book_list, checks, copying, data_folder, fill, phone, settings, suggestions, transcripts
@@ -62,7 +62,7 @@ from converter.window.widgets import MessageBox, Notice, Splitter
 from converter.window.work import Soon, Work
 
 NAME = "Audiothecary"
-TITLE = f"{NAME}, newest ({NEWEST})" if NEWEST else NAME
+TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED = "updated", "same", "other length", "failed"
 UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
