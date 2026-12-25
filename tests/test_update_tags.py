@@ -9,6 +9,7 @@ import time
 import pytest
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine
@@ -133,8 +134,12 @@ def test_wrong_length_of_an_mp3(tmp_path):
 
 def test_it_fits_on_a_small_screen(window, books):  # noqa: F811
     drop(window, books)
+    # On a busy computer, the details of the book can come a little later, and they make the window higher.
+    sizes = []
     window.update_button.hide()
-    QApplication.processEvents()
+    while len(sizes) < 5 or len(set(sizes[-5:])) > 1:
+        QTest.qWait(30)
+        sizes.append(window.minimumSizeHint().toTuple())
     before = window.minimumSizeHint()
     window.update_button.show()
     QApplication.processEvents()
