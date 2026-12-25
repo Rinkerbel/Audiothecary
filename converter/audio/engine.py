@@ -540,7 +540,7 @@ def _plain_lines(tags):
     return {name: [value.replace("\r\n", "\n").replace("\r", "\n") for value in values] for name, values in tags.items()}
 
 
-def _split_genres(values):
+def split_genres(values):
     """Single genres, each only once."""
     found = {}
     for genre in (part.strip() for value in values for part in value.split(";")):
@@ -639,7 +639,7 @@ class Book:
     @property
     def genres(self):
         """Every genre by itself, because a book can have several."""
-        return _split_genres(self.tags.get("GENRE", []))
+        return split_genres(self.tags.get("GENRE", []))
 
     def _series_and_part(self):
         for series_tag, part_tag in SERIES_TAGS:
@@ -912,7 +912,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
             book.made_here = True
             book.file_tags = _join_date(_without_derived(book.file_tags))
             if "GENRE" in book.file_tags:
-                book.file_tags["GENRE"] = _split_genres(book.file_tags["GENRE"])
+                book.file_tags["GENRE"] = split_genres(book.file_tags["GENRE"])
         book.has_cover = bool(atoms.get("covr"))
         book.file_cover_size = sum(map(len, atoms.get("covr") or []))
     elif suffix == "opus":
@@ -1366,7 +1366,7 @@ def copy_problems(book, path, tools):
 
     def plain(tags, name):
         values = tags.get(name, [])
-        return " ".join("; ".join(_split_genres(values) if name == "GENRE" else values).split())
+        return " ".join("; ".join(split_genres(values) if name == "GENRE" else values).split())
     # What follows from the other tags is filled in, and may be there without being in the book.
     want, there = _join_date(book.tags), _join_date(result.tags)
     lost = [name for name in {**want, **there} if plain(there, name) != plain(want, name)
@@ -1460,7 +1460,7 @@ def save_tags(book, tools):
             for key in [k for k in file.tags if _mp4_name(k) == name]:
                 del file.tags[key]
             if values:
-                values = ["; ".join(_split_genres(values))] if name == "GENRE" else values
+                values = ["; ".join(split_genres(values))] if name == "GENRE" else values
                 file.tags.update(_names_to_mp4(name, values))
         if mp4:
             if publisher := tags.get("PUBLISHER"):
@@ -2179,7 +2179,7 @@ def _mp4_atoms(book, tools):
     for key in [key for key in atoms if key in LEFTOVER_ATOMS or is_reserved(_mp4_name(key) or "")]:
         del atoms[key]
     before, tags = _mp4_to_names(atoms), _for_players(book.tags)
-    if genres := _split_genres(tags.get("GENRE", [])):
+    if genres := split_genres(tags.get("GENRE", [])):
         # Of several values, ffprobe and Voice only read the first.
         tags["GENRE"] = ["; ".join(genres)]
     for name in {**before, **tags}:

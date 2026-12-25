@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.books import fill, name_parser, naming, settings, side_files
-from converter.books.fields import default_fields
+from converter.books.fields import as_shown, default_fields
 from converter.window.widgets import CutTips, OkCancel, Ticks, line_up, wrap
 
 LABELS = {field.name: field.label for field in default_fields()} | {
@@ -210,9 +210,10 @@ class FillDialog(QDialog):
     def _cell(self, offer, book, name, row, column):
         """An offer with its tick, or in grey what the book has already."""
         if offer and (offer.fills or not self.only_pattern):
-            text = " ".join(offer.new.split())
-            cell = QTableWidgetItem(text if offer.fills else f"{text}  (now {' '.join(offer.now.split())})")
-            cell.setToolTip(wrap(f"New: {offer.new}\nNow: {offer.now or 'empty'}\nFrom: {offer.source}"))
+            new, old = as_shown(name, offer.new), as_shown(name, offer.now)
+            text = " ".join(new.split())
+            cell = QTableWidgetItem(text if offer.fills else f"{text}  (now {' '.join(old.split())})")
+            cell.setToolTip(wrap(f"New: {new}\nNow: {old or 'empty'}\nFrom: {offer.source}"))
             cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if not self.only_pattern:
                 cell.setFlags(cell.flags() | Qt.ItemIsUserCheckable)
@@ -221,7 +222,7 @@ class FillDialog(QDialog):
             return cell
         now = (("There already" if book.has_cover else "") if name == fill.COVER else
                f"{len(book.chapters)} chapters" if name == fill.CHAPTERS and book.chapters else
-               "" if name == fill.CHAPTERS else " ".join(book.get(name).split()))
+               "" if name == fill.CHAPTERS else " ".join(as_shown(name, book.get(name)).split()))
         cell = QTableWidgetItem(now)
         cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         cell.setForeground(self.palette().color(QPalette.PlaceholderText))

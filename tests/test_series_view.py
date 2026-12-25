@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 from converter.audio.engine import Book
 from converter.window import app, look
 from converter.window.look import ChapterStrip, Thumbs
-from converter.window.series_view import DETAILS, SeriesView, groups, in_columns
+from converter.window.series_view import ABOUT, DETAILS, SeriesView, groups, in_grid
 from converter.window.table import Row
 from converter.window.widgets import wrap
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
@@ -575,11 +575,67 @@ def test_every_detail_has_an_icon_and_fits(books):
         assert not view.grab().isNull()
 
 
-def test_places_in_columns():
-    assert in_columns([], 100) == []
-    assert in_columns([(50, 1), (34, 1), (20, 1)], 100) == [(0, 0, 50), (0, 66, 34), (1, 0, 20)]
-    assert in_columns([(40, 2), (44, 1)], 120) == [(0, 0, 60), (0, 76, 44)]     # the first one gets what is left
-    assert in_columns([(500, 9)], 100) == [(0, 0, 100)]
+def test_places_in_a_grid():
+    assert in_grid([], 100) == []
+    assert in_grid([(30, 1), (40, 1.6), (50, 1), (20, 1)], 110) == [(0, 0, 50), (0, 66, 40), (1, 0, 50), (1, 66, 40)]
+    assert in_grid([(30, 1), (40, 1), (50, 1)], 60) == [(0, 0, 50), (1, 0, 50), (2, 0, 50)]
+    assert in_grid([(30, 1), (90, 9), (20, 1)], 100) == [(0, 0, 30), (1, 0, 100), (2, 0, 30)]
+    assert in_grid([(500, 1)], 100) == [(0, 0, 100)]
+    assert in_grid([(40, 2), (44, 1)], 120, True) == [(0, 0, 60), (0, 76, 44)]      # the first one gets what is left
+    assert in_grid([(40, 1.5), (44, 1)], 200, True) == [(0, 0, 60), (0, 76, 44)]    # but not more than it can use
+
+
+CHOICES = [[], ["genre"], ["genre", "date", "publisher", "language"], ["description"], ["codec"], ["file name"],
+           ["genre", "codec", "bitrate", "file name"], ["genre", "description", "asin", "folder"], ["codec", "bitrate", "channels"],
+           None]
+
+
+@pytest.mark.parametrize("extra", CHOICES)
+def test_nothing_in_a_row_overlaps(books, extra):
+    """The details never go below the length, the size and the status, however wide the view is."""
+    view, row = books.series, books.rows[0]
+    view.extra = [column.key for column in view._offered()] if extra is None else extra
+    beside = set()
+    for width in (*range(260, 2000, 37), 2560, 3840):
+        view.setFixedWidth(width)
+        view.resize(width, 600)
+        view.arrange()
+        rect, wide = view.rect_of(row), view.viewport().width()
+        end = next(x for x in view._columns(wide) if x is not None)
+        spots = [(column.key, place) for column, _, place in view._spots_of_details(rect)]
+        assert len(spots) == len(view.extra)
+        line = view.fontMetrics().height()
+        names = QRectF(view._left(), rect.top() + 7, min(end - view._left() - 12, view.names_width), 2 * line)
+        all_ = [names, *(place for _, place in spots)]
+        assert not any(one.intersects(other) for number, one in enumerate(all_) for other in all_[:number]), width
+        if end - view._left() > 72:
+            assert all(place.right() <= end for _, place in spots), width
+        assert all(place.left() >= view._left() and rect.top() <= place.top() and place.bottom() <= rect.bottom()
+                   for _, place in spots), width
+        others = [place for key, place in spots if key not in ABOUT]
+        if others:
+            beside.add(others[0].left() > names.right())
+            assert len({place.left() > names.right() for place in others}) == 1     # all of them, or none
+        else:
+            assert view.names_width == max(60, end - view._left() - 12)
+    if any(key not in ABOUT for key in view.extra):
+        assert beside == {True, False}
+
+
+def test_genres_with_commas(books):
+    row, view = books.rows[0], books.series
+    row.book.tags["GENRE"] = ["Fantasy; Isekai;", " fantasy ", "Light Novel"]
+    books._refresh()
+    said, stored = "Fantasy, Isekai, Light Novel", "Fantasy; Isekai;\\\\ fantasy \\\\Light Novel"
+    view.extra = ["genre"]
+    view.arrange()
+    column, _, place = next(view._spots_of_details(view.rect_of(row)))
+    assert view.detail(column, row) == said and said in view.tooltip(place.center().toPoint())
+    index = books.model.index(books.rows.index(row), [c.key for c in books.model.columns].index("genre"))
+    assert index.data() == said and said in index.data(Qt.ToolTipRole)
+    assert index.data(Qt.EditRole) == stored == row.book.get("GENRE")
+    click(view, row)
+    assert books.info.values["Genre"].full == said
 
 
 def test_more_details(books):

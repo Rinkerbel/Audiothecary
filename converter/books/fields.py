@@ -45,6 +45,11 @@ def default_fields():
             Field("ISBN", "ISBN"), Field("Description", "DESCRIPTION", "long")]
 
 
+def as_shown(name, text):
+    """The text of a field for where it is only shown: several genres with commas. Editing keeps what is stored."""
+    return ", ".join(engine.split_genres(text.split(engine.SEPARATOR))) if name == "GENRE" else text
+
+
 def is_old_default(fields):
     """Whether these are the fields of older versions, which nobody changed."""
     usual = default_fields()

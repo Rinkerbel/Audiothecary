@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from converter import journal
 from converter.audio.engine import SEPARATOR
+from converter.books.fields import as_shown
 from converter.books import settings
 from converter.online import combine, lookup
 from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_up, picture_info, wrap
@@ -414,6 +415,7 @@ class BatchDialog(QDialog):
         self.changes.setRowCount(len(lines))
         for number, (name, line) in enumerate(lines):
             for column, text in enumerate(line):
+                text = as_shown(name, text) if column in (1, 2) or column >= SITES else text
                 item = QTableWidgetItem(" ".join(text.split()))
                 item.setToolTip(wrap(text))
                 item.setFlags(Qt.ItemIsEnabled)

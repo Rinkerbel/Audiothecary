@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF,
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
+from converter.books.fields import as_shown
 from converter.window import look
 from converter.window.look import faint, halves, paint_icon, paint_text
 from converter.window.table import EMPTY, RED, ROW_BRUSHES, ROW_COLORS, by_date, by_number, natural, sizes
@@ -68,29 +69,35 @@ DETAILS = {
     "file name": ("file", 30, 9), "folder": ("folder", 30, 9), "description": ("text", 40, 9)}
 AMOUNTS = {"bitrate", "sample rate"}        # these end on one line, so that they can be compared
 ICON, GAP = 18, 16                          # pixels for the icon of a detail, and between two of them
+ABOUT = ("genre", "date", "publisher", "language", "description")       # these are about the book, and below its names
+LEAST, MOST = 34, 0.55      # letters that the names keep beside the other details, and how much of the room those get at most
 
 
-def in_columns(wanted, width):
-    """(line, left, width) for each of these (width, how much of it at most), the same for every book. What does not fit
-    goes to the next line."""
-    lines, left = [[]], 0
+def in_grid(wanted, width, fill=False):
+    """(line, left, width) for each of these (width, how much of it at most), below each other in columns, the same for every
+    book. What can get much more has a line of its own. With fill, columns that can use it get what is left."""
+    short = [(wide, wide * most) for wide, most in wanted if most < 3]
+
+    def columns(count):
+        return [max(wide for wide, _ in short[place::count]) for place in range(count)]
+    count = max((n for n in range(1, len(short) + 1) if sum(columns(n)) + GAP * (n - 1) <= width), default=1)
+    wides, found, column, line = columns(count) if short else [], [], 0, 0
+    if fill and short:
+        most = [max(most for _, most in short[place::count]) for place in range(count)]
+        spare, growing = width - sum(wides) - GAP * (count - 1), [n for n in range(count) if most[n] > wides[n]]
+        for left, place in zip(range(len(growing), 0, -1), growing):
+            extra = max(0, min(spare / left, most[place] - wides[place]))
+            wides[place], spare = wides[place] + extra, spare - extra
     for wide, most in wanted:
-        wide = min(wide, width)
-        if left and left + wide > width:
-            lines.append([])
-            left = 0
-        lines[-1].append((wide, most))
-        left += wide + GAP
-    found = []
-    for number, line in enumerate(lines):
-        spare = width - sum(wide for wide, _ in line) - GAP * (len(line) - 1)
-        left = 0
-        for place, (wide, most) in enumerate(line):
-            others = sum(more > 1 for _, more in line[place:])
-            extra = min(spare / others, wide * (most - 1)) if most > 1 else 0
-            spare -= extra
-            found.append((number, left, wide + extra))
-            left += wide + extra + GAP
+        if most < 3:
+            found.append((line, sum(wides[:column]) + GAP * column, min(wides[column], width)))
+            column += 1
+        else:
+            line += column > 0
+            found.append((line, 0, width))
+            column = count
+        if column >= count:
+            line, column = line + 1, 0
     return found
 
 
@@ -137,7 +144,8 @@ class SeriesView(QAbstractScrollArea):
         self.by, self.order, self.down = "Series", "Name", False
         self.books, self.books_down = "Series and part", False
         self.extra, self.closed = [], set()
-        self.details = []       # (column, icon, line, left, width), see arrange
+        self.details = []       # (column, icon, top, left, width) in a row, see _place_details
+        self.names_width = self.taller = 0
         self.setFocusPolicy(Qt.StrongFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.viewport().setBackgroundRole(QPalette.Base)
@@ -237,26 +245,51 @@ class SeriesView(QAbstractScrollArea):
     @staticmethod
     def detail(column, row):
         """The text of a detail. A bare number needs the name of what it is."""
-        text = " ".join(column.text(row).split())
+        text = " ".join(as_shown(column.edits, column.text(row)).split())
         if text and column.key == "channels":
             return f"{text} channel{'' if text == '1' else 's'}"
         return f"{column.label} {text}" if text and column.key not in DETAILS and text.isdigit() else text
 
     def _place_details(self):
-        """Where each detail is below the names of a book: the same place in every row, also if a book does not have it."""
+        """Where each detail is in a row: the same place in every one, also if a book does not have it.
+
+        What is about the book is below its names. The others are beside that, or below it if there is no room. All of them
+        end before the length, the size and the status.
+        """
         columns = [column for column in self._offered() if column.key in self.extra]
-        kinds = [DETAILS.get(column.key, DETAILS[""]) for column in columns]
-        letter = self.fontMetrics().horizontalAdvance("0")
-        places = in_columns([(ICON + letters * letter, most) for _, letters, most in kinds],
-                            max(60, self.viewport().width() - self._left() - PADDING))
-        self.details = [(column, icon, *place) for column, (icon, *_), place in zip(columns, kinds, places)]
+        letter, line = self.fontMetrics().horizontalAdvance("0"), self.fontMetrics().height() + 1
+        end = next(x for x in self._columns(self.viewport().width()) if x is not None)
+        room = max(60, end - self._left() - 12)
+
+        def wanted(columns):
+            kinds = [DETAILS.get(column.key, DETAILS[""]) for column in columns]
+            return [(ICON + letters * letter, most) for _, letters, most in kinds]
+        about = [column for column in columns if column.key in ABOUT]
+        others = [column for column in columns if column.key not in ABOUT]
+        sizes_, beside = wanted(others), []
+        self.names_width = room
+        widest = min(room * MOST, room - LEAST * letter - 2 * GAP)
+        if others and widest >= max(min(wide, 26 * letter) for wide, _ in sizes_):
+            beside = in_grid(sizes_, widest)
+            used = max(left + wide for _, left, wide in beside)
+            self.names_width = room - used - 2 * GAP
+        first = (self.height_of_cover + 14) / 2 + line + 1      # the line below the two with the names, see halves
+        places = [(column, first + number * line, left, wide) for column, (number, left, wide) in zip(
+            about, in_grid(wanted(about), self.names_width, True))]
+        below = max((top + line for _, top, *_ in places), default=first)
+        if beside:
+            places += [(column, first - 2 * line + number * line, self.names_width + 2 * GAP + left, wide)
+                       for column, (number, left, wide) in zip(others, beside)]
+        else:
+            places += [(column, below + number * line, left, wide)
+                       for column, (number, left, wide) in zip(others, in_grid(sizes_, room))]
+        self.details = [(column, DETAILS.get(column.key, DETAILS[""])[0], *place) for column, *place in places]
+        bottom = max((top + line for _, _, top, *_ in self.details), default=0)
+        self.taller = max(0, round(bottom + 8 - self.height_of_cover - 15))
 
     def _left(self):
         """Where the texts of a book begin."""
         return PADDING + 2 + self.height_of_cover + 12
-
-    def _height_of_details(self):
-        return (self.details[-1][2] + 1) * (self.fontMetrics().height() + 1) if self.details else 0
 
     # ---- where everything is
 
@@ -266,7 +299,7 @@ class SeriesView(QAbstractScrollArea):
         line = self.fontMetrics().height()
         self.height_of_cover, self.height_of_name = max(60, 2 * line + 22) - 15, line + 16
         self._place_details()
-        self.height_of_row = self.height_of_cover + 15 + self._height_of_details()
+        self.height_of_row = self.height_of_cover + 15 + self.taller
         y, self.places, self.tops = 0, [], {}
         for name, rows in self.groups:
             if self.by != "Nothing":
@@ -503,14 +536,14 @@ class SeriesView(QAbstractScrollArea):
         painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), faint(palette, 0.1))
 
         side = self.height_of_cover
+        whole, rect = rect, rect.adjusted(0, 0, 0, -self.taller)        # the names stay at the top, beside the cover
         top = rect.top() + (rect.height() - 1 - side) / 2
         self.table.thumbs.paint(painter, QRectF(rect.left() + PADDING + 2, top, side, side), book, palette)
-        whole, rect = rect, rect.adjusted(0, 0, 0, -self._height_of_details())      # the details are below all others
         length, size, status = self._columns(rect.width())
         end = next(x for x in (length, size, status) if x is not None)
         left = rect.left() + self._left()
         painter.setFont(self.font())
-        room = QRectF(left, rect.top(), end - left - 12, rect.height())
+        room = QRectF(left, rect.top(), min(end - left - 12, self.names_width), rect.height())
         first, second = halves(room, painter.fontMetrics())
         self._paint_details(painter, whole, row, strong, weak, small)
         painter.setFont(self.font())
@@ -537,9 +570,8 @@ class SeriesView(QAbstractScrollArea):
     def _spots_of_details(self, rect):
         """(column, icon, its place) in the row that is there."""
         line = self.fontMetrics().height() + 1
-        top = rect.top() + rect.height() - self._height_of_details() - 7
-        for column, icon, number, left, wide in self.details:
-            yield column, icon, QRectF(rect.left() + self._left() + left, top + number * line, wide, line)
+        for column, icon, top, left, wide in self.details:
+            yield column, icon, QRectF(rect.left() + self._left() + left, rect.top() + top, wide, line)
 
     def _paint_details(self, painter, rect, row, strong, weak, small):
         for column, icon, place in self._spots_of_details(rect):
@@ -615,7 +647,7 @@ class SeriesView(QAbstractScrollArea):
             return ""
         for column, _, place in self._spots_of_details(self.rect_of(row)):
             if place.contains(QPointF(point)):
-                text = column.text(row).strip()
+                text = as_shown(column.edits, column.text(row)).strip()
                 return wrap(f"{column.label}: {text}") if text else ""
         if point.x() >= self._columns(self.viewport().width())[2]:
             tells = ROW_COLORS.get(row.status) == RED or row.running or look.needs_attention(row)
@@ -623,7 +655,7 @@ class SeriesView(QAbstractScrollArea):
         bold = QFont(self.font())
         bold.setBold(True)
         end = next(x for x in self._columns(self.viewport().width()) if x is not None)
-        room = end - self.height_of_cover - 15 - PADDING - 60 - (90 if row.book.files else 0)
+        room = min(end - self._left(), self.names_width) - 60 - (90 if row.book.files else 0)
         title = _title(row)
         return wrap(title) if QFontMetrics(bold).horizontalAdvance(title) > room else ""
 

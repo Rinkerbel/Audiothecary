@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from converter.audio import chapter_fit
 from converter.audio.engine import SEPARATOR
 from converter.books import suggestions
+from converter.books.fields import as_shown
 from converter.online.lookup import volume
 
 # The name of every check, and what the user sees.
@@ -411,7 +412,7 @@ def _in_series(groups):
             if len(there) < max(FEWEST, MOST_OF_THEM * others):
                 continue
             usual, count = Counter(there).most_common(1)[0]
-            shown = " / ".join(usual.split(SEPARATOR))
+            shown = " / ".join(as_shown(name, usual).split(SEPARATOR))
             shared = name in _SHARED and count >= max(FEWEST, NEARLY_ALL * len(there))
             for book in group:
                 value = values[id(book)]
@@ -421,7 +422,7 @@ def _in_series(groups):
                                        ((name, usual),) if shared else ())
                 elif (name in _ALIKE and value != usual and count >= max(FEWEST, NEARLY_ALL * others)
                       and not _nearly_same(_sorted(value), _sorted(usual))):
-                    yield book, Remark("differs", f"The {label} is “{' / '.join(value.split(SEPARATOR))}”, but “{shown}” in "
+                    yield book, Remark("differs", f"The {label} is “{' / '.join(as_shown(name, value).split(SEPARATOR))}”, but “{shown}” in "
                                                   f"{of_others(count)}.", name,
                                        ((name, usual),))
 

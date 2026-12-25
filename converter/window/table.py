@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import engine
-from converter.books.fields import INFO, STORED_AS, default_columns, info_column
+from converter.books.fields import INFO, STORED_AS, as_shown, default_columns, info_column
 from converter.books.history import State
 from converter.books.sizes import size_text
 from converter.window import look, widgets
@@ -264,7 +264,7 @@ class BookModel(QAbstractTableModel):
             original = engine.Book(book.path, tags=written) if written != book.tags else None
         for column in self.columns:
             text = column.text(row)
-            shown = " ".join(text.split())[:300]
+            shown = " ".join(as_shown(column.edits, text).split())[:300]
             empty = not shown
             if empty and column.key == "title":
                 shown = book.path.stem      # players also show it for a book without a title
@@ -301,7 +301,7 @@ class BookModel(QAbstractTableModel):
 
     def _tooltip(self, index, row, column):
         if not self.is_empty(index):
-            return column.key == "status" and look.status_tip(row) or column.text(row)
+            return column.key == "status" and look.status_tip(row) or as_shown(column.edits, column.text(row))
         if column.key == "title":
             return "No title. This is the file name, which players usually show then."
         if column.key == "files":

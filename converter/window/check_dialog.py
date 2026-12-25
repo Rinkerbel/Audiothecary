@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 
 from converter.audio.engine import SEPARATOR
 from converter.books import checks, settings
-from converter.books.fields import default_fields
+from converter.books.fields import as_shown, default_fields
 from converter.books.history import State
 from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
 
@@ -139,7 +139,7 @@ class CheckDialog(QDialog):
     @staticmethod
     def about_fix(remark):
         """Such as "Part: 7"."""
-        return ", ".join(f"{LABELS.get(name, name)}: {' / '.join(value.split(SEPARATOR)) or 'nothing'}"
+        return ", ".join(f"{LABELS.get(name, name)}: {' / '.join(as_shown(name, value).split(SEPARATOR)) or 'nothing'}"
                          for name, value in remark.fix)
 
     def _can_do(self):

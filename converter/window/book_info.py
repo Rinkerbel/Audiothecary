@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.books.sizes import size_text
+from converter.books.fields import as_shown
 from converter.window import widgets
 from converter.window.look import ChapterStrip, icon_label
 from converter.window.table import RED, ROW_COLORS, clock, joined_from
@@ -480,7 +481,7 @@ class BookInfo(QGroupBox):
         new = sum(row.new_size or row.estimate for row in rows)
         known = all(row.new_size for row in rows)
         values = {
-            "Series": series, "Genre": tag("GENRE"), "Released": tag("DATE"),
+            "Series": series, "Genre": as_shown("GENRE", tag("GENRE")), "Released": tag("DATE"),
             "Publisher": tag("PUBLISHER"), "Language": tag("LANGUAGE"),
             "Audio": shared(audio_facts(b)[0] for b in books),
             "Sound": shared(audio_facts(b)[1] for b in books),
