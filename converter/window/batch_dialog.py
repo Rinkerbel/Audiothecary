@@ -51,6 +51,51 @@ class Offer:
         return bool(self.values or self.pictured or self.chapters)
 
 
+def look(source, book, region, stopped):
+    """An Answer for this book, or None if nothing was found."""
+    result, clear = combine.clear_match(source, book, region, stopped)
+    if not result:
+        return None
+    answer = Answer(result, clear)
+    # Of every site, so that another one can be chosen without asking again.
+    for site, one, found in ([(site, source.sources[site], theirs) for site, theirs in result.parts]
+                             or [("", source, result)]):
+        if one.has_chapters:
+            try:
+                answer.chapters[site] = lookup.chapters(one, found, book, stopped)
+            except lookup.LookupFailed:
+                pass
+    return answer
+
+
+def offered(answer, book, names, rules, taste):
+    """The Offer that the rules make of an Answer. names are those of the fields."""
+    offer = Offer()
+    for name in names:
+        (text, site), old, rule = taste.value(answer.result, name), book.get(name), rules.get(name, EMPTY)
+        same = text == old or name == "GENRE" and text == "; ".join(old.split(SEPARATOR))
+        if text and not same and (rule == ALWAYS or rule == EMPTY and not old.strip()):
+            offer.values[name], offer.sites[name] = text, site
+    rule, pictured = rules.get(COVER, EMPTY), taste.cover(answer.result)
+    if pictured.cover and (rule == ALWAYS or rule == EMPTY and not book.has_cover):
+        offer.pictured = pictured
+        offer.sites[COVER] = next((site for site, theirs in pictured.parts if theirs.cover == pictured.cover), "")
+    rule, there = rules.get(CHAPTERS, EMPTY), {site: c for site, c in answer.chapters.items() if c.names}
+    site = taste.site_of(CHAPTERS, there) or next(iter(there), None)
+    # Times that are only estimates need somebody to look at them.
+    if site is not None and (rule == EMPTY and there[site].suggested
+                             or rule == ALWAYS and not there[site].exact_starts):
+        offer.chapters, offer.sites[CHAPTERS] = there[site], site
+    return offer
+
+
+def about_rules(rules, fields):
+    """What gets lost by them, in a sentence."""
+    labels = {**{field.name: field.label for field in fields}, **LABELS}
+    overwrites = [label for name, label in labels.items() if rules.get(name, EMPTY) == ALWAYS]
+    return f"Replaces what is there: {journal.listed(overwrites, 5)}." if overwrites else "Only empty fields are filled."
+
+
 class _QuietBox(QComboBox):
     """The wheel scrolls the table that it is in and changes nothing."""
 
@@ -270,45 +315,15 @@ class BatchDialog(QDialog):
 
     def _look(self, book):
         """An Answer, or None."""
-        result, clear = combine.clear_match(self.source, book, self.region, self.stopped)
+        answer = look(self.source, book, self.region, self.stopped)
         self.failed.update(getattr(self.source, "problems", None) or {})
-        if not result:
-            return None
-        answer = Answer(result, clear)
-        # Of every site, so that another one can be chosen without asking again.
-        for site, source, found in ([(site, self.source.sources[site], theirs) for site, theirs in result.parts]
-                                    or [("", self.source, result)]):
-            if source.has_chapters:
-                try:
-                    answer.chapters[site] = lookup.chapters(source, found, book, self.stopped)
-                except lookup.LookupFailed:
-                    pass
         return answer
 
     # ---- the rules
 
-    def _rule(self, name):
-        return self.rules.get(name, EMPTY)
-
     def _offer(self, row):
         """What the rules make of the answer for this book."""
-        answer, book, offer = self.answers[row], self.books[row], Offer()
-        for name in self.fields:
-            (text, site), old, rule = self.taste.value(answer.result, name), book.get(name), self._rule(name)
-            same = text == old or name == "GENRE" and text == "; ".join(old.split(SEPARATOR))
-            if text and not same and (rule == ALWAYS or rule == EMPTY and not old.strip()):
-                offer.values[name], offer.sites[name] = text, site
-        rule, pictured = self._rule(COVER), self.taste.cover(answer.result)
-        if pictured.cover and (rule == ALWAYS or rule == EMPTY and not book.has_cover):
-            offer.pictured = pictured
-            offer.sites[COVER] = next((site for site, theirs in pictured.parts if theirs.cover == pictured.cover), "")
-        rule, there = self._rule(CHAPTERS), {site: c for site, c in answer.chapters.items() if c.names}
-        site = self.taste.site_of(CHAPTERS, there) or next(iter(there), None)
-        # Times that are only estimates need somebody to look at them.
-        if site is not None and (rule == EMPTY and there[site].suggested
-                                 or rule == ALWAYS and not there[site].exact_starts):
-            offer.chapters, offer.sites[CHAPTERS] = there[site], site
-        return offer
+        return offered(self.answers[row], self.books[row], self.fields, self.rules, self.taste)
 
     def _use_usual(self):
         self.rules.clear()
@@ -321,10 +336,7 @@ class BatchDialog(QDialog):
         """The rules have changed."""
         for row in self.answers:
             self._show_offer(row)
-        overwrites = [LABELS.get(name) or self.fields[name].label for name in (*self.fields, COVER, CHAPTERS)
-                      if self._rule(name) == ALWAYS]
-        self.note.setText("Only empty fields are filled." if not overwrites else
-                          f"Replaces what is there: {journal.listed(overwrites, 5)}.")
+        self.note.setText(about_rules(self.rules, self.fields.values()))
         self._ticked()
         self._preview()
 

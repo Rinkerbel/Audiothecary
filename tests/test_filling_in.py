@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
@@ -46,6 +47,9 @@ def named(name, folders=""):
     ("The Final Empire (Mistborn, Book 1)", "", {"series": "Mistborn", "part": "1", "title": "The Final Empire"}),
     ("The_Final_Empire_(Unabridged)", "", {"title": "The Final Empire"}),
     ("Warbreaker", "Audiobooks", {"title": "Warbreaker"}),
+    ("Wandering Lantern_ Harbour Nights, Vol. 26 [ABC]", "Some na Writer",
+     {"series": "Wandering Lantern: Harbour Nights", "part": "26", "title": "Wandering Lantern: Harbour Nights, Vol. 26",
+      "author": "Some na Writer"}),
     # Numbers that are the title.
     ("1984", "", {"title": "1984"}), ("11 22 63", "", {"title": "11 22 63"}),
     ("George Orwell - 1984", "", {"author": "George Orwell", "title": "1984"}), ("Dr. No", "", {"title": "Dr. No"}),
@@ -69,6 +73,62 @@ def test_patterns():
     for wrong in ("%tittle%", "%title%%author%", "%title% %title%", "nothing", "%skip%"):
         with pytest.raises(ValueError):
             name_parser.compile_pattern(wrong)
+
+
+def lanterns(count=4):
+    return [named(f"Lantern_ Nights, Vol. {n} [ABC]", "Some Writer") for n in range(1, count + 1)]
+
+
+def test_patterns_that_fit():
+    books = [*lanterns(), named("Other Tale", "Some Writer")]
+    found = name_parser.fitting(books)
+    assert found[0][:2] == ("%author%/%title%", 5)
+    assert found[1] == ("%author%/%series%, Vol. %part% [%skip%]", 4, {
+        "author": "Some Writer", "series": "Lantern: Nights", "part": "1"})
+    assert all(fits for _, fits, _ in found) and "%title% - %author%" not in [pattern for pattern, *_ in found]
+    assert name_parser.fitting(books, ["%skip%/%title%", "%broken%"])[0][0] == "%skip%/%title%"
+    assert name_parser.shown(books[4]) == "Some Writer/Other Tale"
+    assert name_parser.shown(books[4], "%author%/%series%/%title%") == "books/Some Writer/Other Tale"
+
+
+def test_a_pattern_from_a_file_name(window):
+    books = [*lanterns(), named("Other Tale", "Some Writer")]
+    dialog = FillDialog(books, window)
+    assert dialog.table.rowCount() == 5 and dialog.table.item(1, 0).text() == "Some Writer/Lantern_ Nights, Vol. 2 [ABC]"
+    dialog.table.setCurrentCell(1, 0)
+    dialog.take_name()
+    for text, name in (("Some Writer", "author"), ("Lantern_ Nights", "series"), ("2 ", "part"), ("ABC", "skip")):
+        dialog.pattern.setSelection(dialog.pattern.text().index(text), len(text))
+        dialog.put(name)
+    assert dialog.pattern.text() == "%author%/%series%, Vol. %part% [%skip%]"
+    dialog.refresh()
+    assert "fits 4 of 5" in dialog.about.text() and len(dialog.chosen()) == 12
+    assert [dialog.table.horizontalHeaderItem(n).text() for n in range(4)] == ["File", "Author", "Series", "Part"]
+    dialog.tick_column(2)
+    assert {offer.name for offer in dialog.chosen()} == {"author", "part"}
+    dialog.tick_column(2)
+    dialog.accept()
+    fill.apply(dialog.chosen())
+    assert [book.part for book in books] == ["1", "2", "3", "4", ""] and books[3].series == "Lantern: Nights"
+    # It is offered first the next time.
+    again = FillDialog(lanterns(), window)
+    again._fill_menu()
+    assert "4 of 4. Author: Some Writer, Series: Lantern: Nights, Part: 1" in again.fitting.menu().actions()[2].text()
+    assert not again.pattern.text()
+
+
+def test_what_is_there_already_is_shown(window):
+    books = lanterns(2)
+    books[0].set("series", "Lanterns")
+    books[1].set("part", "2")
+    dialog = FillDialog(books, window)
+    names = [dialog.table.horizontalHeaderItem(n).text() for n in range(dialog.table.columnCount())]
+    series, part = dialog.table.item(0, names.index("Series")), dialog.table.item(1, names.index("Part"))
+    assert series.text() == "Lantern: Nights  (now Lanterns)" and series.checkState() == Qt.Unchecked
+    assert part.text() == "2" and not part.flags() & Qt.ItemIsUserCheckable
+    dialog.tick(lambda offer: True)
+    assert "1 replaces what is there now" in dialog.note.text()
+    dialog.reject()
 
 
 # ---------------------------------------------------------------- side files
@@ -162,7 +222,8 @@ def test_the_window_for_filling_in(window, book):
     assert "author" not in {offer.name for offer in dialog.chosen()} and len(dialog.chosen()) > 5
     dialog.tick(lambda offer: False)
     assert not dialog.chosen() and not dialog.box.button(QDialogButtonBox.Ok).isEnabled()
-    dialog.pattern.setEditText("%nothing%")
+    dialog.pattern.setText("%nothing%")
+    dialog.refresh()
     assert not dialog.offers and "%nothing% is not known" in dialog.about.text()
     dialog.reject()
 
@@ -338,6 +399,115 @@ def test_books_that_are_there_twice():
     assert not remarks(one, two)
 
 
+def saga(*parts, **tags):
+    """Volumes of one series that have everything."""
+    name = "Wandering Lantern: Harbour Nights"
+    return [good(**{"title": f"{name}, Vol. {part}", "series": name, "part": str(part), "GENRE": "Fantasy", "PUBLISHER": "P Ublisher",
+                    "LANGUAGE": "English", "ASIN": f"B0{part:08}", **tags}) for part in parts]
+
+
+def fixes(*books, kinds=None):
+    return [(book, *change) for book, remark in checks.check(list(books), kinds) for change in remark.fix]
+
+
+def test_a_whole_series_without_remarks():
+    assert not remarks(*saga(*range(1, 9)))
+
+
+def test_typing_errors_in_a_series():
+    books = saga(*range(1, 9))
+    right = [book.title for book in books]
+    books[2].set("title", "Wandering Lantren: Harbour Nights, Vol. 3")
+    books[3].set("title", "Wandering Lantern: Harbour Nights 4")
+    books[4].set("series", "Wandering Lantern: Harbor Nights")
+    books[5].set("series", "Wandering Lantern")
+    books[6].set("series", "")
+    books[6].set("part", "")
+    assert [entry[1:] for entry in fixes(*books)] == [
+        ("title", right[2]), ("title", right[3]), ("series", books[0].series), ("series", books[0].series),
+        ("series", books[0].series), ("part", "7")]
+    assert len(checks.fix(checks.check(books))) == 5
+    assert not remarks(*books) and [book.title for book in books] == right
+
+
+def test_other_series_are_no_typing_errors():
+    books = saga(1, 2, 3) + [good(title=f"Wandering Lantern: Mountain Days, Vol. {n}", series="Wandering Lantern: Mountain Days",
+                                  part=str(n)) for n in (1, 2, 3)]
+    books += [good(title=f"Wandering Lantern {n}", series="Wandering Lantern", part=str(n)) for n in (1, 2)]
+    books += [good(title=f"Some Name {n}", series=name, part=str(n)) for n, name in enumerate(("Part Two", "Part Tow"), 1)]
+    assert [remark.text for _, remark in checks.check(books)] == [
+        "The series is “Part Tow”, but “Part Two” in another book by the same author."]
+    # A name that goes on can be another series, so nothing is changed without asking.
+    later = [good(title=f"Tale {n}", series=name, part=str(n)) for n, name in enumerate(("Lantern", "Lantern", "Lantern: Later"))]
+    assert remarks(*later) == [("spelling", "series")] and not fixes(*later)
+    later[2].set("series", "The Lantern Series")
+    assert fixes(*later) == [(later[2], "series", "Lantern")]
+    own = saga(1, 2, 3, 4)
+    own[3].set("title", "The Last Harbour")       # a title of its own
+    assert not remarks(*own)
+
+
+def test_the_part_and_the_title():
+    books = saga(1, 2, 3)
+    books[2].set("part", "13")
+    assert fixes(*books) == [(books[2], "part", "3")]
+
+
+def test_what_only_the_others_of_a_series_have():
+    books = saga(*range(1, 7))
+    for name in ("PUBLISHER", "ASIN", "narrator"):
+        books[1].set(name, "")
+    books[2].set("LANGUAGE", "Dutch")
+    found = checks.check(books)
+    assert [(book, remark.kind, remark.field, remark.fix) for book, remark in found] == [
+        (books[1], "missing", "narrator", (("narrator", "R Eader"),)),
+        (books[1], "missing", "PUBLISHER", (("PUBLISHER", "P Ublisher"),)), (books[1], "missing", "ASIN", ()),
+        (books[2], "differs", "LANGUAGE", (("LANGUAGE", "English"),))]
+    assert found[2][1].text == f"It has no ASIN, but all 5 other books of {books[0].series} have one."
+    # Another narrator from some volume on is usual, and a field that only some have is no remark.
+    others = saga(*range(1, 7))
+    others[5].set("narrator", "Somebody New")
+    for book in others[2:]:
+        book.set("PUBLISHER", "")
+    assert not remarks(*others)
+    genres = saga(1, 2, 3, 4, 5, 6, GENRE="Fantasy\\\\Isekai")
+    genres[1].set("GENRE", "Isekai\\\\Fantasy")
+    assert not remarks(*genres)
+
+
+def test_fixing_several_books_at_once(window):
+    books = saga(*range(1, 8))
+    for book in books[:3]:
+        book.set("PUBLISHER", "")
+    books[4].has_cover = False
+    window.model.add(*map(Row, books))
+    window.history.edited(window.rows)
+    dialog = CheckDialog(books, None, (), window)
+    changed, opened = [], []
+    dialog.fixed.connect(lambda which: (changed.append(which), window._edited(
+        [row for row in window.rows if row.book in which], "Fixed by the check")))
+    dialog.edit.connect(lambda which, field: opened.append((which, field)))
+    dialog.order.setCurrentIndex(1)
+    assert [remark.kind for _, remark in dialog.found] == ["cover", "missing", "missing", "missing"]
+    assert dialog.table.item(1, 2).text() == "Publisher: P Ublisher"
+    dialog.select_fixes()
+    assert dialog.fix.text() == "Fix (3)"
+    dialog.open_books()
+    assert opened == [(books[:3], "PUBLISHER")]
+    dialog.select_fixes()
+    dialog.fix.click()
+    assert changed == [books[:3]] and len(dialog.found) == 1 and not dialog.choose_fixes.isEnabled()
+    window.undo()       # one step for all
+    assert [book.get("PUBLISHER") for book in books[:4]] == ["", "", "", "P Ublisher"]
+
+
+def test_new_kinds_are_on_for_old_settings(window):
+    window.store.setValue("Check/state", json.dumps({"kinds": ["title"], "hidden": []}))
+    assert set(window._stored_checks()["kinds"]) == {"title", "style", "missing", "differs"}
+    window.store.setValue("Check/state", json.dumps({"kinds": ["title"], "known": list(checks.KINDS), "hidden": []}))
+    assert window._stored_checks()["kinds"] == ["title"]
+
+
 def test_many_books_are_checked_quickly():
     import time
     books = [good(title=f"Tale {n}", author=f"Author {chr(97 + n % 26) * 5} {n}", series=f"S{n // 5}", part=str(n % 5 + 1))
@@ -351,9 +521,9 @@ def test_the_window_for_the_check(window):
     book = good(narrator="")
     dialog = CheckDialog([book], None, (), window)
     opened = []
-    dialog.edit.connect(lambda book, field: opened.append(field))
+    dialog.edit.connect(lambda books, field: opened.append(field))
     assert len(dialog.found) == 1
-    dialog.open_book()
+    dialog.open_books()
     assert opened == ["narrator"]
     dialog.hide_selected()
     assert not dialog.found and "1 hidden" in dialog.count.text()
@@ -374,7 +544,7 @@ def test_the_check_opens_the_right_field(window, m4b, monkeypatch):
     def run(self):
         row = next(n for n, (_, remark) in enumerate(self.found) if remark.field == "narrator")
         self.table.selectRow(row)
-        self.open_book()
+        self.open_books()
         self.hide_selected()
     monkeypatch.setattr(CheckDialog, "exec", run)
     window.check_books()
@@ -413,8 +583,8 @@ def test_swapping_from_the_check(window, m4b, monkeypatch):
 
     def run(self):
         self.table.selectRow(next(n for n, (_, remark) in enumerate(self.found) if remark.kind == "swapped"))
-        self.swap_names.click()
-        assert not any(remark.kind == "swapped" for _, remark in self.found) and self.swap_names.isHidden()
+        self.fix.click()
+        assert not any(remark.kind == "swapped" for _, remark in self.found)
     monkeypatch.setattr(CheckDialog, "exec", run)
     window.check_books()
     assert (book.author, book.narrator) == ("A Writer", "R Eader")
@@ -432,7 +602,7 @@ def test_signs_in_the_list(window, tmp_path):  # noqa: F811
     first, second = window.rows
     assert "It has no cover." in second.remarks and "It has no cover." not in first.remarks
     assert look.needs_attention(second) and "It has no title." in look.status_tip(second)
-    window.store.setValue("Check/state", json.dumps({"kinds": ["title"], "hidden": []}))
+    window.store.setValue("Check/state", json.dumps({"kinds": ["title"], "known": list(checks.KINDS), "hidden": []}))
     window._look_for_remarks()
     wait(lambda: second.remarks == ("It has no title.",), 20)
     second.status, second.detail = "Failed", "Broken"

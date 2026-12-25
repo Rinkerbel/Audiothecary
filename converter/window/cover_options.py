@@ -10,7 +10,7 @@ from converter.books import settings
 from converter.window.widgets import picture_info, wrap
 
 ORIGINAL, JPEG, PNG = "Original", "JPEG", "PNG"
-SIZES = [0, 2000, 1500, 1000, 600]      # pixels on the longest side, 0 for no limit
+SIZES = [0, 2400, 2000, 1500, 1000, 600]      # pixels on the longest side, 0 for no limit
 
 
 def can_stay(data):
@@ -56,7 +56,7 @@ class CoverOptions(QWidget):
     touched = Signal()      # somebody changed a control
     changed = Signal()      # self.data is new
 
-    def __init__(self, show_before=True):
+    def __init__(self, show_before=True, show_after=True, usual=0):
         super().__init__()
         self.original, self.data, self.number = b"", b"", 0
         self.kind = QComboBox()
@@ -75,12 +75,12 @@ class CoverOptions(QWidget):
                 ("Format:", self.kind), ("Quality:", self.slider, self.quality),
                 ("Largest size:", self.longest), ("Before:", self.before),
                 ("After:", self.after))):
-            if widgets[0] is self.before and not show_before:
+            if widgets[0] is self.before and not show_before or widgets[0] is self.after and not show_after:
                 continue
             grid.addWidget(QLabel(caption), row, 0)
             for column, widget in enumerate(widgets, 1):
                 grid.addWidget(widget, row, column, 1, 3 - len(widgets))
-        self._load()
+        self._load(usual)
         self.slider.valueChanged.connect(self.quality.setValue)
         self.quality.valueChanged.connect(self.slider.setValue)
         self.quality.valueChanged.connect(self._touched)
@@ -92,13 +92,13 @@ class CoverOptions(QWidget):
         self.results = _Results()
         self.results.ready.connect(self._converted)
 
-    def _load(self):
+    def _load(self, usual):
         read = settings.store.value if settings.store is not None else lambda _, usual, *kind: usual
         self.kind.setCurrentIndex(max(0, self.kind.findText(read("Cover/format", JPEG, str))))
         self.quality.setValue(read("Cover/quality", 90, int))
         self.slider.setValue(self.quality.value())
         self.longest.setCurrentIndex(max(0, self.longest.findData(
-            read("Cover/largest_size", 0, int))))
+            read("Cover/largest_size", usual, int))))
 
     def _touched(self):
         if settings.store is not None:
@@ -132,9 +132,12 @@ class CoverOptions(QWidget):
         if data:
             self._convert()
 
+    def choice(self):
+        """The format, the quality and the largest size, as convert() wants them."""
+        return self.kind.currentText(), self.quality.value(), self.longest.currentData()
+
     def _choice(self):
-        return (self.original, self.kind.currentText(), self.quality.value(),
-                self.longest.currentData())
+        return self.original, *self.choice()
 
     def _convert(self):
         self.number += 1

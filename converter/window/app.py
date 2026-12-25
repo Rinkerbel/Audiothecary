@@ -30,7 +30,9 @@ from PySide6.QtWidgets import (
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
-from converter.books import book_list, checks, copying, data_folder, drives, fill, naming, phone, renaming, settings, suggestions, transcripts
+from converter.books import (
+    book_list, checks, copying, data_folder, drives, fill, kept_pauses, naming, phone, renaming, settings, suggestions, transcripts,
+)
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
@@ -42,8 +44,9 @@ from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
 from converter.window import check_window, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, Value
-from converter.window.check_dialog import CheckDialog
+from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
+from converter.window.covers_dialog import CoversDialog
 from converter.window.dialogs import ColumnsDialog, CoverDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.join_dialog import JoinDialog
@@ -52,10 +55,12 @@ from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.metadata_dialog import MetadataDialog
 from converter.window.places import PlacesButton
+from converter.window.prepare_dialog import PrepareDialog
 from converter.window.progress import BottomLine
 from converter.window.rename_dialog import RenameDialog
 from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
+from converter.window.snap_dialog import SnapDialog
 from converter.window.source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
 from converter.window.table import FINISHED, MISSING, BookModel, BookTable, Row, clock
 from converter.window.table import UPDATED as TAGS_UPDATED
@@ -175,6 +180,7 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
+        kept_pauses.folder = folder / "pauses"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
         self.written = WrittenStore(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
@@ -298,9 +304,16 @@ class Window(QMainWindow):
         self.add_folder.clicked.connect(self._choose_folder)
         self.clear.clicked.connect(self._clear)
         self.check = QPushButton("Check books…")
-        self.check.clicked.connect(self.check_books)
+        self.check.clicked.connect(lambda: self.check_books())
+        self.prepare_button = QPushButton("Prepare…")
+        self.prepare_button.setToolTip(widgets.wrap("File names, online lookup, covers and chapters in one go, for the selected "
+                                                    "books or for all of them"))
+        self.prepare_button.clicked.connect(self.prepare)
+        self.many = QPushButton()
+        self.many.setMenu(QMenu(self.many))
+        self.many.menu().aboutToShow.connect(self._fill_many_menu)
         for button, name in ((self.add_files, "add file"), (self.add_folder, "add folder"), (self.clear, "clear"),
-                             (self.check, "check")):
+                             (self.check, "check"), (self.prepare_button, "prepare"), (self.many, "tag")):
             give_icon(button, name)
         self.count = widgets.ShortLabel()
         self.as_table, self.as_series = QToolButton(), QToolButton()
@@ -320,7 +333,7 @@ class Window(QMainWindow):
         give_icon(self.series_options, "settings")
         self.series_options.hide()
         top = QHBoxLayout()
-        for button in (self.add_files, self.add_folder, self.clear, self.check):
+        for button in (self.add_files, self.add_folder, self.clear, self.prepare_button, self.many, self.check):
             top.addWidget(button)
         top.addStretch()
         top.addWidget(self.count)
@@ -1522,19 +1535,85 @@ class Window(QMainWindow):
     def edit_tags(self, start=""):
         rows = self._editable_rows()
         if rows:
-            # In the order that the list has now. Saving a book may give it another place.
-            order = [row for row in self.ordered_rows() if row.status != MISSING]
-            by_book = {id(row.book): row for row in order}
-            editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup,
-                               start, [row.book for row in order], self.tools, self.volumes.all(),
-                               [row.book for row in self.rows])
-            editor.fields_changed.connect(self.set_fields)
-            editor.saved.connect(lambda books: self._edited(
-                [by_book[id(b)] for b in books], "Edit window"))
+            editor, by_book = self._editor(rows, start)
             editor.exec()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
             self._remember_lookup()
+
+    def _editor(self, rows, start="", why="Edit window"):
+        """The tag editor, and the rows by the ids of their books."""
+        # In the order that the list has now. Saving a book may give it another place.
+        order = [row for row in self.ordered_rows() if row.status != MISSING]
+        by_book = {id(row.book): row for row in order}
+        editor = TagEditor([row.book for row in rows], self, self.fields, self.lookup,
+                           start, [row.book for row in order], self.tools, self.volumes.all(),
+                           [row.book for row in self.rows])
+        editor.fields_changed.connect(self.set_fields)
+        editor.saved.connect(lambda books: self._edited([by_book[id(b)] for b in books], why))
+        return editor, by_book
+
+    def look_up_books(self):
+        """The online lookup for several books at once, without the tag editor around it."""
+        rows = self._editable_rows()
+        if not rows:
+            return
+        editor, _ = self._editor(rows, why="Online lookup")
+        editor.look_up()
+        if editor.online:
+            editor.accept()
+        editor.deleteLater()
+        self._remember_lookup()
+
+    def shrink_covers(self):
+        """The covers of the selected books, all with the same settings."""
+        rows = self._editable_rows()
+        dialog = CoversDialog([row.book for row in rows], self.tools, self) if rows else None
+        if dialog and dialog.exec():
+            taken = dialog.taken()
+            for number, found in taken.items():
+                rows[number].book.set_cover(found.data)
+            self._edited([rows[number] for number in taken], "Shrunk or converted")
+
+    def snap_chapters(self):
+        """The chapters of the selected books, each to a pause."""
+        rows = self._editable_rows()
+        dialog = SnapDialog([row.book for row in rows], self.tools, self) if rows else None
+        if dialog and dialog.exec():
+            self._edited([rows[number] for number in dialog.apply()], "Snapped to pauses")
+
+    def many_rows(self):
+        """What the button for many books is about: the selected ones, or all if there are not several of them."""
+        rows = [row for row in self.table.selected_rows() if row.status != MISSING]
+        return rows if len(rows) > 1 else [row for row in self.ordered_rows() if row.status != MISSING]
+
+    def _fill_many_menu(self):
+        """In the order in which one goes through a new series."""
+        menu, tools = self.many.menu(), bool(self.tools)
+        menu.clear()
+        for text, action, ready in (
+                ("Fill in from files…", self.fill_in, True), ("Look up online…", self.look_up_books, True),
+                ("Edit together…", self.edit_tags, True), ("Convert or shrink covers…", self.shrink_covers, tools),
+                ("Find chapters by listening…", self.find_chapters, tools),
+                ("Snap chapters to pauses…", self.snap_chapters, tools)):
+            menu.addAction(text, lambda action=action: self._for_many(action)).setEnabled(ready)
+
+    def _for_many(self, action):
+        self.table.select_rows(self.many_rows())
+        action()
+
+    def prepare(self):
+        """All steps for a new series in one go, and then what still needs a look."""
+        rows = [] if self.running else self.many_rows()
+        if not rows:
+            return
+        self.lookup.sources = self.lookup.sources or self.lookup.load()
+        dialog = PrepareDialog([row.book for row in rows], self.fields, self.lookup, self.tools, self)
+        prepared = dialog.exec()
+        self._remember_lookup()
+        if prepared:
+            self._edited([rows[number] for number in dialog.apply()], "Prepared")
+            self.check_books([row.book for row in rows], dialog.remarks, dialog.said)
 
     def fill_in(self):
         """Tags from the names of the files and from what other programs put next to them."""
@@ -1564,23 +1643,26 @@ class Window(QMainWindow):
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
 
-    def check_books(self):
-        """What may need attention before converting. Every remark opens the tag editor or the covers."""
+    def check_books(self, only=None, more=(), said=""):
+        """What may need attention before converting. Every remark opens the window where it can be solved."""
         rows = [row for row in self.ordered_rows() if row.status != MISSING]
         saved = self._stored_checks()
-        dialog = CheckDialog([row.book for row in rows], saved.get("kinds"), saved.get("hidden", ()), self)
+        dialog = CheckDialog([row.book for row in rows], saved.get("kinds"), saved.get("hidden", ()), self,
+                             more, said, only)
         by_book = {id(row.book): row for row in rows}
 
-        def edit(book, field):
-            self.show_row(by_book[id(book)])
-            self.choose_cover() if field == "cover" else self.edit_tags(field)
-        def swap(book):
-            book.swap_author_and_narrator()
-            self._edited([by_book[id(book)]], "Swapped")
+        def edit(books, field):
+            if len(books) == 1:
+                self.show_row(by_book[id(books[0])])
+            else:
+                self.table.select_rows([by_book[id(book)] for book in books])
+            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters}.get(field)
+            solve() if solve else self.edit_tags(field)
         dialog.edit.connect(edit)
-        dialog.swap.connect(swap)
+        dialog.fixed.connect(lambda books: self._edited([by_book[id(book)] for book in books], "Fixed by the check"))
         dialog.changed.connect(lambda: self.store.setValue("Check/state", json.dumps(
-            {"kinds": sorted(dialog.kinds), "hidden": sorted(dialog.hidden)}, ensure_ascii=False)))
+            {"kinds": sorted(dialog.kinds), "known": sorted(checks.KINDS), "hidden": sorted(dialog.hidden)},
+            ensure_ascii=False)))
         dialog.exec()
         self.look_again.start()
 
@@ -1618,7 +1700,11 @@ class Window(QMainWindow):
         try:
             found = json.loads(self.store.value("Check/state", "{}", str))
             hidden = [entry for entry in found.get("hidden", []) if len(entry) == 3]
-            return {"kinds": found.get("kinds"), "hidden": hidden}
+            kinds = found.get("kinds")
+            if kinds is not None:       # those that a newer version of the app added are on, as for everybody
+                known = found.get("known", checks.FIRST_KINDS)
+                kinds = [*kinds, *(set(checks.KINDS) - checks.USUALLY_OFF - {*known})]
+            return {"kinds": kinds, "hidden": hidden}
         except (ValueError, TypeError, AttributeError):
             return {}
 
@@ -2079,8 +2165,11 @@ class Window(QMainWindow):
             rows[0].status != MISSING or bool(rows[0].book.new_cover))
         menu.addAction("Choose another cover…", self.choose_cover).setEnabled(free)
         menu.addAction("Look up cover online…", self.look_up_cover).setEnabled(free)
-        menu.addAction("Convert or shrink this cover…", self.compress_cover).setEnabled(
-            free and one)
+        if len(rows) > 1:
+            menu.addAction("Convert or shrink these covers…", self.shrink_covers).setEnabled(
+                free and bool(self.tools) and any(row.book.has_cover for row in rows))
+        else:
+            menu.addAction("Convert or shrink this cover…", self.compress_cover).setEnabled(free and one)
         menu.addAction("Save this cover as…", self.save_cover).setEnabled(one)
         menu.addAction("Remove cover", lambda: self.set_cover(b"")).setEnabled(
             free and any(row.book.has_cover for row in rows))
@@ -2098,7 +2187,10 @@ class Window(QMainWindow):
 
         add("Edit books…" if len(rows) > 1 else "Edit book…", lambda: self.edit_tags(), there)
         add("Fill in from files…", self.fill_in, there)
+        add("Look up online…", self.look_up_books, there)
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
+        add("Snap chapters to pauses…", self.snap_chapters, any(len(row.book.chapters) > 1 for row in there),
+            free and bool(self.tools))
         add("Copy metadata from…", self.take_metadata, there, free and bool(self.tools))
         add("Export metadata…", self.export_metadata, there, free and bool(self.tools))
         add("Swap author and narrator", self.swap_author_and_narrator, any(row.book.can_swap() for row in there))
@@ -2290,7 +2382,10 @@ class Window(QMainWindow):
 
     def _count_selected(self):
         rows = self.table.selected_rows()
-        count = len(rows)
+        count, there = len(rows), sum(row.status != MISSING for row in rows)
+        self.many.setText(f"Change {there} books" if there > 1 else "Change all books")
+        self.many.setEnabled(not self.running and any(row.status != MISSING for row in self.rows))
+        self.prepare_button.setEnabled(self.many.isEnabled())
         self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
         self.selected_button.setEnabled(self._is_ready() and count > 0)
         why = self._why_no_update(rows or self.rows)

@@ -165,6 +165,21 @@ The text under a version becomes the text of its release on GitHub.
   ISBN is left out, because the site has it only in the names of its sound clips, and some of those are wrong.
 - **The window with the plugins has a card for every site,** with its icon, what it is good for and its status. The button
   on the card has the settings of the site, and where its updates come from, which you can change.
+- **Check books compares the books of a series with each other.** It finds typing errors in titles, series that almost
+  have the same name, titles that are written in another way, fields that only the rest of the series has or that differ
+  from it, and a part that is not the number in the title. The new column **Fix** shows what would solve it, and **Fix**
+  does that for all selected books in one step. **Edit books…** opens several at once.
+- **Prepare… does a whole series in one go:** fill in from files, look up online, shrink covers and snap chapters. It only
+  uses what is sure, then lists the books that still need a look. One Undo takes all of it back.
+- **Change all books** is a new button for a whole series at once: fill in from files, look up online, edit, covers,
+  chapters by listening and snapping. If several books are selected, it is about those.
+- **Covers can be converted or shrunk for many books at once,** with a list of what they are now and what they become.
+- **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Compare…** plays the
+  old and the new place.
+- **Fill in from files… shows the names of all files,** with what is read from each in columns beside it. It offers patterns
+  that fit your files, and you can make one by selecting the parts of a real file name. It also understands names that
+  end with something like `[ABC]`.
+- Covers can also be limited to 2400 pixels, the size that publishers use for Audible.
 
 ## 1.6
 

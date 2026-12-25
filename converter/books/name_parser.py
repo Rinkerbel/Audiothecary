@@ -7,6 +7,8 @@ PLACES = {"title": "title", "author": "author", "narrator": "narrator", "series"
           "year": "DATE", "genre": "GENRE", "publisher": "PUBLISHER", "asin": "ASIN", "isbn": "ISBN", "skip": ""}
 _SHAPES = {"part": r"\d+(?:[.,]\d+)?", "year": r"\d{4}", "asin": r"[A-Za-z0-9]{10}", "isbn": r"[\dXx-]{10,17}"}
 PATTERNS = ["%author% - %title%", "%author% - %series% %part% - %title%", "%series% %part% - %title%",
+            "%series%, Vol. %part%", "%series%, Vol. %part%: %title%", "%series% Vol. %part% - %title%",
+            "%author% - %series%, Vol. %part%", "%series% - %part% - %title%", "%series% %part%",
             "%part% - %title%", "%title% - %author%", "%author%/%title%", "%author%/%series%/%title%",
             "%author%/%series%/%part% - %title%"]
 _NUMBER = r"(?:\d{1,3}(?:[.,]\d{1,2})?)"
@@ -55,6 +57,34 @@ def all_levels(book):
 
 # ---------------------------------------------------------------- with a pattern
 
+def depth(pattern):
+    """How many levels a pattern has: the file, and a folder for every / in it."""
+    return pattern.strip().strip("/\\").replace("\\", "/").count("/") + 1
+
+
+def shown(book, pattern=""):
+    """The name of a book as a pattern sees it: with the folders that were dropped with it, or as many as the pattern has."""
+    return "/".join(all_levels(book)[-max(depth(pattern), len(levels(book))):])
+
+
+def fitting(books, more=()):
+    """(pattern, for how many of these books it fits, what it reads from the first of them), the best one first.
+
+    more are other patterns, which come before the usual ones."""
+    usual = [pattern + ending for ending in ("", " [%skip%]") for pattern in PATTERNS]
+    usual += ["%author%/" + pattern for pattern in usual if "/" not in pattern and "%author%" not in pattern]
+    found, deepest = [], min((len(levels(book)) for book in books), default=1)
+    for pattern in dict.fromkeys((*more, *usual)):
+        try:
+            read = [values for book in books if (values := with_pattern(book, pattern))]
+        except ValueError:
+            continue
+        if read:
+            found.append((pattern, len(read), read[0]))
+    # Folders that were not dropped hardly ever say something. Of those that fit as often, one that tells more fields apart.
+    return sorted(found, key=lambda entry: (depth(entry[0]) > deepest, -entry[1], entry[0] not in more, -len(entry[2])))
+
+
 def compile_pattern(pattern):
     """The expression for a pattern such as %author% - %title%. A / stands for a folder.
 
@@ -85,8 +115,7 @@ def compile_pattern(pattern):
 def with_pattern(book, pattern):
     """Field: text for a book whose name has this form, or nothing."""
     expression = compile_pattern(pattern)
-    depth = pattern.strip().strip("/\\").replace("\\", "/").count("/") + 1
-    parts = all_levels(book)[-depth:]
+    parts = all_levels(book)[-depth(pattern):]
     match = expression.fullmatch("/".join(parts)) or expression.fullmatch("/".join(map(_tidy, parts)))
     if not match:
         return {}
@@ -119,6 +148,7 @@ def take_marks(text, found):
             return match[0]
         return " "
     text = re.sub(r"[(\[]([^()\[\]]+)[)\]]", inside, text)
+    text = re.sub(r"(?<=\S)\s+\[[^\W\d_]+\]\s*$", "", text)        # who made the file, such as [PZG]
     return _tidy(re.sub(r"(?:\s|_)+(?:un)?abridged$", "", text.strip(), flags=re.IGNORECASE))
 
 
@@ -185,7 +215,8 @@ def guess(book, people=()):
 
 def _looks_like_person(text):
     words = text.split()
-    return 2 <= len(words) <= 5 and all(word[0].isupper() or word in ("van", "de", "von", "der", "den", "la", "le")
+    return 2 <= len(words) <= 5 and all(word[0].isupper() or word in (
+                                            "van", "de", "von", "der", "den", "la", "le", "du", "di", "da", "na", "no")
                                         for word in words) and not re.search(r"\d", text) \
         and words[0] not in ("The", "A", "An", "Der", "Die", "Das", "De", "Het", "Een")
 

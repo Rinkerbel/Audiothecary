@@ -1244,7 +1244,8 @@ def test_the_menu_always_has_everything(window, m4b, tmp_path):
         row.book.set("author", "")
         row.book.set("narrator", "")
     window.table.selectRow(0)
-    editing = ["Fill in from files…", "Find chapters by listening…", "Copy metadata from…", "Export metadata…",
+    editing = ["Fill in from files…", "Look up online…", "Find chapters by listening…", "Snap chapters to pauses…",
+               "Copy metadata from…", "Export metadata…",
                "Discard all edits"]
     assert on() == ["Edit book…", *editing, show, remove]
     window.table.selectAll()

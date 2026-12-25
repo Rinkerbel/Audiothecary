@@ -6,7 +6,7 @@ every chapter a pause, this takes the one with long pauses and few changes of th
 """
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import log
 from statistics import median
 
@@ -17,6 +17,7 @@ NOTHING = 0.6           # what a chapter without a pause costs
 CLEARLY = 0.3           # by how much a chapter must fit better than chance would
 FEWEST = 5              # chapters. With less, chance fits as well
 NEARBY = 20             # seconds in which a pause is looked for if there is only one chapter to go by
+FAR = 5                 # seconds that a chapter can move otherwise than those around it, before somebody should look at it
 
 
 @dataclass
@@ -24,6 +25,7 @@ class Fit:
     starts: list        # of all chapters
     doubtful: list      # for each, whether to listen to it
     fits: bool          # whether these chapters belong to this recording at all
+    far: list = field(default_factory=list)     # the numbers of those that moved a lot, unlike those around them
 
 
 def _gain(length, usual):
@@ -127,3 +129,25 @@ def each(starts, pauses, duration, locked=None):
         new.append(round(found.mark, 3) if found else place)
         doubtful.append(number not in locked and not found)
     return Fit(new, doubtful, True)
+
+
+def snap(starts, pauses, duration, locked=None, others=()):
+    """Every chapter goes to a pause: all of them together if they match this recording as a whole, also if that is longer or
+    shorter, and otherwise each by itself. fits says which of the two it was. For the rest, see fit()."""
+    result = fit(starts, pauses, duration, locked, others)
+    if not result.fits:
+        result = each(starts, pauses, duration, locked)
+        result.fits = False
+    result.far = min((moved_far(guess, result.starts) for guess in [starts, *others]), key=len)
+    return result
+
+
+def moved_far(before, after):
+    """The numbers of the chapters that moved by more than FAR seconds, while none of those beside them moved about as much.
+    If all of them from one on moved as much, something was only left out or added there."""
+    moves, found = [new - old for old, new in zip(before, after)], []
+    for number, move in enumerate(moves):
+        beside = moves[max(0, number - 1):number] + moves[number + 1:number + 2]
+        if abs(move) > FAR and all(abs(move - other) > FAR for other in beside):
+            found.append(number)
+    return found

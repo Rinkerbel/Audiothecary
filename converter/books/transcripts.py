@@ -15,8 +15,12 @@ EARLY = 0.04        # seconds that most of them were early in 2, except for the 
 folder = None       # the app says where. Without one, nothing is kept
 
 
+def file_name(book):
+    return hashlib.sha256(EditStore.key(book).encode()).hexdigest()[:32] + ".json"
+
+
 def _file(book):
-    return folder / (hashlib.sha256(EditStore.key(book).encode()).hexdigest()[:32] + ".json")
+    return folder / file_name(book)
 
 
 def load(book):
