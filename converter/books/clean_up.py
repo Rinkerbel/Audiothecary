@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from converter.audio.engine import JOINED, real
-from converter.books import kept_pauses
+from converter.books import kept_heard, kept_pauses
 from converter.journal import books, say
 
 COVER_DAYS = 182        # since a converted book was first seen to be off the list
@@ -26,6 +26,7 @@ def run(folder, edits, library, targets, listed, cover_in, stopped=lambda: False
     cover in a file."""
     edits.pictures.release()
     kept_pauses.clean_up()
+    kept_heard.clean_up()
     dropped = _covers(Path(folder) / "off-list.json", edits, library, targets, listed, cover_in, stopped)
     if dropped:
         say(f"Forgot the covers of {books(dropped)} that {'was' if dropped == 1 else 'were'} converted and off the list for "

@@ -143,6 +143,8 @@ class WordsDialog(QDialog):
             self.order.addItem(name, key)
         self.order.setCurrentIndex(self.order.findData(lists["order"]))
         self.order.currentIndexChanged.connect(self.refresh)
+        self.order.setToolTip(wrap("In some languages the number is in the middle of the word, as in the Japanese 第3章. Then write "
+                                   "an N in the word where the number goes: 第N章."))
         for kind, name in KINDS.items():
             line = self.lines[kind] = Line(usual.get("words", {}).get(kind, ""), name)
             line.set(lists["words"].get(kind, ""))
@@ -151,7 +153,12 @@ class WordsDialog(QDialog):
             for part in (self.form.labelForField(line), line.edit):
                 part.setToolTip(wrap(TIPS.get(kind, "")))
             if kind == "part":
-                self.form.addRow("Number:", self.order)
+                # As wide as the other fields, which have a button beside them.
+                room, back = QWidget(), line.back.sizeHint().width()
+                beside = QHBoxLayout(room)
+                beside.setContentsMargins(0, 0, back + max(0, line.layout().spacing()), 0)
+                beside.addWidget(self.order)
+                self.form.addRow("Number:", room)
         self.numbers.blockSignals(True)
         for column, key in enumerate(("numbers", "ordinals")):
             parts = [part.strip() for part in lists[key].split(",")]
