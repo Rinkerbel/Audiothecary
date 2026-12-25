@@ -638,17 +638,21 @@ def _wav(samples):
 _FROM_TO = re.compile(r"start = ([\d.]+), end = ([\d.]+)")
 
 
-def voiceless(book, shelf, tools, progress=lambda share: None):
-    """The stretches of the book without speech, as pauses in order. None if this computer has no program for that."""
+def voiceless(book, shelf, tools, progress=lambda share: None, parts=None):
+    """The stretches of the book without speech, as pauses in order. None if this computer has no program for that. parts are
+    [(from, to)] of the only parts of the book to look at, which do not overlap."""
     if not (finder := shelf.speech_finder()):
         return None
     program, model = finder
-    starts, done = list(range(0, max(1, int(book.duration)), pauses.PIECE)), []
+    if parts is None:
+        parts = [(start, start + pauses.PIECE) for start in range(0, max(1, int(book.duration)), pauses.PIECE)]
+    done = []
 
-    def some(start):
+    def some(part):
+        start, end = part
         with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
             sound = Path(folder) / "sound.wav"
-            sound.write_bytes(_wav(pauses.sound(book, start, start + pauses.PIECE, tools, RATE)))
+            sound.write_bytes(_wav(pauses.sound(book, start, end, tools, RATE)))
             try:
                 code, output, messages = _execute([program, "-np", "-t", "1", "-vm", str(model), "-f", str(sound)], tools,
                                                   "Looking for speech", options=IN_BACKGROUND)
@@ -657,12 +661,12 @@ def voiceless(book, shelf, tools, progress=lambda share: None):
         if code:
             raise SpeechFailed(f"The speech program did not work. {_last_lines(messages) or f'error {code}'}")
         done.append(start)
-        progress(len(done) / len(starts))
+        progress(len(done) / len(parts))
         # It gives hundredths of a second.
         return [(start + float(one) / 100, start + float(two) / 100)
                 for one, two in _FROM_TO.findall(output.decode("utf-8", "replace"))]
     with ThreadPoolExecutor(max(1, processors() // 2)) as pool:
-        spoken = [part for parts in pool.map(some, starts) for part in parts]
+        spoken = [one for found in pool.map(some, parts) for one in found]
     ends, begins = [0, *(end for _, end in spoken)], [*(begin for begin, _ in spoken), book.duration]
     return [pauses.Pause(end, begin) for end, begin in zip(ends, begins) if begin - end > pauses.SHORTEST]
 
@@ -1114,9 +1118,11 @@ class Cloud:
 
 
 class Remembering:
-    """Asks an engine only for what it did not hear before. memory is a dict that the caller keeps."""
+    """Asks an engine only for what it did not hear before. memory is a dict that the caller keeps. kept() is called when
+    there is more in it."""
 
-    def __init__(self, engine, memory):
+    def __init__(self, engine, memory, kept=lambda: None):
+        self.kept = kept
         self.engine, self.memory = engine, memory.setdefault(engine.name, {})
 
     def hear(self, book, spots, tools, progress=lambda share: None):
@@ -1128,4 +1134,5 @@ class Remembering:
                                     lambda share, first=first, some=some: progress(
                                         (first + share * len(some)) / len(new)))
             self.memory.update(zip(some, said))
+            self.kept()
         return [self.memory[spot] for spot in spots]

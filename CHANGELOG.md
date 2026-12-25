@@ -156,6 +156,9 @@ The text under a version becomes the text of its release on GitHub.
   chapters are called "Track 01".
 - **An e-book also helps if the reader announces nothing.** When you match with the names in an EPUB file, a chapter is also
   known by its first words. An epilogue after a short pause near the end of the book is found more often.
+- **What was heard is kept while the app listens.** If the app or the computer stops halfway, start it again with the same model and it
+  goes on from there. The same goes for closing the window.
+- **Chapters can start before or after a jingle,** the same for the whole book: **If there is a jingle, start** is under **More options**.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

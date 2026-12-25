@@ -16,7 +16,7 @@ from converter import journal
 from converter.audio import chapter_import, graphics, heard_right, listening, pauses, room, speech, speed, transcript
 from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language, processors
-from converter.books import kept_pauses, settings
+from converter.books import kept_heard, kept_pauses, settings
 from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.likely_dialog import LikelyList
@@ -142,6 +142,7 @@ class _Task:
     def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
         self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
         self.words, self.missing, self.pace_name = words, missing, pace_name
+        self.jingle = ""            # "before" or "after", if every chapter has to start there
         self.only_names = False     # whether to listen for the names at the starts that a book has, instead of checking
         self.tell_heard = speech.Local.tell_heard
         self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
@@ -160,6 +161,7 @@ class _Task:
     def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
+        kept_heard.load(book, memory)
         engine, found = self._engine(book, self.model), known or kept_pauses.load(book)
         if found is None:
             text = READING
@@ -167,10 +169,12 @@ class _Task:
             began = time.monotonic()
             found = pauses.everywhere(book, tools, lambda share: tell(text, share))
             kept_pauses.save(book, found)
+            # As they are the next time, because a piece is only known again by its exact times.
+            found = kept_pauses.load(book) or found
             self.read, self.reading = self.read + book.duration, self.reading + time.monotonic() - began
 
         def hearing(engine):
-            remembering = speech.Remembering(engine, memory)
+            remembering = speech.Remembering(engine, memory, lambda: kept_heard.save(book, memory))
 
             def hear(spots, progress):
                 new, began = sum(spot not in remembering.memory for spot in spots), time.monotonic()
@@ -204,12 +208,32 @@ class _Task:
             return found, None, error
         if (not check or self.only_names) and engine.language in ("", "en"):         # other languages write titles in another way
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
+        if self.jingle and result.chapters and not check:
+            self._to_jingle(book, result, found, tools, tell)
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
         if not check and known is None and result.chapters:
             # How many of the places it needed. What was remembered from before would count too little.
             self.shares.append(len(result.heard) / listening.expected(book.duration)[1])
         return found, result, None
+
+    def _to_jingle(self, book, result, found, tools, tell):
+        """All chapters start before the jingle, or all after it."""
+        starts = [start for start, _ in result.chapters if start]
+        try:
+            parts = speech.voiceless(book, self.shelf, tools, lambda share: tell("Looking for a jingle before the chapters", share),
+                                     listening.around_starts(starts, book.duration))
+        except (speech.ConversionError, OSError) as error:
+            result.note += f" It could not look for a jingle. {error}"
+            return
+        if parts is None:
+            result.note += " It could not look for a jingle, because that needs a model on this computer."
+            return
+        moved = listening.at_jingle(starts, parts, found, self.jingle == "before")
+        result.chapters = [(moved.get(start, start), name) for start, name in result.chapters]
+        result.doubtful = {moved.get(start, start): why for start, why in result.doubtful.items()}
+        result.note += (f" {len(moved)} start {self.jingle} their jingle now." if moved else
+                        " No start had to move because of a jingle.")
 
     def keep_pace(self):
         """What this run says about the next ones."""
@@ -320,6 +344,14 @@ class ListenDialog(QDialog):
         self._show_about_names()
         self.missing = QComboBox()
         self.form.addRow("If some are missing:", self.missing)
+        self.jingle = QComboBox()
+        for name, key in (("Where the reader is heard", ""), ("Always before it", "before"), ("Always after it", "after")):
+            self.jingle.addItem(name, key)
+        self.jingle.setCurrentIndex(max(0, self.jingle.findData(_saved("jingle"))))
+        self.jingle.setToolTip(wrap("For books with music between the chapters. Before it, a chapter begins with its music. After "
+                                    "it, it begins when somebody speaks. It is the same for the whole book."))
+        self.jingle.currentIndexChanged.connect(self._refresh)
+        self.form.addRow("If there is a jingle, start:", self.jingle)
         self.form.addRow("Requests a minute:", self.per_minute)
         self.a_day, self.price = QLineEdit(), QLineEdit()
         self.a_day.setToolTip(wrap("Leave it empty for what the app knows. 0 is no limit."))
@@ -574,6 +606,7 @@ class ListenDialog(QDialog):
         service = self.service
         _save("with", service.key if service else "")
         _save("words", self.words.text().strip())
+        _save("jingle", self.jingle.currentData())
         chosen = self.missing.currentData()
         _save("missing", getattr(chosen, "key", chosen) or "no")
         if self.runs_on.count() > 1:
@@ -679,7 +712,7 @@ class ListenDialog(QDialog):
         self.tested.add(name)
         self.trying.start(job, then)
 
-    STOPPED = "Stopped. What was heard so far is kept until you close the tags."
+    STOPPED = "Stopped. What was heard so far is kept, so the next time it goes on from there."
 
     def _length(self):
         return self.book.duration
@@ -800,8 +833,8 @@ class ListenDialog(QDialog):
                        f"Your account can do {limit} a day",
                        ((SOFT, 0, min(limit, most) / whole), (FULL, 0, min(limit, usual) / whole),
                         *([(ODD, limit / whole, 1)] if most > limit else [])),
-                       "If a book needs more, go on the next day. What was heard is kept as long as the window with its "
-                       "tags is open." if most > limit else "", ("Your limits", service.limits))
+                       "If a book needs more, go on the next day. What was heard is "
+                       "kept." if most > limit else "", ("Your limits", service.limits))
         if searching:
             yield searching
         if service.remark:
@@ -882,7 +915,7 @@ class ListenDialog(QDialog):
         local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
         for part, wanted in ((self.language_line, local or not deepseek), (self.words, True), (self.names, self.finds),
                              (self.about_names, self.finds),
-                             (self.missing, self.finds), (self.per_minute, not local), (self.a_day, not local),
+                             (self.missing, self.finds), (self.jingle, self.finds), (self.per_minute, not local), (self.a_day, not local),
                              (self.price, not local)):
             self.form.setRowVisible(part, shown and wanted)
         changed = [self.language.currentText()] if self.language.currentData() else []
@@ -890,6 +923,8 @@ class ListenDialog(QDialog):
             changed.append(f"also {words}")
         if self.names.currentIndex() and self.finds:
             changed.append("names from a list")
+        if self.finds and self.jingle.currentData():
+            changed.append(f"start {self.jingle.currentData()} the jingle")
         if self.better:
             changed.append(f"missing ones with {self.better}")
         self.more.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
@@ -1048,6 +1083,7 @@ class ListenDialog(QDialog):
         task = _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
                      self.words.text().split(","), self.way,
                      self._pace_name(model))
+        task.jingle = self.jingle.currentData() if self.finds else ""
         task.only_names = self.checks == ONLY_NAMES
         return task
 

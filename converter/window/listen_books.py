@@ -25,7 +25,8 @@ class ListenToBooks(ListenDialog):
 
     listened = Signal(int, object)
     HAS_LIST = True
-    STOPPED = "Stopped. The books that were done are kept until you close this window."
+    STOPPED = ("Stopped. The books that were done are kept until you close this window. What was heard is still there the "
+               "next time, so that goes quickly then.")
 
     def __init__(self, books, tools, parent=None):
         self.books, self.results, self.known, self.heard_of = books, {}, {}, {}

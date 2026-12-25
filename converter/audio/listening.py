@@ -14,6 +14,7 @@ from statistics import median
 
 from converter.audio import chapter_words
 from converter.audio.chapter_words import END, SOUNDS_LIKE, Counted
+from converter.audio.pauses import BEFORE_SPEECH
 
 CLIP = 8                # seconds after a pause
 BEFORE = 0.4            # seconds of the pause that come along
@@ -51,6 +52,8 @@ FIRST_WORDS = 6         # of a sentence, as a name for a place without a title. 
 GRID = 2                # seconds between the places where such a piece is then looked at closely
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
+LONGEST_JINGLE = 60     # seconds
+A_SOUND = 0.5           # seconds. Shorter ones are breaths and clicks, and no part of a jingle
 ANNOUNCED = 3           # seconds in which "Chapter 12" is said, before the silence after it
 NEAR = 60               # seconds from a chapter that the book has, in which its real start is looked for
 ALIKE = 0.8             # how much what was heard must be like a name in the list, because names are misheard
@@ -502,6 +505,46 @@ def places_between(pauses, begin, end, known, words, duration):
         text = with_silences(spot, _Timed(said), pauses) if said else ""
         found.append(place_of(pause.mark, pause.length, text, words, duration))
     return found, [spot for _, spot in sorted(new, key=lambda one: -one[0])]
+
+
+# ---------------------------------------------------------------- a jingle between the chapters
+
+def around_starts(starts, duration):
+    """The parts of a book in which a jingle can be, before and right after these starts. What is left out between two of
+    them is longer than a jingle, so that nobody takes it for one."""
+    found = []
+    for start in sorted(starts):
+        begin, end = max(0, start - LONGEST_JINGLE), min(duration, start + LONGEST_JINGLE)
+        if found and begin <= found[-1][1] + LONGEST_JINGLE:
+            found[-1] = (found[-1][0], end)
+        else:
+            found.append((begin, end))
+    return found
+
+
+def at_jingle(starts, voiceless, pauses, before):
+    """{start: the new one} for the chapters with a jingle around their start: before it, or after it, right before somebody
+    speaks. voiceless are the stretches without speech, as pauses."""
+    found, last = {}, 0
+    for start in sorted(starts):
+        # Speech can begin a moment before the start, because the two are measured in another way.
+        part = next((part for part in voiceless if part.start - 0.5 <= start <= part.end + 0.5), None)
+        new = start
+        if part and start > OPENING and part.length < LONGEST_JINGLE:
+            sounds, at = [], part.start
+            for pause in pauses[bisect_left(pauses, part.start, key=lambda pause: pause.end):]:
+                if pause.start >= part.end:
+                    break
+                sounds.append((at, pause.start))
+                at = pause.end
+            sounds = [(one, two) for one, two in [*sounds, (at, part.end)] if two - one >= A_SOUND]
+            if sum(two - one for one, two in sounds) >= MUSIC:
+                new = sounds[0][0] - BEFORE_SPEECH if before else part.end - BEFORE_SPEECH
+                new = round(max(part.start, new), 3)
+        if new > last + 1 and abs(new - start) > 0.3:
+            found[start] = new
+        last = found.get(start, start)
+    return found
 
 
 # ---------------------------------------------------------------- where to listen

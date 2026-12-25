@@ -31,8 +31,8 @@ from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import chapter_words, engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
-    book_list, checks, clean_up, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions,
-    transcripts,
+    book_list, checks, clean_up, copying, data_folder, fill, kept_heard, kept_pauses, naming, phone, renaming, settings,
+    suggestions, transcripts,
 )
 from converter.books.book_list import ListStore
 from converter.books.edits import EditStore
@@ -185,7 +185,7 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
-        kept_pauses.folder = folder / "pauses"
+        kept_pauses.folder, kept_heard.folder = folder / "pauses", folder / "heard"
         self.words_wrong = chapter_words.load(folder / "chapter words.json")
         pictures = Pictures(folder)         # one for both, because each knows what it uses
         self.edits, self.made, self.library = EditStore(folder, pictures), MadeStore(folder), Library(folder, pictures)
