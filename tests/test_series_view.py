@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QHelpEvent, QImage
+from PySide6.QtGui import QColor, QHelpEvent, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -659,3 +659,34 @@ def test_room_for_names():
     assert most([50, 60], 300) == 60 and most([], 300) == 0
     assert most([20, 100, 200], 20 + 90 + 90 + 86) == 90       # the short one is shown as a whole
     assert most([100], 60) == 42
+
+
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_all_details_have_the_full_colour(books, monkeypatch, name):
+    """Only the count beside the name of a group and the percentage of the size are weaker."""
+    app.use_style(QApplication.instance(), name)
+    view, texts = books.series, []
+    view.extra = ["genre"]
+    for row, status in zip(books.rows, ("Ready", "Waiting", "Converting, 45%, 100x", "Failed")):
+        row.status, row.detail = status, "It could not be read" if status == "Failed" else ""
+        row.book.set("GENRE", "Fantasy")
+    books.resize(1600, 900)         # room for the length and the size
+    books.table.selectRow(0)
+    QApplication.processEvents()
+    paint = look.paint_text
+
+    def spy(painter, rect, text, color, *more):
+        texts.append((text, color.name(QColor.HexArgb)))
+        paint(painter, rect, text, color, *more)
+    for place in ("converter.window.look.paint_text", "converter.window.series_view.paint_text"):
+        monkeypatch.setattr(place, spy)
+    view.arrange()
+    view.viewport().grab()
+    full = view.palette().color(QPalette.Active, QPalette.Text).name(QColor.HexArgb)
+    assert full.startswith("#ff")
+    for text in ("A", "N", "Fantasy", "3 chapters", "Ready", "Waiting", "45%", "100x", "It could not be read", "10", "B10"):
+        assert {color for some, color in texts if some == text} == {full}, text
+    texts.clear()
+    books.as_table.click()
+    books.table.viewport().grab()
+    assert ("Ready", full) in texts and ("Waiting", full) in texts

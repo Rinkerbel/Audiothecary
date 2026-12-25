@@ -433,6 +433,7 @@ class SeriesView(QAbstractScrollArea):
 
     def _paint_row(self, painter, rect, row, selected, small):
         palette, book = self.palette(), row.book
+        # Only icons are weaker. The title stands out by its weight.
         strong, weak = palette.color(QPalette.Active, QPalette.Text), faint(palette, 0.68)
         if selected:
             group = QPalette.Active if self.isActiveWindow() else QPalette.Inactive
@@ -454,17 +455,17 @@ class SeriesView(QAbstractScrollArea):
         more = self.more_of(row) if self.extra else ""
         first, second = halves(room.adjusted(0, 0, 0, -line if more else 0), painter.fontMetrics())
         if more:
-            paint_text(painter, second.translated(0, line), more, weak, small)
+            paint_text(painter, second.translated(0, line), more, strong, small)
             painter.setFont(self.font())
         self._paint_title(painter, first, row, strong, weak, small)
-        self._paint_people(painter, second, book, weak, small)
+        self._paint_people(painter, second, book, strong, weak, small)
         if length is not None:
             painter.setFont(self.font())
             upper, lower = halves(QRectF(length, rect.top(), size - length - 10, rect.height()), painter.fontMetrics())
             paint_text(painter, upper, hours(book.duration) if book.duration else "", strong, self.font())
             count = len(book.chapters)
             paint_text(painter, lower, f"{count} chapter{'' if count == 1 else 's'}" if count else "No chapters",
-                       weak if count else look.tone(palette, "odd"), small)
+                       strong if count else look.tone(palette, "odd"), small)
         if size is not None:
             painter.setFont(self.font())
             look.paint_size(painter, QRectF(size, rect.top(), status - size - 22, rect.height()), sizes(row), row,
@@ -485,7 +486,7 @@ class SeriesView(QAbstractScrollArea):
         if book.part and self.by == "Series":
             wide = painter.fontMetrics().horizontalAdvance(book.part + "  ")
             paint_text(painter, QRectF(rect.left(), rect.top(), min(wide, rect.width() / 3), rect.height()),
-                       book.part, weak, bold)
+                       book.part, strong, bold)
             rect = rect.adjusted(min(wide, rect.width() / 3), 0, 0, 0)
         files, taken = f"{len(book.files)} files" if book.files else "", 0
         if files:
@@ -502,7 +503,7 @@ class SeriesView(QAbstractScrollArea):
             painter.setRenderHint(QPainter.Antialiasing)
             painter.drawRoundedRect(box, 4, 4)
             paint_icon(painter, "files", QRectF(box.left() + 5, box.center().y() - 6.5, 13, 13), weak)
-            paint_text(painter, box.adjusted(22, 0, 0, 0), files, weak, small)
+            paint_text(painter, box.adjusted(22, 0, 0, 0), files, strong, small)
 
     @staticmethod
     def _most(wanted, width):
@@ -515,7 +516,7 @@ class SeriesView(QAbstractScrollArea):
             room -= wide
         return max(wanted, default=0)
 
-    def _paint_people(self, painter, rect, book, weak, small):
+    def _paint_people(self, painter, rect, book, strong, weak, small):
         painter.setFont(small)
         # What the heading says is left out. Without a heading for the series, that is on this line.
         series = f"{book.series} {book.part}".strip() if book.series else ""
@@ -531,7 +532,7 @@ class SeriesView(QAbstractScrollArea):
         for (kind, name), wide in zip(people, wanted):
             wide = min(wide, most)
             paint_icon(painter, kind, QRectF(rect.left(), rect.center().y() - 7, 14, 14), weak)
-            paint_text(painter, QRectF(rect.left() + 18, rect.top(), wide, rect.height()), name, weak, small)
+            paint_text(painter, QRectF(rect.left() + 18, rect.top(), wide, rect.height()), name, strong, small)
             rect = rect.adjusted(wide + 34, 0, 0, 0)
 
     # ---- events

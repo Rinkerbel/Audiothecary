@@ -436,8 +436,6 @@ class TintedDelegate(QStyledItemDelegate):
         option.text = cell.shown or "–"     # only here, so that searching and sorting do not see it
         if cell.empty:
             option.palette = self._dim(option.palette, 0.75 if cell.shown else 0.6)
-        elif books.columns[column].key == "narrator":       # the title and author come first
-            option.palette = self._dim(option.palette, 0.75)
         if cell.changed or cell.empty and cell.shown:       # the name of the file instead of a title
             font = QFont(option.font)
             font.setBold(cell.changed)

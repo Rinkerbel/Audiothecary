@@ -417,14 +417,14 @@ def paint_status(painter, rect, row, palette, font, small, seen=lambda place, co
             bold.setBold(True)
             paint_text(painter, first, words[1], strong, bold)
             taken = painter.fontMetrics().horizontalAdvance(words[1] + "  ")
-            paint_text(painter, first.adjusted(taken, 0, 0, 0), " ".join(words[2:]), weak, font)
+            paint_text(painter, first.adjusted(taken, 0, 0, 0), " ".join(words[2:]), strong, font)
         paint_progress(painter, QRectF(second.left(), second.center().y() - 1, second.width(), LINE), row, palette)
     elif kind == "bad" and row.detail:
         first, second = halves(room, metrics)
         paint_text(painter, first, row.status, color, font)
-        paint_text(painter, second, " ".join(row.detail.split()), weak, small)
+        paint_text(painter, second, " ".join(row.detail.split()), strong, small)
     else:
-        paint_text(painter, room, row.status, color if kind == "good" or kind == "bad" else weak, font)
+        paint_text(painter, room, row.status, color if kind == "good" or kind == "bad" else strong, font)
 
 
 def paint_size(painter, rect, text, row, palette, font, small):

@@ -1101,7 +1101,7 @@ def test_no_sites_to_ask(window, tmp_path, monkeypatch):
 
 def test_empty_cells(window):
     books = [("b.m4b", {"title": "B", "author": "Zed"}), ("a file.m4b", {}),
-             ("c.m4b", {"title": "C", "author": "Ann"})]
+             ("c.m4b", {"title": "C", "author": "Ann", "narrator": "Bob"})]
     for name, tags in books:
         book = engine.Book(Path(name))
         for tag, text in tags.items():
@@ -1129,6 +1129,8 @@ def test_empty_cells(window):
         for role in (QPalette.Text, QPalette.HighlightedText):
             assert dim.color(group, role).rgb() == usual.color(group, role).rgb()
     assert option(0, author).palette.text().color().alphaF() == 1
+    assert option(1, keys.index("narrator")).text == "Bob"
+    assert option(1, keys.index("narrator")).palette.text().color().alphaF() == 1
     index = table.sorter.index(2, author)
     assert index.data() == index.data(Qt.EditRole) == "" and index.data(Qt.ToolTipRole) == "No author"
     assert option(2, title).text == "a file" and option(2, title).font.italic()
