@@ -281,8 +281,8 @@ def test_the_programs(models, monkeypatch):
     dialog = ModelsWindow(listener)
     dialog.show()
     card, processor = dialog.programs
-    assert card.choice.text() == "CUDA" and "NVIDIA" in card.about.text() and processor.choice.text() == "Processor"
-    assert card.choice.isChecked() and card.state.text() == "671 MB" and card.button.text() == "Download"
+    assert card.choice.text() == "CUDA" and card.about.text() == "NVIDIA graphics card and its driver are suitable" and processor.choice.text() == "Processor"
+    assert card.choice.isChecked() and card.state.text() == "✓ Suitable, 671 MB" and card.button.text() == "Download"
     processor.button.click()
     wait(lambda: not dialog.work.busy)
     assert got == [(None, None)] and processor.state.text().startswith("✓ Downloaded") and processor.button.text() == "Delete"
@@ -291,6 +291,18 @@ def test_the_programs(models, monkeypatch):
     assert listener.card is None and dialog.model.key == TURBO.key
     processor.button.click()
     assert processor.button.text() == "Download" and not dialog.shelf.program()
+    dialog.done(0)
+
+
+def test_what_cannot_work_is_no_download(models, monkeypatch):
+    listener = models.listener  # noqa: F811
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "")
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "No card for that.")
+    dialog = ModelsWindow(listener)
+    vulkan = next(program for program in dialog.programs if program.card and program.card.kind == "vulkan")
+    assert vulkan.state.text() == "Cannot work here" and vulkan.about.text() == "No card for that."
+    assert vulkan.button.isHidden() and not vulkan.choice.isEnabled()
     dialog.done(0)
 
 
@@ -470,15 +482,6 @@ def test_what_works_is_not_tried_at_every_start(listener, monkeypatch):  # noqa:
     wait(lambda: not dialog.trying.busy)
     assert len(tried) == 2
     dialog.done(0)
-
-
-def test_a_model_that_never_fits(models):
-    models.listener.rooms[None] = room.Room(1 << 30, 1 << 29)
-    models.refresh()
-    pick(models, TURBO.key)
-    assert not models.use.isEnabled() and "too large" in models.rows[models.keys.index(TURBO.key)].state.text()
-    pick(models, SMALL.key)
-    assert models.use.isEnabled()
 
 
 def test_versions():

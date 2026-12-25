@@ -358,7 +358,7 @@ class ModelsWindow(QDialog):
             model, there = row.model, self.shelf.model(row.model)
             row.star.setVisible(model.key == self.listener.recommended().key)
             row.state.setText("Your own file" if not model.file else "✓ Downloaded" if there else
-                              f"{room.text(model.download_size)}{', too large for the memory' if self._too_large(model) else ''}")
+                              room.text(model.download_size))
             wrong = heard_right.wrong(model.size, self.language, bool(model.english))
             row.wrong.show_value(("Not known" if heard_right.knows(model, self.language) else "Not this language") if wrong is None else f"{wrong:.0f} of 100", (wrong or 0) / most)
             measured = about.startswith("Measured")
@@ -424,12 +424,10 @@ class ModelsWindow(QDialog):
         self.rest.setToolTip(wrap("It hears English books better."))
         self.use.setVisible(not busy)
         self.use.setText("Use this model" if there else f"Download {size}")
-        too_large = not there and self._too_large(model)
         self.try_speed.setVisible(bool(there and self._can_test and self.shelf.program(listener.card, model.program)) and not busy)
         self.try_speed.setText("Test the speed again" if listener._measured(model) else "Test the speed")
-        self.use.setEnabled(bool(there) or not must_install and not too_large)
+        self.use.setEnabled(bool(there) or not must_install)
         self.use.setToolTip(wrap("" if there else "Install whisper.cpp first." if must_install else
-                                 f"It needs {too_large}. Choose something else under Runs on, or a smaller model." if too_large else
                                  f"With the program for: {self._chosen_program().choice.text()}"
                                  if self.shelf.needed(None, listener.card) else ""))
         self._show_programs()
@@ -439,11 +437,6 @@ class ModelsWindow(QDialog):
         self.note.setVisible(bool(self.problem))
         for part in (*self.rows, *self.programs):
             part.setEnabled(not busy)
-
-    def _too_large(self, model):
-        """What it needs, if that is more than there is in all, or an empty text."""
-        there, needs = self.listener.rooms.get(self.listener.card), model.graphics if self.listener.card else model.memory
-        return f"{room.text(needs << 20)} of memory" if there and needs << 20 > there.total else ""
 
     def _tell(self, text):
         """What it is doing now."""
@@ -467,8 +460,12 @@ class ModelsWindow(QDialog):
             how = ("Testing…" if testing else "Does not work" if problem or program.problem else "✓ Works" if problem == "" else
                    "✓ Downloaded" if size else "✓ Installed")
             program.state.setText(f"{how}{f', {room.text(size)}' if size and not testing else ''}" if there else
-                                  "" if program.problem else room.text(size) if can_get else "Install whisper.cpp first")
-            program.about.setText(problem or program.usual)
+                                  "Cannot work here" if program.problem else
+                                  f"{'✓ Suitable, ' if program.card else ''}{room.text(size)}" if can_get else
+                                  "Install whisper.cpp first")
+            # Before the download, the driver tells whether it can work. Only a try tells whether it does.
+            program.about.setText(problem or (f"{program.card.name} and its driver are suitable" if program.card and not there
+                                              and can_get and not program.problem else program.usual))
             program.button.setText("Delete" if there else "Download")
             program.button.setAccessibleName(f"{program.button.text()} the program for {program.choice.text()}")
             program.button.setVisible(bool(size) and not testing and (there or not program.problem))

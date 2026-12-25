@@ -171,8 +171,8 @@ The text under a version becomes the text of its release on GitHub.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
   downloaded, how many words each got wrong in OpenAI's own test in the language of the book, how long this book takes and
   how much memory it needs. A star marks the one that suits your computer. This is where you download and delete them, and
-  also the programs that run them on the graphics card or the processor. The app tests whether your
-  graphics card really works with CUDA or Vulkan, and says what is wrong if not. English books use a version that only knows English,
+  also the programs that run them on the graphics card or the processor. Before the download, it says whether your graphics card
+  and its driver are suitable for CUDA or Vulkan. After it, the app tests whether it really works, and says what is wrong if not. English books use a version that only knows English,
   where that hears better.
 - Windows no longer flash white when they open, and neither do small squares in the middle of the screen.
 - **If chapters are missing, it can search that whole part of the book,** also with a larger model. It also finds chapters
