@@ -13,12 +13,14 @@ PICTURES = "https://images.yenpress.com"
 
 class YenPress(Source):
     name = "Yen Press"
-    version = 3
+    version = 4
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/yenpress.py")
     about = "The audiobooks of Yen Audio. No lengths or chapter names."
     icon = "https://yenpress.com/images/favicon.png"
+    gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "ISBN",
+             "DESCRIPTION", "cover")
     hosts = (SITE, SEARCH, PICTURES)
     by_people = False
     has_details = True

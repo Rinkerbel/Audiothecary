@@ -122,6 +122,8 @@ class SnapDialog(ManyBooks):
         dialog = CompareDialog(book, book.chapters, found.chapters, found.doubts, self.tools, self)
         dialog.exec()
         if dialog.answered:
+            if dialog.result() and dialog.is_edited:
+                self.results[row] = Snapped(dialog.chapters(), dialog.doubtful())
             self.table.item(row, TICK).setCheckState(Qt.Checked if dialog.result() else Qt.Unchecked)
 
     def apply(self):

@@ -197,6 +197,9 @@ class ListenToBooks(ListenDialog):
         dialog = CompareDialog(book, book.chapters, result.chapters, result.doubtful, self.tools, self)
         dialog.exec()
         if dialog.answered:
+            if dialog.result() and dialog.is_edited:
+                self.results[row] = result.with_chapters(dialog.chapters(), dialog.doubtful())
+                self.table.item(row, FOUND).setText(str(len(dialog.chapters())))
             self.table.item(row, TICK).setCheckState(Qt.Checked if dialog.result() else Qt.Unchecked)
 
     def taken(self):

@@ -7,7 +7,7 @@ looked at, because a whole book would take hours.
 import math
 import re
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from statistics import median
 
@@ -159,6 +159,11 @@ class Result:
     note: str = ""
     heard: list = field(default_factory=list)   # (time, text) of every place
     right: list = field(default_factory=list)   # after a check: the starts where the name was heard
+
+    def with_chapters(self, chapters, doubtful):
+        """The same after the user changed something about the chapters."""
+        starts = {start for start, _ in chapters}
+        return replace(self, chapters=chapters, doubtful=doubtful, right=[start for start in self.right if start in starts])
 
     @property
     def not_heard(self):

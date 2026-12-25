@@ -1268,10 +1268,13 @@ class ChapterEditor(QWidget):
         self._show_player()
         if found:
             result = dialog.result_
-            if len(self.chapters) > 1 and result.chapters != self.chapters and not CompareDialog(
-                    self.book, self.chapters, result.chapters, result.doubtful, self.tools, self).exec():
-                self._draw(say="The old chapters were kept.")
-                return
+            if len(self.chapters) > 1 and result.chapters != self.chapters:
+                compared = CompareDialog(self.book, self.chapters, result.chapters, result.doubtful, self.tools, self)
+                if not compared.exec():
+                    self._draw(say="The old chapters were kept.")
+                    return
+                if compared.is_edited:
+                    result = result.with_chapters(compared.chapters(), compared.doubtful())
             self.lost = result.not_heard, len(result.chapters) + len(result.missing)
             say = result.note
             if result.doubtful:

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
@@ -17,6 +18,7 @@ from converter.online import combine, lookup
 from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_up, picture_info, wrap
 
 TICK, BOOK, RESULT, MATCH, FILLS = range(5)
+SITES = 4           # the first column of a site in the table with the changes
 NEVER, EMPTY, ALWAYS = "never", "empty", "always"       # when something that was found is used
 RULES = {NEVER: "Never", EMPTY: "If empty", ALWAYS: "Always"}
 COVER, CHAPTERS = "cover", "chapters"       # these have rules too
@@ -106,7 +108,8 @@ class _QuietBox(QComboBox):
 class RulesTable(QTableWidget):
     """For every field, when it is used and from which site. The first row is for all of them.
 
-    It changes rules (name of a field: one of RULES) and taste itself.
+    It changes rules (name of a field: one of RULES) and taste itself. sites is {name: Source}, and empty if there is
+    nothing to choose.
     """
 
     changed = Signal()
@@ -146,8 +149,12 @@ class RulesTable(QTableWidget):
             if sites:
                 where = _QuietBox()
                 where.addItem("As for all" if name else "What fits best", "")
-                for site in sites:
+                there = [site for site, source in sites.items() if not name or source.can_give(name)]
+                for site in there:
                     where.addItem(site, site)
+                if not there:
+                    where.setItemText(0, "No site has it")
+                    where.setEnabled(False)
                 where.setAccessibleName(f"Where to take {label} from")
                 where.activated.connect(lambda _, row=row: self._set_site(row))
                 self.where.append(where)
@@ -160,6 +167,10 @@ class RulesTable(QTableWidget):
             rule = self.rules.get(name, EMPTY) if name else used[0] if len(set(used)) == 1 else None
             when.setCurrentIndex(when.findData(rule) if rule else -1)
         for name, where in zip(self.names, self.where):
+            own = self.taste.fields.get(name, "")
+            if own in self.sites and where.findData(own) < 0:       # it was chosen anyway, so that must be seen
+                where.addItem(own, own)
+                where.setEnabled(True)
             where.setCurrentIndex(max(0, where.findData(self.taste.fields.get(name, "") if name else self.taste.site)))
 
     def _set_rule(self, row):
@@ -172,8 +183,7 @@ class RulesTable(QTableWidget):
     def _set_site(self, row):
         site, name = self.where[row].currentData(), self.names[row]
         if name is None:
-            self.taste.site = site
-            self.taste.fields.clear()
+            self.taste.site = site          # a field with a site of its own keeps that
         elif site:
             self.taste.fields[name] = site
         else:
@@ -220,21 +230,23 @@ class BatchDialog(QDialog):
         CutTips(self.table)
         for row, book in enumerate(books):
             self._fill(row, book.title or book.path.name, "", "", "")
-        # What would change in the selected book.
-        self.changes = QTableWidget(0, 4)
-        self.changes.setHorizontalHeaderLabels(["Field", "Current", "New", "From"])
+        # What would change in the selected book, and what every site says about it.
+        self.sites = list(getattr(source, "sources", None) or [source.name])
+        self.changes = QTableWidget(0, SITES + len(self.sites))
+        self.changes.setHorizontalHeaderLabels(["Field", "Current", "New", "From", *self.sites])
         line_up(self.changes)
         self.changes.verticalHeader().hide()
         self.changes.setWordWrap(False)
         self.changes.setSelectionMode(QAbstractItemView.NoSelection)
         self.changes.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.changes.setColumnWidth(0, 105)
-        self.changes.setColumnWidth(3, 110)
-        for column in (1, 2):
-            self.changes.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        self.changes.setColumnWidth(3, 95)
+        for column in (1, 2, *range(SITES, self.changes.columnCount())):
+            self.changes.setColumnWidth(column, 150)
+        self.changes.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.changes.setColumnHidden(3, not hasattr(source, "possible"))
         CutTips(self.changes)
-        self.rules_table = RulesTable(fields, self.rules, self.taste, list(getattr(source, "sources", ())))
+        self.rules_table = RulesTable(fields, self.rules, self.taste, getattr(source, "sources", {}))
         self.rules_table.changed.connect(self._again)
         self.usual = QPushButton("Only fill what is empty")
         self.usual.setAutoDefault(False)
@@ -252,12 +264,12 @@ class BatchDialog(QDialog):
         self.right = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.right.addWidget(self.table)
         self.right.addWidget(self.changes)
-        self.right.setSizes([380, 230])
+        self.right.setSizes([270, 340])
         self.sides = QSplitter(Qt.Horizontal, childrenCollapsible=False)
         self.sides.addWidget(left)
         self.sides.addWidget(self.right)
         self.sides.setStretchFactor(1, 1)
-        self.sides.setSizes([390 if self.rules_table.sites else 260, 800])
+        self.sides.setSizes([390 if self.rules_table.sites else 260, 960])
         self.note = QLabel()
         bottom = QHBoxLayout()
         bottom.addWidget(self.note, 1)
@@ -267,8 +279,8 @@ class BatchDialog(QDialog):
         layout.addWidget(self.status)
         layout.addWidget(self.sides, 1)
         layout.addLayout(bottom)
-        self.resize(1180, 720)
-        settings.keep_size(self, "all_matches_2", right=self.right, sides=self.sides)
+        self.resize(1360, 740)
+        settings.keep_size(self, "all_matches_3", right=self.right, sides=self.sides)
         self.table.itemChanged.connect(self._ticked)
         self.table.itemSelectionChanged.connect(self._preview)
         self.table.selectRow(0)
@@ -377,25 +389,49 @@ class BatchDialog(QDialog):
         self.table.blockSignals(False)
 
     def _preview(self):
-        """What would change in the selected book."""
+        """What would change in the selected book, beside what every site has for it."""
         row = self.table.currentRow()
-        offer, lines = self.offers.get(row), []
-        if offer:
-            book = self.books[row]
-            lines = [(self.fields[name].label, book.get(name), text, offer.sites[name])
-                     for name, text in offer.values.items()]
-            if offer.pictured:
-                lines.append((LABELS[COVER], "Has one" if book.has_cover else "", "New cover", offer.sites[COVER]))
-            if offer.chapters:
-                own, new = book.chapter_names, offer.chapters.names
-                lines.append((LABELS[CHAPTERS], ", ".join(own), ", ".join(new), offer.sites[CHAPTERS]))
+        offer, answer, lines = self.offers.get(row), self.answers.get(row), []
+        if answer:
+            book, result = self.books[row], answer.result
+            theirs = dict(result.parts) or {self.source.name: result}
+            chapters = {site or self.source.name: found for site, found in answer.chapters.items()}
+
+            def add(name, label, old, new, said):
+                """said has what every site has. Without anything new or found there is no line."""
+                if new or any(said.values()):
+                    there = [said.get(site, "") for site in self.sites]
+                    lines.append((name, [label, old, new, offer.sites.get(name, ""), *there]))
+            add("", "Match", "", "", {site: self._about(found, book) for site, found in theirs.items()})
+            for name, field_ in self.fields.items():
+                add(name, field_.label, book.get(name), offer.values.get(name, ""),
+                    {site: found.values.get(name, "") for site, found in theirs.items()})
+            add(COVER, LABELS[COVER], "Has one" if book.has_cover else "", "New cover" if offer.pictured else "",
+                {site: "Has one" if found.cover else "" for site, found in theirs.items()})
+            add(CHAPTERS, LABELS[CHAPTERS], ", ".join(book.chapter_names),
+                ", ".join(offer.chapters.names) if offer.chapters else "",
+                {site: ", ".join(found.names) for site, found in chapters.items()})
         self.changes.setRowCount(len(lines))
-        for number, line in enumerate(lines):
+        for number, (name, line) in enumerate(lines):
             for column, text in enumerate(line):
                 item = QTableWidgetItem(" ".join(text.split()))
                 item.setToolTip(wrap(text))
                 item.setFlags(Qt.ItemIsEnabled)
+                # What is used is bold, also in the column of its site.
+                if text and (column == 2 or column >= SITES and line[2] and self.sites[column - SITES]
+                             == (line[3] or self.source.name)):
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                elif not name:
+                    item.setForeground(self.palette().color(QPalette.PlaceholderText))
                 self.changes.setItem(number, column, item)
+
+    @staticmethod
+    def _about(found, book):
+        """How well the result of one site fits, its length and which edition it is."""
+        hours = f"{found.minutes // 60} h {found.minutes % 60:02} min" if found.minutes else ""
+        return ", ".join(filter(None, [f"{lookup.score(found, book):.0%}", hours, found.edition]))
 
     def _finished(self):
         self.running = False

@@ -440,7 +440,7 @@ class LookupRules(QDialog):
             self.inside.removeWidget(self.table)
             self.table.deleteLater()
         self.table = RulesTable(self.fields, self.online.rules, self.online.taste,
-                                list(getattr(self.places[self.place.currentText()], "sources", ())))
+                                getattr(self.places[self.place.currentText()], "sources", {}))
         self.table.changed.connect(self._show_note)
         self.inside.insertWidget(1, self.table, 1)
         self._show_note()

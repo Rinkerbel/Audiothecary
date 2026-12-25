@@ -148,6 +148,7 @@ class Source:
     about = ""                  # what the site has, in one short sentence
     icon = ""                   # the https address of a small picture of the site, such as its favicon
     hosts = ()                  # the only places it may ask, such as "https://api.audnex.us"
+    gives = ()                  # which of VALUES it can have, and "cover". Nothing here means that nobody knows
     regions = {}                # code: name, if the user can choose between several stores
     per_minute = 60             # the most requests in a minute
     pause = 1.0                 # the seconds between two requests
@@ -169,6 +170,10 @@ class Source:
     def option(self, name):
         """What the user chose for an option, or an empty text."""
         return str(getattr(self, "set_to", {}).get(name, "")).strip()
+
+    def can_give(self, name):
+        """Whether this site ever has this: one of VALUES, "cover" or "chapters"."""
+        return self.has_chapters if name == "chapters" else not self.gives or name in self.gives
 
     def is_ready(self):
         """Whether it can be asked. Not without a key that it needs, for example."""

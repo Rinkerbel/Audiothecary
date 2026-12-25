@@ -353,8 +353,8 @@ follow when you change the title, author, series or part:
 - **Convert or shrink covers…** makes the covers of all selected books smaller with the same settings, and shows what they are
   now and what they become. Only those that get clearly smaller are ticked. Covers of 1500 pixels are sharp on a phone.
 - **Snap chapters to pauses…** moves the chapters of all selected books to the pauses in their sound. Books where a chapter
-  moved a lot, or whose chapters do not match the recording, are not ticked. **Compare…** shows the old and the new times, and
-  plays both. The app keeps the pauses that it found, so the next time is quick.
+  moved a lot, or whose chapters do not match the recording, are not ticked. **Compare…** shows the old and the new
+  times, which you can change there, and plays both. The app keeps the pauses that it found, so the next time is quick.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one in the series, also from
   a book that you converted before. Keep the mouse on it to see which one. It is grey if none is known.
 - In the online lookup, **Several sites** puts together what the sites say about the same recording. The button next to it
@@ -363,8 +363,8 @@ follow when you change the title, author, series or part:
   has what the other sites say. **Take everything from** prefers one site. The app remembers these choices for the
   next book, so a whole series can come from the same site, until you click **Forget**.
 - **All clear matches…** does the lookup for many books. For every field you choose whether it is never filled, filled if
-  it is empty or always replaced, and from which site. You see what would change before you use it. Books without a clear
-  match are not ticked.
+  it is empty or always replaced, and from which site. Below the books, you see what would change
+  in the selected one, and what every site says about it. Your choices are kept for the next time. Books without a clear match are not ticked.
 
 ## The sites of the lookup
 
@@ -433,6 +433,9 @@ without running the file. A source can build on another one with `from sources.s
 
 `about` is a short sentence and `icon` the `https` address of a small square picture, such as the favicon of the site. Both
 are on the card of the source. Write them as plain values too. Without an icon, the card has the first letter.
+
+`gives` has the names of the values that the site can have, and `"cover"` if it has covers. **All clear matches…** then only
+offers the site for those. Without it, the site is offered for everything.
 
 A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.
 
