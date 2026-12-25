@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QGuiApplication
 
-from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
+from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings, is_reserved
 from converter.books.fields import (
     INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, is_old_default,
     problem)
@@ -160,6 +160,8 @@ def _load_list(store, section, required):
         entries = [(Field(*entry[:3]), entry[3:]) for entry in entries if isinstance(entry, list)]
     except TypeError:
         return []
+    # Older versions allowed some tags that are about the old file.
+    entries = [(field, more) for field, more in entries if field.is_info or not is_reserved(field.name)]
     kinds, info = {k for _, k in KINDS}, {info_column(label).name for label in INFO_KINDS}
     found = [field for field, _ in entries]
     usable = all(f.kind in kinds and (not f.is_info or f.name in info) for f in found)

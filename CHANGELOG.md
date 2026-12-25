@@ -116,6 +116,10 @@ The text under a version becomes the text of its release on GitHub.
   list. Keep the mouse on it to read why.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one, with the next part.
   Keep the mouse on it to see which volume that is.
+- **Converted files no longer have leftovers of the old file:** the name of the program that made it, iTunes data about gaps
+  and loudness, and who bought it and when. **Update tags** also takes them out of books that you converted before. Everything about
+  the book stays, and unknown texts in `.m4b` files are now visible under Other tags.
+- Line breaks in a description are the same in every converted file.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
   in the field, in its own tag.
