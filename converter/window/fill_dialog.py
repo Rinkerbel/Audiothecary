@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (
 
 from converter.books import fill, name_parser, naming, settings, side_files
 from converter.books.fields import default_fields
-from converter.window.widgets import BothEnds, CutTips, OkCancel, Ticks, line_up, wrap
+from converter.window.widgets import CutTips, OkCancel, Ticks, line_up, wrap
 
 LABELS = {field.name: field.label for field in default_fields()} | {
     "SUBTITLE": "Subtitle", fill.COVER: "Cover", fill.CHAPTERS: "Chapters"}
 PLACES = naming.PLACES | {"skip": "Anything"}
 WIDTHS = {"title": 230, "series": 200, "SUBTITLE": 150, "part": 70, "DATE": 95, "DESCRIPTION": 200}
 FILE = 0
+LEVELS = 3          # the file and the folders around it that are always shown
 
 
 class _Cells(Ticks):
@@ -26,22 +27,43 @@ class _Cells(Ticks):
         option.textElideMode = Qt.ElideMiddle
 
 
+class _Name(QLineEdit):
+    """The name of a file, of which a part can be selected. It shows its end, where the books of a series differ."""
+
+    def __init__(self):
+        super().__init__(readOnly=True, frame=False)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setCursor(Qt.IBeamCursor)
+
+    def show_name(self, text, fits):
+        if text != self.text():
+            self.setText(text)
+        self.setCursorPosition(len(text))
+        colors = QPalette(self.parent().palette()) if self.parent() else QPalette()
+        colors.setColor(QPalette.Base, Qt.transparent)
+        if not fits:
+            colors.setColor(QPalette.Text, colors.color(QPalette.PlaceholderText))
+        self.setPalette(colors)
+
+
 class FillDialog(QDialog):
     """A row for every book with its file name, and a column for every field that something was found for.
 
-    chosen() has the offers that were ticked. Nothing is changed here.
+    chosen() has the offers that were ticked. Nothing is changed here. With only_pattern, it is about how the names are read,
+    which is then in self.read_as, and there are no ticks: every empty field gets filled.
     """
 
-    def __init__(self, books, parent=None):
+    def __init__(self, books, parent=None, only_pattern=False, pattern=""):
         super().__init__(parent)
-        self.setWindowTitle("Fill in from files")
+        self.only_pattern, self.read_as = only_pattern, pattern
+        self.setWindowTitle("How to read the file names" if only_pattern else "Fill in from files")
         self.books, self.offers, self.cells = books, [], {}
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.beside = {id(book): side_files.read(book) for book in books}
         finally:
             QApplication.restoreOverrideCursor()
-        self.pattern = QLineEdit(clearButtonEnabled=True)
+        self.pattern = QLineEdit(pattern, clearButtonEnabled=True)
         self.pattern.setPlaceholderText("Automatic")
         self.pattern.setAccessibleName("Pattern for the file names")
         self.later = QTimer(self, singleShot=True, interval=150 if len(books) > 50 else 0)
@@ -50,22 +72,17 @@ class FillDialog(QDialog):
         self.fitting = QPushButton("Patterns that fit")
         self.fitting.setMenu(QMenu(self.fitting))
         self.fitting.menu().aboutToShow.connect(self._fill_menu)
-        self.take = QPushButton("Use the selected file name")
-        self.take.setToolTip(wrap("Puts the name of the selected file in the field. Then select a part of it, such as the "
-                                  "author, and press the button for that."))
-        self.take.clicked.connect(self.take_name)
         top = QHBoxLayout()
         top.addWidget(QLabel("File names:"))
         top.addWidget(self.pattern, 1)
         top.addWidget(self.fitting)
-        top.addWidget(self.take)
         places = QHBoxLayout()
         places.setSpacing(4)
-        places.addWidget(QLabel("Selected part is:"))
+        places.addWidget(QLabel("The selected part of a name is:"))
         for name, label in PLACES.items():
             button = QToolButton(text=label)
             button.setFocusPolicy(Qt.NoFocus)       # so that the selection stays
-            button.setToolTip(wrap(f"Puts {{{name}}} in place of the selected text."))
+            button.setToolTip(wrap("Select a part of a file name in the list first"))
             button.clicked.connect(lambda _=False, name=name: self.put(name))
             places.addWidget(button)
         places.addStretch()
@@ -74,12 +91,16 @@ class FillDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["File"])
         line_up(self.table)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        self.table.setColumnWidth(FILE, 330)
+        self.table.setColumnWidth(FILE, 400)
         self.table.verticalHeader().hide()
         self.table.setWordWrap(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setItemDelegate(_Cells(self.table))
-        self.table.setItemDelegateForColumn(FILE, BothEnds(self.table))
+        self.names = [_Name() for _ in books]
+        for row, name in enumerate(self.names):
+            name.setToolTip(wrap(str(books[row].path)))
+            name.selectionChanged.connect(lambda name=name: self._only_selection(name))
+            self.table.setCellWidget(row, FILE, name)
         self.table.itemChanged.connect(self._count)
         self.table.horizontalHeader().sectionClicked.connect(self.tick_column)
         CutTips(self.table)
@@ -90,8 +111,9 @@ class FillDialog(QDialog):
         for button, which in ((empty, lambda offer: offer.fills), (everything, lambda offer: True),
                               (nothing, lambda offer: False)):
             button.clicked.connect(lambda _=False, w=which: self.tick(w))
+            button.setVisible(not only_pattern)
             bottom.addWidget(button)
-        for button in (self.fitting, self.take, empty, everything, nothing):
+        for button in (self.fitting, empty, everything, nothing):
             button.setAutoDefault(False)
         bottom.addStretch()
         bottom.addWidget(self.box)
@@ -121,20 +143,26 @@ class FillDialog(QDialog):
         if len(menu.actions()) < 3:
             menu.addAction("None of the usual ones").setEnabled(False)
 
-    def _row(self):
-        return max(0, self.table.currentRow())
-
-    def take_name(self):
-        self.pattern.setText(name_parser.shown(self.books[self._row()], self._pattern()))
-        self.pattern.setFocus()
+    def _only_selection(self, name):
+        """One part of one name is selected at a time."""
+        if name.hasSelectedText():
+            for other in self.names:
+                if other is not name and other.hasSelectedText():
+                    other.deselect()
 
     def put(self, name):
-        """The selected part of the text becomes this field, without the spaces around it."""
-        place, start, chosen = f"{{{name}}}", self.pattern.selectionStart(), self.pattern.selectedText()
+        """The part of a name that is selected in the list becomes this field. Without one, it goes into the pattern."""
+        if chosen := next((one for one in self.names if one.hasSelectedText()), None):
+            start = chosen.selectionStart()
+            pattern = name_parser.mark(chosen.text(), self._pattern(), start, start + len(chosen.selectedText()), name)
+            chosen.deselect()
+            self.pattern.setText(pattern)
+            return
+        start, chosen = self.pattern.selectionStart(), self.pattern.selectedText()
         if chosen.strip():
             start += len(chosen) - len(chosen.lstrip())
             self.pattern.setSelection(start, len(chosen.strip()))
-        self.pattern.insert(place)
+        self.pattern.insert(f"{{{name}}}")
         self.pattern.setFocus()
 
     def _pattern(self):
@@ -151,11 +179,13 @@ class FillDialog(QDialog):
                 unread = {id(book) for book in self.books if not name_parser.with_pattern(book, pattern)}
         except ValueError as error:
             self.offers, problem = [], str(error)
+        self.readable = not problem
         fits = len(self.books) - len(unread)
         self.about.setText(problem or (
             f"The pattern fits {fits} of {len(self.books)} file names. The other names are grey." if unread else
             "The pattern fits every file name." if pattern else
-            "The names are read automatically. If that is wrong, choose a pattern, or make one from a file name."))
+            "The names are read automatically. If that is wrong, select a part of a file name in the list and press "
+            "the button for it, or choose a pattern."))
         names = sorted({offer.name for offer in self.offers}, key=fill.ORDER.index)
         self.table.blockSignals(True)
         before = [self.table.horizontalHeaderItem(column).data(Qt.UserRole) for column in range(self.table.columnCount())]
@@ -164,17 +194,14 @@ class FillDialog(QDialog):
         for column, name in enumerate(names, 1):
             heading = QTableWidgetItem(LABELS[name])
             heading.setData(Qt.UserRole, name)
-            heading.setToolTip(wrap("Click to tick or clear the whole column"))
+            if not self.only_pattern:
+                heading.setToolTip(wrap("Click to tick or clear the whole column"))
             self.table.setHorizontalHeaderItem(column, heading)
             if column >= len(before) or before[column] != name:
                 self.table.setColumnWidth(column, WIDTHS.get(name, 140))
         places = {(id(offer.book), offer.name): offer for offer in self.offers}
         for row, book in enumerate(self.books):
-            file = QTableWidgetItem(name_parser.shown(book, pattern))
-            file.setToolTip(wrap(str(book.path)))
-            if id(book) in unread:
-                file.setForeground(self.palette().color(QPalette.PlaceholderText))
-            self.table.setItem(row, FILE, file)
+            self.names[row].show_name(name_parser.shown(book, pattern, LEVELS), id(book) not in unread)
             for column, name in enumerate(names, 1):
                 self.table.setItem(row, column, self._cell(places.get((id(book), name)), book, name, row, column))
         self.table.blockSignals(False)
@@ -182,13 +209,15 @@ class FillDialog(QDialog):
 
     def _cell(self, offer, book, name, row, column):
         """An offer with its tick, or in grey what the book has already."""
-        if offer:
+        if offer and (offer.fills or not self.only_pattern):
             text = " ".join(offer.new.split())
             cell = QTableWidgetItem(text if offer.fills else f"{text}  (now {' '.join(offer.now.split())})")
-            cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-            cell.setCheckState(Qt.Checked if offer.fills else Qt.Unchecked)
             cell.setToolTip(wrap(f"New: {offer.new}\nNow: {offer.now or 'empty'}\nFrom: {offer.source}"))
-            self.cells[row, column] = offer
+            cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            if not self.only_pattern:
+                cell.setFlags(cell.flags() | Qt.ItemIsUserCheckable)
+                cell.setCheckState(Qt.Checked if offer.fills else Qt.Unchecked)
+                self.cells[row, column] = offer
             return cell
         now = (("There already" if book.has_cover else "") if name == fill.COVER else
                f"{len(book.chapters)} chapters" if name == fill.CHAPTERS and book.chapters else
@@ -221,6 +250,11 @@ class FillDialog(QDialog):
         return [offer for place, offer in self.cells.items() if self._ticked(place)]
 
     def _count(self, *_):
+        if self.only_pattern:
+            self.note.setText("Empty fields get what is in the list. What a book has already is grey and stays."
+                              if self.readable else "")
+            self.box.button(OkCancel.Ok).setEnabled(self.readable)
+            return
         chosen = self.chosen()
         books, over = len({id(offer.book) for offer in chosen}), sum(not offer.fills for offer in chosen)
         lines = [line for side in self.beside.values() for line in side.problems]
@@ -239,4 +273,5 @@ class FillDialog(QDialog):
             self.refresh()
         if self._pattern() and self.offers:
             settings.save_pattern(settings.store, self._pattern())
+        self.read_as = self._pattern()
         super().accept()

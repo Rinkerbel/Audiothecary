@@ -18,12 +18,14 @@ EDITIONS = """query Editions($books: [Int!]!) {
 
 class Hardcover(Source):
     name = "Hardcover"
-    version = 2
+    version = 3
     needs = 2
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/hardcover.py")
-    about = "Books of all kinds, with every audiobook edition. Needs your own free key"
+    about = "The audiobook editions of books of all kinds. Needs your own free key"
     icon = "https://assets.hardcover.app/static/logos/hardcover-logo.jpeg"
+    gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE", "ASIN",
+             "ISBN", "DESCRIPTION", "SUBTITLE", "cover")
     hosts = ("https://api.hardcover.app", COVERS)
     pages = (ADDRESS,)
     options = (Option("key", "API key", True, "Make one with the scope read:catalog. Whoever has it can use "
@@ -53,9 +55,7 @@ class Hardcover(Source):
         editions = self._ask(EDITIONS, web, books=list(books)).get("editions") or [] if books else []
         found = []
         for number, book in books.items():
-            general, seen = self._found(book), set()
-            if way.exact and way.text in (book.get("isbns") or []):
-                general.values["ISBN"] = way.text
+            general, seen = self._found(book), set()        # only what is the same for all its editions
             theirs = [self._edition(general, one) for one in editions if one.get("book_id") == number]
             if way.exact and any(one.values.get("ISBN") == way.text for one in theirs):
                 theirs = [one for one in theirs if one.values.get("ISBN") == way.text]
@@ -64,8 +64,6 @@ class Hardcover(Source):
                 if facts not in seen:
                     seen.add(facts)
                     found.append(one)
-            if not theirs:              # without an audiobook, the book itself is better than nothing
-                found.append(general)
         return found
 
     def _found(self, book):

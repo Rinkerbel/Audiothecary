@@ -1288,6 +1288,35 @@ def test_compare_one_of_several(several, monkeypatch):
     assert len(several.taken()) == 2                    # only closed
 
 
+def test_changing_the_found_chapters_while_comparing(window, tmp_path):  # noqa: F811
+    old, new = [(0, "All"), (290, "Four"), (600, "Five")], [(0, "Chapter 1"), (300, "Chapter 4"), (700, "Chapter 6")]
+    dialog = CompareDialog(Book(tmp_path / "a.m4b", duration=1000), old, new, {300: "Quiet.", 700: "Far."}, TOOLS)
+    assert [bool(pair.old and pair.new) for pair in dialog.pairs] == [True, True, False, False]
+    typed = lambda row, column, text: dialog.table.item(row, column).setText(text)
+    typed(0, 3, " The  start ")
+    typed(1, 2, "5:10.5")
+    assert dialog.is_edited and dialog.chapters() == [(0, "The start"), (310.5, "Chapter 4"), (700, "Chapter 6")]
+    assert dialog.doubtful() == {700: "Far."} and dialog.table.item(1, 4).text().startswith("20.5 s later.")
+    for wrong in ("soon", "0:11:40", "2:00:00"):        # no time, that of another one, after the end
+        typed(1, 2, wrong)
+        assert dialog.chapters()[1][0] == 310.5 and dialog.note.text() and dialog.table.item(1, 2).text() == "0:05:10"
+    assert not dialog.table.item(0, 2).flags() & Qt.ItemIsEditable      # the first one stays at the start
+    dialog.table.selectRow(1)
+    assert dialog.swap.text() == "Back to the found one"
+    dialog.swap.click()
+    dialog.swap.click()                                 # the old one
+    assert dialog.chapters()[1] == (290, "Four")
+    dialog.table.selectRow(2)
+    dialog.swap.click()                                 # one that would have gone
+    dialog.table.selectRow(3)
+    dialog.swap.click()                                 # and one that is not wanted
+    assert dialog.chapters() == [(0, "The start"), (290, "Four"), (600, "Five")]
+    assert dialog.table.item(3, 4).text() == "Left out." and dialog.swap.text() == "Back to the found one"
+    result = result_of(hits(1, 2, 4), 1000).with_chapters(dialog.chapters(), {})
+    assert result.chapters == dialog.chapters() and not result.doubtful
+    dialog.reject()
+
+
 def test_a_wrong_key_stops_all_books(several, monkeypatch):
     asked = []
 

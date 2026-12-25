@@ -17,11 +17,13 @@ def _names(people):
 
 class Audnexus(Source):
     name = "Audnexus"
-    version = 3
+    version = 4
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/audnexus.py")
     about = "The audiobooks of Audible, with chapter names"
+    gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE", "ASIN",
+             "ISBN", "DESCRIPTION", "SUBTITLE", "COPYRIGHT", "cover")
     hosts = (ADDRESS, COVERS)
     # Every store has its own books, and often another ASIN for the same one.
     regions = {"us": "Audible US", "uk": "Audible UK", "ca": "Audible Canada",

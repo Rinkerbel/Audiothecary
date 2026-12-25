@@ -52,12 +52,14 @@ def _description(about):
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 4
+    version = 5
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/sevenseas.py")
     about = "The audiobooks of Seven Seas. No chapter names."
     icon = "https://sevenseasentertainment.com/wp-content/uploads/2017/04/cropped-SS-1-180x180.jpg"
+    gives = ("title", "author", "narrator", "series", "part", "DATE", "PUBLISHER", "ASIN", "DESCRIPTION",
+             "cover")
     hosts = (SITE,)
     exact = ()
     by_people = False

@@ -3,6 +3,7 @@
 The answers of the first two and of Open Library are shortened real ones. Those of Hardcover follow its documentation.
 """
 
+import re
 import threading
 import time
 
@@ -15,7 +16,7 @@ from converter.online import combine, lookup, source_files
 from converter.online.combine import Several, same_edition
 from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
 from converter.window import app
-from converter.window.batch_dialog import BatchDialog
+from converter.window.batch_dialog import BatchDialog, RulesTable
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import TagEditor
 from converter.window.lookup_dialog import FROM, NEW, TICK, Choice, LookupDialog, Online
@@ -120,13 +121,12 @@ def test_hardcover():
     results = [lookup._checked(source, found) for found in source.search(way, "", web)]
     assert web.headers[0] == {"Authorization": "Bearer made-up"} and "made-up" not in str(web.asked)
     assert web.asked[1][1]["variables"] == {"books": [427, 5]}
-    bray, second, chronicles = results              # the same edition twice is one, and a book without any is there itself
+    bray, second = results              # the same edition twice is one, and a book without an audiobook is left out
     assert (bray.minutes, bray.values["part"], bray.values["series"]) == (653, "1", "The Martian")
     assert (bray.values["narrator"], bray.values["ASIN"], bray.values["author"]) == ("R.C. Bray", "B00B5HZGUG", "Andy Weir")
     assert bray.edition == "Audible Audio, Podium, 2013" and bray.cover == second.cover == document["image"]["url"]
     assert (second.minutes, second.values["ASIN"]) == (660, "B2") and "ISBN" not in second.values and not second.edition
-    assert chronicles.values["DATE"] == "1950"
-    found, _ = source.search(Search("ISBN", "9780553418026", "isbn"), "", web)
+    found, = source.search(Search("ISBN", "9780553418026", "isbn"), "", web)
     assert found.values["ASIN"] == "B00B5HZGUG"
     with pytest.raises(LookupFailed, match="not allowed"):
         source.search(way, "", Answers(Search={"errors": [{"message": "not allowed"}]}))
@@ -504,6 +504,11 @@ def test_rules_for_all_clear_matches(window, no_pictures, cover):  # noqa: F811
     assert publisher() == ["Two House"] * 3 and taste.fields == {"PUBLISHER": "Two"}
     dialog.table.selectRow(1)
     lines = [[dialog.changes.item(row, column).text() for column in range(4)] for row in range(dialog.changes.rowCount())]
+    assert [dialog.changes.horizontalHeaderItem(column).text() for column in (4, 5)] == ["One", "Two"]
+    said = {dialog.changes.item(row, 0).text(): [dialog.changes.item(row, column) for column in (4, 5)]
+            for row in range(dialog.changes.rowCount())}
+    assert [item.text() for item in said["Publisher"]] == ["One House", "Two House"]
+    assert [item.font().bold() for item in said["Publisher"]] == [False, True] and "10 h 00 min" in said["Match"][0].text()
     assert ["Publisher", "Mine", "Two House", "Two"] in lines and ["Cover", "", "New cover", "One"] in lines
     # A tick that the user took away stays away.
     dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
@@ -513,7 +518,7 @@ def test_rules_for_all_clear_matches(window, no_pictures, cover):  # noqa: F811
     assert not dialog.taken() and not dialog.box.button(dialog.box.StandardButton.Ok).isEnabled()
     choose(table.when[row_of("cover")], "empty")
     choose(table.where[0], "Two")
-    assert not taste.fields and taste.site == "Two" and rules["PUBLISHER"] == "never"
+    assert taste.fields == {"PUBLISHER": "Two"} and taste.site == "Two" and rules["PUBLISHER"] == "never"
     # Only the covers that are used are loaded, and only at the end.
     before = len(no_pictures)
     dialog.accept()
@@ -521,6 +526,42 @@ def test_rules_for_all_clear_matches(window, no_pictures, cover):  # noqa: F811
     assert no_pictures[before:] == ["https://x.test/Two.jpg"] * 2
     dialog._use_usual()
     assert not rules and not taste.site
+
+
+def test_all_fields_from_one_site_leaves_the_others_alone(window, no_pictures):
+    taste = combine.Taste("", {"PUBLISHER": "Two"})
+    dialog = batch(window, series(), Volumes("One"), Volumes("Two"), taste=taste)
+    choose(dialog.rules_table.where[0], "One")
+    assert taste == combine.Taste("One", {"PUBLISHER": "Two"})
+    assert dialog.rules_table.where[dialog.rules_table.names.index("PUBLISHER")].currentText() == "Two"
+    dialog.reject()
+
+
+def test_only_sites_that_have_a_field(window):
+    """A list only has the sites that say they can fill it. One that does not say anything can have everything."""
+    some, other = Site("Some", chapters=[]), Site("Other")
+    some.gives = ("title", "cover")
+    table = RulesTable(default_fields(), {}, combine.Taste(), {"Some": some, "Other": other})
+    offered = lambda name: [box.itemText(n) for box in [table.where[table.names.index(name)]] for n in range(1, box.count())]
+    assert offered(None) == offered("title") == offered("cover") == ["Some", "Other"]
+    assert offered("author") == ["Other"] and offered("chapters") == ["Some"]
+    other.gives = ("title",)
+    table = RulesTable(default_fields(), {}, combine.Taste(), {"Some": some, "Other": other})
+    box = table.where[table.names.index("author")]
+    assert box.currentText() == "No site has it" and not box.isEnabled()
+
+
+def test_the_sources_say_what_they_have(own_modules):  # noqa: F811
+    """Everything that a source fills in is also in its list."""
+    folder = source_files.Path(hardcover.__file__).parent
+    source_files.forget()
+    sources = {name: source for name, source in source_files.load(folder).items() if source.finds_books}
+    assert len(sources) == 6
+    for path in folder.glob("*.py"):
+        text = path.read_text("utf-8")
+        if source := sources.get(source_files.about(text.encode()).name):
+            filled = {name for name in lookup.VALUES if re.search(rf'"{name}": ', text)}
+            assert set(source.gives) == filled | {"cover"}, path.name
 
 
 def test_covers_and_chapters_of_all_clear_matches(window, monkeypatch, cover):  # noqa: F811

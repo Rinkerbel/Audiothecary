@@ -109,7 +109,8 @@ The text under a version becomes the text of its release on GitHub.
 - **It can check the chapters that a book already has,** and moves those that start a little too early or too late.
 - **Find chapters by listening…** in the menu of the list does that for all selected books, one after another. You see
   what was found for each book and choose what to keep.
-- **Old and new chapters side by side,** before the ones that were found replace those of the book. You can play both starts.
+- **Old and new chapters side by side,** before the ones that were found replace those of the book. You can play both starts,
+  change a new name or time right there, keep some of the old ones and leave out new ones.
 - **What listening was not sure about stays with the book.** The list and Check books say which chapters, and the warning
   sign beside a chapter says why.
 - The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
@@ -161,13 +162,14 @@ The text under a version becomes the text of its release on GitHub.
 **Online lookup**
 
 - New sites: **AudioSilo** (with chapters), **RanobeDB** for light novels, and **Hardcover**, which needs a free key of
-  your own and shows every audiobook edition of a book, so you can choose one.
+  your own and shows every audiobook edition of a book, so you can choose one. Books without an audiobook are left out.
 - **Several sites** asks the sites that you choose at once, and makes one result of it. The list of results says which
   site each one is from, and beside every value is a list with what the other sites say.
 - **The app remembers which site you prefer,** for everything or for one field, so a whole series can come from the same
   site. **Forget** ends that.
 - **All clear matches…** looks up all selected books. For every field you choose whether it is never filled, filled if
-  it is empty or always replaced, and from which site. You see what would change before you use it.
+  it is empty or always replaced, and from which site. You see what would change before you use it, beside
+  what every site says. The app keeps your choices for the next time.
 - **Back and Next in the lookup** also work when you opened it for one book. They go through the other books of the list.
 - **Tick the chapters that you want,** one by one, instead of all names or none. A book without chapters can get some of
   those that were found, too.
@@ -187,7 +189,7 @@ The text under a version becomes the text of its release on GitHub.
 - **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Compare…** plays the
   old and the new place.
 - **Fill in from files… shows the names of all files,** with what is read from each in columns beside it. It offers patterns
-  that fit your files, and you can make one by selecting the parts of a real file name. It also understands names that
+  that fit your files, and you can make one: select a part of a name in the list and press the button for it. It also understands names that
   end with something like `[ABC]`.
 - Covers can also be limited to 2400 pixels, the size that publishers use for Audible.
 

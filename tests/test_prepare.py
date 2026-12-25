@@ -14,6 +14,7 @@ from converter.books import kept_pauses
 from converter.online import combine, lookup
 from converter.window import prepare_dialog
 from converter.window.check_dialog import CheckDialog
+from converter.window.fill_dialog import FillDialog
 from converter.window.prepare_dialog import COVERS, LOOKUP, NAMES, LookupRules, PrepareDialog
 from converter.window.widgets import picture_info
 
@@ -166,3 +167,32 @@ def test_nothing_to_prepare(window, monkeypatch):  # noqa: F811
     assert not window.prepare_button.isEnabled()
     monkeypatch.setattr(PrepareDialog, "exec", lambda self: pytest.fail("There is nothing to prepare"))
     window.prepare()
+
+
+def test_how_the_names_are_read_can_be_changed(window, three, monkeypatch):  # noqa: F811
+    books = [row.book for row in three]
+    dialog = PrepareDialog(books, window.fields, window.lookup, TOOLS, window)
+    assert dialog.notes[NAMES].text().startswith("Automatic.")
+
+    def mark(self):
+        assert self.only_pattern and not self.chosen() and self.box.button(self.box.StandardButton.Ok).isEnabled()
+        for text, place in (("A Writer", "narrator"), ("Tales 1", "title")):
+            name = self.names[0]
+            name.setSelection(name.text().rindex(text), len(text))
+            self.put(place)
+            self.refresh()
+        self.accept()
+        return True
+    monkeypatch.setattr(FillDialog, "exec", mark)
+    dialog.buttons[NAMES].click()
+    assert dialog.pattern == "{narrator} - {title}" and dialog.notes[NAMES].text().startswith("{narrator} - {title}. ")
+    for step in (LOOKUP, COVERS, prepare_dialog.CHAPTERS):
+        dialog.ticks[step].click()
+    dialog.start()
+    wait(lambda: not dialog.work.busy)
+    dialog.apply()
+    assert [book.narrator for book in books] == ["A Writer"] * 3 and not books[0].author
+    # It is kept for these books, and not for others.
+    assert PrepareDialog(books, window.fields, window.lookup, TOOLS, window).pattern == dialog.pattern
+    books[0].path = books[0].path.with_name("Other.m4b")
+    assert not PrepareDialog(books, window.fields, window.lookup, TOOLS, window).pattern

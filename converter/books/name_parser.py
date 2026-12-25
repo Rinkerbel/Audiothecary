@@ -64,9 +64,10 @@ def depth(pattern):
     return pattern.strip().strip("/\\").replace("\\", "/").count("/") + 1
 
 
-def shown(book, pattern=""):
-    """The name of a book as a pattern sees it: with the folders that were dropped with it, or as many as the pattern has."""
-    return "/".join(all_levels(book)[-max(depth(pattern), len(levels(book))):])
+def shown(book, pattern="", least=1):
+    """The name of a book as a pattern sees it: with the folders that were dropped with it, or as many as the pattern has.
+    least is how many levels there are at least."""
+    return "/".join(all_levels(book)[-max(depth(pattern), len(levels(book)), least):])
 
 
 def fitting(books, more=()):
@@ -116,7 +117,7 @@ def compile_pattern(pattern):
     for number, piece in enumerate(_FIELD.split(pattern.strip().strip("/\\"))):
         if number % 2:          # the name of a field
             name = piece.casefold()
-            text += r"[^/]+?" if name == "skip" else rf"(?P<{name}>{_SHAPES.get(name, '[^/]+?')})"
+            text += r"([^/]+?)" if name == "skip" else rf"(?P<{name}>{_SHAPES.get(name, '[^/]+?')})"
         else:
             text += re.sub(r"(?:\\ )+", r"\\s+", re.escape(piece.replace("\\", "/")))
     return re.compile(text, re.IGNORECASE)
@@ -130,6 +131,45 @@ def with_pattern(book, pattern):
     if not match:
         return {}
     return _checked({PLACES[name]: _tidy(text) for name, text in match.groupdict().items()})
+
+
+def mark(text, pattern, start, end, name):
+    """The pattern with one more field: the part of the name from start to end. text is what shown gives.
+
+    The fields that the pattern already finds in this name stay, unless they are in the same place.
+    """
+    chosen = text[start:end]
+    start += chosen.rfind("/") + 1          # a field is in one level
+    chosen = text[start:end]
+    start, end = start + len(chosen) - len(chosen.lstrip()), end - len(chosen) + len(chosen.rstrip())
+    if start >= end:
+        return pattern
+    fields = [(start, end, name)]
+    if pattern:
+        tail = "/".join(text.split("/")[-depth(pattern):])
+        before = len(text) - len(tail)
+        try:
+            match = compile_pattern(pattern).fullmatch(tail)
+        except ValueError:
+            match = None
+        for number, old in enumerate(_FIELD.findall(modern(pattern)) if match else (), 1):
+            first, last = (before + place for place in match.span(number))
+            if (last <= start or first >= end) and (old.casefold() == "skip" or old.casefold() != name):
+                fields.append((first, last, old.casefold()))
+    levels, place = [], 0
+    for level in text.split("/"):
+        inside = sorted(field for field in fields if place <= field[0] < place + len(level) + 1)
+        made, done = "", place
+        for first, last, field in inside:
+            made += f"{text[done:first]}{{{field}}}"
+            done = last
+        # A folder that says nothing has another name for the next book. Those above the first field do not count.
+        if inside:
+            levels.append(made + text[done:place + len(level)])
+        elif levels:
+            levels.append("{skip}")
+        place += len(level) + 1
+    return "/".join(levels)
 
 
 # ---------------------------------------------------------------- without one
