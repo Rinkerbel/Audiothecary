@@ -184,7 +184,7 @@ The text under a version becomes the text of its release on GitHub.
 - **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Compare…** plays the
   old and the new place.
 - **Fill in from files… shows the names of all files,** with what is read from each in columns beside it. It offers patterns
-  that fit your files, and you can make one by selecting the parts of a real file name. It also understands names that
+  that fit your files, and you can make one: select a part of a name in the list and press the button for it. It also understands names that
   end with something like `[ABC]`.
 - Covers can also be limited to 2400 pixels, the size that publishers use for Audible.
 

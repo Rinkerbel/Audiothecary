@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
@@ -94,12 +94,11 @@ def test_patterns_that_fit():
 def test_a_pattern_from_a_file_name(window):
     books = [*lanterns(), named("Other Tale", "Some Writer")]
     dialog = FillDialog(books, window)
-    assert dialog.table.rowCount() == 5 and dialog.table.item(1, 0).text() == "Some Writer/Lantern_ Nights, Vol. 2 [ABC]"
-    dialog.table.setCurrentCell(1, 0)
-    dialog.take_name()
+    assert dialog.names[1].text().endswith("Some Writer/Lantern_ Nights, Vol. 2 [ABC]")
     for text, name in (("Some Writer", "author"), ("Lantern_ Nights", "series"), ("2 ", "part"), ("ABC", "skip")):
-        dialog.pattern.setSelection(dialog.pattern.text().index(text), len(text))
+        dialog.names[1].setSelection(dialog.names[1].text().index(text), len(text))
         dialog.put(name)
+        dialog.refresh()
     assert dialog.pattern.text() == "{author}/{series}, Vol. {part} [{skip}]"
     dialog.refresh()
     assert "fits 4 of 5" in dialog.about.text() and len(dialog.chosen()) == 12
@@ -115,6 +114,33 @@ def test_a_pattern_from_a_file_name(window):
     again._fill_menu()
     assert "4 of 4. Author: Some Writer, Series: Lantern: Nights, Part: 1" in again.fitting.menu().actions()[2].text()
     assert not again.pattern.text()
+
+
+@pytest.mark.parametrize("pattern, chosen, name, wanted", [
+    ("", "Tales 1", "title", "A Writer - {title}"),
+    ("{author} - Tales 1", "Tales", "series", "{author} - {series} 1"),
+    ("{author} - {title}", "Tales", "series", "{author} - {series} 1"),         # it takes the place of the title
+    ("{title} - Tales 1", "Tales 1", "title", "A Writer - {title}"),            # every field is there once
+    ("", "Some", "author", "{author} Folder/{skip}/{skip}"),
+    ("{author} Folder/{skip}/{skip}", " Tales 1", "title", "{author} Folder/{skip}/A Writer - {title}"),
+    ("{title} by {author}", "A Writer", "author", "{author} - Tales 1"),        # a pattern for other names
+    ("", "Deep/A Writer", "author", "{author} - Tales 1"),                      # a field is in one level
+    ("{author} - {title}", " ", "series", "{author} - {title}")])
+def test_marking_a_part_of_a_name(pattern, chosen, name, wanted):
+    text = "Some Folder/Deep/A Writer - Tales 1"
+    start = text.index(chosen)
+    assert name_parser.mark(text, pattern, start, start + len(chosen), name) == wanted
+
+
+def test_only_one_part_is_selected(window):
+    dialog = FillDialog(lanterns(), window)
+    dialog.show()
+    first, second = dialog.names[:2]
+    QTest.mouseDClick(first, Qt.LeftButton, pos=first.cursorRect().center() - QPoint(12, 0))
+    assert first.selectedText()                 # the mouse reaches the text, and does not select the row
+    second.setSelection(0, 4)
+    assert not first.hasSelectedText() and second.hasSelectedText()
+    dialog.reject()
 
 
 def test_what_is_there_already_is_shown(window):

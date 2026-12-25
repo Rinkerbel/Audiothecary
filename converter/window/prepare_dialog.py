@@ -23,6 +23,7 @@ from converter.window.batch_dialog import AT_ONCE, RulesTable, about_rules, look
 from converter.window.check_dialog import ONLINE, SNAP
 from converter.window.cover_options import CoverOptions
 from converter.window.covers_dialog import USUAL, Found
+from converter.window.fill_dialog import FillDialog
 from converter.window.lookup_dialog import Choice, all_fields, places
 from converter.window.many_books import title_of
 from converter.window.progress import ProgressBar
@@ -223,18 +224,9 @@ class PrepareDialog(QDialog):
             grid.addWidget(tick, row, 0)
             grid.addWidget(note, row, 1)
         self.not_ready = ready
-        self.pattern = QComboBox()
-        self.pattern.setAccessibleName("Pattern for the file names")
-        self.pattern.addItem("Automatic", "")
-        self.pattern.setMaximumWidth(330)
         last = name_parser.modern(settings.store.value("Prepare/pattern", "", str)) if settings.store is not None else ""
-        for pattern, fits, values in name_parser.fitting(self.books, settings.load_patterns(settings.store))[:10]:
-            self.pattern.addItem(f"{pattern}  ({fits} of {len(self.books)})", pattern)
-            if pattern == last and fits == len(self.books):     # one of another series would read nonsense
-                self.pattern.setCurrentIndex(self.pattern.count() - 1)
-        self.pattern.activated.connect(self._show_notes)
-        self.buttons[NAMES] = self.pattern
-        for step, action in ((LOOKUP, self.change_lookup), (COVERS, self.change_covers)):
+        self.pattern = last if self._fits_all(last) else ""      # one of another series would read nonsense
+        for step, action in ((NAMES, self.change_names), (LOOKUP, self.change_lookup), (COVERS, self.change_covers)):
             button = self.buttons[step] = QPushButton("Change…")
             button.setAccessibleName(f"Change: {STEPS[step]}")
             button.setAutoDefault(False)
@@ -289,11 +281,23 @@ class PrepareDialog(QDialog):
 
     def _show_notes(self, *_):
         """What every step will do, with the settings that it has now."""
-        notes = {NAMES: "Only empty fields are filled.",
+        notes = {NAMES: f"{self.pattern or 'Automatic'}. Only empty fields are filled.",
                  LOOKUP: f"{self.source.name}. {about_rules(self.online.rules, self.fields)}" if self.source else "",
                  COVERS: f"{self._cover_text()}.", CHAPTERS: "Not where a chapter would move far."}
         for step, note in self.notes.items():
             note.setText(self.not_ready[step] or notes[step])
+
+    def _fits_all(self, pattern):
+        try:
+            return bool(pattern) and all(name_parser.with_pattern(book, pattern) for book in self.books)
+        except ValueError:
+            return False
+
+    def change_names(self):
+        dialog = FillDialog(self.books, self, True, self.pattern)
+        if dialog.exec():
+            self.pattern = dialog.read_as
+        self._show_notes()
 
     def change_lookup(self):
         dialog = LookupRules(self.places, self.source, self.fields, self.online, self)
@@ -331,9 +335,9 @@ class PrepareDialog(QDialog):
             return
         if settings.store is not None:
             settings.store.setValue("Prepare/steps", json.dumps([step for step in STEPS if step in self.chosen]))
-            settings.store.setValue("Prepare/pattern", self.pattern.currentData())
+            settings.store.setValue("Prepare/pattern", self.pattern)
         region = getattr(source, "regions", None) or {}
-        plan = Plan(steps, self.pattern.currentData(), source,
+        plan = Plan(steps, self.pattern, source,
                     self.online.region if self.online.region in region else next(iter(region), ""),
                     self.fields, dict(self.online.rules), copy.deepcopy(self.online.taste),
                     CoverOptions(False, False, USUAL).choice())

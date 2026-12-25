@@ -335,14 +335,14 @@ follow when you change the title, author, series or part:
   shrinks the covers and snaps the chapters to pauses. If several books are selected, it is about those, and otherwise about
   all. The first time you tick the steps and press **Start**. After that it starts by itself with the same steps, and
   **Stop** changes nothing. It only uses what is sure: clear matches, and only empty fields unless you chose other rules for
-  the lookup. At the end you see what still needs a look, together with the remarks of **Check books**. The whole run is one
+  the lookup. **Change…** beside a step has its settings, such as how the file names are read. At the end you see what still needs a look, together with the remarks of **Check books**. The whole run is one
   step to undo.
 - **Change all books** has everything that works on many books at once, in the order in which you would do it for a new
   series. If several books are selected, it is about those and says how many. Every entry is one step that can be undone.
 - **Fill in from files…** guesses the tags from the names of the files and their folders. Every book is a row with its file
-  name, and what will be filled in is ticked. A click on a heading ticks the whole column. If the guess is wrong, **Patterns
-  that fit** says what the usual patterns would read from your files. To make your own, press **Use the selected file name**,
-  select a part of it, such as the author, and press the button for that. A `/` stands for a folder. It also
+  name, and what will be filled in is ticked. A click on a heading ticks the whole column. If the guess is wrong, select a
+  part of a file name or folder in the list, such as the author, and press the button for that. The names of all books are then
+  read in the same way. **Patterns that fit** says what the usual patterns would read from your files. A `/` stands for a folder. It also
   reads `metadata.json` (Audiobookshelf), OPF files (calibre), `desc.txt`, `reader.txt` and a cover next to the book. In a
   folder with several books, only files with the name of the book count.
 - **Check books…** lists what may need attention: missing tags, small covers, missing volumes, typing errors, and what
