@@ -1225,12 +1225,34 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
 _NO_NAME = re.compile(r"\W*(?:track|chapter|section|part|file|dis[ck]|cd|kapitel|hoofdstuk|chapitre|titel|title)?[\W\d_]*", re.IGNORECASE)
 
 
+def _short_sentence(text):
+    """The first sentence of what was heard, if it ends and is as short as most titles."""
+    found = re.match(rf"([^.!?…。！？।{SILENT}]+)[.!?…。！？।{SILENT}]", _whole(_clean(text)))
+    name = found[1].strip(" ,;:-–—\"“”") if found else ""
+    return name if re.search(r"\w", name) and len(name.split()) <= FIRST_WORDS + 2 else ""
+
+
 def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None, words=(), language=""):
     """The names that the reader says at the starts that the book has. The starts stay."""
     words = Words(words, language)
     spots = start_spots(chapters, only_names=True)
     said = hear(spots, lambda share: progress("Listening to the start of every chapter", share)) if spots else []
     texts = [with_silences(spot, text, pauses) for spot, text in zip(spots, said)]
+
+    def name_in(start, text):
+        head, place = words.heading(text), place_of(start, 0, text, words, duration)
+        return place.name if head and head.sure or place.sure else ""
+    # In a longer piece, a model sometimes leaves out the title and begins with the sentence after it. The usual piece then
+    # has it, so that is heard too where there is no name, or one that is as long as a sentence.
+    again = [row for row, (start, _) in enumerate(chapters) if not words.heading(texts[row])
+             and not 0 < len(name_in(start, texts[row]).split()) <= FIRST_WORDS]
+    short = [replace(spots[row], length=CLIP) for row in again]
+    said = hear(short, lambda share: progress("Listening again where no title was heard", share)) if short else []
+    for row, spot, text in zip(again, short, said):
+        text, start = with_silences(spot, text, pauses), spot.mark
+        old, name = name_in(start, texts[row]), name_in(start, text)
+        if name and not old.casefold().startswith(name.casefold()):     # it can also be the first half of a long title
+            texts[row] = text
     heads = [words.heading(text) for text in texts]
     sure = [head for head in heads if head and head.sure]
     given = {id(head): name for head, name in zip(sure, titled(sure)[0])}
@@ -1240,7 +1262,9 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
         name = given.get(id(head)) or place.name
         if not (id(head) in given or place.sure or place.credits and _NO_NAME.fullmatch(old)):
             name = old
-            if _NO_NAME.fullmatch(old):
+            if _NO_NAME.fullmatch(old) and (first := _short_sentence(text)):
+                name, doubtful[start] = first, "This can also be the first sentence of the chapter."
+            elif _NO_NAME.fullmatch(old):
                 doubtful[start] = f"No name was heard here, but “{_shown(text)[:100]}”." if _shown(text) else "Nothing was heard here."
         new.append((start, name))
     heard = [(start, _shown(text)) for (start, _), text in zip(chapters, texts)]
@@ -1249,8 +1273,9 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
         return Result([], {}, [], "No other names were heard. The reader may not say them.", heard)
     note = f"{changed} chapter{'' if changed == 1 else 's'} got another name."
     if doubtful:
-        note += f" {len(doubtful)} had no name to hear."
+        note += f" Look at {'the one that is' if len(doubtful) == 1 else f'the {len(doubtful)} that are'} not sure."
     return Result(new, doubtful, [], note, heard)
+
 
 _NOT_SAID = re.compile(r"\W*(?:opening|intro|end|closing)?\W*(?:credits?)?\W*", re.IGNORECASE)
 

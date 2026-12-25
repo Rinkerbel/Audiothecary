@@ -102,9 +102,9 @@ class LikelyList(QWidget):
         self.play.setAutoDefault(False)
         self.play.clicked.connect(self._play)
         self.note = QLabel(wordWrap=True)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.play)
-        bottom.addWidget(self.note, 1)
+        self.bottom = QHBoxLayout()
+        self.bottom.addWidget(self.play)
+        self.bottom.addWidget(self.note, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         for part in (self.about, self.choice, self.strip):
@@ -112,7 +112,7 @@ class LikelyList(QWidget):
         for part in (self.choice, self.strip):
             part.setVisible(whole)
         layout.addWidget(self.table, 1)
-        layout.addLayout(bottom)
+        layout.addLayout(self.bottom)
         self._slide()
 
     def _fill(self):
@@ -311,14 +311,11 @@ class MissingDialog(QDialog):
         self.use = box.addButton("Add", QDialogButtonBox.AcceptRole)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.more)
-        bottom.addWidget(self.note, 1)
         self.room = QVBoxLayout()
         layout = QVBoxLayout(self)
         layout.addWidget(self.about)
         layout.addLayout(self.room, 1)
-        layout.addLayout(bottom)
+        layout.addWidget(self.note)
         layout.addWidget(box)
         quiet(self)
         self.more.setAutoDefault(False)
@@ -331,6 +328,8 @@ class MissingDialog(QDialog):
         before = {start: name for start, name in self.chosen()}
         if self.list:
             self.list.stop()
+            self.list.bottom.removeWidget(self.more)
+            self.more.setParent(self)       # it stays, and the list goes
             self.room.removeWidget(self.list)
             self.list.hide()
             self.list.deleteLater()
@@ -341,7 +340,13 @@ class MissingDialog(QDialog):
             if place.start in before:
                 self.list.table.item(row, NAME).setText(before[place.start])
                 self.list.table.item(row, TICK).setCheckState(Qt.Checked)
+        self.list.bottom.insertWidget(1, self.more)
+        self.more.show()
         self.room.addWidget(self.list)
+        if places:
+            best = max(range(len(places)), key=lambda row: (bool(self.words.heading(places[row].text)), places[row].sure, places[row].pause))
+            self.list.table.selectRow(best)
+            self.list.table.scrollToItem(self.list.table.item(best, NAME), QAbstractItemView.PositionAtCenter)
         self.list.changed.connect(self._refresh)
         self._refresh()
 
