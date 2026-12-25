@@ -1,10 +1,11 @@
 """The window with every book that the app remembers: to choose one of them, to search, and to forget some."""
 
 import time
+from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableView, QVBoxLayout,
 )
@@ -15,7 +16,7 @@ from converter.books.sizes import size_text
 from converter.window.table import clock
 from converter.window.widgets import MessageBox, OkCancel, WholeRows, quiet, wrap
 
-COLUMNS = {"Title": 240, "Author": 150, "Series": 170, "Length": 75, "Chapters": 75, "From": 120, "When": 125}
+COLUMNS = {"Title": 240, "Author": 150, "Series": 170, "Length": 75, "Chapters": 75, "From": 170, "When": 125}
 RIGHT = ("Length", "Chapters")
 FROM = {library.EDITED: "Edited", library.LISTED: "In the list", library.SEEN: "Only added", library.FILE: "From a file"}
 VALUE = Qt.UserRole
@@ -32,9 +33,17 @@ class _Model(QAbstractTableModel):
     def __init__(self, known, listed):
         super().__init__()
         self.known, self.rows, self.texts, self.listed = known, [], [], listed
+        seem = [(one.record.title.casefold(), one.record.author.casefold()) for one in known]
+        alike, folders = Counter(seem), {}
+        for name in alike:
+            if alike[name] > 1:
+                same = [one for one, other in zip(known, seem) if other == name]
+                folders |= dict(zip(map(id, same), library.told_apart([one.record.place for one in same])))
         for one in known:
             record, book = one.record, one.record.as_book()
             place = "In the list" if record.place in listed and one.how != library.SEEN else FROM[one.how]
+            if folder := folders.get(id(one)):
+                place += f", {folder}"
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(record.when)) if record.when else ""
             series = ", ".join(filter(None, (book.series, book.part)))
             self.rows.append((
@@ -110,7 +119,10 @@ class RememberedBooks(QDialog):
         self.table.sortByColumn(list(COLUMNS).index("When"), Qt.DescendingOrder)
         self.forget, self.back = QPushButton("Forget"), QPushButton("Undo")
         self.forget_all = QPushButton("Forget all…")
-        self.about, self.note = QLabel(), QLabel(wordWrap=True)
+        self.about, self.note, self.space = QLabel(), QLabel(wordWrap=True), QLabel(wordWrap=True)
+        self.space.setForegroundRole(QPalette.PlaceholderText)
+        self.space.setText(self._about_space())
+        self.space.setVisible(bool(self.space.text()))
         if book:
             self.box = OkCancel(self)
             self.table.doubleClicked.connect(lambda _: self.accept())
@@ -133,14 +145,24 @@ class RememberedBooks(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.search)
         layout.addWidget(self.table, 1)
+        layout.addWidget(self.space)
         layout.addWidget(self.note)
         layout.addLayout(bottom)
         self.search.textChanged.connect(self._find)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._refresh())
-        self.resize(1040, 560)
+        self.resize(1090, 560)
         settings.keep_size(self, "remembered")
         self.search.setFocus()
         self._refresh()
+
+    def _about_space(self):
+        """What takes the space, the most first."""
+        if not self.of or not self.of.size():
+            return ""
+        covers, count, texts = self.of.parts()
+        parts = sorted([(covers, f"{count} cover{'' if count == 1 else 's'}"), (texts, "chapters and tags"),
+                        (max(0, self.of.size() - covers - texts), "the rest")], reverse=True)
+        return ("Space: " + ", ".join(f"{size_text(size)} for {name}" for size, name in parts if size) + ".")
 
     def _find(self, text):
         self.shown.words = text.casefold().split()

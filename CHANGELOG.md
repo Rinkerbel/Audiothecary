@@ -116,6 +116,9 @@ The text under a version becomes the text of its release on GitHub.
   list. Keep the mouse on it to read why.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one, with the next part.
   Keep the mouse on it to see which volume that is.
+- **Remembered books** says what takes the space, which is nearly always the covers of the books that you edited. A cover that
+  several books share is now kept only once, still exactly as it was, and what you forget gives its space back. The folder of a
+  book is only shown if two of them look the same. It is always in the tooltip.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
   in the field, in its own tag.
