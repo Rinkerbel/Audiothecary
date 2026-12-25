@@ -200,3 +200,9 @@ def test_the_subtitle_is_no_field_any_more(tmp_path):
     for own in (old[:-1], old + [Field("Mood", "MOOD")], [old[1], old[0], *old[2:]]):
         settings.save_fields(store, own)
         assert settings.load_fields(store) == own
+
+
+def test_a_field_for_what_is_about_the_old_file(tmp_path):
+    store = open_ini(tmp_path / "settings.ini")
+    settings.save_fields(store, [*default_fields(), Field("By", "ENCODED_BY"), Field("Mood", "MOOD")])
+    assert settings.load_fields(store) == [*default_fields(), Field("Mood", "MOOD")]

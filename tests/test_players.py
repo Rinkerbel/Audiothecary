@@ -1,13 +1,14 @@
 """Tags that other players and servers look for, which are only in the converted file."""
 
 import json
+import re
 
 import pytest
-from mutagen.mp4 import MP4
+from mutagen.mp4 import MP4, MP4FreeForm
 from mutagen.oggopus import OggOpus
 
 from converter.audio import engine
-from converter.audio.engine import OpusSettings, convert, read_book, update_tags
+from converter.audio.engine import FREEFORM, OpusSettings, convert, read_book, update_tags
 from test_engine import TOOLS, digest, make_source, m4b, cover  # noqa: F401  (fixtures)
 
 
@@ -220,3 +221,91 @@ def test_estimated_size_of_long_books(container, seconds, cover, size):
 def test_opus_files_add_less():
     m4b, opus = (OpusSettings(container=name).estimate(1000) for name in ("m4b", "opus"))
     assert m4b - opus == pytest.approx(1000 * 50 * 2.5)
+
+
+OLD_FILE = {"\xa9too": ["[PZG]"], "\xa9enc": ["[PZG]"], "apID": ["somebody"], "ownr": ["Somebody"], "purd": ["2020-01-02 03:04:05"],
+            "sfID": [143441], **{FREEFORM + name: [MP4FreeForm(b"[PZG]")] for name in (
+                "ENCODER", "Encoded By", "iTunSMPB", "iTunNORM", "iTunes_CDDB_IDs", "Encoding Params", "Tagging Time")}}
+ABOUT_THE_BOOK = {"cpil": True, "rtng": [2], "cnID": [5], "keyw": ["wolves"], "\xa9con": ["Conductor"],
+                  FREEFORM + "MOOD": [MP4FreeForm(b"calm")], FREEFORM + "replaygain_track_gain": [MP4FreeForm(b"-3 dB")]}
+LINES = "One\r\ntwo\n\nthree\rfour"
+
+
+def with_leftovers(path):
+    file = MP4(path)
+    file.update({**OLD_FILE, **ABOUT_THE_BOOK, "desc": [LINES]})
+    file.save()
+    return read_book(path, TOOLS)
+
+
+@pytest.mark.parametrize("settings", [OpusSettings(), OpusSettings("opus"), engine.AacSettings()], ids=lambda s: s.summary()[:14])
+def test_nothing_is_left_of_the_old_file(m4b, tmp_path, settings):  # noqa: F811
+    book = with_leftovers(m4b)
+    assert {"KEYW", "\xa9CON", "MOOD", "REPLAYGAIN_TRACK_GAIN"} < set(book.tags)
+    target = tmp_path / f"new.{settings.container}"
+    convert(book, target, settings, TOOLS)
+
+    def check(lines):
+        content = target.read_bytes()
+        assert b"PZG" not in content and b"omebody" not in content and lines.encode() in content and b"\r" not in lines.encode()
+        assert not re.search(rb"One\r|\rfour", content)
+        again = read_book(target, TOOLS)
+        assert again.made_here and again.get("DESCRIPTION") == lines
+        if settings.container == "m4b":
+            tags = MP4(target).tags
+            assert tags["\xa9too"] == [engine.MAKER] and not (set(OLD_FILE) - {"\xa9too"}) & set(tags)
+            assert all(tags[key] == value for key, value in ABOUT_THE_BOOK.items())
+        else:
+            assert OggOpus(target)["encoder"] == [engine.MAKER]
+            assert {"keyw", "mood", "replaygain_track_gain"} < {key.lower() for key in OggOpus(target).keys()}
+    check("One\ntwo\n\nthree\nfour")
+    assert not engine.needs_update(book, target, TOOLS)
+    book.set("DESCRIPTION", "Five\r\nsix")
+    book.set("KEYW", "")
+    assert engine.needs_update(book, target, TOOLS)
+    engine.update_tags(book, target, TOOLS)
+    assert "KEYW" not in read_book(target, TOOLS).tags
+    assert read_book(target, TOOLS).get("DESCRIPTION") == "Five\nsix" and b"Five\nsix" in target.read_bytes()
+
+
+def test_a_book_of_an_older_version_loses_the_leftovers_too(m4b, tmp_path):  # noqa: F811
+    book, target = with_leftovers(m4b), tmp_path / "new.m4b"
+    convert(book, target, OpusSettings(), TOOLS)
+    file = MP4(target)
+    file.update({key: value for key, value in OLD_FILE.items() if key != "\xa9too"})
+    file.save()
+    assert engine.needs_update(book, target, TOOLS)
+    engine.update_tags(book, target, TOOLS)
+    assert b"PZG" not in target.read_bytes() and not engine.needs_update(book, target, TOOLS)
+
+
+@pytest.mark.parametrize("ending", ["m4b", "opus"])
+def test_the_file_of_the_book_itself_keeps_what_was_not_edited(m4b, tmp_path, ending):  # noqa: F811
+    path = m4b
+    if ending == "opus":
+        path = convert(read_book(m4b, TOOLS), tmp_path / "own.opus", OpusSettings("opus"), TOOLS)
+        file = OggOpus(path)
+        file.update({"encoder": ["[PZG]"], "encoded_by": ["[PZG]"], "description": [LINES], "mood": ["calm"]})
+        file.save()
+        book = read_book(path, TOOLS)
+    else:
+        book = with_leftovers(path)
+
+    def content():
+        return dict(MP4(path).tags) if ending == "m4b" else dict(OggOpus(path).tags)
+    before = content()
+    assert not book.is_edited() and "ENCODED_BY" not in book.tags
+    book.set("MOOD", "wild\r\nand free")
+    engine.save_tags(book, TOOLS)
+    after = content()
+    changed = {key.rpartition(":")[2].upper() for key in {**before, **after} if before.get(key) != after.get(key)}
+    assert changed <= {"MOOD", "AART", "SOAL", "STIK", "PGAP", "ALBUMARTIST", "ALBUMSORT"} and "MOOD" in changed
+    assert read_book(path, TOOLS).get("MOOD") == "wild\nand free" and LINES in read_book(path, TOOLS).get("DESCRIPTION")
+
+
+def test_leftovers_of_other_kinds_of_files(tmp_path):
+    extra = ["-metadata", "album=T", "-metadata", "encoded_by=[PZG]", "-metadata", "TLEN=1234567", "-metadata", "MOOD=calm",
+             "-metadata", "iTunNORM=[PZG]"]
+    for name, codec in (("a.mp3", "libmp3lame"), ("a.flac", "flac"), ("a.mka", "aac")):
+        book = read_book(make_source(tmp_path, name, [5], codec, extra=extra), TOOLS)
+        assert set(book.tags) == {"ALBUM", "MOOD"}, name

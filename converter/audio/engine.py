@@ -349,7 +349,18 @@ FFPROBE_NAMES = {
 # Facts about the old file rather than the book.
 IGNORED = {"ENCODER", "MAJOR_BRAND", "MINOR_VERSION", "COMPATIBLE_BRANDS", "CREATION_TIME",
            "METADATA_BLOCK_PICTURE", "HANDLER_NAME", "VENDOR_ID", "DURATION"}
+# The same goes for these, which other programs write. They are compared without spaces, dashes and underscores.
+LEFTOVERS = {"ENCODEDBY", "ENCODERSETTINGS", "ENCODEROPTIONS", "ENCODINGPARAMS", "ENCODINGSETTINGS", "ENCODINGTOOL",
+             "ENCODINGTIME", "ENCODEDDATE", "DATEENCODED", "TAGGINGTIME", "TAGGEDDATE", "DATETAGGED", "TOOL",
+             "WRITINGAPPLICATION", "WRITINGLIBRARY", "TENC", "TSSE", "TDEN", "TDTG", "TLEN",
+             "ITUNSMPB", "ITUNNORM", "ITUNPGAP", "BPS", "NUMBEROFFRAMES", "NUMBEROFBYTES"}
+LEFTOVER_STARTS = "ITUNESCDDB", "STATISTICS"
 FREEFORM = "----:com.apple.iTunes:"
+# In m4b files: the program, and who bought the file and when.
+LEFTOVER_ATOMS = {"\xa9enc", "\xa9too", "apID", "ownr", "purd", "akID", "sfID"}
+# These hold numbers and have no name here. They stay in an m4b file as they are.
+NUMBERS = {"\xa9mvc", "akID", "atID", "cmID", "cnID", "covr", "cpil", "geID", "gnre", "hdvd", "pcst", "pgap", "plID",
+           "rtng", "sfID", "shwm", "stik", "tmpo", "tves", "tvsn"}
 
 # The series tags Voice reads, in its order, each with its part.
 SERIES_TAGS = [("SERIES", "SERIES-PART"), ("SHOW", "EPISODE_ID"), ("MOVEMENTNAME", "MOVEMENT")]
@@ -384,8 +395,13 @@ JOINED = " (joined)"            # the end of the key of a book of several files
 
 
 def is_reserved(name):
-    """Tags that the converter writes by itself."""
-    return name in IGNORED or _is_chapter_tag(name)
+    """Tags that the converter writes by itself, or that are about the old file."""
+    return name in IGNORED or _is_chapter_tag(name) or _is_leftover(name)
+
+
+def _is_leftover(name):
+    plain = re.sub(r"[\s_-]", "", name.upper())
+    return plain in LEFTOVERS or plain.startswith(LEFTOVER_STARTS)
 
 
 def _is_chapter_tag(name):
@@ -398,9 +414,12 @@ def _keep(tags):
 
 
 def _mp4_name(key):
+    """The tag that is in an atom, or None. A text that is not known here is called like its atom."""
     if key.startswith("----:"):
         return key.split(":", 2)[2].upper()
-    return {"trkn": "TRACKNUMBER", "disk": "DISCNUMBER"}.get(key) or MP4_NAMES.get(key)
+    if key in NUMBERS or key in LEFTOVER_ATOMS or not key.isprintable():     # QuickTime only counts its keys
+        return MP4_NAMES.get(key)
+    return {"trkn": "TRACKNUMBER", "disk": "DISCNUMBER"}.get(key) or MP4_NAMES.get(key) or key.upper()
 
 
 def _mp4_to_names(atoms):
@@ -510,7 +529,12 @@ def _join_date(tags):
 
 def _for_players(tags):
     """The tags as they are written into a converted book."""
-    return _split_date({**tags, **_derived(tags)})
+    return _split_date(_plain_lines(_keep({**tags, **_derived(tags)})))
+
+
+def _plain_lines(tags):
+    """Every line ends with one character, and not with the two of Windows, which some players show as two lines."""
+    return {name: [value.replace("\r\n", "\n").replace("\r", "\n") for value in values] for name, values in tags.items()}
 
 
 def _split_genres(values):
@@ -1255,7 +1279,8 @@ def save_tags(book, tools):
         maker = file.tags.get("\xa9too") if mp4 else file.get("ENCODER")
         # A value that followed from the other tags still does.
         others = {name: {n: v for n, v in before.items() if n != name} for name in before}
-        tags = {name: values for name, values in book.tags.items()
+        tags = {name: values if values == before.get(name) else _plain_lines({name: values})[name]
+                for name, values in book.tags.items()
                 if values != before.get(name) or _derived(others[name]).get(name) != values}
         tags.update(_derived(tags))
         if maker in MAKERS or book.get("DATE") != replace(book, tags=before).get("DATE"):
@@ -1988,6 +2013,8 @@ def _mp4_atoms(book, tools):
     """Everything the tag list of an m4b file should hold for this book."""
     # From the same kind of file, take over the whole set as it is, then apply the differences.
     atoms = dict(MP4(book.path).tags or {}) if _kind(book.path) == "mp4" else {}
+    for key in [key for key in atoms if key in LEFTOVER_ATOMS or is_reserved(_mp4_name(key) or "")]:
+        del atoms[key]
     before, tags = _mp4_to_names(atoms), _for_players(book.tags)
     if genres := _split_genres(tags.get("GENRE", [])):
         # Of several values, ffprobe and Voice only read the first.
