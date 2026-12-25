@@ -88,7 +88,7 @@ def test_every_tooltip_can_wrap(window, tmp_path, monkeypatch):  # noqa: F811
 def test_no_hint_about_the_separator(window, tmp_path):  # noqa: F811
     editor = TagEditor([Book(tmp_path / "x.m4b", duration=100)])
     assert not [w.toolTip() for w in editor.findChildren(QWidget) if engine.SEPARATOR in w.toolTip()]
-    assert "comma" in editor.fields["author"].toolTip() and not editor.fields["title"].toolTip()
+    assert "comma" in editor.fields["author"].toolTip() and "eparate" not in editor.fields["title"].toolTip()
     editor.reject()
 
 

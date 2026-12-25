@@ -311,3 +311,41 @@ def test_keys_of_the_player_stay_on_its_page(editor, monkeypatch):
     cell.selectAll()
     QTest.keyClicks(cell, "b, c. d")
     assert cell.text() == "b, c. d" and not used
+
+
+def test_delete_removes_the_marked_tags(several):
+    table = several.others
+    names = [name for name, *_ in several._rows()]
+    several._put_row("X", "1", True)
+    several.before["X"] = "1"
+    several._start_over()
+    table.setFocus()
+    table.selectAll()
+    QTest.keyClick(table, Qt.Key_Delete)
+    assert not several._rows() and [step.what for step in several.done_steps] == [f"removed {len(names) + 1} tags"]
+    back(several)
+    assert [name for name, *_ in several._rows()] == [*names, "X"]
+    # While a value is typed, the key only takes a letter away.
+    table.setCurrentCell(0, 1)
+    table.editItem(table.item(0, 1))
+    QApplication.processEvents()
+    cell = QApplication.focusWidget()
+    assert isinstance(cell, QLineEdit)
+    cell.setCursorPosition(0)
+    cell.deselect()
+    QTest.keyClick(cell, Qt.Key_Delete)
+    assert cell.text() == "alm" and table.rowCount() == len(names) + 1
+
+
+def test_fields_say_their_tag(editor, several):
+    for one in (editor, several):
+        form = one.scroll.widget().layout().itemAt(0).layout()
+        tips = {}
+        for name, edit in one.fields.items():
+            assert "Saved as" in edit.toolTip()
+            tips[name] = edit.toolTip()
+        captions = [form.itemAt(row, form.ItemRole.LabelRole).widget().toolTip() for row in range(form.rowCount())]
+        assert captions == list(tips.values())
+        assert "Saved as ALBUM, in .m4b files as \xa9alb" in tips["title"]
+        assert "comma" in tips["author"] and "ARTIST" in tips["author"] and "\xa9ART" in tips["author"]
+        assert "Saved as SERIES-PART<" in tips["part"] and "\xa9day" in tips["DATE"]

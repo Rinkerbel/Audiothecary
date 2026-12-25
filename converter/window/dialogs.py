@@ -538,7 +538,7 @@ class TagEditor(QDialog):
                 row.addWidget(clear)
             caption = QLabel(field.label + ":")
             for widget in (caption, edit):
-                widget.setToolTip(wrap(HINTS.get(field.name, "")))
+                widget.setToolTip(wrap("\n".join(filter(None, (HINTS.get(field.name), self._saved_as(field))))))
             form.addRow(caption, row)
 
         self.others = QTableWidget(0, 2)
@@ -564,6 +564,8 @@ class TagEditor(QDialog):
             button.setAutoDefault(False)
         add.clicked.connect(self.add_tag)
         remove.clicked.connect(self.remove_tags)
+        # Not while a cell is edited, because then its field has the cursor.
+        QShortcut(QKeySequence(Qt.Key_Delete), self.others, activated=self.remove_tags, context=Qt.WidgetShortcut)
         buttons = QHBoxLayout()
         buttons.addWidget(QLabel("Other tags"))
         buttons.addStretch()
@@ -586,6 +588,14 @@ class TagEditor(QDialog):
             old.deleteLater()
         self.splitter.addWidget(lower)
         self.splitter.setSizes(sizes)
+
+    def _saved_as(self, field):
+        """The tag of a field, which has other names in the two kinds of files."""
+        tags = {book.tag_of(field.tag) for book in self.books}
+        # What a whole date is in is worked out when the file is written.
+        tag = tags.pop() if len(tags) == 1 and field.tag != "DATE" else field.tag
+        opus, m4b = engine.written_as(tag)
+        return f"Saved as {opus}" if opus == m4b else f"Saved as {opus}, in .m4b files as {m4b}"
 
     # ---- undo and redo
 

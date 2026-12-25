@@ -436,6 +436,11 @@ def _names_to_mp4(name, values):
     return {FREEFORM + name: [MP4FreeForm(v.encode("utf-8")) for v in values]}
 
 
+def written_as(name):
+    """What a tag is called in an .opus file, and in an .m4b file."""
+    return name, next(iter(_names_to_mp4(name, ["1"]))).removeprefix(FREEFORM)
+
+
 # This is in every file from here, in the place for the program that made it.
 MAKER = "Audiothecary"
 MAKERS = [MAKER], ["Voice Audiobook Converter"]       # also the old name of the app

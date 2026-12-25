@@ -144,17 +144,18 @@ def test_the_arrows(window, three):  # noqa: F811
     arrows.open(False)
     steps = arrows.list
     assert not steps.parentWidget().findChildren(QLabel)       # the marked steps say enough
+    # It opens upwards, with the newest step beside the arrow.
     assert [steps.item(n).text() for n in range(steps.count())] == [
-        *(f"Series: {text} (Spice and Wolf, Vol. 1)" for text in ("Three", "Two", "One")), "Added 3 books"]
-    assert [steps.item(n).isSelected() for n in range(4)] == [True, False, False, False]
-    QTest.mouseMove(steps.viewport(), steps.visualItemRect(steps.item(2)).center())
+        "Added 3 books", *(f"Series: {text} (Spice and Wolf, Vol. 1)" for text in ("One", "Two", "Three"))]
+    assert arrows.menu.geometry().bottom() <= undo.mapToGlobal(undo.rect().topLeft()).y()
+    assert [steps.item(n).isSelected() for n in range(4)] == [False, False, False, True]
     steps.mark(2)
-    assert [steps.item(n).isSelected() for n in range(4)] == [True, True, False, False]
-    QTest.mouseClick(steps.viewport(), Qt.LeftButton, pos=steps.visualItemRect(steps.item(1)).center())
+    assert [steps.item(n).isSelected() for n in range(4)] == [False, False, True, True]
+    QTest.mouseClick(steps.viewport(), Qt.LeftButton, pos=steps.visualItemRect(steps.item(2)).center())
     assert three[0].book.series == "One" and said(window) == "Undone: 2 actions" and redo.isEnabled()
     assert (arrows.width(), window.start_button.x()) == width
     arrows.open(True)
-    QTest.keyClick(arrows.list, Qt.Key_Down)
+    QTest.keyClick(arrows.list, Qt.Key_Up)
     QTest.keyClick(arrows.list, Qt.Key_Return)
     assert three[0].book.series == "Three" and not redo.isEnabled()
     window.running = True
@@ -189,17 +190,20 @@ def test_what_a_step_is_called():
     assert steps.list()[-1] == "title: The Long Winter (Harbour 2)"        # later steps do not change it
 
 
-def test_the_marked_steps_are_one_block(window):  # noqa: F811
-    steps = Steps(["title: One"] * 4)
+@pytest.mark.parametrize("up", [False, True])
+def test_the_marked_steps_are_one_block(window, up):  # noqa: F811
+    steps = Steps(["title: One"] * 4, up)
     steps.show()
     steps.mark(3)
     QApplication.processEvents()
     picture = steps.grab().toImage()
     x = steps.width() - 6       # beside the text
     colors = [picture.pixelColor(x, y).rgb() for y in range(steps.height())]
+    if up:
+        colors.reverse()
     end = steps.visualItemRect(steps.item(2)).bottom()
     assert len(set(colors[5:end - 4])) == 1 and colors[5] not in colors[end + 1:]
-    QTest.keyClick(steps, Qt.Key_Down)
+    QTest.keyClick(steps, Qt.Key_Up if up else Qt.Key_Down)
     assert steps.count_marked == 4
 
 

@@ -497,7 +497,7 @@ class Window(QMainWindow):
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
             buttons.addWidget(widget)
-        self.arrows = UndoButtons(self.history.list)
+        self.arrows = UndoButtons(self.history.list, up=True)
         self.arrows.asked.connect(self.undo)
         buttons.addWidget(self.arrows, 1)
         # All of one size, and with room for the number of books, so that nothing moves.

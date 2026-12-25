@@ -72,19 +72,23 @@ class _OnlyText(QStyledItemDelegate):
     def paint(self, painter, option, index):
         list_ = self.parent()
         painter.setPen(list_.palette().color(
-            QPalette.HighlightedText if index.row() < list_.count_marked else QPalette.Text))
+            QPalette.HighlightedText if list_.steps_to(index.row()) <= list_.count_marked else QPalette.Text))
         room = option.rect.adjusted(10, 0, -10, 0)
         painter.drawText(room, Qt.AlignVCenter | Qt.TextSingleLine,
                          list_.fontMetrics().elidedText(index.data(), Qt.ElideRight, room.width()))
 
 
 class Steps(QListWidget):
-    """The last steps. Those from the top down to the pointer are marked, because all of them would be undone."""
+    """The last steps. Those from the newest to the pointer are marked, because all of them would be undone.
+
+    The newest is at the top, or with up at the bottom. So it is always the one beside the arrow.
+    """
 
     picked = Signal(int)        # how many
 
-    def __init__(self, texts):
+    def __init__(self, texts, up=False):
         super().__init__()
+        self.up = up
         self.setFrameShape(QFrame.NoFrame)
         self.setSelectionMode(QAbstractItemView.MultiSelection)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -92,7 +96,7 @@ class Steps(QListWidget):
         self.setItemDelegate(_OnlyText(self))
         self.setMouseTracking(True)
         self.viewport().setAutoFillBackground(False)
-        self.addItems([capital(text) for text in texts])
+        self.addItems([capital(text) for text in (reversed(texts) if up else texts)])
         self.count_marked = 0
         height = self.fontMetrics().height() + 10
         for row in range(self.count()):
@@ -100,15 +104,20 @@ class Steps(QListWidget):
         widest = max((self.fontMetrics().horizontalAdvance(self.item(row).text()) for row in range(self.count())), default=0)
         self.setFixedSize(min(WIDEST, max(220, widest + 28)), height * self.count())
 
+    def steps_to(self, row):
+        """How many steps there are from the newest to this one, with both."""
+        return self.count() - row if self.up else row + 1
+
     def mark(self, count):
         self.count_marked = count = min(max(1, count), self.count())
         for row in range(self.count()):
-            self.item(row).setSelected(row < count)
+            self.item(row).setSelected(self.steps_to(row) <= count)
         self.viewport().update()
 
     def paintEvent(self, event):
         if self.count():
-            block = self.visualItemRect(self.item(0)).united(self.visualItemRect(self.item(self.count_marked - 1)))
+            newest, last = (self.count() - 1, self.count() - self.count_marked) if self.up else (0, self.count_marked - 1)
+            block = self.visualItemRect(self.item(newest)).united(self.visualItemRect(self.item(last)))
             painter = QPainter(self.viewport())
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
@@ -119,7 +128,7 @@ class Steps(QListWidget):
 
     def mouseMoveEvent(self, event):
         if (row := self.indexAt(event.position().toPoint()).row()) >= 0:
-            self.mark(row + 1)
+            self.mark(self.steps_to(row))
 
     def mousePressEvent(self, event):
         self.mouseMoveEvent(event)
@@ -135,9 +144,9 @@ class Steps(QListWidget):
     def keyPressEvent(self, event):
         key = event.key()
         if key in (Qt.Key_Up, Qt.Key_Down):
-            self.mark(self.count_marked + (1 if key == Qt.Key_Down else -1))
+            self.mark(self.count_marked + (1 if (key == Qt.Key_Down) != self.up else -1))
         elif key in (Qt.Key_Home, Qt.Key_End):
-            self.mark(1 if key == Qt.Key_Home else self.count())
+            self.mark(1 if (key == Qt.Key_Home) != self.up else self.count())
         elif key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.picked.emit(self.count_marked)
         else:
@@ -147,13 +156,15 @@ class Steps(QListWidget):
 class UndoButtons(QWidget):
     """steps(redo) gives the last steps as text, the newest first. asked says which way and how many of them.
 
-    What just happened is said beside the arrows: after them, or before them with at_end.
+    What just happened is said beside the arrows: after them, or before them with at_end. With up, the lists open above
+    the arrows, for the bottom of a window.
     """
 
     asked = Signal(bool, int)
 
-    def __init__(self, steps, at_end=False):
+    def __init__(self, steps, at_end=False, up=False):
         super().__init__()
+        self.up = up
         self.steps, self.locked, self.menu = steps, False, None
         self.said = Fading(Qt.AlignRight if at_end else Qt.AlignLeft)
         self.arrows, self.openers = {}, {}
@@ -215,7 +226,7 @@ class UndoButtons(QWidget):
         if not (texts := self.steps(redo)):
             return
         self.menu = menu = QMenu(self)
-        inside, self.list = QWidget(), Steps(texts)
+        inside, self.list = QWidget(), Steps(texts, self.up)
         layout = QVBoxLayout(inside)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -230,5 +241,10 @@ class UndoButtons(QWidget):
         self.list.picked.connect(pick)
         self.list.mark(1)
         menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(self.arrows[redo].mapToGlobal(self.arrows[redo].rect().bottomLeft()))
+        beside = self.arrows[redo].rect()
+        place = self.arrows[redo].mapToGlobal(beside.topLeft() if self.up else beside.bottomLeft())
+        if self.up:
+            menu.ensurePolished()
+            place.setY(place.y() - menu.sizeHint().height())
+        menu.popup(place)
         self.list.setFocus()
