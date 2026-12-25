@@ -3,29 +3,46 @@ browser."""
 
 import html
 import threading
+from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
-    QSplitter, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar,
+    QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 from converter import journal
 from converter.books import settings
 from converter.online import ask_names, lookup
 from converter.window.listen_dialog import _save, _saved
+from converter.window.sites_button import SitesButton
 from converter.window.widgets import OkCancel, wrap
 from converter.window.work import Message, Work
+
+
+class _Sites:
+    """The sites with chapters, as the button to choose them wants it. One of them is enough here."""
+    fewest = 1
+
+    def __init__(self, sources, left_out):
+        self.possible = {source.name: source for source in sources}
+        self.leave_out(left_out)
+
+    def leave_out(self, names):
+        self.sources = {name: source for name, source in self.possible.items() if name not in names} or self.possible
 
 
 class NamesOnline(QDialog):
     """chosen() is the lookup.NameList that was picked. Only the sites are asked without a click."""
 
-    def __init__(self, book, sources, parent=None):
+    def __init__(self, book, sources, parent=None, region=""):
         super().__init__(parent)
         self.setWindowTitle("Look online for chapter names")
-        self.count, self.sources = len(book.chapters), sources
+        self.count, self.region = len(book.chapters), region
+        self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
+        self.sites = _Sites(sources, self.choice.left_out)
+        self.waiting, self.said, self.picked = [], {}, None     # sites, what each one had, and the list that the user wants
         self.lists, self.number, self.stopped = [], 0, threading.Event()
         self.answers = Message(self)
         self.answers.connect(self._answered)
@@ -34,14 +51,21 @@ class NamesOnline(QDialog):
         self.title.setPlaceholderText("Title")
         self.author.setPlaceholderText("Author")
         self.go = QPushButton("Search")
-        self.go.setToolTip(wrap("Looks for the printed book on " + " and ".join(source.name for source in sources)))
-        if not sources:
-            self.go.hide()
-        self.go.clicked.connect(self.search)
+        self.go.clicked.connect(self._search_or_stop)
+        self.which = SitesButton(self.choice, self._other_sites)
+        self.which.setToolTip(wrap("Which sites to search for chapters"))
+        self.progress, self.about_sites = QProgressBar(textVisible=False), QLabel(wordWrap=True)
+        self.progress.setRange(0, 0)
+        self.progress.setFixedHeight(8)
+        self.progress.setAccessibleName("Searching")
+        policy = self.progress.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)        # nothing moves when the search ends
+        self.progress.setSizePolicy(policy)
         self._make_asking()
         line = QHBoxLayout()
         line.addWidget(self.title, 2)
         line.addWidget(self.author, 1)
+        line.addWidget(self.which)
         line.addWidget(self.go)
         for edit in (self.title, self.author):
             edit.returnPressed.connect(self.search)
@@ -55,7 +79,7 @@ class NamesOnline(QDialog):
         inside.setContentsMargins(0, 0, 0, 0)
         inside.addWidget(self.names, 1)
         inside.addWidget(self.origin)
-        self.editions.currentRowChanged.connect(self._show)
+        self.editions.currentRowChanged.connect(self._pick)
         halves = QSplitter(Qt.Horizontal, childrenCollapsible=False)
         halves.addWidget(self.editions)
         halves.addWidget(right)
@@ -64,6 +88,8 @@ class NamesOnline(QDialog):
             button.setAutoDefault(False)
         layout = QVBoxLayout(self)
         layout.addLayout(line)
+        layout.addWidget(self.progress)
+        layout.addWidget(self.about_sites)
         layout.addLayout(self.asking)
         layout.addWidget(self.about_models)
         layout.addLayout(self.browsing)
@@ -71,7 +97,12 @@ class NamesOnline(QDialog):
         layout.addWidget(halves, 1)
         layout.addWidget(self.box)
         self._other_service()       # shows and hides buttons, which are windows of their own until they are in a layout
-        self.resize(860, 580)
+        self.which.show_source(self.sites)
+        self.which.setVisible(len(self.sites.possible) > 1)
+        for thing in (self.go, self.about_sites):
+            thing.setVisible(bool(self.sites.possible))
+        self.progress.hide()
+        self.resize(860, 620)
         settings.keep_size(self, "names_online_2", halves=halves)
         self._show(-1)
         if self.title.text():
@@ -141,10 +172,8 @@ class NamesOnline(QDialog):
         self.about_models.setText(one.about)
         self._can_ask()
 
-    def _wanted(self):
-        """The book as it is typed here, with the rest of its tags."""
-        tags = {name: self.book.get(name) or "" for name in ("narrator", "series", "part")}
-        return ask_names.Wanted(self.title.text().strip(), self.author.text().strip(), **tags)
+    def _typed(self):
+        return self.title.text().strip(), self.author.text().strip()
 
     def _can_ask(self):
         self.get_key.setVisible(not self.key.text().strip())
@@ -159,13 +188,13 @@ class NamesOnline(QDialog):
             self._can_ask()
             return
         one, key, model = self.searcher, self.key.text().strip(), self.model.currentText().strip()
-        book = self._wanted()
+        title, author = self._typed()
         journal.hide([key])
         _save("names_with", one.key)
         _save(one.key + "_key", key)
         _save(one.key + "_names_model", model if model != one.models[0] else "")
         name = ask_names.service_of(one).name
-        journal.say(f"Asking {name} for the chapters of {book.title} {book.author}")
+        journal.say(f"Asking {name} for the chapters of {title} {author}")
 
         def then(answer, problem):
             if problem:
@@ -179,21 +208,21 @@ class NamesOnline(QDialog):
                 self.status.setText("Compare these names with a source before you use them, because a model can be wrong.")
             self._can_ask()
         self.status.setText(f"{name} searches the web. This can take a minute.")
-        self.work.start(lambda stopped, _: ask_names.ask(one, key, model, book, stopped), then)
+        self.work.start(lambda stopped, _: ask_names.ask(one, key, model, title, author, stopped), then)
         self._can_ask()
 
     def ask_in_browser(self):
-        book = self._wanted()
+        title, author = self._typed()
         place = self.place.currentText()
         _save("names_place", place if place != "Google" else "")
-        QGuiApplication.clipboard().setText(ask_names.for_browser(book))
-        QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, book)))
+        QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
+        QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, title, author)))
         self.status.setText(("" if place == "Google" else "The question is copied, so paste it there. ")
                             + "Copy the list of names in the browser, and then press Paste the answer.")
 
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
-        asked = ask_names.question(self._wanted())
+        asked = ask_names.question(*self._typed())
         names = [] if text.startswith(asked) else ask_names.names_in_text(text)
         if not names:
             self.status.setText("There is no list of names on the clipboard. Copy it in the browser first.")
@@ -203,14 +232,13 @@ class NamesOnline(QDialog):
 
     def _add(self, answer):
         """Put an answer on top of the list and show it."""
-        self.lists.insert(0, answer)
-        self.editions.insertItem(0, QListWidgetItem(self._about(answer)))
-        self.editions.setCurrentRow(0)
-        self._show(0)
+        self.picked = answer
+        self._fill([answer, *self.lists])
 
     @staticmethod
     def _about(one):
-        return f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}: {one.about}"
+        return (f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}"
+                f"{f' from {one.site}' if one.site else ''}: {one.about}")
 
     @staticmethod
     def _origin(one):
@@ -225,55 +253,91 @@ class NamesOnline(QDialog):
 
     # ---- the sites
 
-    def search(self):
-        title, author = self.title.text().strip(), self.author.text().strip()
-        if not title or not self.sources:
-            return
+    def _search_or_stop(self):
+        if self.waiting:
+            self._stop()
+            self._say_sites("Stopped.")
+        else:
+            self.search()
+
+    def _stop(self):
         self.stopped.set()
+        self.number += 1        # what still arrives is of no use
+        self.waiting = []
+
+    def _other_sites(self):
+        self.which.use()
+        _save("names_left_out", "|".join(sorted(self.choice.left_out)))
+        self.search()
+
+    def search(self):
+        (title, author), sources = self._typed(), list(self.sites.sources.values())
+        if not title or not sources:
+            return
+        self._stop()
         self.stopped = stopped = threading.Event()
-        self.number += 1
-        number, sources = self.number, self.sources
+        number, book, region = self.number, self.book, self.region
+        self.waiting, self.said = [source.name for source in sources], {}
+        journal.say(f"Looking for chapter names of {title} {author} on {', '.join(self.waiting)}")
         # What a model said or the user pasted stays.
-        kept = [one for one in self.lists if isinstance(one, ask_names.Answer)]
-        journal.say(f"Looking for the printed book {title} {author} on "
-                    + ", ".join(source.name for source in sources))
-        self._fill(kept)
-        self.status.setText(f"Searching {', '.join(source.name for source in sources)}…")
+        self._fill([one for one in self.lists if isinstance(one, ask_names.Answer)])
+        self._say_sites()
 
-        def work():
-            found, problems = [], []
-            for source in sources:
-                try:
+        def work(source):
+            found, problem = [], ""
+            try:
+                if source.has_names:
                     found += lookup.book_names(source, title, author, stopped)
-                except lookup.Stopped:
-                    return
-                except Exception as error:
-                    problems.append(str(error) if isinstance(error, lookup.LookupFailed)
-                                    else f"{source.name} does not work: {type(error).__name__}: {error}")
-            self.answers.emit(number, found, " ".join(problems))
-        threading.Thread(target=work, daemon=True).start()
+                if source.has_chapters:
+                    found += lookup.recording_names(source, title, author, book, region, stopped)
+            except lookup.Stopped:
+                return
+            except Exception as error:
+                problem = (str(error) if isinstance(error, lookup.LookupFailed)
+                           else f"{source.name} does not work: {type(error).__name__}: {error}")
+            self.answers.emit(number, source.name, found, problem)
+        for source in sources:
+            threading.Thread(target=work, args=(source,), daemon=True).start()
 
-    def _answered(self, number, found, problems):
+    def _answered(self, number, site, found, problem):
         if number != self.number:
             return
-        # A list as long as the book most likely is the right one. Otherwise they stay in their order.
-        journal.say(problems or f"Found {len(found)} lists of chapters")
-        others = [one for one in self.lists if isinstance(one, ask_names.Answer)]
-        self._fill(others + sorted(found, key=lambda one: len(one.names) != self.count))
-        if self.work.busy or others:
-            return              # what is said about those matters more
-        self.status.setText(problems or (
-            f"Your book has {self.count or 'no'} chapters. Names are filled in from the first chapter on."
-            if found else f"{' and '.join(source.name for source in self.sources)} has no table of contents of this book, "
-                          "as of most books. A model that searches the web may find one."))
+        self.waiting.remove(site)
+        self.said[site] = problem or f"{site}: {f'{len(found)} found' if found else 'nothing'}"
+        journal.say(f"  {self.said[site]}", not problem)
+        answers = [one for one in self.lists if isinstance(one, ask_names.Answer)]
+        lists = [one for one in self.lists if not isinstance(one, ask_names.Answer)] + found
+        # A list as long as the book most likely is the right one, and names say more than numbers.
+        lists.sort(key=lambda one: (len(one.names) != self.count, all(map(lookup._is_generic, one.names))))
+        self._fill(answers + lists)
+        self._say_sites()
+
+    def _say_sites(self, text=""):
+        """What is searched now, and what the sites had."""
+        self.progress.setVisible(bool(self.waiting))
+        self.go.setText("Stop" if self.waiting else "Search")
+        said = [f"Searching {', '.join(self.waiting)}…"] if self.waiting else [text] if text else []
+        said += [one if one.endswith(".") else one + "." for one in self.said.values()]
+        if not self.waiting and not text:
+            said.append(f"Your book has {self.count or 'no'} chapters. Names are filled in from the first chapter on."
+                        if any(one.site for one in self.lists) else "A model that searches the web may find the names.")
+        self.about_sites.setText(" ".join(said))
 
     def _fill(self, lists):
+        """What the user picked stays selected when more is found."""
         self.lists = lists
+        row = next((row for row, one in enumerate(lists) if one is self.picked), 0)
+        self.editions.blockSignals(True)
         self.editions.clear()
         for one in lists:
             self.editions.addItem(QListWidgetItem(self._about(one)))
-        self.editions.setCurrentRow(0 if lists else -1)
-        self._show(0)
+        self.editions.setCurrentRow(row if lists else -1)
+        self.editions.blockSignals(False)
+        self._show(row)
+
+    def _pick(self, row):
+        self.picked = self.lists[row] if 0 <= row < len(self.lists) else None
+        self._show(row)
 
     def _show(self, row):
         one = self.lists[row] if 0 <= row < len(self.lists) else None

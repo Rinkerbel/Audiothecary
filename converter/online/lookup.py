@@ -46,6 +46,7 @@ CERTIFICATES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bun
 VALUES = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE",
           "ASIN", "ISBN", "DESCRIPTION", "SUBTITLE", "COPYRIGHT")
 MOST_RESULTS, LONGEST_TEXT, MOST_CHAPTERS = 100, 20_000, 5_000
+MOST_RECORDINGS = 3     # of one site that are asked for their chapters
 
 
 class LookupFailed(Exception):
@@ -125,10 +126,11 @@ class Option:
 
 @dataclass
 class NameList:
-    """The chapter names of one edition of a printed book."""
+    """The chapter names of one edition of a book, printed or read aloud."""
     about: str                  # which edition it is
     names: list
     starts: list = field(default_factory=list)      # in seconds, if it is an audiobook that has them
+    site: str = ""              # only of the app itself: where it is from
 
 
 class Source:
@@ -895,7 +897,48 @@ def book_names(source, title, author, stopped=None):
             timed = (isinstance(one.starts, (list, tuple)) and len(one.starts) == len(one.names)
                      and all(map(_is_number, one.starts)))
             good.append(NameList(one_line(one.about)[:300], [" ".join(name.split()) for name in one.names],
-                                 list(one.starts) if timed else []))
+                                 list(one.starts) if timed else [], source.name))
+    return good
+
+
+def recording_names(source, title, author, book, region="", stopped=None):
+    """The NameLists of the audiobooks that a source has under this title. Those of another volume are left out.
+
+    With the title and author of the book itself, it is looked for in every way that its tags allow.
+    """
+    place, minutes = region if region in source.regions else next(iter(source.regions), ""), round(book.duration / 60)
+    way, results = None, []
+    if (title, author) == (_simple(book.title), book.author):
+        way, results = find(source, book, place, stopped)
+    else:
+        for words in dict.fromkeys([" ".join([title, *(_people(author)[:1] if source.by_people else [])]), title]):
+            way = Search("title and author", words, book=Wanted(title, author, minutes=minutes))
+            if results := search(source, way, place, None, stopped):
+                break
+
+    def fits(found):
+        theirs = found.values.get("title", "")
+        ours, other = volume(title), found.values.get("part") or volume(theirs)
+        if ours and other and ours.lstrip("0") != other.lstrip("0"):
+            return 0
+        return max(_alike(title, theirs), 0.9 * _alike(_short(title), _short(theirs)))
+    if not (way and way.exact):
+        results = [found for found in results if fits(found) >= 0.6]
+    results.sort(key=lambda found: (-round(fits(found), 1), abs(found.minutes - minutes)))
+    good = []
+    for found in results[:MOST_RECORDINGS]:
+        theirs = _checked_chapters(source, source.chapters(found, Web(source, stopped)))
+        if not theirs or not theirs.names:
+            continue
+        names = [" ".join(name.split()) or f"Chapter {number}" for number, name in enumerate(theirs.names, 1)]
+        if any(one.names == names for one in good):
+            continue
+        reader, length = found.values.get("narrator"), _in_words(found.minutes * 60)
+        about = ", ".join(filter(None, [found.values.get("title"), reader and f"read by {reader}", length]))
+        # Times are only of use for the same recording, and then without the intro that the file may not have.
+        timed = _with_times(theirs, book, True, source.name)
+        starts = timed.starts if timed and not timed.exact_starts else []
+        good.append(NameList(one_line(about)[:300], names, starts, source.name))
     return good
 
 

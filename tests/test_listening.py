@@ -1116,6 +1116,8 @@ def test_what_was_not_sure_stays_with_the_book(window, tmp_path):  # noqa: F811
     assert not editor.is_changed and "Not heard: 3." in editor.note.text()
     assert "Chapter 3 was not heard" in " ".join(editor.table.item(3, chapter_editor.START).toolTip().split())
     editor.table.item(3, chapter_editor.LOCK).setCheckState(Qt.Checked)
+    assert not editor.is_changed and editor.doubtful        # a lock is only for snapping
+    editor._with_start(3, 301)
     assert editor.is_changed
     editor.apply(again)
     assert not again.doubts
