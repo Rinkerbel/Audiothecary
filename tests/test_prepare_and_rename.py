@@ -187,3 +187,19 @@ def test_converting_after_a_new_name(window, two):  # noqa: F811
     window.output.setText(str(out / "{author}"))        # and neither does another folder
     window.output.setText(str(out / "{series}"))
     assert all(row.there and window.places[row].target.name == name for row, name in zip(two, NEW))
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_prepare_and_update_tags_leave_the_originals_alone(window, two, tmp_path, beside):  # noqa: F811
+    folder = two[0].book.path.parent
+    before = {path: (digest(path), path.stat().st_mtime_ns) for path in folder.iterdir()}
+    window.save_to(engine.NEXT_TO if beside else engine.FOLDER)
+    window.output.setText(str(tmp_path / "out"))
+    window.names.setCurrentText("{series} {part} - {title}")
+    prepare(window)
+    assert {path: (digest(path), path.stat().st_mtime_ns) for path in folder.iterdir()} == before
+    update(window)
+    assert [row.status for row in two] == ["Tags copied"] * 2
+    assert [read_book(row.copied, TOOLS).series for row in two] == ["Tales"] * 2
+    assert {path: (digest(path), path.stat().st_mtime_ns) for path in before} == before
+    assert [transcripts.load(row.book).runs[0].words[0][1] for row in two] == ["The Tale 1", "The Tale 2"]

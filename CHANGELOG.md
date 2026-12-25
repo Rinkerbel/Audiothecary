@@ -88,6 +88,8 @@ The text under a version becomes the text of its release on GitHub.
   all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
 - **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
   sign. **Check books…** says it if that was not done yet.
+- With **Replace the originals**, chapters that were not compared yet keep their warning signs, and a book keeps its transcript and
+  its pauses.
 - A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
 - **Names of the printed book,** from Open Library.

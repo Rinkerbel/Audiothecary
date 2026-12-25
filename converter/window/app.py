@@ -3080,12 +3080,17 @@ class Window(QMainWindow):
             self._note("Adding/copies", book.path)
             if copy_of[1]:
                 self._note("Adding/direct_copies", book.path)
-        if self.updating and row in self.own_files:
-            transcripts.written(row.book, book)
-            kept_pauses.written(row.book, book)
+        transcripts.written(row.book, book)         # the sound is the same, also if it was encoded again
+        kept_pauses.written(row.book, book)
+        if len(book.chapters) == len(row.book.chapters):        # their times can be a little rounded in the file
+            doubts = row.book.doubts
+            book.unsure = {new: doubts[old] for (old, _), (new, _) in zip(row.book.chapters, book.chapters) if old in doubts}
+            book.lost = row.book.lost
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
+        if book.doubts or book.not_heard:
+            self.edits.remember([book])
         self.covers.forget()
         if row.book.files:
             self._remember_joins(self.joins.forget, row.book)
