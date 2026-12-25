@@ -3,11 +3,6 @@
 __pycache__/
 .pytest_cache/
 
-# The newest version from GitHub, and where the data is that it uses, see tools/start_newest.py
-/.newest/
-/data-folder.txt
-/.fresh/
-
 # Builds. The ffmpeg in bin is built or copied, see BUILDING.md.
 /bin/
 /build/

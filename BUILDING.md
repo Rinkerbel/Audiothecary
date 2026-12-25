@@ -19,22 +19,8 @@ Needs Python 3.10 or newer.
 The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
 next to the app.
 
-## Try the newest version
-
-On Windows, `Start newest version.bat` gets the newest `main` from GitHub and starts it, without a build. Its code goes
-into the folder `.newest`, so the folder that you work in stays as it is. It uses the `.venv` and `bin` of this folder,
-so start `Start on Windows.bat` once before. Without a connection it starts the version it has. The title of the window
-says which commit runs.
-
-Its list, edits and settings are in the data folder next to this file. To use those of another copy of the app, write the
-path of its data folder into `data-folder.txt`. Before the first start with it, the app copies the most important files
-there into `backup before newest`. Only one app at a time can use a data folder.
-
-`Start fresh.bat` starts the same version as if it was just installed: no list, settings, remembered books or speech models.
-Its data is in the folder `.fresh`, so your usual data folder is not needed and does not change, and both can be open at the
-same time. If there is something from the last time, it asks whether to go on with it or to begin empty again.
-
-The variable `AUDIOTHECARY_DATA` also chooses the data folder, on Windows and on Linux.
+The list, the edits and the settings are in a data folder next to `app.py`. The variable
+`AUDIOTHECARY_DATA` chooses another one. Only one app at a time can use a data folder.
 
 ## Run the tests
 
