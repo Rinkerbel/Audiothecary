@@ -15,12 +15,13 @@ import threading
 import time
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
 from converter.audio import engine
+from converter.books.pictures import COVERS, Pictures
 from converter.books.same_book import Facts, difference
 from converter.books.suggestions import simple
 from converter.journal import say, short
@@ -526,10 +527,13 @@ def _has_all_of(one, its_cover, other, cover):
         one.tags.get(name) == values for name, values in other.tags.items() if name not in ("ENCODER", "ENCODED_BY")))
 
 
-# Of a row in books. An older version writes covers there, and one that is empty says that the book has none.
-_COVER = ("coalesce(cover, (select data from covers join cover_of on covers.digest = cover_of.digest "
-          "where cover_of.place = books.place))")
+# Of a row in books. Older versions write covers there, and one that is empty says that the book has none.
 _HAS_COVER = "coalesce(length(cover), (select 1 from cover_of where cover_of.place = books.place), 0)"
+
+
+def _picture(digest):
+    """The name of its file."""
+    return "cover-" + digest[:24]
 
 
 class Library:
@@ -539,22 +543,25 @@ class Library:
     What see() and expect() get is known at once, and flush() and put() write it, which can be in the background.
     """
 
-    def __init__(self, folder):
+    def __init__(self, folder, pictures=None):
         self.file = Path(folder) / "library.db"
+        self.pictures = pictures or Pictures(folder)
+        self.pictures.users.append(self._used)
         self.lock = threading.RLock()       # for what is in memory
         self.writing = threading.Lock()
         self.waiting, self.expected = [], {}
         self.loaded = {}                    # (place, digest): Known, so that thousands are only read once
         self.loading, self.tidy = threading.Lock(), False
 
-    def _open(self):
+    def _open(self, wait=10):
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        base = sqlite3.connect(self.file, timeout=10)
+        base = sqlite3.connect(self.file, timeout=wait)
         base.execute("create table if not exists books (place text primary key, duration real, data text, cover blob)")
         base.execute("create table if not exists seen (place text, digest text, data text, cover int, count int, size int, "
                      "seen real, primary key (place, digest))")
         base.execute("create table if not exists taken_out (size int primary key, names text)")
-        # Every picture once, exactly as it was, because it can be copied into a book. cover_of says which one a book has.
+        # cover_of says which picture a book has. The pictures are files, see pictures.py, and only older versions put them
+        # into covers, from where _tidy() takes them.
         base.execute("create table if not exists covers (digest text primary key, data blob)")
         base.execute("create table if not exists cover_of (place text primary key, digest text)")
         # Other files with nothing more than what is known from the file "of".
@@ -585,42 +592,89 @@ class Library:
 
     def put(self, records):
         """Replaces what was known. A record without a look at the cover keeps the one from before."""
-        with closing(self._open()) as base, base:
-            for record in records:
-                base.execute(
-                    "insert into books (place, duration, data) values (?, ?, ?) on conflict (place) do update set "
-                    "duration = excluded.duration, data = excluded.data",
-                    (record.place, record.duration, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False)))
-                if record.cover is not None:
-                    self._put_cover(base, record.place, record.cover)
-            self._drop_covers(base)
+        with self.pictures.holding([record.cover for record in records if record.cover]):
+            with self._changing() as base:
+                for record in records:
+                    base.execute(
+                        "insert into books (place, duration, data) values (?, ?, ?) on conflict (place) do update set "
+                        "duration = excluded.duration, data = excluded.data",
+                        (record.place, record.duration, json.dumps(asdict(record) | {"cover": None}, ensure_ascii=False)))
+                    if record.cover is not None:
+                        self._note_cover(base, record.place, record.cover)
+        self._shrink(always=False)
         with self.lock:
             for record in records:
                 if self.expected.get(record.place) is record:
                     del self.expected[record.place]
 
+    @contextmanager
+    def _changing(self):
+        """One change of the books. Afterwards the pictures that no book has any more are gone."""
+        with closing(self._open()) as base:
+            with base:
+                before = self._names(base)
+                yield base
+                base.execute("delete from cover_of where place not in (select place from books)")
+                base.execute("delete from covers where digest not in (select digest from cover_of)")
+                left = before - self._names(base)
+        self.pictures.release(left)
+
     @staticmethod
-    def _put_cover(base, place, cover):
+    def _note_cover(base, place, cover):
+        """Its file is there already."""
         base.execute("update books set cover = ? where place = ?", (None if cover else b"", place))
         base.execute("delete from cover_of where place = ?", (place,))
         if cover:
-            digest = hashlib.sha256(cover).hexdigest()
-            base.execute("insert or ignore into covers values (?, ?)", (digest, cover))
-            base.execute("insert into cover_of values (?, ?)", (place, digest))
+            base.execute("insert into cover_of values (?, ?)", (place, hashlib.sha256(cover).hexdigest()))
 
     @staticmethod
-    def _drop_covers(base):
-        """Those that no book has any more."""
-        base.execute("delete from cover_of where place not in (select place from books)")
-        base.execute("delete from covers where digest not in (select digest from cover_of)")
+    def _names(base):
+        """Of the pictures that books have."""
+        return {_picture(digest) for digest, in base.execute("select distinct digest from cover_of")}
+
+    def _used(self):
+        if not self.file.exists():
+            return set()
+        with closing(self._open(wait=0.2)) as base:         # the window can be waiting for this
+            return self._names(base)
+
+    def _cover(self, base, place):
+        """None if nobody looked, or if the picture is gone."""
+        for sql in ("select cover from books where place = ?",
+                    "select data from covers join cover_of on covers.digest = cover_of.digest where cover_of.place = ?"):
+            row = base.execute(sql, (place,)).fetchone()
+            if row and row[0] is not None:
+                return row[0]
+        if row := base.execute("select digest from cover_of where place = ?", (place,)).fetchone():
+            try:
+                return self.pictures.read(_picture(row[0]))
+            except OSError:
+                pass
+        return None
+
+    def with_covers(self):
+        """The places of the edited books that have one."""
+        if not self.file.exists():
+            return []
+        with closing(self._open()) as base:
+            return [place for place, in base.execute("select place from cover_of")]
+
+    def cover(self, place):
+        with closing(self._open()) as base:
+            return self._cover(base, place)
+
+    def drop_cover(self, place):
+        """What else is known about this book stays."""
+        with self._changing() as base:
+            base.execute("delete from cover_of where place = ?", (place,))
 
     def all(self):
         """The edited ones with their covers, the newest first."""
         if not self.file.exists():
             return []
         with closing(self._open()) as base:
-            found = base.execute(f"select data, {_COVER} from books").fetchall()
-        records = [Record(**json.loads(data) | {"cover": cover}) for data, cover in found]
+            records = [Record(**json.loads(data) | {"cover": self._cover(base, place)})
+                       for place, data in base.execute("select place, data from books").fetchall()]
         return sorted(records, key=lambda record: -record.when)
 
     def knows(self, place):
@@ -633,9 +687,8 @@ class Library:
         with self.lock:
             for place in places:
                 self.expected.pop(place, None)
-        with closing(self._open()) as base, base:
+        with self._changing() as base:
             base.executemany("delete from books where place = ?", [(place,) for place in places])
-            self._drop_covers(base)
         self._shrink(always=False)
 
     # ---- those that were read
@@ -667,22 +720,36 @@ class Library:
             self._flush()
 
     def _tidy(self):
-        """Once, for a library of an older version."""
+        """At the start: what older versions wrote in another way."""
         with closing(self._open()) as base:
-            version = base.execute("pragma user_version").fetchone()[0]
-            if version >= 2:
-                return
-            if version < 1:
+            older = base.execute("pragma user_version").fetchone()[0] < 1
+            if older:
                 self._leave_out_double_ones(base)
             try:
-                with base:          # all of it or nothing, and until then the pictures are read where they were
-                    for place, in base.execute("select place from books where length(cover) > 0").fetchall():
-                        [(cover,)] = base.execute("select cover from books where place is ?", (place,))
-                        self._put_cover(base, place, cover)
-                    base.execute("pragma user_version = 2")
-            except sqlite3.Error as error:      # such as a full disk. The next start tries it again
-                say(f"The covers in library.db could not be put together: {error}")
-        self._shrink()
+                moved = self._covers_into_files(base)
+            except (OSError, sqlite3.Error) as error:       # such as a full disk. The next start goes on with it
+                say(f"The covers in library.db could not be moved to the folder {COVERS}: {error}")
+                moved = False
+        self._shrink(always=older or moved)
+
+    def _covers_into_files(self, base):
+        """One by one, and until then each is read where it was. Gives whether there were any."""
+        def move(cover, note):
+            with self.pictures.holding([cover]):
+                if self.pictures.read(self.pictures.name(cover)) != cover:
+                    raise OSError("a picture was not written as it is")
+                with base:
+                    note()
+
+        places = base.execute("select place from books where length(cover) > 0").fetchall()
+        for place, in places:
+            [(cover,)] = base.execute("select cover from books where place is ?", (place,))
+            move(cover, lambda: self._note_cover(base, place, cover))
+        digests = base.execute("select digest from covers").fetchall()
+        for digest, in digests:
+            [(cover,)] = base.execute("select data from covers where digest = ?", (digest,))
+            move(cover, lambda: base.execute("delete from covers where digest = ?", (digest,)))
+        return bool(places or digests)
 
     def _leave_out_double_ones(self, base):
         """And empty ones."""
@@ -811,10 +878,9 @@ class Library:
                 self.waiting = [entry for entry in self.waiting if entry[0].place not in whole]
                 for place in whole:
                     self.expected.pop(place, None)
-            with closing(self._open()) as base, base:
+            with self._changing() as base:
                 for table in ("books", "seen", "copies"):
                     base.executemany(f"delete from {table} where place = ?", [(place,) for place in whole])
-                self._drop_covers(base)
                 base.executemany("delete from copies where of = ?", [(place,) for place in whole])
                 for sql in ("delete from seen where place = ? and digest = ?", "delete from copies where of = ? and digest = ?"):
                     base.executemany(sql, list(states))
@@ -840,27 +906,25 @@ class Library:
                 base.execute("update copies set of = ? where of = ?", (new, old))
 
     def size(self):
-        """Of the file, in bytes."""
-        return self.file.stat().st_size if self.file.exists() else 0
+        """Of the file and the covers of these books, in bytes."""
+        return self.file.stat().st_size + self.parts()[0] if self.file.exists() else 0
 
     def parts(self):
-        """What the file is made of, in bytes: (covers, how many, chapters and tags)."""
+        """What takes the space, in bytes: (covers, how many, chapters and tags)."""
         if not self.file.exists():
             return 0, 0, 0
         with closing(self._open()) as base:
-            covers, count = base.execute("select coalesce(sum(length(data)), 0), count(*) from covers").fetchone()
-            older, more = base.execute("select coalesce(sum(length(cover)), 0), count(nullif(length(cover), 0)) from books").fetchone()
+            sizes = [size for name in self._names(base) if (size := self.pictures.size(name))]
             texts = sum(base.execute(f"select coalesce(sum(length(data)), 0) from {table}").fetchone()[0]
                         for table in ("books", "seen"))
-        return covers + older, count + more, texts
+        return sum(sizes), len(sizes), texts
 
     def complete(self, one):
         """A copy of a Known with all that is known about it. The cover of one that was only read is not."""
         one = copy.copy(one)
         if one.how == EDITED and one.cover and one.record.cover is None and self.file.exists():
             with closing(self._open()) as base:
-                row = base.execute(f"select {_COVER} from books where place = ?", (one.record.place,)).fetchone()
-            one.record = replace(one.record, cover=row and row[0])
+                one.record = replace(one.record, cover=self._cover(base, one.record.place))
         if one.digest and self.file.exists():
             with closing(self._open()) as base:
                 row = base.execute("select data from seen where place = ? and digest = ?",

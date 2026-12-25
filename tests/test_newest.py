@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -176,6 +177,21 @@ def usual(repos, tmp_path):
         (data / name).write_bytes(name.encode() * 50)
     (repos[1] / "data-folder.txt").write_text(str(data), encoding="utf-8")
     return data
+
+
+def test_the_backup_has_no_empty_space(tmp_path):
+    base = sqlite3.connect(tmp_path / "library.db")
+    base.execute("create table one (data blob)")
+    base.execute("insert into one values (?)", (b"x" * 3_000_000,))
+    base.commit()
+    base.execute("update one set data = 'still there'")
+    base.commit()
+    base.close()
+    start.back_up(tmp_path)
+    copy = tmp_path / start.BACKUP / "library.db"
+    base = sqlite3.connect(copy)
+    assert base.execute("select data from one").fetchall() == [("still there",)] and copy.stat().st_size < 50_000
+    base.close()
 
 
 def test_a_fresh_start(repos, usual, answers, capsys):

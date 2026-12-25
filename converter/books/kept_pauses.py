@@ -5,11 +5,13 @@ Every book has a small file of its own in the data folder. It only saves time, s
 
 import json
 import os
+import time
 
 from converter.audio import pauses
 from converter.audio.pauses import Pause
 from converter.books.transcripts import file_name
 
+DAYS = 90           # without use, and then they are removed
 VERSION = 1         # for when pauses are found in another way
 folder = None       # the app says where. Without one, nothing is kept
 
@@ -27,14 +29,27 @@ def load(book):
     if folder is None or book.path is None:
         return None
     try:
-        kept = json.loads((folder / file_name(book)).read_text(encoding="utf-8"))
+        file = folder / file_name(book)
+        kept = json.loads(file.read_text(encoding="utf-8"))
         # With another size it is another file, and files that are joined in another way have another length.
         if kept["version"] == VERSION and kept["size"] == book.size and abs(kept["duration"] - book.duration) < 0.01:
             times = [time / 100 for time in kept["pauses"]]
+            if time.time() - file.stat().st_mtime > 86400:
+                os.utime(file)          # so that clean_up() knows that they are used
             return [Pause(start, end) for start, end in zip(times[::2], times[1::2])]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def clean_up():
+    """Removes those that nobody needed for a long time."""
+    try:
+        for file in folder.glob("*") if folder else ():
+            if file.suffix in (".json", ".tmp") and time.time() - file.stat().st_mtime > DAYS * 86400:
+                file.unlink()
+    except OSError:
+        pass            # one is in use. The next start does it
 
 
 def move(old, new):
