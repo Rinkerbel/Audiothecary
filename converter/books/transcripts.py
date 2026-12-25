@@ -52,6 +52,12 @@ def move(old, new):
             pass            # nothing was heard yet
 
 
+def written(old, new):
+    """The file of this book got other tags. That gives it another size, but the sound is the same."""
+    if new.size != old.size and (heard := load(old)).runs:
+        save(new, heard)
+
+
 def save(book, transcript):
     if folder is None or book.path is None:
         return

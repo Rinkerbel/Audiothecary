@@ -4,6 +4,7 @@ import codecs
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 from collections import Counter
@@ -15,6 +16,9 @@ from converter.books import naming
 
 # Files that belong to a book if they have its name. All others, such as cover.jpg and e-books, keep theirs.
 SIDES = (".cue", ".jpg", ".jpeg", ".png", ".json", ".metadata.json", ".opf", ".txt", ".nfo")
+
+
+_one_at_a_time = threading.Lock()       # books that are updated together can be in the same folder, see _change_cues
 
 
 @dataclass(eq=False)
@@ -149,10 +153,13 @@ def _with_new_name(data, old, new):
 def _change_cues(old, new, done):
     """Every .cue in the folder that names the audio file, or other programs would no longer find it. done gets what they
     were."""
-    for path in sorted(new.parent.iterdir()):
-        if path.suffix.lower() != ".cue" or path.stat().st_size > 1_000_000:
+    for path in sorted(new.parent.glob("*.[cC][uU][eE]")):
+        try:
+            if path.stat().st_size > 1_000_000:
+                continue
+            before = path.read_bytes()
+        except FileNotFoundError:       # another program took it away
             continue
-        before = path.read_bytes()
         if (after := _with_new_name(before, old.name, new.name)) is not None:
             _write(path, after)
             done.append((path, before))
@@ -170,6 +177,11 @@ def _write(path, data):
 def carry_out(moves):
     """All of them or none, and the .cue files that name the book. Raises OSError. Files besides that of the book may be gone
     in the meantime. Gives what was done."""
+    with _one_at_a_time:
+        return _carry_out(moves)
+
+
+def _carry_out(moves):
     done, cues = [], []
     try:
         for number, (old, new) in enumerate(moves):

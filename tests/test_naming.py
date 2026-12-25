@@ -3,6 +3,7 @@
 import os
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -291,3 +292,25 @@ def test_a_cue_that_cannot_be_changed_keeps_everything(tmp_path, monkeypatch):
         renaming.carry_out(one.moves)
     assert renaming.why_not(error.value) == "Its .cue file cannot hold the new name."
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_a_converted_file_with_a_name_from_tags_is_not_what_replacing_makes(tmp_path):
+    make(tmp_path, "a.m4b", "New (Audiothecary).m4b")
+    made, one = MadeStore(tmp_path / "data"), book(tmp_path / "a.m4b", title="New")
+    made.remember(one, tmp_path / "a (Audiothecary).m4b")
+    made.move(tmp_path / "a (Audiothecary).m4b", tmp_path / "New (Audiothecary).m4b")
+    plan = lambda where: engine.plan_targets([one], "", engine.OpusSettings(), where, made=made)[0].name
+    assert plan(engine.NEXT_TO) == "New (Audiothecary).m4b" and plan(engine.REPLACE) == "a.m4b"
+
+
+def test_many_names_at_once_in_one_folder(tmp_path):
+    """Several books are updated together, and each looks at every .cue there."""
+    names = [f"{n}.{ending}" for n in range(30) for ending in ("m4b", "cue")]
+    make(tmp_path, *names)
+    for n in range(30):
+        (tmp_path / f"{n}.cue").write_text(f'FILE "{n}.m4b" MP4')
+    plans = renames(tmp_path, [book(tmp_path / f"{n}.m4b", title=f"Tale {n}") for n in range(30)])
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(lambda one: renaming.carry_out(one.moves), plans))
+    assert all((tmp_path / f"Tale {n}.cue").read_text() == f'FILE "Tale {n}.m4b" MP4' for n in range(30))
+    assert len(list(tmp_path.iterdir())) == 60

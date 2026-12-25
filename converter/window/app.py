@@ -1423,7 +1423,7 @@ class Window(QMainWindow):
             if row.status in FINISHED and row.saved is not None and row.has_unsaved_edits():
                 row.status = "Tags changed"
                 row.detail = "Update tags writes them into the converted book. The audio stays as it is."
-            elif row.status == TAGS_UPDATED and row.book.is_edited():
+            elif row.status == TAGS_UPDATED and row.saved is None and row.book.is_edited():
                 row.status, row.detail = "Ready", ""
             elif row.status == "Tags changed" and not row.has_unsaved_edits():
                 row.status, row.detail = "Done", ""
@@ -2344,8 +2344,8 @@ class Window(QMainWindow):
         return lambda: dict(zip(rows, engine.look_at_targets(books, originals, plan)))
 
     def _show_targets(self, places, problem):
-        if problem or self.running or self.unchecked or self.output_away:
-            return
+        if problem or self.running or self.renaming or self.unchecked or self.output_away:
+            return              # after renaming, it looks again
         late, self.places = not self.refreshing, places
         for row in self.rows:
             place = places.get(row)
@@ -2921,6 +2921,9 @@ class Window(QMainWindow):
             self._note("Adding/copies", book.path)
             if copy_of[1]:
                 self._note("Adding/direct_copies", book.path)
+        if self.updating and row in self.own_files:
+            transcripts.written(row.book, book)
+            kept_pauses.written(row.book, book)
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
@@ -2954,6 +2957,8 @@ class Window(QMainWindow):
             self.history.settled(row)
             self.edits.move(old, new)
             transcripts.move(old, new)
+            kept_pauses.move(old, new)
+            self._move_hidden_remarks(old, new)
             self._remember_joins(self.joins.move, {old_path: new_path})
             self._in_library(lambda: self.library.move({old_path: new_path}))
             row.use(new)
@@ -2968,6 +2973,13 @@ class Window(QMainWindow):
             self._log(f"The new name could not be remembered: {error}")
         self.saving.start()
         self.model.refresh(row)
+
+    def _move_hidden_remarks(self, old, new):
+        """What was hidden in Check books stays hidden."""
+        saved = self._stored_checks()
+        if any(entry[0] == old.key for entry in saved.get("hidden", ())):
+            saved["hidden"] = [[new.key, *entry[1:]] if entry[0] == old.key else entry for entry in saved["hidden"]]
+            self.store.setValue("Check/state", json.dumps(saved, ensure_ascii=False))
 
     def _names_back(self, steps):
         """Undo or redo renames. steps has (row, moves, whether it is the book's own file)."""

@@ -18,7 +18,7 @@ class MadeStore:
         try:
             self.given = set(json.loads(self.names.read_text(encoding="utf-8")))
         except (OSError, TypeError, ValueError):
-            self.given = set()          # converted files that got their name from tags
+            self.given = set()          # converted files whose name does not come from their original
         self.originals = {self._key(new): old for old, new in self.targets.items()}
 
     @staticmethod
@@ -43,7 +43,9 @@ class MadeStore:
         if old_key in self.targets:
             self.targets[new_key] = target = self.targets.pop(old_key)
             self.originals[self._key(target)] = new_key
+            self.given.add(self._key(target))       # its name no longer follows from that of the original
             self._save()
+            self._write(self.names, sorted(self.given))
         if old_key in self.originals:
             original = self.originals.pop(old_key)
             self.targets[original], self.originals[new_key] = str(new), original

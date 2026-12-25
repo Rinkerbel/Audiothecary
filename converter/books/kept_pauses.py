@@ -37,6 +37,21 @@ def load(book):
     return None
 
 
+def move(old, new):
+    """The file of this book has another name now."""
+    if folder is not None:
+        try:
+            os.replace(folder / file_name(old), folder / file_name(new))
+        except OSError:
+            pass            # they were not looked for yet
+
+
+def written(old, new):
+    """The file of this book got other tags. That gives it another size, but the sound is the same."""
+    if new.size != old.size and (found := load(old)) is not None:
+        save(new, found)
+
+
 def save(book, found):
     if folder is None or book.path is None:
         return

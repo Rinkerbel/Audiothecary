@@ -923,6 +923,10 @@ def read_book(path, tools, subfolder=Path(), took=None):
     else:
         book.file_tags = from_ffprobe
         book.has_cover = any(s.get("disposition", {}).get("attached_pic") for s in streams)
+    if not book.made_here and suffix in ("mp4", "opus") and "ALBUMSORT" in book.file_tags:
+        # Update tags also adds these to a file that another program made. They have to follow the other tags there too.
+        if "ALBUMSORT" not in (tags := _without_derived(book.file_tags)):
+            book.file_tags = tags
     step("its tags")
     book.file_has_cover = book.has_cover
     book.tags = {name: list(values) for name, values in book.file_tags.items()}
@@ -1093,7 +1097,7 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         if where == FOLDER and folder_of:
             inside = key(known).startswith(key(output_dir).rstrip(os.sep) + os.sep)
             return inside and (named or any(key(known.name) == key(path.name) for path in places))
-        return named and key(known.parent) == key(places[0].parent)
+        return where != REPLACE and named and key(known.parent) == key(places[0].parent)
 
     def first(book):
         """One that an older version made, if the app no longer knows from what."""
