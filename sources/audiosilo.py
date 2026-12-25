@@ -19,11 +19,12 @@ def _names(people):
 
 class AudioSilo(Source):
     name = "AudioSilo"
-    version = 1
+    version = 2
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/audiosilo.py")
     about = "An open database of audiobooks, with chapters"
+    icon = "https://meta.audiosilo.app/apple-touch-icon.png"
     hosts = (ADDRESS, COVERS)
     pause = 0.3
     exact = ()

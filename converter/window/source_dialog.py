@@ -1,20 +1,22 @@
 """The window with the lookup sources: what is installed, and whether there is something newer."""
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPalette
+import threading
+
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
-    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+    QCheckBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
-from converter.online import sites
+from converter.online import lookup, sites, source_files
 from converter.window import widgets
+from converter.window.look import accent, faint, give_icon, icon, tone
 from converter.window.theme import follow
-from converter.window.widgets import MessageBox, OkCancel, Ticks, puzzle_icon, wrap
+from converter.window.widgets import MessageBox, OkCancel, puzzle_icon, wrap
 
-COLUMNS = ["", "Source", "Version", "File", "Updates from", "", "Status"]
-STATUS = len(COLUMNS) - 1
-SETTINGS = STATUS - 1
+ICON = 40               # the side of the picture of a site
+NARROWEST = 290         # a card
 
 
 def news(states):
@@ -60,13 +62,16 @@ class SourcesButton(QToolButton):
 
 
 class OptionsDialog(QDialog):
-    """The settings of one source. values() has what was typed, by the name of the option."""
+    """The settings of one source, and where its updates come from. values() has what was typed, by the name of the
+    option, and address() the address if it is not the usual one."""
 
-    def __init__(self, source, parent=None):
+    def __init__(self, source, parent=None, state=None):
+        """source is None if it could not be loaded, and state is its source_files.State."""
         super().__init__(parent)
-        self.setWindowTitle(f"Settings of {source.name}")
-        self.edits, form = {}, QFormLayout()
-        for option in source.options:
+        name = source.name if source else state.name or state.file
+        self.setWindowTitle(f"Settings of {name}")
+        self.edits, self.state, form = {}, state, QFormLayout()
+        for option in source.options if source else ():
             edit = self.edits[option.name] = QLineEdit(source.option(option.name))
             line = QHBoxLayout()
             line.addWidget(edit, 1)
@@ -84,23 +89,216 @@ class OptionsDialog(QDialog):
             form.addRow(option.label + ":", line)
             if option.help:
                 form.addRow(QLabel(option.help, wordWrap=True))
-        note = QLabel("The app keeps this as plain text in settings.ini on this computer, and gives it only to "
-                      f"{source.name}.", wordWrap=True)
+        if self.edits:
+            form.addRow(QLabel("The app keeps this as plain text in settings.ini on this computer, and gives it only to "
+                               f"{name}.", wordWrap=True))
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(note)
+        self.updates = None
+        if state:
+            self._add_updates(form)
         layout.addStretch()
         layout.addWidget(OkCancel(self))
-        self.resize(520, self.sizeHint().height())
+        self.resize(760 if state else 620, self.sizeHint().height())
+
+    def _add_updates(self, form):
+        state = self.state
+        self.usual = state.usual or state.address
+        self.updates = QLineEdit(state.address or state.usual)
+        self.updates.setCursorPosition(0)
+        self.updates.setPlaceholderText("No address, so there are no updates")
+        self.back = QPushButton("Use the usual one")
+        self.back.setAutoDefault(False)
+        self.back.clicked.connect(lambda: self.updates.setText(self.usual))
+        self.updates.textChanged.connect(self._address_changed)
+        look = QPushButton("Open in browser")
+        look.setAutoDefault(False)
+        look.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(sites.place(self.updates.text().strip()).page)))
+        self.look = look
+        line = QHBoxLayout()
+        line.addWidget(self.updates, 1)
+        line.addWidget(look)
+        line.addWidget(self.back)
+        form.addRow("Updates from:", line)
+        form.addRow(QLabel("The file at this address is a small program that the app runs after you take the update, so "
+                           "only use one that you trust.", wordWrap=True))
+        form.addRow("File:", QLabel(state.file, textInteractionFlags=Qt.TextSelectableByMouse))
+        self._address_changed()
+
+    def _address_changed(self):
+        text = self.updates.text().strip()
+        self.look.setEnabled(sites.place(text).page.startswith("https://"))
+        self.back.setEnabled(text != self.usual)
 
     def values(self):
         return {name: edit.text().strip() for name, edit in self.edits.items()}
+
+    def address(self):
+        text = source_files.update_address(self.updates.text()) if self.updates else ""
+        return "" if self.updates and text == self.usual else text
+
+    def accept(self):
+        try:
+            self.address()
+        except ValueError as error:
+            MessageBox.warning(self, "Updates", str(error))
+            return
+        super().accept()
+
+
+class _Icons(QObject):
+    """Loads the pictures of the sites in the background, each once."""
+
+    ready = Signal(str, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pictures = {}      # address: the data, or None for as long as there is none
+
+    def ask(self, address):
+        if address in self.pictures:
+            return
+        self.pictures[address] = None
+
+        def load():
+            try:
+                data = lookup.site_icon(address)
+            except Exception:
+                return          # the letter stays
+            try:
+                self.ready.emit(address, data)
+            except RuntimeError:
+                pass            # the window is gone
+        threading.Thread(target=load, daemon=True).start()
+
+
+class _Picture(QWidget):
+    """The icon of a site, or its first letter."""
+
+    def __init__(self, name):
+        super().__init__()
+        self.name, self.picture = name, QPixmap()
+        self.setFixedSize(ICON, ICON)
+
+    def show_data(self, data):
+        picture = QPixmap()
+        if data and picture.loadFromData(data):
+            self.picture = picture
+            self.update()
+
+    def paintEvent(self, _):
+        painter, area, shape = QPainter(self), QRectF(self.rect()), QPainterPath()
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        shape.addRoundedRect(area, 8, 8)
+        if not self.picture.isNull():
+            painter.setClipPath(shape)
+            sharp = self.devicePixelRatioF()
+            small = self.picture.scaled(QSize(round(ICON * sharp), round(ICON * sharp)), Qt.KeepAspectRatio,
+                                        Qt.SmoothTransformation)
+            small.setDevicePixelRatio(sharp)
+            size = small.deviceIndependentSize()
+            painter.drawPixmap(QRectF((ICON - size.width()) / 2, (ICON - size.height()) / 2, size.width(), size.height()),
+                               small, QRectF(small.rect()))
+            return
+        back = accent()
+        back.setAlphaF(0.18)
+        painter.fillPath(shape, back)
+        font = QFont(self.font())
+        font.setPixelSize(ICON // 2)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(self.palette().color(QPalette.Text))
+        painter.drawText(area, Qt.AlignCenter, self.name[:1].upper())
+
+
+class Card(QWidget):
+    """One source: what it is, how it is with it, and what can be done."""
+
+    asked = Signal(object)      # its State, for the settings
+    ticked = Signal()
+
+    def __init__(self, state, source, parent):
+        super().__init__(parent)
+        self.state = state
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        name = state.name or state.file
+        self.picture, self.name = _Picture(name), QLabel(name, textFormat=Qt.PlainText)
+        font = self.name.font()
+        font.setPointSizeF(font.pointSizeF() * 1.15)
+        font.setBold(True)
+        self.name.setFont(font)
+        self.version = QLabel("Not installed" if state.version is None else f"Version {state.version}")
+        self.version.setForegroundRole(QPalette.PlaceholderText)
+        self.about = QLabel(state.about or (source.about if source else ""), wordWrap=True, textFormat=Qt.PlainText)
+        self.options = QToolButton(autoRaise=True)
+        give_icon(self.options, "settings")
+        self.options.setToolTip(wrap(f"Settings of {name}"))
+        self.options.setAccessibleName(f"Settings of {name}")
+        self.options.clicked.connect(lambda: self.asked.emit(self.state))
+        self.options.setVisible(state.version is not None)
+        # An icon says how it is, and the words beside it say why.
+        self.kind, text = self._status(state, source)
+        self.sign, self.status = QLabel(), QLabel(" ".join(text.split())[:300], wordWrap=True, textFormat=Qt.PlainText)
+        self.status.setToolTip(wrap(state.status))
+        self.tick = QCheckBox()
+        if state.offer:
+            self.tick.setText(f"Update to version {state.offer.version}" if state.version is not None else
+                              f"Add version {state.offer.version}")
+            self.tick.setChecked(not state.offer.changed and not state.offer.deleted)
+        else:
+            self.tick.hide()
+        self.tick.toggled.connect(self.ticked)
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        names.addWidget(self.name)
+        names.addWidget(self.version)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(self.picture)
+        top.addLayout(names, 1)
+        top.addWidget(self.options, 0, Qt.AlignTop)
+        said = QHBoxLayout()
+        said.addWidget(self.sign, 0, Qt.AlignTop)
+        said.addWidget(self.status, 1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 10, 10)
+        layout.addLayout(top)
+        layout.addWidget(self.about)
+        layout.addStretch(1)
+        layout.addLayout(said)
+        layout.addWidget(self.tick)
+        follow(self, self._color)
+
+    def paintEvent(self, _):
+        painter, palette = QPainter(self), self.palette()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(faint(palette, 0.2))
+        painter.setBrush(palette.color(QPalette.Base))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+
+    @staticmethod
+    def _status(state, source):
+        if state.broken:
+            return "bad", state.status
+        if state.offer:
+            return "download", state.status
+        if source and not source.is_ready():
+            return "attention", "Needs its settings before it can be used"
+        if state.status == "Up to date" or state.status.startswith("Came with"):
+            return "good", state.status
+        return "about", state.status
+
+    def _color(self):
+        palette = self.palette()
+        tones = {"good": "good", "bad": "bad", "attention": "odd", "download": "odd"}
+        color = tone(palette, tones[self.kind]) if self.kind in tones else palette.color(QPalette.PlaceholderText)
+        self.sign.setPixmap(icon(self.kind, color).pixmap(18, 18))
 
 
 class SourcesDialog(QDialog):
     """With asking, it came by itself because there is something new.
 
-    sources() gives the loaded ones by name, and asks_options is told about one whose settings are wanted.
+    sources() gives the loaded ones by name, and asks_options is told the State of one whose settings are wanted.
     """
 
     asks_options = Signal(object)
@@ -108,30 +306,25 @@ class SourcesDialog(QDialog):
     def __init__(self, parent=None, asking=False, sources=dict):
         super().__init__(parent)
         self.setWindowTitle("Lookup sources")
-        self.states, self.sources = [], sources
+        self.states, self.sources, self.cards, self.columns = [], sources, [], 0
+        self.icons = _Icons(self)
+        self.icons.ready.connect(self._show_icon)
         title = QLabel("Updates for lookup sources")
         font = title.font()
         font.setBold(True)
         title.setFont(font)
         self.note = QLabel("The files in the folder “sources” are small programs, so only take "
                            "them from places you trust.", wordWrap=True)
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.verticalHeader().hide()
-        self.table.setSelectionMode(QAbstractItemView.NoSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setFocusPolicy(Qt.NoFocus)
-        self.table.setShowGrid(False)
-        header = self.table.horizontalHeader()
-        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        header.setMinimumSectionSize(28)
-        header.setStretchLastSection(True)
-        header.setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.setColumnWidth(0, 28)
-        self.table.setItemDelegateForColumn(0, Ticks(self.table))
-        self.table.itemChanged.connect(self._refresh)
-        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.table.customContextMenuRequested.connect(self._open_menu)
+        self.room, self.grid_place = QScrollArea(widgetResizable=True), QWidget()
+        self.room.setFrameShape(QFrame.NoFrame)
+        self.room.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.grid = QGridLayout(self.grid_place)
+        self.grid.setContentsMargins(0, 0, 4, 0)
+        self.grid.setSpacing(10)
+        self.room.setWidget(self.grid_place)
+        for thing in (self.room, self.grid_place):      # the colour of the window, and not that of a list
+            thing.setAutoFillBackground(False)
+            thing.setBackgroundRole(QPalette.Window)
         self.remark = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.again, self.update_button = QPushButton("Check again"), QPushButton("Update selected")
         self.open_folder = QPushButton("Open sources folder")
@@ -149,15 +342,15 @@ class SourcesDialog(QDialog):
         if asking:
             layout.addWidget(title)
         layout.addWidget(self.note)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(self.room, 1)
         layout.addWidget(self.remark)
         layout.addLayout(buttons)
-        self.resize(940, 330)
+        self.resize(960, 560)
 
-    def _open_menu(self, point):
-        row = self.table.rowAt(point.y())
-        if row >= 0 and (menu := self.address_menu(self.states[row].address)):
-            widgets.open_menu(menu, self.table.viewport().mapToGlobal(point))
+    def contextMenuEvent(self, event):
+        card = next((card for card in self.cards if card.isAncestorOf(self.childAt(event.pos()))), None)
+        if card and (menu := self.address_menu(card.state.address)):
+            widgets.open_menu(menu, event.globalPos())
 
     def address_menu(self, address):
         """What can be done with an address, or None without one."""
@@ -177,49 +370,57 @@ class SourcesDialog(QDialog):
         self.remark.show()
 
     def show_states(self, states, remark=""):
-        self.states = states
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(states))
-        for row, state in enumerate(states):
-            tick = QTableWidgetItem()
-            tick.setFlags(Qt.ItemIsEnabled)
-            if state.offer:
-                tick.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-                ticked = not state.offer.changed and not state.offer.deleted
-                tick.setCheckState(Qt.Checked if ticked else Qt.Unchecked)
-            self.table.setItem(row, 0, tick)
-            version = "" if state.version is None else str(state.version)
-            for column, (text, tip) in enumerate((
-                    (state.name or state.file, state.name), (version, ""), (state.file, state.file),
-                    (sites.place(state.address).label, state.address), ("", ""), (state.status, state.status)), 1):
-                item = QTableWidgetItem(" ".join(text.split())[:300])
-                item.setToolTip(wrap(tip) if tip else "")
-                item.setFlags(Qt.ItemIsEnabled)
-                self.table.setItem(row, column, item)
-            source = None if state.broken else self.sources().get(state.name)
-            if source is not None and source.options:
-                button = QPushButton("Settings…")
-                button.setAutoDefault(False)
-                button.clicked.connect(lambda _=False, s=source: self.asks_options.emit(s))
-                self.table.setCellWidget(row, SETTINGS, button)
-            else:
-                self.table.removeCellWidget(row, SETTINGS)
-        self.table.blockSignals(False)
-        for column in range(1, STATUS):
-            self.table.resizeColumnToContents(column)
-            if column == SETTINGS:
-                asks = any(self.table.cellWidget(row, column) for row in range(len(states)))
-                self.table.setColumnHidden(column, not asks)
-            self.table.setColumnWidth(column, min(330 if column == STATUS - 2 else 230, self.table.columnWidth(column) + 12))
+        for card in self.cards:
+            self.grid.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        self.states, self.cards = states, []
+        loaded = self.sources()
+        for state in states:
+            card = Card(state, None if state.broken else loaded.get(state.name), self.grid_place)
+            card.asked.connect(self.asks_options)
+            card.ticked.connect(self._refresh)
+            self.cards.append(card)
+            if state.icon:
+                self.icons.ask(state.icon)
+                card.picture.show_data(self.icons.pictures[state.icon])
+        self.columns = 0
+        self._arrange()
         self.remark.setText(remark or ("" if states else "There are no sources yet. Put their files "
                                        "in the folder and choose Check again."))
         self.remark.setVisible(bool(self.remark.text()))
         self.again.setEnabled(True)
         self._refresh()
 
+    def _show_icon(self, address, data):
+        self.icons.pictures[address] = data
+        for card in self.cards:
+            if card.state.icon == address:
+                card.picture.show_data(data)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def _arrange(self):
+        """As many cards beside each other as there is room for."""
+        columns = max(1, (self.width() - 30) // NARROWEST)
+        if columns == self.columns:
+            return
+        for column in range(self.grid.columnCount()):
+            self.grid.setColumnStretch(column, 0)
+        for row in range(self.grid.rowCount()):
+            self.grid.setRowStretch(row, 0)
+        self.columns = columns
+        for number, card in enumerate(self.cards):
+            self.grid.addWidget(card, number // columns, number % columns)
+            card.show()
+        for column in range(columns):
+            self.grid.setColumnStretch(column, 1)
+        self.grid.setRowStretch(-(-len(self.cards) // columns), 1)     # what is left over is below them
+
     def _refresh(self):
         self.update_button.setEnabled(bool(self.chosen()))
 
     def chosen(self):
-        return [state.offer for row, state in enumerate(self.states)
-                if state.offer and self.table.item(row, 0).checkState() == Qt.Checked]
+        return [card.state.offer for card in self.cards if card.state.offer and card.tick.isChecked()]

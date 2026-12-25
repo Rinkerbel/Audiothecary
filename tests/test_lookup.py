@@ -46,6 +46,11 @@ def server(monkeypatch):
                 # The test is not about chapters, and this answer is for the next question.
                 self.send_error(404)
                 return
+            if self.path.split("?")[0].endswith("/media") and "source_url" not in str(waiting):
+                self.send_response(200)         # nor is it about the covers of Seven Seas
+                self.end_headers()
+                self.wfile.write(b"[]")
+                return
             running.asked.append((urlsplit(self.path).path, parse_qs(urlsplit(self.path).query),
                                   dict(self.headers)))
             code, headers, body = running.answers.pop(0)
@@ -375,23 +380,28 @@ SEVEN_PAGE = """<div id="volume-cover"> <img src="https://x.test/c.jpg" title="x
 
 def catalogue(server, *names):
     """The answer of Seven Seas with the list of its audiobooks."""
-    return 200, {}, [{"link": f"{server.address}/audio_books/{number}/", "title": {"rendered": name}}
-                     for number, name in enumerate(names)]
+    return 200, {}, [{"id": number, "link": f"{server.address}/audio_books/{number}/", "title": {"rendered": name},
+                      "content": {"rendered": f"<p>About {name}</p>"}} for number, name in enumerate(names)]
 
 
 def test_seven_seas(server):
     source = sevenseas.source
-    server.answers = [catalogue(server, "Some Tale (Audiobook) Vol. 13"),
+    pictures = [{"post": 0, "source_url": f"{server.address}/x/{name}"} for name in (
+        "retailer-kobo.jpg", "some_tale_ab_12.jpg", "some_tale_ab_13_450x450.jpg")]
+    server.answers = [catalogue(server, "Some Tale (Audiobook) Vol. 13"), (200, {}, pictures + [None]),
                       (200, {}, SEVEN_PAGE.encode())]
     [found] = lookup.search(source, Search("title", "Some Tale, Vol. 13"), "")
     assert server.asked[0][1] == {"per_page": ["100"], "page": ["1"], "orderby": ["title"],
-                                  "order": ["asc"], "_fields": ["link,title"]}
+                                  "order": ["asc"], "_fields": ["id,link,title,content"]}
+    assert server.asked[1][1]["parent"] == ["0"]
+    assert found.cover.endswith("/x/some_tale_ab_13_450x450.jpg")       # already in the list of results
     found = lookup.details(source, found)
     assert (found.minutes, found.cover) == (244, "https://x.test/c.jpg")
     assert found.values == {
         "title": "Some Tale Vol. 13", "part": "13", "author": "Hitoma I.",
         "narrator": "A. Reader", "series": "Some Tale", "DATE": "2026-12-03",
-        "PUBLISHER": "Seven Seas Entertainment", "ASIN": "B0HMW1YZFJ"}
+        "PUBLISHER": "Seven Seas Entertainment", "ASIN": "B0HMW1YZFJ",
+        "DESCRIPTION": "About Some Tale (Audiobook) Vol. 13"}
 
 
 def test_the_list_of_seven_seas(server):
@@ -454,7 +464,7 @@ def test_newer_pages_of_seven_seas(server, tmp_path):
     assert found.values == {
         "title": "Some Tale Vol. 1", "part": "1", "author": "An Author", "narrator": "Some Reader",
         "series": "Some Tale", "DATE": "2023-09-28", "PUBLISHER": "Seven Seas Entertainment",
-        "DESCRIPTION": "First of all.\n\nThen more.", "ASIN": "B0CJWVFVHX", "ISBN": "9781470337582"}
+        "DESCRIPTION": "First of all.\n\nThen more."}      # the link of Audible goes to Amazon
     assert found.minutes == 438 and lookup.download_cover(sevenseas.source, found) == b"picture"
     assert server.asked == []
     # Only a picture that belongs to the page.
@@ -465,6 +475,44 @@ def test_newer_pages_of_seven_seas(server, tmp_path):
         data = page.replace("Some%20Tale_files/cover-site.jpg", name).encode()
         assert lookup.saved_page(sevenseas.source, data, path).cover == ""
     assert lookup.saved_page(sevenseas.source, path.read_bytes()).cover == ""
+
+
+FACTS_OF_SEVEN = """<div id="volume-meta"> <b>Series: </b><a href="/s/">Some Tale (Light Novel)</a><p><b>Story & Art by:</b> <span
+class="creator"><a>A</a></span></p><div style="display:none;">artist? NULL</div> </br><p><b>Release Date:</b> May 1, 2024</p>
+<p><b>Length:</b> 3 hrs 56 mins</p><p><b>Narrated by</b>: R<br /> <b>Produced by</b>: JM</p>"""
+SQUARES = '<p style="text-align: center;">&#9642; &#9642; &#9642;</p>'
+LISTED = "Come back!\n\nIt has:\n\n\u2022 32 stories\n\u2022 A gallery\n\nEnjoy."
+
+
+@pytest.mark.parametrize("html, text", [
+    # Only the last paragraph is marked as one of the editor of the site, and the list is no paragraph at all.
+    ("<p>Come back!</p><p>It <em>has</em>:</p><ul><li>32 stories</li><li>A gallery</li></ul>"
+     '<p class="wp-block-paragraph">Enjoy.</p><p class="wp-block-paragraph"></p>', LISTED),
+    ('<p class="wp-block-paragraph">Come\nback!</p>\n<p class="wp-block-paragraph">It has:</p>\n\n<ul class="wp-block-list">\n'
+     '<li>32 stories</li>\n\n<li>A gallery</li>\n</ul><p>Enjoy.</p>', LISTED),
+    # No paragraphs at all.
+    ("\n\n<strong>UNREST</strong>\n\n \n\nThe dust has settled&#8217;s end.\n", "UNREST\n\nThe dust has settled\u2019s end."),
+    (" <strong>UNREST</strong> The dust.", "UNREST The dust."),
+    ("<h5>Head</h5><div>Never</div>", "Head"), ("", "")])
+def test_descriptions_of_seven_seas(html, text):
+    end = ' <audio><a href="x.mp3">x.mp3</a></audio><div style="clear: both;"></div>'
+    for squares in (SQUARES, ""):
+        assert sevenseas._description(FACTS_OF_SEVEN + squares + html + end) == text
+    if "<div>" not in html:
+        assert sevenseas._text(html) == text        # as the list of all books has it
+
+
+@pytest.mark.parametrize("address, asin", [
+    ("https://www.audible.com/pd/Some-Tale-Audiobook/B0DP3CQC6N", "B0DP3CQC6N"),
+    ("https://www.audible.com/pd/A-Tale-Audiobook/B0F393V818?qid=1744304257", "B0F393V818"),
+    ("https://www.audible.com/pd/B0CNQ9C66F/?source_code=AUDFPWS0223189MWT-BK-ACX0-375391&ref=x", "B0CNQ9C66F"),
+    ("\nhttps://www.audible.com/pd/B0D9HTQYQ9/?source_code=x", "B0D9HTQYQ9"),
+    ("https://www.amazon.com/Some-Tale-Light/dp/B0CJWVFVHH/", None), ("", None)])
+def test_only_the_asin_of_audible(address, asin):
+    """Amazon has another one for the same book, which Audible and most other sites do not know."""
+    page = f'<a href="{address}" target="_blank"><img src="a.png" alt="Audible" /></a>'
+    found = sevenseas.AUDIBLE.search(page)
+    assert (found and found[1]) == asin
 
 
 def test_a_different_subtitle_costs_more():

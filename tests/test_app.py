@@ -1004,7 +1004,8 @@ def update(window, tmp_path, monkeypatch, own_modules):  # noqa: F811
     (folder / "x.py").write_bytes(made(1, "X"))
     window.sources = folder
 
-    def check(place, known, problems, online, debug, newer):
+    def check(place, known, problems, online, debug, newer, addresses):
+        update.addresses = addresses
         update.calls += 1
         debug("only for the debug log")
         return update.states, "", {**known, "x.py": [1, ""]}
@@ -1037,8 +1038,9 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     quiet = window.puzzle.color
     question = update(state_of(2))
     assert question.isVisible() and question.update_button.isEnabled()
-    assert [question.table.item(0, c).text() for c in (1, 2, 3, 4, 6)] == [
-        "X", "1", "x.py", "x.test/x.py", "Version 2 available"]
+    card = question.cards[0]
+    assert [card.name.text(), card.version.text(), card.status.text(), card.tick.text()] == [
+        "X", "Version 1", "Version 2 available", "Update to version 2"]
     question.reject()
     file = window.sources / "x.py"
     assert file.read_bytes() == made(1, "X") and window.sources_window is None
@@ -1065,7 +1067,7 @@ def test_window_with_the_sources(window, update, monkeypatch):
     states = [state_of(2, changed=True), state_of(5, file="y.py", old=None),
               state_of(5, b"1 / 0", "z.py", None), state_of(1, file="d.py", old=None, deleted=True)]
     question = update(*states)
-    ticks = [question.table.item(row, 0).checkState() == Qt.Checked for row in range(4)]
+    ticks = [card.tick.isChecked() for card in question.cards]
     assert ticks == [False, True, True, False]
     update(*states, action=question.update_button.click)
     assert "ZeroDivisionError" in said[0] and not (window.sources / "z.py").exists()
@@ -1077,6 +1079,34 @@ def test_window_with_the_sources(window, update, monkeypatch):
     update(action=question.again.click)
     assert "Late" in window.lookup.sources and "no sources yet" in question.remark.text()
     question.reject()
+
+
+def test_another_address_for_updates(window, update, monkeypatch):
+    """It is kept, used for the next check, and can go back to the usual one."""
+    state, typed, said = state_of(1), [], []
+    state.offer, state.status = None, "Up to date"
+    monkeypatch.setattr(app.MessageBox, "warning", lambda *a: said.append(a[2]))
+
+    def answer(dialog):
+        dialog.updates.setText(typed[-1])
+        dialog.accept()
+        return dialog.result()
+    monkeypatch.setattr(app.OptionsDialog, "exec", answer)
+    window.show_sources()
+    update(state, action=window.check_sources)
+    options = window.sources_window.cards[0].options
+    typed.append("http://x.test/other.py")
+    options.click()
+    assert "https://" in said[0] and update.addresses == {}
+    typed.append("https://github.com/someone/thing/blob/main/x.py")
+    now = "https://raw.githubusercontent.com/someone/thing/main/x.py"
+    other = source_files.State("x.py", "X", 1, now, "Up to date", usual=state.address)
+    update(other, action=options.click)
+    assert update.addresses == {"x.py": now} and "someone/thing" in window.log.toPlainText()
+    typed.append(state.address)
+    update(state, action=window.sources_window.cards[0].options.click)
+    assert update.addresses == {}
+    window.sources_window.reject()
 
 
 def test_no_sites_to_ask(window, tmp_path, monkeypatch):

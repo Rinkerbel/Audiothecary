@@ -22,7 +22,7 @@ from converter.books.fields import default_fields
 from converter.online import lookup
 from converter.window import app
 from converter.window.dialogs import TagEditor
-from converter.window.lookup_dialog import NAME, NEW, OLD, REMOVES, TICK, Choice, LookupDialog, Online
+from converter.window.lookup_dialog import NAME, NEW, NEW_NAME, OLD, REMOVES, TICK, Choice, LookupDialog, Online
 from sources import audnexus, sevenseas
 from converter.window.widgets import NumberBox, picture_info, wrap
 
@@ -129,8 +129,8 @@ def test_chapter_names(server, pictures):
     dialog = open_dialog(with_chapters([0, 60], ["Chapter 1", "Chapter 2"]))
     search(dialog)
     wait(dialog.use.isEnabled)
-    assert rows(dialog.names_table) == [["0:00:00", "Chapter 1", "Prologue"],
-                                        ["0:01:00", "Chapter 2", "The Road"]]
+    assert rows(dialog.names_table) == [["", "0:00:00", "Chapter 1", "Prologue"],
+                                        ["", "0:01:00", "Chapter 2", "The Road"]]
     assert dialog.chapters.isChecked() and dialog.tabs.tabText(1) == "Chapter names (2)"
     dialog.use.click()
     assert dialog.chosen[0].chapters == names
@@ -360,11 +360,11 @@ def test_found_chapter_names_can_be_edited(server, pictures):
     dialog.tabs.setCurrentIndex(1)
     QApplication.processEvents()
     assert not dialog.chapters.isChecked()
-    edit(dialog.names_table, 1, 2, QLineEdit, "Mine")
+    edit(dialog.names_table, 1, NEW_NAME, QLineEdit, "Mine")
     assert dialog.chapters.isChecked()
-    edit(dialog.names_table, 0, 2, QLineEdit, "")
+    edit(dialog.names_table, 0, NEW_NAME, QLineEdit, "")
     dialog.use.click()
-    assert dialog.chosen[0].chapters == ["Prologue", "Mine"]
+    assert dialog.chosen[0].chapters == ["Chapter 1", "Mine"]          # only what has a tick
 
 
 def test_another_source(server, pictures):

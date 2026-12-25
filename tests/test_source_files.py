@@ -198,6 +198,30 @@ def test_addresses_that_do_not_answer(folder, github, check, monkeypatch):
             source_files._check(bad)
 
 
+def test_another_address(folder, github, check):
+    """The user can choose where updates come from, also for a file that came with the app."""
+    (folder / YEN).write_bytes(made(1, address=github.address + YEN))
+    github.files["other.py"] = made(4, address="http://other.test/x.py")
+    own = {YEN: github.address + "other.py"}
+    states, *_ = source_files.check(folder, {}, {}, addresses=own)
+    assert states[0].status == "Version 4 available" and states[0].address == own[YEN]
+    assert states[0].usual == github.address + YEN
+    states, *_ = source_files.check(folder / "none", {}, {}, newer={YEN: folder / YEN}, addresses=own)
+    assert states[0].offer.version == 4
+    states, *_ = source_files.check(folder / "none", {}, {}, newer={YEN: folder / YEN})
+    assert states[0].status.startswith("Came with") and not states[0].address
+
+
+def test_a_typed_address():
+    assert source_files.update_address("  ") == ""
+    assert source_files.update_address(" https://x.test/a.py ") == "https://x.test/a.py"
+    assert source_files.update_address("https://github.com/a/b/blob/main/c/d.py") == (
+        "https://raw.githubusercontent.com/a/b/main/c/d.py")
+    for bad in ("http://x.test/a.py", "a.py", "file:///a.py"):
+        with pytest.raises(ValueError):
+            source_files.update_address(bad)
+
+
 def test_default_sources_that_are_not_there(folder, github, check):
     assert check(every=True) == [] and not check.remark
     github.files[INDEX] = json.dumps([YEN]).encode()

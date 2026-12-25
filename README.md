@@ -161,6 +161,10 @@ the list, right-click it and choose **Remove missing books**.
   PNG and made smaller.
 - With several books, **Back** goes to the book before, with what you chose there. Another site or store
   is searched at once, and what was found before is still there when you return to it.
+- With one book from a longer list, **Back** and **Next** go through the other books of the list without closing the
+  lookup. What you use for them is saved at once.
+- You can tick the chapters one by one, for example to keep your own name for one of them. If the book has no chapters,
+  you can add only some of those that were found.
 - The **match** says how well a result fits your book. Point at it to see what was compared. A click on a
   column sorts the results, and the third click brings the best match back to the top.
 - Answers are kept for a week. Press **Search** again with the same words to
@@ -310,7 +314,12 @@ follow when you change the title, author, series or part:
   a book that you converted before. Keep the mouse on it to see which one. It is grey if none is known.
 - In the online lookup, **Several sites** puts together what the sites say about the same recording. The button next to it
   chooses which sites. The most common value
-  counts, or else that of the best match. **All clear matches…** does this for many books and only fills empty fields.
+  counts, or else that of the best match. The column **From** says which site has a result, and the list beside each value
+  has what the other sites say. **Take everything from** prefers one site. The app remembers these choices for the
+  next book, so a whole series can come from the same site, until you click **Forget**.
+- **All clear matches…** does the lookup for many books. For every field you choose whether it is never filled, filled if
+  it is empty or always replaced, and from which site. You see what would change before you use it. Books without a clear
+  match are not ticked.
 
 ## The sites of the lookup
 
@@ -327,16 +336,18 @@ the files of the app. For the sites in the table below, unpack `lookup-sources.z
 | Yen Press, Seven Seas | The audiobooks of these publishers |
 | Open Library | Chapter names of some printed books, for **From a file… > Look for the printed book…** |
 
-For Hardcover, make a key with the scope `read:catalog` in your account there. Then click **Settings…** next to Hardcover in
+For Hardcover, make a key with the scope `read:catalog` in your account there. Then click the button with the sliders on the card of Hardcover in
 the window with the plugins. The app keeps the key as plain text in `settings.ini`, so do not share that file.
 
-The piece of a puzzle in the lower right corner of the app shows what is installed, with the version and the
-status. **Open sources folder** makes the folder and opens it. **Check again** also finds files that you just put in the folder.
+The piece of a puzzle in the lower right corner of the app shows what is installed. Every site has a card with its
+icon, what it is good for, the version and the status, and a button for its settings. **Open sources folder** makes the folder and opens it. **Check again** also finds files that you just put in the folder.
 
 - When it starts, the app asks the update address of every source whether there is a newer version. If there
   is, it asks you first. After **Not now** it does not ask again for that version, but the piece of the puzzle
   stays orange. It is red if a source cannot be loaded.
-- Point at an address to see all of it. Right-click it to open its page or copy it.
+- The settings of a site also say where its updates come from. You can put another `https` address there, such as that of
+  your own version of the file. **Use the usual one** goes back to the address in the file. Right-click a card to open
+  or copy the address.
 - The file before an update is kept, as `name.py.old`. If the new one does not work, the old one comes back.
 - A file that you changed is not ticked for an update by itself.
 - To only look when you click **Check again**, close the app and put `update_sources=false` under `[Lookup]`
@@ -374,6 +385,9 @@ Three more lines in the class make updates work: `version`, a whole number that 
 `update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in
 [lookup.py](converter/online/lookup.py) that the file was written for. Write them as plain values, because the app reads them
 without running the file. A source can build on another one with `from sources.sevenseas import SevenSeas`.
+
+`about` is a short sentence and `icon` the `https` address of a small square picture, such as the favicon of the site. Both
+are on the card of the source. Write them as plain values too. Without an icon, the card has the first letter.
 
 A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.
 

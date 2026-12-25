@@ -9,26 +9,27 @@ API = "https://api.hardcover.app/v1/graphql"
 COVERS = "https://assets.hardcover.app"
 SEARCH = """query Search($text: String!) {
   search(query: $text, query_type: "Book", per_page: 15, page: 1) { results } }"""
-EDITIONS = """query Editions($book: Int!) {
-  editions(where: {book_id: {_eq: $book}, reading_format_id: {_eq: 2}}, order_by: {users_count: desc}, limit: 30) {
-    id title subtitle asin isbn_13 audio_seconds release_date image { url } language { language } publisher { name }
-    contributions { contribution author { name } } } }"""
+# 2 are audiobooks. The most common ones come first.
+EDITIONS = """query Editions($books: [Int!]!) {
+  editions(where: {book_id: {_in: $books}, reading_format_id: {_eq: 2}}, order_by: {users_count: desc}, limit: 100) {
+    id book_id title subtitle asin isbn_13 audio_seconds release_date edition_format edition_information image { url }
+    language { language } publisher { name } contributions { contribution author { name } } } }"""
 
 
 class Hardcover(Source):
     name = "Hardcover"
-    version = 1
+    version = 2
     needs = 2
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/hardcover.py")
-    about = "Books of all kinds. Needs your own free key"
+    about = "Books of all kinds, with every audiobook edition. Needs your own free key"
+    icon = "https://assets.hardcover.app/static/logos/hardcover-logo.jpeg"
     hosts = ("https://api.hardcover.app", COVERS)
     pages = (ADDRESS,)
     options = (Option("key", "API key", True, "Make one with the scope read:catalog. Whoever has it can use "
                                               "your account, as far as its scopes allow.",
                       "https://hardcover.app/account/api"),)
     exact = ("isbn",)
-    has_details = True
 
     def is_ready(self):
         return bool(self.option("key"))
@@ -47,14 +48,24 @@ class Hardcover(Source):
 
     def search(self, way, region, web):
         results = (self._ask(SEARCH, web, text=way.text).get("search") or {}).get("results") or {}
+        books = [hit.get("document") or {} for hit in results.get("hits") or []]
+        books = {int(book["id"]): book for book in books if str(book.get("id") or "").isdigit()}
+        editions = self._ask(EDITIONS, web, books=list(books)).get("editions") or [] if books else []
         found = []
-        for hit in results.get("hits") or []:
-            book = hit.get("document") or {}
-            if str(book.get("id") or "").isdigit():
-                result = self._found(book)
-                if way.exact and way.text in (book.get("isbns") or []):
-                    result.values["ISBN"] = way.text
-                found.append(result)
+        for number, book in books.items():
+            general, seen = self._found(book), set()
+            if way.exact and way.text in (book.get("isbns") or []):
+                general.values["ISBN"] = way.text
+            theirs = [self._edition(general, one) for one in editions if one.get("book_id") == number]
+            if way.exact and any(one.values.get("ISBN") == way.text for one in theirs):
+                theirs = [one for one in theirs if one.values.get("ISBN") == way.text]
+            for one in theirs:          # the same one is sometimes there twice
+                facts = (one.minutes, *sorted(one.values.items()))
+                if facts not in seen:
+                    seen.add(facts)
+                    found.append(one)
+            if not theirs:              # without an audiobook, the book itself is better than nothing
+                found.append(general)
         return found
 
     def _found(self, book):
@@ -77,22 +88,24 @@ class Hardcover(Source):
         address = (image or {}).get("url") or ""
         return address if address.startswith(COVERS + "/") else ""
 
-    def details(self, found, web):
-        """With what its audiobook says, because the book itself is about every edition."""
-        editions = self._ask(EDITIONS, web, book=int(found.key)).get("editions") or []
-        if not editions:
-            return found
-        seconds = found.minutes * 60
-        # The length in the search is that of one of them. Without one, the most common edition is first.
-        best = min(editions, key=lambda e: abs((e.get("audio_seconds") or 0) - seconds)) if seconds else editions[0]
-        readers = [part["author"]["name"] for part in best.get("contributions") or []
+    def _edition(self, book, edition):
+        """One audiobook of a book, with what only the book has."""
+        readers = [part["author"]["name"] for part in edition.get("contributions") or []
                    if "narrat" in (part.get("contribution") or "").casefold() and (part.get("author") or {}).get("name")]
-        values = {**found.values, **filled({
-            "narrator": ", ".join(dict.fromkeys(readers)), "ASIN": best.get("asin"), "ISBN": best.get("isbn_13"),
-            "PUBLISHER": (best.get("publisher") or {}).get("name"),
-            "LANGUAGE": (best.get("language") or {}).get("language"), "DATE": best.get("release_date")})}
-        return Found(key=found.key, address=found.address, minutes=round((best.get("audio_seconds") or 0) / 60),
-                     cover=self._cover(best.get("image")) or found.cover, values=values)
+        publisher, date = (edition.get("publisher") or {}).get("name"), edition.get("release_date")
+        # These belong to an edition, so those of the book would be wrong.
+        shared = {name: text for name, text in book.values.items() if name not in ("ISBN", "DATE")}
+        values = {**shared, **filled({
+            "title": edition.get("title"), "SUBTITLE": edition.get("subtitle"),
+            "narrator": ", ".join(dict.fromkeys(readers)), "ASIN": edition.get("asin"), "ISBN": edition.get("isbn_13"),
+            "PUBLISHER": publisher, "LANGUAGE": (edition.get("language") or {}).get("language"), "DATE": date})}
+        found = Found(key=f"{book.key}/{edition.get('id')}", address=book.address,
+                      minutes=round((edition.get("audio_seconds") or 0) / 60),
+                      cover=self._cover(edition.get("image")) or book.cover, values=values)
+        # Only newer versions of the app show this, and older ones do not mind.
+        found.edition = ", ".join(filter(None, [
+            edition.get("edition_format"), edition.get("edition_information"), publisher, str(date or "")[:4]]))
+        return found
 
 
 source = Hardcover()

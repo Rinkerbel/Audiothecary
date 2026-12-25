@@ -38,7 +38,7 @@ from converter.books import library, together
 from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
 from converter.books.made import MadeStore
 from converter.books.sizes import size_text
-from converter.online import lookup, source_files
+from converter.online import combine, lookup, source_files
 from converter.window import check_window, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, Value
 from converter.window.check_dialog import CheckDialog
@@ -259,7 +259,8 @@ class Window(QMainWindow):
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
                              self.store.value("Lookup/browser", "", str), self.sources,
-                             self._load_sources, set(self.store.value("Lookup/left_out", "", str).split("|")) - {""})
+                             self._load_sources, set(self.store.value("Lookup/left_out", "", str).split("|")) - {""},
+                             self._stored_texts(self._stored("rules")), self._stored_taste())
         self._find_ffmpeg()
         self._refresh()
         self._show_details()
@@ -1607,6 +1608,16 @@ class Window(QMainWindow):
         except ValueError:
             return {}
 
+    @staticmethod
+    def _stored_texts(found):
+        """Only what is a text, because the user can change settings.ini."""
+        return {name: text for name, text in found.items() if isinstance(text, str)} if isinstance(found, dict) else {}
+
+    def _stored_taste(self):
+        found = self._stored("taste")
+        site = found.get("site")
+        return combine.Taste(site if isinstance(site, str) else "", self._stored_texts(found.get("fields")))
+
     def _load_sources(self):
         source_files.forget()
         self.source_problems, self.newer_sources = {}, {}
@@ -1625,29 +1636,42 @@ class Window(QMainWindow):
     def _option_key(source, name):
         return "SourceOptions/" + re.sub(r"\W+", "_", f"{source.name} {name}")
 
-    def _set_options(self, source):
-        """The settings of a source, such as a key. The log never has them."""
-        dialog = OptionsDialog(source, self.sources_window)
-        if dialog.exec():
+    def _set_options(self, state):
+        """The settings of a source, such as a key, and where its updates come from. The log never has a key."""
+        source = None if state.broken else self.lookup.sources.get(state.name)
+        dialog = OptionsDialog(source, self.sources_window, state)
+        if not dialog.exec():
+            return
+        if source and source.options:
             journal.say(f"The settings of the plugin {source.name} were changed")
             journal.hide(dialog.values()[option.name] for option in source.options if option.secret)
             for name, text in dialog.values().items():
                 key = self._option_key(source, name)
                 self.store.setValue(key, text) if text else self.store.remove(key)
                 source.set_to[name] = text
+        addresses = self._stored_texts(self._stored("update_addresses"))
+        before, now = addresses.pop(state.file, ""), dialog.address()
+        if now:
+            addresses[state.file] = now
+        if now != before:
+            self.store.setValue("Lookup/update_addresses", json.dumps(addresses))
+            journal.say(f"Updates of the plugin {state.name or state.file} now come from "
+                        f"{journal.address(now) if now else 'the usual address'}")
+        self._check_sources_again()
 
     def check_sources(self, online=True):
         """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
         known, problems = self._stored("known_files"), dict(self.source_problems)
         self.source_check += 1
         number, newer = self.source_check, self.newer_sources
+        addresses = self._stored_texts(self._stored("update_addresses"))
 
         def debug(text):
             if self.debugging.is_set():
                 self.signals.log.emit(text)
 
         def work():
-            found = source_files.check(self.sources, known, problems, online, debug, newer)
+            found = source_files.check(self.sources, known, problems, online, debug, newer, addresses)
             if not self.closing.is_set():
                 self.signals.sources_checked.emit(number, found)
 
@@ -1716,11 +1740,17 @@ class Window(QMainWindow):
         self.store.setValue("Lookup/source", self.lookup.source)
         self.store.setValue("Lookup/store", self.lookup.region)
         self.store.setValue("Lookup/left_out", "|".join(sorted(self.lookup.left_out)))
+        self.store.setValue("Lookup/rules", json.dumps(self.lookup.rules))
+        self.store.setValue("Lookup/taste", json.dumps(vars(self.lookup.taste)))
 
     def look_up_cover(self):
         rows = self._editable_rows()
         if rows and can_look_up(self.lookup, self):
-            dialog = LookupDialog([row.book for row in rows], self.fields, self.lookup, self, True)
+            around = None
+            if len(rows) == 1:          # from a single one, the lookup can go on to the others in the list
+                one, rows = rows[0], [row for row in self.ordered_rows() if row.status != MISSING]
+                around = [row.book for row in rows], rows.index(one)
+            dialog = LookupDialog([row.book for row in rows], self.fields, self.lookup, self, True, around=around)
 
             def use(number, choice):
                 rows[number].book.set_cover(choice.cover)

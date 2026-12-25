@@ -412,6 +412,7 @@ class TagEditor(QDialog):
         single = len(books) == 1
         self.in_list = list(in_list) or books
         self.at = next((n for n, book in enumerate(self.in_list) if book is books[0]), 0)
+        self.saved_others = 0   # how many other books got something from the online lookup
         self.online = {}        # place in self.books: the Choice of what was found online
         self.shown = fields or default_fields()
         self.known_books, self.suggested = list(known) or self.in_list, {}
@@ -884,7 +885,7 @@ class TagEditor(QDialog):
             return
         tab = self.tabs.currentIndex()
         self.setUpdatesEnabled(False)
-        self.at, self.online, self.books = number, {}, [self.in_list[number]]
+        self.at, self.online, self.books, self.saved_others = number, {}, [self.in_list[number]], 0
         self._fill()
         self._show_chapters()
         self._start_over()
@@ -947,6 +948,8 @@ class TagEditor(QDialog):
             text = f"OK also saves what was found online for {len(self.online)} of these books."
         elif any(extra.values()):
             text = f"OK also saves the new {' and '.join(n for n, new in extra.items() if new)}."
+        if others := self.saved_others:
+            text = f"What was found online for {journal.books(others)} besides this one was saved. {text}".strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))
 
@@ -972,9 +975,35 @@ class TagEditor(QDialog):
         self.setFocus()     # finishes a cell that is still being typed in
         if not can_look_up(self.lookup, self):
             return
-        dialog = LookupDialog(self._with_changes(), self.shown, self.lookup, self)
+        books, single = self._with_changes(), len(self.books) == 1 and len(self.in_list) > 1
+        everything = [books[0] if n == self.at else book for n, book in enumerate(self.in_list)] if single else None
+        dialog = LookupDialog(books, self.shown, self.lookup, self, around=(everything, self.at) if single else None)
         if dialog.exec():
-            self.use_found(dialog.chosen)
+            chosen = dict(dialog.chosen)
+            if single:
+                here = chosen.pop(self.at, None)
+                self._save_others(chosen)
+                chosen = {0: here} if here else {}
+            self.use_found(chosen)
+
+    def _save_others(self, chosen):
+        """What was found for other books than the one that is shown, by their place in the list. Back and Next in
+        the lookup save them, like those of this window."""
+        books = []
+        for number, choice in chosen.items():
+            book = self.in_list[number]
+            for name, text in choice.values.items():
+                book.set(name, text)
+            if choice.cover is not None:
+                book.set_cover(choice.cover)
+            if choice.chapters:
+                choice.use_chapters(book)
+            self.described.pop(id(book), None)
+            books.append(book)
+        if books:
+            self.saved.emit(books)
+            self.saved_others = len(books)
+            self._show_note()
 
     def use_found(self, chosen):
         with self._as_one("values from the online lookup"):

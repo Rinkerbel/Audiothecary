@@ -141,10 +141,10 @@ def test_lookup_for_the_book_in_sight(editor, monkeypatch):
     asked = []
 
     class Dialog:
-        chosen = {0: Choice({"LANGUAGE": "English"}, b"cover", ["1", "2"])}
-
-        def __init__(self, books, *_):
+        def __init__(self, books, *_, around):
             asked.append([book.title for book in books])
+            assert [book.title for book in around[0]] == ["One", "Two", "Three"]
+            self.chosen = {around[1]: Choice({"LANGUAGE": "English"}, b"cover", ["1", "2"])}
 
         def exec(self):
             return True
@@ -203,7 +203,7 @@ def test_cancel_keeps_the_covers_that_were_chosen(window, m4b, monkeypatch):
     class Look(QObject):
         taken = Signal(int, object)
 
-        def __init__(self, *_):
+        def __init__(self, *_, **more):
             super().__init__()
 
         def exec(self):

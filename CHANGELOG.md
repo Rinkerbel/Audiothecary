@@ -126,10 +126,20 @@ The text under a version becomes the text of its release on GitHub.
 **Online lookup**
 
 - New sites: **AudioSilo** (with chapters), **RanobeDB** for light novels, and **Hardcover**, which needs a free key of
-  your own. The window with the plugins has a button for the settings of such a site.
-- **Several sites** asks the sites that you choose at once, and makes one result of it. Click the site next to a value to take the one of
-  another site.
-- **All clear matches…** looks up all selected books, and fills only their empty fields.
+  your own and shows every audiobook edition of a book, so you can choose one.
+- **Several sites** asks the sites that you choose at once, and makes one result of it. The list of results says which
+  site each one is from, and beside every value is a list with what the other sites say.
+- **The app remembers which site you prefer,** for everything or for one field, so a whole series can come from the same
+  site. **Forget** ends that.
+- **All clear matches…** looks up all selected books. For every field you choose whether it is never filled, filled if
+  it is empty or always replaced, and from which site. You see what would change before you use it.
+- **Back and Next in the lookup** also work when you opened it for one book. They go through the other books of the list.
+- **Tick the chapters that you want,** one by one, instead of all names or none. A book without chapters can get some of
+  those that were found, too.
+- **Seven Seas has covers and complete descriptions,** and the ASIN is only filled in if it is the one of Audible. The
+  ISBN is left out, because the site has it only in the names of its sound clips, and some of those are wrong.
+- **The window with the plugins has a card for every site,** with its icon, what it is good for and its status. The button
+  on the card has the settings of the site, and where its updates come from, which you can change.
 
 ## 1.6
 

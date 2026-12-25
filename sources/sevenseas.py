@@ -5,16 +5,18 @@ from dataclasses import replace
 from difflib import get_close_matches
 
 from lookup import (
-    VOLUME, Found, LookupFailed, NeedsPerson, Source, between, filled, iso_date, one_line, volume,
+    VOLUME, Found, LookupFailed, NeedsPerson, Source, between, filled, iso_date, one_line, plain, volume,
 )
 
 SITE = "https://sevenseasentertainment.com"
-
-
-BOOKS = "/wp-json/wp/v2/audio_books"
+BOOKS, MEDIA = "/wp-json/wp/v2/audio_books", "/wp-json/wp/v2/media"
+FIELDS = "id,link,title,content"
+MOST_COVERS = 100       # that the site gives at once
 SMALL = {"a", "an", "and", "in", "of", "the", "to"}      # words that say little about a book
 # What comes before the description in the same part of a page.
-FACTS = re.compile(r"\s*(?:Release Date|Length|Narrated by|Produced by|Story|Art by|Written)\b")
+FACTS = re.compile(r"\s*(?:Release Date|Length|Narrated by|Produced by|Story|Art by|Written|Translat|Series)\b[^.:]{0,40}:")
+# The ASIN in a link to Audible, such as /pd/Some-Tale-Audiobook/B0DP3CQC6N and /pd/B0CNQ9C66F/?source_code=x.
+AUDIBLE = re.compile(r"""href="\s*https?://(?:www\.)?audible\.[a-z.]+/pd/(?:[^"?/]+/)?([A-Z0-9]{10})(?=["/?#\s])""")
 
 
 def _title(book):
@@ -23,33 +25,39 @@ def _title(book):
     return " ".join(title.replace("(Audiobook)", " ").split())
 
 
-def _isbn(page):
-    """The name of the audio sample starts with the ISBN."""
-    for number in re.findall(r"/(97[89]\d{10})_[^\"'<>/]*\.mp3", page):
-        if sum(int(digit) * (3 if place % 2 else 1) for place, digit in enumerate(number)) % 10 == 0:
-            return number
-    return ""
+def _text(part):
+    """The text of a part of a page, with its paragraphs and lists."""
+    part = re.sub(r"(?s)<!--.*?-->|<(script|style|audio|figure)\b.*?</\1>", " ", part)
+    if re.search(r"<p\b", part):
+        part = re.sub(r"\s+", " ", part)
+    else:               # written without paragraphs, so the empty lines in it are what separates them
+        part = re.sub(r"(?:&nbsp;|\xa0|[ \t\r])*\n(?:&nbsp;|\xa0|\s)*\n\s*", "<p>", part)
+    part = re.sub(r"(?i)\s*<li\b[^>]*>\s*", "\n\u2022 ", part)
+    part = re.sub(r"(?i)</?(?:p|ul|ol|div|h\d|blockquote)\b[^>]*>", "\n\n", part.replace("</li>", ""))
+    return re.sub(r"\u2022 (?=\n|$)", "", plain(part)).strip()
 
 
 def _description(about):
-    paragraphs = re.findall(r"<p\b([^>]*)>(.*?)</p>", about, re.DOTALL)
-    texts = [one_line(text) for _, text in paragraphs]
-    marked = [text for (kind, _), text in zip(paragraphs, texts) if "wp-block-paragraph" in kind]
-    if not marked:
-        # A row of small squares is between the facts and the description.
-        last = max((i for i, text in enumerate(texts) if "\u25aa" in text or FACTS.match(text)),
-                   default=-1)
-        marked = texts[last + 1:]
-    return "\n\n".join(filter(None, marked))
+    """What comes after the facts about the book, however it is marked up."""
+    start, facts = 0, True
+    for paragraph in re.finditer(r"(?s)<p\b[^>]*>(.*?)</p>", about):
+        text = one_line(paragraph[1])
+        facts = facts and (not text or bool(FACTS.match(text)))
+        # A row of small squares is between the two, on most pages.
+        if facts and text or re.match(r"\u25aa(?:\s*\u25aa)+", text):
+            start = paragraph.end()
+    # The sample to listen to and what makes room for the shops are in elements of their own.
+    return _text(re.split(r"<(?:audio|div)\b", about[start:], maxsplit=1)[0]) if start else ""
 
 
 class SevenSeas(Source):
     name = "Seven Seas"
-    version = 3
+    version = 4
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/sevenseas.py")
     about = "The audiobooks of Seven Seas. No chapter names."
+    icon = "https://sevenseasentertainment.com/wp-content/uploads/2017/04/cropped-SS-1-180x180.jpg"
     hosts = (SITE,)
     exact = ()
     by_people = False
@@ -65,19 +73,39 @@ class SevenSeas(Source):
         except LookupFailed:
             found = []
         if found:
-            return [self._found(book) for book in found]
+            return self._with_covers(found, web)
         for words in dict.fromkeys(self._words(way)):
             books = web.json(SITE + BOOKS, search=words, per_page=100, orderby="relevance",
-                             _fields="link,title") or []
+                             _fields=FIELDS) or []
             if books := [book for book in books if isinstance(book, dict)]:
-                return [self._found(book) for book in books]
+                return self._with_covers(books, web)
         return []
+
+    def _with_covers(self, books, web):
+        """The list has no pictures, but one more question gives those of all these books."""
+        numbers, covers = {book.get("id"): book for book in books[:MOST_COVERS] if isinstance(book.get("id"), int)}, {}
+        try:
+            media = web.json(SITE + MEDIA, parent=",".join(map(str, numbers)), media_type="image", per_page=100,
+                             _fields="post,source_url") if numbers else []
+        except LookupFailed:
+            media = []          # the books are more important
+        for picture in media or []:
+            if isinstance(picture, dict) and not re.search(r"/retailers?-", address := str(picture.get("source_url"))):
+                # Some have the one of another volume too. The name of the right one has the same number.
+                part = volume(_title(numbers.get(picture.get("post"), {}))).lstrip("0")
+                fits = bool(part) and part in [n.lstrip("0") for n in re.findall(r"\d+", address.rpartition("/")[2])]
+                covers.setdefault(picture.get("post"), []).append((not fits, address))
+        found = [self._found(book) for book in books]
+        for book, one in zip(books, found):
+            if there := covers.get(book.get("id")):
+                one.cover = min(there, key=lambda picture: picture[0])[1]
+        return found
 
     @staticmethod
     def _all(web):
         books = []
         for page in range(1, 16):
-            query = dict(per_page=100, page=page, orderby="title", order="asc", _fields="link,title")
+            query = dict(per_page=100, page=page, orderby="title", order="asc", _fields=FIELDS)
             try:
                 more = web.json(SITE + BOOKS, **query) or []
             except LookupFailed:
@@ -117,9 +145,10 @@ class SevenSeas(Source):
             yield " ".join(w for w in words if len(w) > 1 or w.isdecimal()) or way.text
 
     def _found(self, book):
-        title = _title(book)
+        title, content = _title(book), book.get("content")
+        content = content.get("rendered") if isinstance(content, dict) else ""
         return Found(key=book.get("link") or "", address=book.get("link") or "",
-                     values=filled({"title": title, "part": volume(title)}))
+                     values=filled({"title": title, "part": volume(title), "DESCRIPTION": _text(content or "")}))
 
     def is_page(self, page):
         return 'id="volume-meta"' in page
@@ -138,24 +167,21 @@ class SevenSeas(Source):
         series = one_line(re.sub(r".*>", "", between(about, "Series:", "</a>"), flags=re.DOTALL))
         cover = re.search(r'<img[^>]* src="([^"]+)"', between(page, 'id="volume-cover"', "</div>"))
         shops = page.partition('id="single-book-retailers"')[2]
-        # The picture of Audible can also lead to Amazon.
-        asin = re.search(r"audible\.com/pd/[^\"]*?/([A-Z0-9]{10})\b", page) or re.search(
-            r'<a\b[^>]*href="[^"]*amazon\.com/[^"]*?dp/([A-Z0-9]{10})\b[^"]*"[^>]*>\s*'
-            r'<img\b[^>]*alt="Audible"', shops)
+        # Some pictures of Audible lead to Amazon, where the same book has another ASIN that Audible does not know.
+        asin = AUDIBLE.search(shops)
         title = one_line(between(page, 'class="topper">', "</h2>")).removeprefix("Book").lstrip(" :")
         title = " ".join(title.replace("(Audiobook)", " ").split())
         known = filled({"title": title, "part": volume(title),
                         "DESCRIPTION": _description(about)})
         return replace(
-            found, minutes=minutes, cover=cover[1] if cover else "",
+            found, minutes=minutes, cover=cover[1] if cover else found.cover,
             values={**known, **found.values, **filled({
                 "author": one_line(creators[0]) if creators else "",
                 "narrator": one_line(narrators[1]) if narrators else "",
                 "series": re.sub(r"\s*\((?:light novel|audiobook|novel)\)$", "", series,
                                  flags=re.IGNORECASE),
                 "DATE": iso_date(one_line(between(about, "Release Date:</b>", "</p>"))),
-                "PUBLISHER": "Seven Seas Entertainment", "ASIN": asin[1] if asin else "",
-                "ISBN": _isbn(page)})})
+                "PUBLISHER": "Seven Seas Entertainment", "ASIN": asin[1] if asin else ""})})
 
 
 source = SevenSeas()

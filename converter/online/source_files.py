@@ -151,6 +151,8 @@ class About:
     version: int = 1
     needs: int = 1
     update_url: str = ""
+    about: str = ""
+    icon: str = ""
 
 
 @dataclass
@@ -176,6 +178,9 @@ class State:
     status: str = ""
     broken: bool = False
     offer: Offer | None = None
+    usual: str = ""             # the address in the file itself, also if the user chose another one
+    about: str = ""             # both as the file says it
+    icon: str = ""
 
 
 def about(data):
@@ -193,7 +198,7 @@ def about(data):
         if isinstance(part, ast.Assign) and isinstance(part.value, ast.Constant):
             for target in part.targets:
                 name, value = getattr(target, "id", ""), part.value.value
-                if name in ("name", "version", "needs", "update_url") and (
+                if name in ("name", "version", "needs", "update_url", "about", "icon") and (
                         type(value) is type(getattr(found, name))):
                     setattr(found, name, value)
     return found
@@ -201,6 +206,19 @@ def about(data):
 
 def _sha256(data):
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def update_address(text):
+    """The address for updates that the user typed. An empty text is the usual one. Raises ValueError if it cannot be."""
+    text = text.strip()
+    page = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)/(.+)", text)
+    text = f"https://raw.githubusercontent.com/{page[1]}/{page[2]}" if page else text       # not the page that shows it
+    if text:
+        try:
+            _check(text)
+        except ValueError:
+            raise ValueError("The address has to start with https:// and lead to the file itself.") from None
+    return text
 
 
 def _check(address):
@@ -249,7 +267,7 @@ def _look(state, old, known, deleted, debug):
     except Exception as error:
         debug(f"Did not look for a newer {state.file}: {type(error).__name__}: {error}")
         return _problem(error)
-    state.name = state.name or new.name
+    state.name, state.about, state.icon = state.name or new.name, state.about or new.about, state.icon or new.icon
     if old and new.version == now.version:
         seen = known[state.file] = [new.version, _sha256(data)]
     changed = bool(old) and _is_changed(seen, now, old)
@@ -263,7 +281,7 @@ def _look(state, old, known, deleted, debug):
                 "Not installed, version")
     said.append(f"{new.version} available")
     later = sites.place(new.update_url).origin
-    if old and later and later.lower() != sites.place(state.address).origin.lower():
+    if old and later and state.usual in ("", state.address) and later.lower() != sites.place(state.address).origin.lower():
         said.append(f"(later updates will come from {later})")
     return " ".join(said)
 
@@ -272,17 +290,24 @@ def _is_changed(seen, now, data):
     return bool(seen[1]) and seen[0] == now.version and seen[1] != _sha256(data)
 
 
-def check(folder, known, problems, online=True, debug=lambda text: None, newer=None):
+def check(folder, known, problems, online=True, debug=lambda text: None, newer=None, addresses=None):
     """The State of every file in the folder and of the default ones that are not there.
 
+    addresses has those that the user chose for updates, as {name of the file: address}.
     known has the version and sha256 of files as their makers wrote them. Gives the states, a remark
     and the new known. If something does not work, that is in the state, and debug hears about it.
     Nothing is changed.
     """
-    states, texts, known, remark, hidden = [], {}, dict(known), "", set()
+    states, texts, known, remark, hidden, addresses = [], {}, dict(known), "", set(), addresses or {}
+
+    def add(file, found, usual, status=""):
+        own = addresses.get(file, "")
+        states.append(State(file, found.name, found.version, own or usual, "" if own else status, about=found.about,
+                            icon=found.icon, usual=found.update_url))
+
     for name, path in sorted((newer or {}).items()):
-        found = about(path.read_bytes())
-        states.append(State(name, found.name, found.version, status="Came with this version of the app"))
+        texts[name] = path.read_bytes()
+        add(name, about(texts[name]), "", "Came with this version of the app")
     for path in sorted(Path(folder).glob("*.py")):
         if path.name in (newer or {}):
             continue
@@ -294,7 +319,7 @@ def check(folder, known, problems, online=True, debug=lambda text: None, newer=N
         found = about(data)
         texts[path.name] = data
         known.setdefault(path.name, [found.version, ""])
-        states.append(State(path.name, found.name, found.version, found.update_url))
+        add(path.name, found, found.update_url)
         if _is_changed(known[path.name], found, data):
             states[-1].status = "You changed this file"
     there = {state.file for state in states}

@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from threading import Event, Thread
 from time import monotonic
 
@@ -59,21 +59,62 @@ def _best(name, said, order):
     return max(winner, key=lambda entry: entry[2])
 
 
-def merge(group, book):
-    """One result of (site, Found) pairs about the same recording."""
+def merge(group, book, sure=()):
+    """One result of (site, Found) pairs about the same recording.
+
+    sure has the sites that can look for an ASIN. What others call the ASIN can be the one of Amazon, which has
+    another one for the same book, and other programs do not know that.
+    """
     group = sorted(group, key=lambda pair: -lookup.score(pair[1], book))
     order, first = [site for site, _ in group], group[0][1]
     choices, values = {}, {}
     for name in lookup.VALUES:
         said = [(found.values[name], site, lookup.score(found, book)) for site, found in group if found.values.get(name)]
         if said:
-            best = _best(name, said, order)
+            best = _best(name, name == "ASIN" and [entry for entry in said if entry[1] in sure] or said, order)
             values[name] = best[0]
             choices[name] = [(text, site) for text, site, _ in sorted(said, key=lambda entry: entry is not best)]
     pictured = next((found for _, found in group if found.cover), first)
     return Found(key=first.key, region=first.region, address=first.address, abridged=first.abridged,
+                 edition=first.edition if len(group) == 1 else "",
                  minutes=next((found.minutes for _, found in group if found.minutes), 0),
                  cover=pictured.cover, thumbnail=pictured.thumbnail, values=values, choices=choices, parts=list(group))
+
+
+@dataclass
+class Taste:
+    """From which site the user wants what, for all books. site is for everything that has no other one in fields, where
+    "cover" and "chapters" can be too. Without a site it is what fits best."""
+    site: str = ""
+    fields: dict = field(default_factory=dict)      # name of a field: name of a site
+
+    def site_of(self, name, sites):
+        """Which of these sites to take this from, or an empty text if none of them is preferred."""
+        return next((site for site in (self.fields.get(name), self.site) if site and site in sites), "")
+
+    def value(self, found, name):
+        """(text, site) of a field, of the preferred site if that has one."""
+        choices = found.choices.get(name) or []
+        site = self.site_of(name, [site for _, site in choices])
+        return next(((text, one) for text, one in choices if one == site), None) or (
+            choices[0] if choices else (found.values.get(name, ""), ""))
+
+    def cover(self, found):
+        """The same result with the cover of the preferred site."""
+        site = self.site_of("cover", [site for site, theirs in found.parts if theirs.cover])
+        theirs = next((theirs for one, theirs in found.parts if one == site), None)
+        return replace(found, cover=theirs.cover, thumbnail=theirs.thumbnail) if theirs else found
+
+    def chapters(self, found):
+        """The same result with the preferred site first, because the first one that has chapters counts."""
+        site = self.site_of("chapters", [site for site, _ in found.parts])
+        return replace(found, parts=sorted(found.parts, key=lambda pair: pair[0] != site)) if site else found
+
+    def choose(self, name, site):
+        """The user took this from that site."""
+        self.fields.pop(name, None)
+        if site != self.site:
+            self.fields[name] = site
 
 
 class Several(Source):
@@ -91,6 +132,7 @@ class Several(Source):
         super().__init__()
         self.possible = {source.name: source for source in sources if source.finds_books and source.is_ready()}
         self.problems = {}      # name of the site: why it did not answer the last search
+        self.said = {}          # name of the site: (how many books it found, by what) in the last search
         self.leave_out(left_out)
 
     def leave_out(self, names):
@@ -106,18 +148,23 @@ class Several(Source):
             place = self._region(source, region)
             if way:
                 known = not way.exact or way.exact in source.exact
-                return lookup.search(source, way, place, book, stop, fresh) if known else []
-            return lookup.find(source, book, place, stop, fresh)[1]
+                return way, lookup.search(source, way, place, book, stop, fresh) if known else []
+            return lookup.find(source, book, place, stop, fresh)
 
         answers, problems = self._all_at_once(one, stopped or Event())
         self.problems = problems
         if problems and not answers:
             raise lookup.LookupFailed("No site answered. " + " ".join(problems.values()))
-        pairs = [(site, found) for site in self.sources for found in answers.get(site, [])]
-        results = sorted((merge(group, book) for group in self._groups(pairs, book)),
+        answers = {site: answers[site] for site in self.sources if site in answers}
+        self.said = {site: (len(found), used.by if used and found else "") for site, (used, found) in answers.items()}
+        pairs = [(site, one) for site, (_, found) in answers.items() for one in found]
+        results = sorted((merge(group, book, self._sure()) for group in self._groups(pairs, book)),
                          key=lambda found: lookup.score(found, book), reverse=True)
         way = way or next(iter(lookup.searches(book, self)), None)
         return (way if results else None), results[:lookup.MOST_RESULTS]
+
+    def _sure(self):
+        return [name for name, source in self.sources.items() if "asin" in source.exact]
 
     def _all_at_once(self, ask, stopped):
         """(site: results, site: why there are none). Raises Stopped if the user does not want it any more."""
@@ -171,7 +218,7 @@ class Several(Source):
             group = list(pool.map(one, found.parts))
         kept = [group[0]]
         kept += [pair for pair in group[1:] if same_edition(kept[0][1], pair[1])]
-        return merge(kept, book)
+        return merge(kept, book, self._sure())
 
     def chapters_of(self, found, book, stopped):
         """The chapters of the first site that has some for this book."""

@@ -363,7 +363,7 @@ def test_covers_from_the_lookup_are_one_step(window, three, monkeypatch):  # noq
 
     window.table.selectAll()
     monkeypatch.setattr(app, "can_look_up", lambda *_: True)
-    monkeypatch.setattr(app, "LookupDialog", lambda *_: Found())
+    monkeypatch.setattr(app, "LookupDialog", lambda *_, **more: Found())
     window.look_up_cover()
     assert len(window.history.done) == 2 and all(row.book.new_cover for row in three)
     window.undo()

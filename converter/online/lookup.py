@@ -97,6 +97,7 @@ class Found:
     cover: str = ""             # the address of the picture
     thumbnail: str = ""         # of a small one, if there is one
     values: dict = field(default_factory=dict)      # one of VALUES: its text
+    edition: str = ""           # what tells it apart from other editions of the same book, in a few words
     # Only of the app itself, for results of several sites. See combine.py.
     choices: dict = field(default_factory=dict)     # one of VALUES: (text, site) pairs, the best one first
     parts: list = field(default_factory=list)       # (site, Found) pairs
@@ -144,7 +145,8 @@ class Source:
     version = 1                 # goes up with every change of the file
     needs = 1                   # the INTERFACE of the app that the file needs
     update_url = ""             # the https address where the newest version of the file is
-    about = ""                  # a short tooltip
+    about = ""                  # what the site has, in one short sentence
+    icon = ""                   # the https address of a small picture of the site, such as its favicon
     hosts = ()                  # the only places it may ask, such as "https://api.audnex.us"
     regions = {}                # code: name, if the user can choose between several stores
     per_minute = 60             # the most requests in a minute
@@ -455,6 +457,15 @@ class Web:
         raise LookupFailed(problem)
 
 
+def site_icon(address):
+    """The picture that a source has as its icon, or None. It is asked for without any other data."""
+    parts, place = urllib.parse.urlsplit(address), Source()
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    place.name, place.hosts = parts.hostname, (f"{parts.scheme}://{parts.netloc}",)
+    return Web(place).data(address, picture=True)
+
+
 def download_cover(source, found, stopped=None, small=False):
     if found.parts:
         return source.download_cover(found, stopped, small)
@@ -494,7 +505,7 @@ def _checked(source, found):
             _tell(source, f"left out {name}, because it is too long")
         elif text.strip():
             values[name] = text.replace("\0", "").strip()
-    for name in ("key", "region", "address", "cover", "thumbnail"):
+    for name in ("key", "region", "address", "cover", "thumbnail", "edition"):
         text = getattr(found, name)
         if not isinstance(text, str) or len(text) > LONGEST_TEXT:
             _tell(source, f"left out {name}, because it is no text or too long")

@@ -15,6 +15,7 @@ from test_app import wait, window  # noqa: F401
 from test_lookup import HOBBIT, make_book, server  # noqa: F401
 from test_lookup_dialog import cover, open_dialog, pictures, search  # noqa: F401
 from converter.audio.engine import OpusSettings
+from converter.books import settings
 from converter.online import lookup
 from converter.online.source_files import State
 from converter.window import app, theme
@@ -93,7 +94,8 @@ def test_sources_window(switch):
     same_after_a_switch(switch, make)
 
 
-def test_lookup_window(switch, server, pictures):  # noqa: F811
+def test_lookup_window(switch, server, pictures, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(settings, "store", None)        # nor the dividers of the window before
     def make():
         server.answers = [(200, {}, [HOBBIT]), (404, {}, {})]
         lookup._answers.clear()

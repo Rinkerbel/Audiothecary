@@ -7,7 +7,8 @@ import threading
 import time
 
 import pytest
-from PySide6.QtWidgets import QLineEdit, QPushButton
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit
 
 from converter.books.fields import default_fields
 from converter.online import combine, lookup, source_files
@@ -16,7 +17,8 @@ from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, 
 from converter.window import app
 from converter.window.batch_dialog import BatchDialog
 from converter.window.chapter_editor import ChapterEditor
-from converter.window.lookup_dialog import FROM, NEW, LookupDialog, Online
+from converter.window.dialogs import TagEditor
+from converter.window.lookup_dialog import FROM, NEW, TICK, Choice, LookupDialog, Online
 from converter.window.names_online import NamesOnline
 from converter.window.source_dialog import OptionsDialog, SourcesDialog
 from sources import audiosilo, hardcover, openlibrary, ranobedb
@@ -106,17 +108,26 @@ def test_hardcover():
                 "audio_seconds": 39180, "genres": ["Science Fiction"], "isbns": ["9780553418026"],
                 "featured_series": {"position": 1.0, "series": {"name": "The Martian"}},
                 "image": {"url": "https://assets.hardcover.app/a.jpg"}}
-    editions = [{"audio_seconds": 39600, "asin": "B2", "contributions": []},
-                {"audio_seconds": 39180, "asin": "B00B5HZGUG", "publisher": {"name": "Podium"}, "language": {"language": "English"},
-                 "contributions": [{"contribution": None, "author": {"name": "Andy Weir"}},
-                                   {"contribution": "Narrator", "author": {"name": "R.C. Bray"}}]}]
-    web = Answers(Search={"data": {"search": {"results": {"hits": [{"document": document}]}}}},
+    podium = {"id": 1, "book_id": 427, "title": "The Martian", "audio_seconds": 39180, "asin": "B00B5HZGUG",
+              "isbn_13": "9780553418026", "publisher": {"name": "Podium"}, "language": {"language": "English"},
+              "release_date": "2013-03-22", "edition_format": "Audible Audio", "contributions": [
+                  {"contribution": None, "author": {"name": "Andy Weir"}},
+                  {"contribution": "Narrator", "author": {"name": "R.C. Bray"}}]}
+    editions = [podium, {**podium, "id": 2}, {"id": 3, "book_id": 427, "audio_seconds": 39600, "asin": "B2", "contributions": []}]
+    other = {"id": 5, "title": "The Martian Chronicles", "release_date": "1950"}
+    web = Answers(Search={"data": {"search": {"results": {"hits": [{"document": document}, {"document": other}]}}}},
                   Editions={"data": {"editions": editions}})
-    found, = source.search(way, "", web)
-    assert web.headers == [{"Authorization": "Bearer made-up"}] and "made-up" not in str(web.asked)
-    assert (found.minutes, found.values["part"], found.values["series"]) == (653, "1", "The Martian")
-    full = lookup._checked(source, source.details(found, web))
-    assert (full.values["narrator"], full.values["ASIN"], full.values["author"]) == ("R.C. Bray", "B00B5HZGUG", "Andy Weir")
+    results = [lookup._checked(source, found) for found in source.search(way, "", web)]
+    assert web.headers[0] == {"Authorization": "Bearer made-up"} and "made-up" not in str(web.asked)
+    assert web.asked[1][1]["variables"] == {"books": [427, 5]}
+    bray, second, chronicles = results              # the same edition twice is one, and a book without any is there itself
+    assert (bray.minutes, bray.values["part"], bray.values["series"]) == (653, "1", "The Martian")
+    assert (bray.values["narrator"], bray.values["ASIN"], bray.values["author"]) == ("R.C. Bray", "B00B5HZGUG", "Andy Weir")
+    assert bray.edition == "Audible Audio, Podium, 2013" and bray.cover == second.cover == document["image"]["url"]
+    assert (second.minutes, second.values["ASIN"]) == (660, "B2") and "ISBN" not in second.values and not second.edition
+    assert chronicles.values["DATE"] == "1950"
+    found, _ = source.search(Search("ISBN", "9780553418026", "isbn"), "", web)
+    assert found.values["ASIN"] == "B00B5HZGUG"
     with pytest.raises(LookupFailed, match="not allowed"):
         source.search(way, "", Answers(Search={"errors": [{"message": "not allowed"}]}))
 
@@ -163,10 +174,43 @@ def test_the_settings_of_a_source(window, tmp_path):
     sources = SourcesDialog(window, sources=lambda: {"Hardcover": source, "X": Source()})
     sources.asks_options.connect(asked.append)
     sources.show_states(states)
-    buttons = sources.table.findChildren(QPushButton)
-    assert len(buttons) == 1
-    buttons[0].click()
-    assert asked == [source]
+    assert ["settings" in card.status.text() for card in sources.cards] == [True, False]
+    sources.cards[0].options.click()
+    assert asked == [states[0]]
+
+
+def test_cards_of_the_sources(window, cover, monkeypatch):  # noqa: F811
+    """They have the picture of the site, or a letter, and fill the width of the window."""
+    asked = []
+
+    def answer(address):
+        asked.append(address)
+        if "gone" in address:
+            raise OSError("away")
+        return cover if isinstance(cover, bytes) else cover.read_bytes()
+    monkeypatch.setattr(lookup, "site_icon", answer)
+    states = [source_files.State(f"{n}.py", n, 1, about="Has books.", icon=f"https://{n}.test/icon.png")
+              for n in ("here", "gone", "third")]
+    dialog = SourcesDialog(window)
+    dialog.show_states(states)
+    dialog.show_states(states)                          # they are asked for once
+    wait(lambda: not dialog.cards[0].picture.picture.isNull() and not dialog.cards[2].picture.picture.isNull())
+    assert dialog.cards[1].picture.picture.isNull() and len(asked) == 3
+    assert dialog.cards[0].about.text() == "Has books."
+
+    def places():
+        return [dialog.grid.getItemPosition(dialog.grid.indexOf(card))[:2] for card in dialog.cards]
+    dialog.show()
+    dialog.resize(1000, 500)
+    assert places() == [(0, 0), (0, 1), (0, 2)]
+    dialog.resize(640, 500)
+    assert places() == [(0, 0), (0, 1), (1, 0)] and not dialog.grab().isNull()
+    dialog.reject()
+
+
+def test_only_a_picture_from_an_https_address():
+    assert lookup.site_icon("") is None and lookup.site_icon("http://x.test/icon.png") is None
+    assert lookup.site_icon("file:///c:/icon.png") is None
 
 
 # ---------------------------------------------------------------- several sites
@@ -265,13 +309,148 @@ def test_the_window_offers_the_values_of_all_sites(window):
     assert dialog.place.itemText(0) == "Several sites" and not dialog.values.isColumnHidden(FROM)
     row = next(r for r in range(dialog.values.rowCount()) if dialog._field(r).name == "PUBLISHER")
     choices = dialog.values.item(row, FROM).data(256)
-    assert dialog.values.item(row, FROM).text() == "One ▾"
+    assert [dialog.values.cellWidget(r, FROM).text() for r in range(dialog.values.rowCount())] == ["One ▾"] * 4
     dialog._choose_other(row, "Other", "Two", choices)
-    assert dialog.ticked()["PUBLISHER"] == "Other" and dialog.values.item(row, FROM).text() == "Two ▾"
+    assert dialog.ticked()["PUBLISHER"] == "Other" and dialog.values.cellWidget(row, FROM).text() == "Two ▾"
     dialog.place.setCurrentIndex(1)
     wait(lambda: dialog.values.rowCount() > 0 and not dialog.waiting)
     assert dialog.values.isColumnHidden(FROM) and dialog.values.item(row, NEW).text()
     dialog.reject()
+
+
+def series(count=3):
+    books = []
+    for number in range(1, count + 1):
+        books.append(make_book(f"{number}.m4b", 600 * 60, title=f"The Tale, Vol. {number}", author="A Writer", narrator="R Eader"))
+    return books
+
+
+class Volumes(Site):
+    """Knows every volume, with values of its own."""
+
+    def search(self, way, region, web):
+        number = lookup.volume(way.text)
+        return [Found(f"{self.name}{number}", minutes=600, cover=f"https://x.test/{self.name}.jpg", values={
+            **TALE, "title": f"The Tale, Vol. {number}", "part": number, "PUBLISHER": f"{self.name} House", "series": self.name})]
+
+
+def looking(window, books, *sites, **more):
+    online = Online(sources={s.name: s for s in sites}, source="Several sites")
+    dialog = LookupDialog(books, default_fields(), online, window, **more)
+    dialog.show()
+    ready(dialog)
+    return dialog
+
+
+def ready(dialog):
+    wait(lambda: not dialog.searching and dialog.values.rowCount() > 0 and not dialog.waiting)
+
+
+def found_in(dialog, name):
+    row = next(r for r in range(dialog.values.rowCount()) if dialog._field(r).name == name)
+    return row, dialog.values.item(row, NEW).text(), dialog.values.cellWidget(row, FROM).text()
+
+
+@pytest.fixture
+def no_pictures(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lookup, "download_cover",
+                        lambda source, found, stopped=None, small=False: asked.append(found.cover) if not small else None)
+    return asked
+
+
+def test_the_chosen_site_is_remembered_for_the_next_book(window, no_pictures):
+    dialog = looking(window, series(), Volumes("One"), Volumes("Two"))
+    assert dialog.found.isColumnHidden(7) is False and dialog.found.item(0, 7).text() == "One, Two"
+    assert "One: 1 by title and author, Two: 1 by title" in dialog.status.text()
+    row, text, site = found_in(dialog, "PUBLISHER")
+    assert (text, site) == ("One House", "One ▾")
+    dialog._choose_other(row, "Two House", "Two", dialog.values.item(row, FROM).data(256))
+    dialog.go_to(1)
+    ready(dialog)
+    assert found_in(dialog, "PUBLISHER")[1:] == ("Two House", "Two ▾") and found_in(dialog, "series")[1] == "One"
+    # Another one for this book only, which is still there after going back and forth.
+    row = found_in(dialog, "series")[0]
+    dialog._choose_other(row, "Two", "Two", dialog.values.item(row, FROM).data(256))
+    dialog.go_to(0)
+    ready(dialog)
+    assert found_in(dialog, "series")[1:] == ("One", "One ▾")       # as it was left
+    dialog.go_to(1)
+    ready(dialog)
+    assert found_in(dialog, "series")[1:] == ("Two", "Two ▾")
+    assert dialog.forget.text() == "Forget 2 other choices"
+    dialog.forget.click()
+    assert found_in(dialog, "PUBLISHER")[1] == "One House" and not dialog.online.taste.fields
+    # Everything from one site, also the cover.
+    dialog.prefer.setCurrentIndex(dialog.prefer.findData("Two"))
+    dialog._prefer("Two")
+    assert found_in(dialog, "PUBLISHER")[1] == "Two House" and found_in(dialog, "series")[1] == "Two"
+    assert dialog.cover_from.currentData() == "Two"
+    wait(lambda: no_pictures and no_pictures[-1] == "https://x.test/Two.jpg")
+    dialog.go_to(2)
+    ready(dialog)
+    assert found_in(dialog, "PUBLISHER")[1] == "Two House" and dialog.prefer.currentData() == "Two"
+    dialog.reject()
+
+
+def test_the_asin_of_audible_counts():
+    amazon, audible = Site("Shop", (600, {**TALE, "ASIN": "B000AMAZON"})), Site("Store", (600, {**TALE, "ASIN": "B0000SOUND"}))
+    audible.exact = ("asin",)
+    found, = lookup.find(Several([amazon, audible]), book(), "")[1]
+    assert found.values["ASIN"] == "B0000SOUND" and ("B000AMAZON", "Shop") in found.choices["ASIN"]
+
+
+def test_going_on_from_a_single_book(window, no_pictures):
+    books = series()
+    dialog = looking(window, books[1:2], Volumes("One"), Volumes("Two"), around=(books, 1))
+    assert dialog.heading.text().startswith("Book 2 of 3: The Tale, Vol. 2") and dialog.skip.isHidden() and dialog.at_once.isHidden()
+    assert dialog.back.isEnabled() and dialog.next.isEnabled() and not dialog.finish.isEnabled()
+    dialog.use_next.click()
+    ready(dialog)
+    assert dialog.at == 2 and not dialog.next.isEnabled() and dialog.finish.isEnabled()
+    dialog.back.click()
+    dialog.back.click()
+    ready(dialog)
+    dialog.use.click()                  # this is all
+    assert dialog.result() and sorted(dialog.chosen) == [0, 1]
+
+
+def test_other_books_from_the_tag_editor(window, monkeypatch):
+    books, saved = series(), []
+    editor = TagEditor([books[1]], window, in_list=books, lookup=Online(sources={"One": Site("One")}))
+    editor.saved.connect(lambda those: saved.extend(those))
+
+    def run(self):
+        self.chosen = {1: Choice({"PUBLISHER": "Mine"}), 2: Choice({"PUBLISHER": "Next"})}
+        return True
+    monkeypatch.setattr(LookupDialog, "exec", run)
+    monkeypatch.setattr(LookupDialog, "_start", lambda *_: None)
+    editor.look_up()
+    assert saved == [books[2]] and books[2].get("PUBLISHER") == "Next" and not books[1].get("PUBLISHER")
+    assert editor.fields["PUBLISHER"].text() == "Mine" and "1 book besides this one" in editor.note.text()
+    editor.reject()
+
+
+@pytest.mark.parametrize("own, chosen", [
+    ([(0, "1"), (1000, "2"), (2000, "3")], (["1", "Middle", "3"], None)),
+    ([], (["Middle", "End"], [0, 2000]))])
+def test_only_some_of_the_chapters(window, no_pictures, own, chosen):
+    """Those of a book keep their names without a tick. For a book without chapters, they are left out."""
+    mine = book()
+    mine.set_chapters(own)
+    named = ChapterList([0, 1000, 2000], ["Start", "Middle", "End"], length=36000)
+    dialog = looking(window, [mine], Site("One", (600, TALE), chapters=named), Site("Two", (600, TALE)))
+    assert dialog.names_table.rowCount() == 3 and dialog.chapters.isChecked()
+    dialog.all_names.click()
+    assert not dialog.chapters.isChecked()
+    dialog.names_table.item(1, TICK).setCheckState(Qt.Checked)
+    if not own:
+        dialog.names_table.item(2, TICK).setCheckState(Qt.Checked)
+    assert dialog.chapters.isChecked() and dialog.all_names.checkState() == Qt.PartiallyChecked
+    dialog.use.click()
+    assert (dialog.chosen[0].chapters, dialog.chosen[0].starts) == chosen
+    dialog.chosen[0].use_chapters(mine)
+    assert mine.chapter_names == chosen[0]
 
 
 def test_all_clear_matches(window):
@@ -297,6 +476,69 @@ def test_all_clear_matches_from_the_lookup(window, monkeypatch):
     monkeypatch.setattr(BatchDialog, "exec", run)
     dialog.at_once.click()
     assert [choice.values for choice in dialog.chosen.values()] == [{"PUBLISHER": "Pod"}] * 2 and dialog.result()
+
+
+def batch(window, books, *sites, **more):
+    dialog = BatchDialog(books, default_fields(), Several(sites), "", window, **more)
+    wait(lambda: not dialog.running)
+    return dialog
+
+
+def choose(box, data):
+    box.setCurrentIndex(box.findData(data))
+    box.activated.emit(box.currentIndex())
+
+
+def test_rules_for_all_clear_matches(window, no_pictures, cover):  # noqa: F811
+    books, rules, taste = series(), {}, combine.Taste()
+    books[1].set("PUBLISHER", "Mine")
+    dialog = batch(window, books, Volumes("One"), Volumes("Two"), rules=rules, taste=taste)
+    table, row_of = dialog.rules_table, lambda name: dialog.rules_table.names.index(name)
+    publisher = lambda: [offer.values.get("PUBLISHER") for _, offer in sorted(dialog.offers.items())]
+    assert publisher() == ["One House", None, "One House"] and "Only empty" in dialog.note.text()
+    # Nothing is asked again for another choice.
+    choose(table.when[row_of("PUBLISHER")], "always")
+    assert publisher() == ["One House"] * 3 and "Replaces what is there: Publisher." == dialog.note.text()
+    assert table.when[0].currentIndex() == -1           # not the same for all
+    choose(table.where[row_of("PUBLISHER")], "Two")
+    assert publisher() == ["Two House"] * 3 and taste.fields == {"PUBLISHER": "Two"}
+    dialog.table.selectRow(1)
+    lines = [[dialog.changes.item(row, column).text() for column in range(4)] for row in range(dialog.changes.rowCount())]
+    assert ["Publisher", "Mine", "Two House", "Two"] in lines and ["Cover", "", "New cover", "One"] in lines
+    # A tick that the user took away stays away.
+    dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
+    choose(table.when[row_of("PUBLISHER")], "never")
+    assert publisher() == [None] * 3 and list(dialog.taken()) == [1, 2]
+    choose(table.when[0], "never")
+    assert not dialog.taken() and not dialog.box.button(dialog.box.StandardButton.Ok).isEnabled()
+    choose(table.when[row_of("cover")], "empty")
+    choose(table.where[0], "Two")
+    assert not taste.fields and taste.site == "Two" and rules["PUBLISHER"] == "never"
+    # Only the covers that are used are loaded, and only at the end.
+    before = len(no_pictures)
+    dialog.accept()
+    wait(lambda: dialog.result())
+    assert no_pictures[before:] == ["https://x.test/Two.jpg"] * 2
+    dialog._use_usual()
+    assert not rules and not taste.site
+
+
+def test_covers_and_chapters_of_all_clear_matches(window, monkeypatch, cover):  # noqa: F811
+    monkeypatch.setattr(lookup, "download_cover", lambda *_: cover if isinstance(cover, bytes) else cover.read_bytes())
+    books = series(2)
+    books[0].set_chapters([(0, "1"), (1000, "2")])
+    books[1].set_chapters([(0, "Real"), (1000, "Names")])
+    named = lambda *names: ChapterList([0, 1000], list(names), length=36000)
+    one, two = Volumes("One", chapters=named("A", "B")), Volumes("Two", chapters=named("C", "D"))
+    dialog = batch(window, books, one, two)
+    names = lambda: [offer.chapters and offer.chapters.names for _, offer in sorted(dialog.offers.items())]
+    assert names() == [["A", "B"], None]        # only instead of numbers
+    choose(dialog.rules_table.where[-1], "Two")
+    choose(dialog.rules_table.when[-1], "always")
+    assert names() == [["C", "D"]] * 2
+    dialog.accept()
+    wait(lambda: dialog.result())
+    assert [bool(cover) for _, cover, _ in dialog.taken().values()] == [True, True]
 
 
 class Paper(Source):
@@ -347,4 +589,12 @@ def test_the_chosen_sites_are_remembered(window):
     window.lookup.left_out = {"Two", "One"}
     window._remember_lookup()
     assert window.store.value("Lookup/left_out") == "One|Two"
+    window.lookup.rules["GENRE"] = "never"
+    window.lookup.taste = combine.Taste("One", {"cover": "Two"})
+    window._remember_lookup()
+    again = app.Window(window.store)
+    assert again.lookup.rules == {"GENRE": "never"} and again.lookup.taste == window.lookup.taste
+    window.store.setValue("Lookup/taste", '{"site": 3, "fields": [1]}')
+    assert window._stored_taste() == combine.Taste()
+    again.deleteLater()
     assert set(Several([Site("One"), Site("Two")], {"One", "Two"}).sources) == {"One", "Two"}

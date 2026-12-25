@@ -30,11 +30,12 @@ def _name(entry):
 
 class OpenLibrary(Source):
     name = "Open Library"
-    version = 1
+    version = 2
     needs = 2
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/openlibrary.py")
     about = "Chapter names of some printed books"
+    icon = "https://openlibrary.org/static/images/openlibrary-128x128.png"
     hosts = (ADDRESS,)
     finds_books = False
     has_names = True

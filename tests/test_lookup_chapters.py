@@ -58,7 +58,7 @@ def test_estimated_times(server, pictures, tmp_path, more, words, starts):  # no
     assert f"Your book is {words} than the one of Audnexus" in dialog.names_note.text()
     assert dialog.chapters.isEnabled() and not dialog.chapters.isChecked()
     assert dialog.names.starts == starts and starts[-1] < book.duration
-    dialog.chapters.setChecked(True)
+    dialog.chapters.click()
     dialog.use.click()
     wait(lambda: not dialog.isVisible())
     dialog.chosen[0].use_chapters(book)
@@ -93,7 +93,7 @@ def test_a_book_with_other_chapters(server, pictures, own):  # noqa: F811
 def test_back_and_next_keep_the_choice(server, pictures):  # noqa: F811
     answers(server, 1, 2)
     dialog = looked_up(book_of(THEIRS + 192), book_of(THEIRS - 190, name="y.m4b"))
-    dialog.chapters.setChecked(True)
+    dialog.chapters.click()
     dialog._edit_name(1, "My name")
     dialog.go_to(1)
     wait(lambda: not dialog.searching and dialog.names.names)
@@ -110,7 +110,7 @@ def test_from_the_tag_editor(window, server, pictures, monkeypatch):  # noqa: F8
     answers(server)
     book = book_of(THEIRS + 192)
     dialog = looked_up(book)
-    dialog.chapters.setChecked(True)
+    dialog.chapters.click()
     dialog.use.click()
     wait(lambda: not dialog.isVisible())
     editor = TagEditor([book], window)

@@ -34,11 +34,12 @@ def _people(editions, role, language):
 
 class RanobeDB(Source):
     name = "RanobeDB"
-    version = 1
+    version = 2
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/voice-converter/main/"
                   "sources/ranobedb.py")
     about = "Light novels, with their narrators and series"
+    icon = "https://ranobedb.org/favicon.png"
     hosts = (ADDRESS, COVERS)
     exact = ()
     by_people = False
