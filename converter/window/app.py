@@ -38,7 +38,7 @@ from converter.books.edits import COVERS, EditStore
 from converter.books.history import History
 from converter.books import library, together
 from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
-from converter.books.made import MadeStore
+from converter.books.made import MadeStore, TaggedStore
 from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
@@ -62,7 +62,7 @@ from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
 from converter.window.snap_dialog import SnapDialog
 from converter.window.source_dialog import OptionsDialog, SourcesButton, SourcesDialog, news, open_sources
-from converter.window.table import FINISHED, MISSING, BookModel, BookTable, Row, clock
+from converter.window.table import COPIED, FINISHED, MISSING, BookModel, BookTable, Row, clock
 from converter.window.table import UPDATED as TAGS_UPDATED
 from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
@@ -73,7 +73,7 @@ from converter.window.work import Soon, Work
 NAME = "Audiothecary"
 TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
-UPDATED, SAME, OTHER, FAILED, ONLY_NAME = "updated", "same", "other length", "failed", "only its name"
+UPDATED, SAME, OTHER, FAILED, ONLY_NAME, NEW_COPY = "updated", "same", "other length", "failed", "only its name", "new copy"
 UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
 # Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
 PHONE = {True: "phone or media device", False: "phone, media device or another program"}
@@ -182,6 +182,7 @@ class Window(QMainWindow):
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         kept_pauses.folder = folder / "pauses"
         self.edits, self.made, self.library = EditStore(folder), MadeStore(folder), Library(folder)
+        self.tagged = TaggedStore(folder)
         self.written = WrittenStore(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
         self.newly_read, self.just_seen, self.looking = [], [], Soon(self)
@@ -189,7 +190,7 @@ class Window(QMainWindow):
         # What the window asks of the disk, each kind by itself.
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
         self.naming, self.renaming = Soon(self), False      # see _names_back
-        self.renames, self.own_files, self.new_places, self.rename_batch = {}, set(), {}, None      # of the job, see _start_with
+        self.renames, self.own_files, self.copying, self.new_places, self.rename_batch = {}, set(), {}, {}, None      # of the job, see _start_with
         self.places = {}            # row: engine.Place, as of the last look
         self.adding = None          # see Adding
         self.phone_jobs, self.phone_asking, self.phone_threads = [], False, []      # see _bring_over
@@ -924,12 +925,14 @@ class Window(QMainWindow):
         """Everything that is known about it goes along."""
         places = dict(zip(old.originals, new.originals))
         row = next((row for row in self.rows if row.book.originals == old.originals), None)
-        target = self.made.target(old)
+        target, copied = self.made.target(old), self.tagged.target(old)
         self.edits.move(old, new)
         self._remember_joins(self.joins.move, places)
         self._in_library(lambda: self.library.move(places))
         if target:
             self.made.remember(new, target)
+        if copied:
+            self.tagged.remember(new, copied)
         self.just_seen += self._saw([new])      # with its edits
         journal.say(f"{old.path} is now {new.path}")
         if row:
@@ -1130,7 +1133,8 @@ class Window(QMainWindow):
                 first = Path(paths[0])
                 output = str((first if first.is_dir() else first.parent) / engine.OUTPUT_FOLDER)
                 say("output", output)
-            books = engine.find_books(paths, naming.OutputFolder(output).root, tell, self.made.is_beside)
+            books = engine.find_books(paths, naming.OutputFolder(output).root, tell,
+                                      lambda path: self.made.is_beside(path) or self.tagged.is_of(path))
             say("searched", None)
             searched = True
             for path, subfolder in books:
@@ -1344,7 +1348,7 @@ class Window(QMainWindow):
         elif row.status == MISSING:
             row.status, row.detail = "Ready", ""
             if row.saved:
-                row.status = "Tags changed" if row.has_unsaved_edits() else "Done"
+                row.status = "Tags changed" if row.has_unsaved_edits() else row.settled
         return before != (row.status, row.detail)
 
     def event(self, event):
@@ -1365,8 +1369,8 @@ class Window(QMainWindow):
         if not self.reading:
             self._all_read()
         if not found:
-            self.left.setText("There were no audiobooks in what you added. Folders named Converted "
-                              "are left out.")
+            self.left.setText("There were no audiobooks in what you added. Folders named Converted are left out, and "
+                              "copies that the app made of books that are still there.")
 
     def _all_read(self):
         self._adding_ended()
@@ -1422,11 +1426,12 @@ class Window(QMainWindow):
         for row in rows:
             if row.status in FINISHED and row.saved is not None and row.has_unsaved_edits():
                 row.status = "Tags changed"
-                row.detail = "Update tags writes them into the converted book. The audio stays as it is."
+                row.detail = (f"Update tags writes them into the {'converted book' if row.there else 'copy'}. The audio stays "
+                              "as it is.")
             elif row.status == TAGS_UPDATED and row.saved is None and row.book.is_edited():
                 row.status, row.detail = "Ready", ""
             elif row.status == "Tags changed" and not row.has_unsaved_edits():
-                row.status, row.detail = "Done", ""
+                row.status, row.detail = row.settled, ""
         self.model.refresh()
         self._selection_changed()
 
@@ -2204,8 +2209,9 @@ class Window(QMainWindow):
         add("Show in Explorer" if sys.platform == "win32" else "Show in folder",
             lambda: self._reveal(rows[0].book.originals[0]), one and there, True)
         place = self.places.get(rows[0]) if one and not self.output_away else None
-        add("Show converted file", lambda: self._reveal(place.target),
-            place and place.size and not place.is_original, True)
+        converted = place and place.size and not place.is_original
+        add("Show converted file" if converted or not (place and place.copy) else "Show copy with the new tags",
+            lambda: self._reveal(place.target if converted else place.copy), converted or place and place.copy, True)
         menu.addSeparator()
         add("Remove from list\tDel", self._remove_selected, rows)
         add("Remove missing books", self._remove_missing, any(row.status == MISSING for row in self.rows))
@@ -2275,14 +2281,14 @@ class Window(QMainWindow):
             return "There are no books yet." if not self.reading else "Wait until all files are read."
         if self.also_rename.isChecked() and any(row.status != MISSING and engine.can_hold_tags(row.book) for row in rows):
             return ""
-        if not any(row.status != MISSING and (row.there or self._has_own_edits(row)) for row in rows):
+        if not any(row.status != MISSING and (row.there or row.copied or self._has_own_edits(row)) for row in rows):
             return ("There is nothing to update: no book has a converted file, and no .m4b, .m4a, .mp4 or "
                     ".opus file was edited.")
         return ""
 
     @staticmethod
     def _has_own_edits(row):
-        """Whether there are edits that can be written into the file of the book itself."""
+        """Whether there are edits that can be written into the file of the book itself, or a copy of it."""
         return engine.can_hold_tags(row.book) and row.book.is_edited()
 
     def _where(self):
@@ -2308,7 +2314,7 @@ class Window(QMainWindow):
         self.about_place.setVisible(not in_folder)
         self.about_place.setText(f"The new files get{engine.BESIDE} in their names."
                                  if self._where() == engine.NEXT_TO else
-                                 "The originals go to the recycle bin.")
+                                 "The originals go to the recycle bin. Update tags changes them.")
         self._show_example()
 
     def _show_example(self):
@@ -2337,11 +2343,13 @@ class Window(QMainWindow):
             return              # once, when all of them are read
         self.targets.ask(self._ask_targets(), self._show_targets)
 
-    def _ask_targets(self, again=None):
-        """A question for Soon. Gives {row: engine.Place}."""
+    def _ask_targets(self, again=None, copies="known"):
+        """A question for Soon. Gives {row: engine.Place}. With "all" copies, also where a new copy would go."""
         rows, plan = self._plan(again)
         books, originals = [row.book for row in rows], self._originals()
-        return lambda: dict(zip(rows, engine.look_at_targets(books, originals, plan)))
+        if not rows or self._where() == engine.REPLACE or copies == "known" and not self.tagged.targets:
+            return lambda: dict(zip(rows, engine.look_at_targets(books, originals, plan)))
+        return lambda: dict(zip(rows, engine.look_at_targets(books, originals, plan, lambda: plan(copying=copies), self.tagged)))
 
     def _show_targets(self, places, problem):
         if problem or self.running or self.renaming or self.unchecked or self.output_away:
@@ -2358,6 +2366,13 @@ class Window(QMainWindow):
             in_place = self._where() == engine.REPLACE and engine.is_converted(row.book, self.settings)
             size = place.size if place and (in_place or not place.is_original) else 0
             row.there = bool(size) and not in_place
+            copied = place.copy if place and not row.there else None
+            if row.copied != copied:
+                if not row.made:
+                    row.saved = None
+                    if row.status in (COPIED, "Tags changed"):
+                        row.status, row.detail = "Ready", ""
+                row.copied = copied
             if row.made and row.made[0] != target:
                 row.made = row.saved = None
                 if row.status != MISSING:
@@ -2368,6 +2383,12 @@ class Window(QMainWindow):
                               else f"Already there: {target}")
             if row.there and row.saved is None and (written := self.written.of(row.book, target)):
                 row.made, row.saved = row.made or (target, None), written
+            if copied and row.saved is None:
+                row.saved = self.written.of(row.book, copied)
+            if copied and row.status == "Ready":
+                row.status, row.detail = COPIED, f"The copy with the tags is {copied}. The book is not converted."
+                if row.saved and row.has_unsaved_edits():
+                    row.status, row.detail = "Tags changed", "Update tags writes them into the copy. The audio stays as it is."
             # A file that will be replaced only tells the new size if it was made the same way.
             same = not self.replace.isChecked() or row.made == self._made_with(target)
             row.new_size = size if same else 0
@@ -2393,7 +2414,17 @@ class Window(QMainWindow):
         self.update_button.setEnabled(not why)
         self.update_button.setToolTip(widgets.wrap(
             "" if not self._is_ready() else
-            why or "Writes the tags without converting the books again."))
+            why or self._about_update()))
+
+    def _about_update(self):
+        """What Update tags does with what is chosen under Save to, as a tooltip."""
+        if self._where() == engine.REPLACE:
+            return ("Writes the tags into the original files themselves. Books without edits are left out, and other files "
+                    "than .m4b, .m4a, .mp4 and .opus.")
+        where = "next to the original" if self._where() == engine.NEXT_TO else "in the output folder"
+        return (f"Writes the tags into the converted book, or into a copy {where} if there is none. Originals stay as they "
+                "are. Books without edits are left out, and those that are not converted if they are not .m4b, .m4a, .mp4 or "
+                ".opus files.")
 
     def _is_ready(self):
         return bool(not self.running and not self.renaming and self.rows and self.tools and not self.reading)
@@ -2501,8 +2532,8 @@ class Window(QMainWindow):
         rows = [row for row in self.rows
                 if row.status != MISSING or self._where() == engine.FOLDER]
         about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
-                 self.made, again, place.of if place.levels else None)
-        return rows, lambda: engine.plan_targets(*about)
+                 self.made, again, place.of if place.levels else None, self.tagged)
+        return rows, lambda copying=None: engine.plan_targets(*about, copying)
 
     def convert_selected(self):
         if not self.running:
@@ -2541,7 +2572,7 @@ class Window(QMainWindow):
                     else:
                         self._start_with(still, places, chosen, update)
         choices = self._choices()
-        self.starting.ask(self._ask_targets(False if update else None), then)
+        self.starting.ask(self._ask_targets(False, "all") if update else self._ask_targets(), then)
         if self.starting.busy:
             self.left.setText("Looking at the files…")
 
@@ -2556,7 +2587,7 @@ class Window(QMainWindow):
                 match = re.search(r" \((?:Audiothecary|Opus|AAC)\)$", place.target.stem)
                 beside = match and place.target.parent == row.book.originals[0].parent
                 items[row] = renaming.Item(row.book, place.target, match[0] if beside else "")
-            elif engine.can_hold_tags(row.book):
+            elif self._where() == engine.REPLACE and engine.can_hold_tags(row.book):
                 items[row] = renaming.Item(row.book, row.book.path)
         if not items:
             self._start_with(rows, places, chosen, True)
@@ -2589,13 +2620,24 @@ class Window(QMainWindow):
             return
         self.job, self.left_out, self.updating = [], 0, update
         self.not_converted = self.no_edits = 0
-        self.outcome, self.renames, self.own_files, self.new_places = {}, renames or {}, set(), {}
+        # copying has the books whose tags go into a copy, and whether there is one already.
+        self.outcome, self.renames, self.own_files, self.copying, self.new_places = {}, renames or {}, set(), {}, {}
+        if update and self._where() != engine.REPLACE and not targets and any(row.status != MISSING for row in rows):
+            MessageBox.information(self, NAME, "Choose an output folder first.")
+            return
         self.rename_batch = object()
         for row in rows:
             target, place = targets.get(row), places.get(row)
             if update and row.status != MISSING:
-                if not (place and place.size and not place.is_original):
-                    # There is no converted file, so it is about the file of the book itself.
+                converted = place and place.size and not place.is_original
+                if not converted and self._where() != engine.REPLACE:
+                    # The original never changes, so a copy of it gets the tags.
+                    wanted = engine.can_hold_tags(row.book) and (row.book.is_edited() or place.copy)
+                    target = place.copy_to if wanted else None
+                    if target:
+                        self.copying[row] = bool(place.copy)
+                elif not converted:
+                    # The originals are to be replaced, so it is about the file of the book itself.
                     new_name = row in self.renames and (self.renames[row].moves or self.renames[row].why)
                     target = row.book.path if self._has_own_edits(row) or new_name else None
                     if target:
@@ -2640,6 +2682,12 @@ class Window(QMainWindow):
             self.left.setText("Nothing to do." + self._say_left_out() if self.left_out else
                               "Nothing to do. These books are already converted.")
             return
+        if self.own_files and not renames and not self._may_change():
+            for row, _, _ in self.job:
+                row.status = self.outcome[row]
+            self.job = []
+            self._refresh()
+            return
         if replacing and not self._may_replace():
             for row, _, _ in self.job:
                 row.status = "Tags changed" if row.saved and row.has_unsaved_edits() else "Ready"
@@ -2676,6 +2724,15 @@ class Window(QMainWindow):
             MessageBox.Yes | MessageBox.No, MessageBox.No)
         return answer == MessageBox.Yes
 
+    def _may_change(self):
+        """Update tags is about to write into originals."""
+        count = len(self.own_files)
+        answer = MessageBox.question(
+            self, NAME, f"Write the tags into {'1 original file' if count == 1 else f'{count} original files'}? "
+                        "The app keeps no copy of the old tags.",
+            MessageBox.Yes | MessageBox.No, MessageBox.No)
+        return answer == MessageBox.Yes
+
     @staticmethod
     def _trash(path):
         done = QFile.moveToTrash(str(path))
@@ -2689,10 +2746,15 @@ class Window(QMainWindow):
         ends = [self.outcome.get(row) for row, _, _ in self.job]
         good, bad = ends.count(UPDATED), ends.count(FAILED)
         gone = sum(row.status == MISSING for row, _, _ in self.job)
-        text = f"Updated {good} book{'' if good == 1 else 's'}."
+        new = ends.count(NEW_COPY)
+        text = f"Updated {good} book{'' if good == 1 else 's'}." if good or not new else ""
+        if new:
+            text += (f" Made {'a copy' if new == 1 else f'{new} copies'} with the new tags. "
+                     f"The original{' was' if new == 1 else 's were'} not changed.")
+            text = text.strip()
         text += books(ends.count(SAME), "was already up to date.", "were already up to date.")
         text += books(self.no_edits, "has no edits.", "have no edits.")
-        text += books(self.not_converted, "has not been converted yet.", "have not been converted yet.")
+        text += books(self.not_converted, "has to be converted first.", "have to be converted first.")
         text += books(ends.count(OTHER), "was left alone, because its converted file has another length.",
                       "were left alone, because their converted files have another length.")
         text += books(bad, "failed. Select it to see why.", "failed. Select one to see why.")
@@ -2701,7 +2763,7 @@ class Window(QMainWindow):
         if kept := sum(bool(one.why) for row, one in self.renames.items() if row in self.outcome):
             text += f" {kept} could not be renamed. Select {'it' if kept == 1 else 'one'} to see why."
         if self.stop.is_set() and self.job:
-            left = len(self.job) - good - bad - gone - ends.count(SAME) - ends.count(OTHER) - ends.count(ONLY_NAME)
+            left = len(self.job) - good - new - bad - gone - ends.count(SAME) - ends.count(OTHER) - ends.count(ONLY_NAME)
             text = "Stopped. " + text + books(left, "was not looked at.", "were not looked at.")
         return text + self._say_left_out()
 
@@ -2769,6 +2831,29 @@ class Window(QMainWindow):
                     self.outcome[row] = UPDATED if edited else SAME if new == target else ONLY_NAME
                     self.signals.finished.emit(row, TAGS_UPDATED if edited or new != target else before, about + renamed)
                     return
+                if row in self.copying:
+                    there = self.copying[row]
+                    if there:
+                        stage(engine.CHECKING)
+                    if there and not engine.copy_problems(row.book, target, can_stop):
+                        self.outcome[row], about = SAME, "The tags were already up to date."
+                    else:
+                        log("Writing the tags into " + ("the copy" if there else "a copy of the original"))
+                        stage(engine.UPDATING)
+                        try:
+                            engine.copy_with_tags(row.book, target, can_stop, there)
+                        except engine.OtherLength as error:
+                            log(f"The tags were not updated, because the {error}")
+                            self.outcome[row] = OTHER
+                            self.signals.finished.emit(row, before, "The copy has another sound, so it was left alone.")
+                            return
+                        self.outcome[row], about = UPDATED if there else NEW_COPY, "The original was not changed."
+                    new, renamed = rename(target)
+                    self.copying[row] = new.stat().st_size
+                    log(f"The copy with the tags is {new}")
+                    self.signals.finished.emit(row, COPIED, f"{about} The copy with the tags is {new}{'.' if renamed else ''}"
+                                                            f"{renamed}")
+                    return
                 if update:
                     stage(engine.CHECKING)
                     try:
@@ -2805,7 +2890,9 @@ class Window(QMainWindow):
                                    lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
                                    parts_pool, log, turns[number + 1].set,
-                                   self.debugging.is_set, stage)
+                                   self.debugging.is_set, stage, row.copied == target)
+                    if row.copied and row.copied != target:
+                        log(f"The copy that only has the tags is still there: {row.copied}")
                 cover_size = row.book.cover_size
                 if replacing:
                     stage(engine.REPLACING)
@@ -2940,6 +3027,8 @@ class Window(QMainWindow):
     def _renamed(self, row, moves, own):
         """A file got its name from tags. If it is not the book's own, it is the converted one."""
         self.new_places[row] = moves[0][1]
+        if row in self.copying:
+            self._remember_copy(row, moves[0][0])
         self._follow_name(row, moves, own)
         self.history.renamed(row, moves, own, self.rename_batch)
         self.arrows.refresh()
@@ -2966,9 +3055,12 @@ class Window(QMainWindow):
             self.thumbs.same(old, new)
             self.covers.forget()
         try:
-            if not own:
+            if not own and not self.tagged.is_of(old_path):
                 self.made.remember(old, old_path)       # it may be from before the app remembered this
             self.made.move(old_path, new_path)
+            self.tagged.move(old_path, new_path)
+            if row.copied == old_path:
+                row.copied = new_path
             self.written.move(key, EditStore.key(row.book), old_path, new_path)
         except OSError as error:
             self._log(f"The new name could not be remembered: {error}")
@@ -3029,14 +3121,30 @@ class Window(QMainWindow):
             self._show_progress()
         if status in FINISHED and own:
             row.saved = row.made = None
+        elif status == COPIED:
+            row.saved, row.made, row.there, row.copied = row.edits(), None, False, target
+            self._remember_copy(row, target)
+            self._note_taken_out(row.book, self.copying.get(row, 0))
         elif status in FINISHED:
             row.saved = row.edits()
+            if target and row.copied == target:
+                self.tagged.forget(target)      # it is the converted book now
+            row.copied = None
             if target and target != row.book.path:
                 self._remember_made(row, target)
                 self._note_taken_out(row.book, row.new_size)
         self.model.refresh(row)
         if row in self.table.selected_rows():
             self._show_details()
+
+    def _remember_copy(self, row, target):
+        try:
+            self.volumes.remember(row.book)
+            self.made.forget(target)
+            self.tagged.remember(row.book, target)
+            self.written.remember(row.book, target)
+        except OSError as error:
+            self._log(f"What was copied could not be remembered: {error}")
 
     def _remember_made(self, row, target):
         try:

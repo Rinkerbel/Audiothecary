@@ -10,7 +10,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
-from test_app import cell, drop, finish, wait, window  # noqa: F401  (window is a fixture)
+from test_app import change_originals, cell, drop, finish, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 from converter.audio import engine
 from converter.audio.engine import Book, read_book, read_cover
@@ -302,6 +302,7 @@ def test_only_a_hundred_steps(window, three):  # noqa: F811
 def test_after_the_file_itself_got_the_tags(window, three):  # noqa: F811
     """The file keeps what was written, and the list says that this is different now."""
     row = three[0]
+    change_originals(window)
     old, first = row.book.title, read_cover(row.book, TOOLS)
     window.table.select_rows([row])
     window.set_cover(png(20))

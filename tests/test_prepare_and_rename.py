@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from converter.audio import pauses
+from converter.audio import engine, pauses
 from converter.audio.engine import read_book
 from converter.audio.pauses import Pause
 from converter.audio.transcript import Transcript
@@ -14,7 +14,7 @@ from converter.online import combine, lookup
 from converter.window import prepare_dialog
 from converter.window.check_dialog import CheckDialog
 from converter.window.prepare_dialog import PrepareDialog
-from test_app import drop, finish, wait, window  # noqa: F401
+from test_app import change_originals, drop, finish, wait, window  # noqa: F401
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401
 from test_many_books import picture
 from test_more_sites import Site
@@ -91,6 +91,7 @@ def books(folder):  # noqa: F811
 
 
 def test_prepare_and_the_files_themselves(window, two):  # noqa: F811
+    change_originals(window)
     folder, before, on_disk = two[0].book.path.parent, state(two), names(two[0].book.path.parent)
     texts = [(folder / name).read_text() for name in on_disk if name.endswith(".cue")]
     steps = len(window.history.done)
@@ -168,7 +169,9 @@ def test_converting_after_a_new_name(window, two):  # noqa: F811
     folder = two[0].book.path.parent
     out = folder.parent / "out"
     prepare(window)
+    change_originals(window)
     update(window)
+    window.save_to(engine.FOLDER)
     window.output.setText(str(out / "{series}"))
     window.table.selectAll()
     window.selected_button.click()

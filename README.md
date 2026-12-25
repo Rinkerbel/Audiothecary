@@ -131,7 +131,8 @@ the list, right-click it and choose **Remove missing books**.
   app. Files do not change: if the tags were written already, press **Update tags** again.
 - The tag editor has its own arrows and steps, for its fields and its chapters together, until you save the book.
 - **Update tags** writes the tags without encoding anything, for the selected books, or for all if none is
-  selected (Ctrl+A selects all). If a book has a converted file, that one is updated, and the original is not touched. Use it once for
+  selected (Ctrl+A selects all). If a book has a converted file, that one is updated. If not, its original stays as it is, and a
+  copy with your edits goes to the place that you chose under **Save to**, see below. Use it once for
   books that an older version converted, so that they get the tags described below.
 - **Copy metadata from…** in the menu of the right mouse button copies the title, names, series, chapters, cover and other
   tags of one book to another file, for one or many books at once. It can copy them from any book that the app has read or
@@ -140,7 +141,8 @@ the list, right-click it and choose **Remove missing books**.
   If the app knows the same recording from several files that each have a part, **All that is known** puts the best of them
   together, such as the chapters of one and the narrator of another. Where they disagree, a small arrow lets you choose, and
   the tooltip says where each value is from. **Another book…** has everything else, with a search. **Remembered books…** shows all of them too, and there you can
-  forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, and press **Update tags**.
+  forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, choose
+  **Replace the originals** and press **Update tags**.
 - The app remembers the metadata of every book that you edited, and of the newest 5000 others that it read, in `library.db`
   in the data folder, also after they are gone from the list. Of books that were only read, the cover is not kept, so it can
   only be copied while that file is still there. Those of edited books are kept in full size, because they can be copied into
@@ -154,12 +156,17 @@ the list, right-click it and choose **Remove missing books**.
   differ by no more than 1 %, and **Snap all to pauses** then moves them to the right places. If you expected an offer and
   got none, the **debug log** says why, as long as it was on when you added the book.
 - **Export metadata…** writes everything about the selected books, with their covers, into one `.json` file.
-- If there is no converted file, **Update tags** writes your edits **into the file itself**, if it is an `.m4b`,
-  `.m4a`, `.mp4` or `.opus` file. So you can drop finished books into the app just to edit their tags. No copy of the
-  old tags is kept, so only **Ctrl+Z** and then **Update tags** brings them back, until you close the app. Other kinds of files are skipped.
+- **A copy with the new tags** has the same sound as the original, and its status is **Tags copied**. That works for `.m4b`,
+  `.m4a`, `.mp4` and `.opus` files, and others have to be converted first. It is not a converted book: **Convert** still
+  converts the original. The converted book takes the place of the copy if it gets the same name. If not, for example because it is
+  an `.opus` file or goes to another folder, the copy stays, and you can delete it yourself. **Update tags** brings a copy up to
+  date again, and never replaces any other file.
+- **Update tags** only writes **into the originals** if you choose **Replace the originals** under **Save to**, and it asks first.
+  So you can add finished books just to edit their tags. No copy of the old tags is kept, so only **Ctrl+Z** and then
+  **Update tags** brings them back, until you close the app.
 - **Update tags also renames the files** is a box that is off at first. With it, **Update tags** first shows the new names, which
   come from a pattern such as `{series} {part} - {title}`. Without a series, that is only the title. The file that gets the tags
-  is renamed: the converted one, or the book's own file if there is none. In that case, files with exactly the same name, such as
+  is renamed: the converted one, the copy, or with **Replace the originals** the original. In that case, files with exactly the same name, such as
   a `.cue`, `.jpg`, `.opf`, `.json`, `.nfo` or `.txt`, get the new name too, but not if another audiobook has that name as well. Others, such as `cover.jpg` and e-books, keep
   theirs, and so do the files of a book that has several. No file is ever replaced: if a name is taken, also if only upper and lower case
   differ, or two books would get the same one, these books keep their names and only get their tags. **Ctrl+Z** gives the

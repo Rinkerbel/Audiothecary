@@ -43,6 +43,7 @@ class Row:
     saved: object = None        # the tags, cover and chapters that the converted file has
     made: object = None         # the file and the settings it was converted with
     there: bool = False         # whether it has a converted file
+    copied: object = None       # without one, the copy of its original that only got other tags
     remarks: tuple = ()         # what Check books says about it
     colored: str = ""           # the status that the list shows
     known: object = None        # what the book had after the last edit, see history.py
@@ -63,8 +64,13 @@ class Row:
                 self.book.new_cover, list(self.book.chapters))
 
     def written(self):
-        """The tags of the converted file, if there is one and this app wrote it. Other edits than those are bold."""
-        return self.saved[0] if self.there and self.saved is not None else None
+        """The tags of the converted file or of the copy, if there is one and this app wrote it. Other edits than those are bold."""
+        return self.saved[0] if (self.there or self.copied) and self.saved is not None else None
+
+    @property
+    def settled(self):
+        """The status once the converted file or the copy has all edits."""
+        return COPIED if self.copied and not self.there else "Done"
 
     def has_unsaved_edits(self):
         return self.book.is_edited() if self.saved is None else self.saved != self.edits()
@@ -190,8 +196,9 @@ def by_date(text):
 GREEN, RED = QColor(40, 180, 90, 28), QColor(230, 60, 50, 28)
 MISSING = "File not found"
 UPDATED = "Updated"             # only the tags, in the converted file or in that of the book itself
-FINISHED = "Done", UPDATED
-ROW_COLORS = {"Done": GREEN, UPDATED: GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
+COPIED = "Tags copied"          # a copy of the original has them. The book is not converted
+FINISHED = "Done", UPDATED, COPIED
+ROW_COLORS = {"Done": GREEN, UPDATED: GREEN, COPIED: GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
               MISSING: RED}
 ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items() if color == RED}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled

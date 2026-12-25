@@ -14,7 +14,8 @@ to test and build it.
   Rick's go-ahead.
 - Commits on main only show Rick's name, without lines about Claude. Never a force push.
 - Test with made-up books only, a few minutes long, and never against real sites.
-- Originals are never changed, except by **Update tags** and **Replace the originals**.
+- Originals are never changed, unless **Save to** is **Replace the originals**. Then converting replaces them, and
+  **Update tags** writes into them.
 - Plain words in the app and in all texts, no emoji. What changed for the user goes into CHANGELOG.md.
 
 ## What goes where

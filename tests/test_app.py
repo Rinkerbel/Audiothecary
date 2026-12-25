@@ -46,6 +46,12 @@ def window(tmp_path):
     qt.processEvents()
 
 
+def change_originals(window):
+    """What the user has to choose before Update tags writes into the files themselves."""
+    window.save_to(engine.REPLACE)
+    window._may_change = lambda: True
+
+
 def delete(path):
     """Windows refuses it as long as the app reads the cover, which it does in the background."""
     def gone():

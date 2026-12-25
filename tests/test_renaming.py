@@ -14,7 +14,7 @@ from converter.books import renaming, transcripts
 from converter.books.edits import EditStore
 from converter.window import app
 from converter.window.rename_dialog import NEW, NOTE, RenameDialog
-from test_app import drop, finish, wait, window  # noqa: F401
+from test_app import change_originals, drop, finish, wait, window  # noqa: F401
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401
 
 
@@ -69,6 +69,7 @@ def settle(window):  # noqa: F811
 
 def add(window, folder):  # noqa: F811
     drop(window, folder)
+    change_originals(window)
     window.also_rename.setChecked(True)
     window.table.selectAll()
     return sorted(window.rows, key=lambda row: row.book.path.name)
@@ -77,6 +78,7 @@ def add(window, folder):  # noqa: F811
 def test_off_by_default(window, folder, pattern):  # noqa: F811
     assert not window.also_rename.isChecked()
     drop(window, folder)
+    change_originals(window)
     window.table.selectAll()
     edit(window, window.rows[0], title="New")
     assert update(window) == "Updated 1 book. 1 has no edits." and not pattern["seen"]
@@ -200,8 +202,7 @@ def test_the_converted_file(window, folder, pattern, beside):  # noqa: F811
     """It gets the name, and the original keeps its own."""
     one, two = add(window, folder)
     out = folder if beside else folder / "Converted"
-    if beside:
-        window.save_to(engine.NEXT_TO)
+    window.save_to(engine.NEXT_TO if beside else engine.FOLDER)
     window.table.select_rows([one])
     window.selected_button.click()
     finish(window)

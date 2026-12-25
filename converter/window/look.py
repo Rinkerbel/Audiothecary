@@ -380,7 +380,7 @@ def soften_selection(view):
 
 # ---------------------------------------------------------------- the status and the size of a book
 
-ICONS = {"Done": "good", "Updated": "good", "Already converted": "good", "Waiting": "waiting",
+ICONS = {"Done": "good", "Updated": "good", "Tags copied": "good", "Already converted": "good", "Waiting": "waiting",
          "Failed": "bad", "Not converted": "bad", "File not found": "bad", "Stopped": "stopped"}
 
 

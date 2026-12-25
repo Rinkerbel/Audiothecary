@@ -6,6 +6,8 @@ compared with its original before it gets its final name.
 """
 
 import base64
+import copy
+import errno
 import itertools
 import json
 import math
@@ -998,21 +1000,30 @@ def find_books(paths, output_dir=None, tell=lambda count: None, is_made=lambda p
 class Place:
     """What is at the place where a book would be converted to."""
     target: Path
-    size: int           # 0 if there is no file
+    size: int           # 0 if there is no converted file
     there: bool
     is_original: bool   # of one of the books
+    copy: Path | None = None        # the copy that only got other tags, if there is one
+    copy_to: Path | None = None     # and where it is or would go, if that was asked
 
 
-def look_at_targets(books, originals, plan):
-    """A Place for each book. plan() gives the targets. This asks the disk a lot, so not in the thread of the window."""
-    found = []
-    for target in plan():
+def look_at_targets(books, originals, plan, plan_copies=lambda: (), copies=None):
+    """A Place for each book. plan() gives the targets, and plan_copies() those of the copies that only get other tags.
+    This asks the disk a lot, so not in the thread of the window."""
+    found, targets = [], plan()
+    for book, target, copy_to in itertools.zip_longest(books[:len(targets)], targets, plan_copies()):
+        known = copy_to and copies.target(book)
+        known = known if known and known == copy_to else None
+        if known and os.path.normcase(known) == os.path.normcase(target):   # converting replaces it
+            found.append(Place(target, 0, False, False, known, copy_to))
+            continue
         try:
             facts = target.stat()
         except (OSError, ValueError):
-            found.append(Place(target, 0, False, False))
+            found.append(Place(target, 0, False, False, known, copy_to))
             continue
-        found.append(Place(target, facts.st_size if stat.S_ISREG(facts.st_mode) else 0, True, target.resolve() in originals))
+        found.append(Place(target, facts.st_size if stat.S_ISREG(facts.st_mode) else 0, True, target.resolve() in originals,
+                           known, copy_to))
     return found
 
 
@@ -1061,7 +1072,7 @@ def is_converted(book, settings):
 
 
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
-                 made=None, again=False, folder_of=None):
+                 made=None, again=False, folder_of=None, copies=None, copying=None):
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
@@ -1069,7 +1080,16 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
     converted already are encoded once more. folder_of(book, name) gives the folder inside output_dir
     if it depends on the book. One that is converted already then stays where it is, because its tags
     can change later.
+
+    copies is a TaggedStore. With copying, this is about copies that only get other tags, which keep the kind of their
+    original. "all" plans one for each book, and "known" only gives those that are there, and None for the others.
     """
+    if copying:
+        made, others = copies, [made]
+    else:
+        others = [copies]
+    others = [store for store in (made, *others) if store]
+
     def key(path):
         return os.path.normcase(path)
 
@@ -1077,6 +1097,7 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         ending = "." + settings.container
         if where == REPLACE and is_converted(book, settings) and not again:
             ending = book.path.suffix       # only its tags can change
+        ending = book.path.suffix if copying else ending
         stem = book.path.stem
         folder = book.path.parent
         if where == FOLDER:
@@ -1110,12 +1131,15 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         known = made and made.target(book)
         if known and is_its_own(book, known):
             targets[index] = known
+    if copying == "known":
+        return targets
     taken = {key(path) for path in targets if path}
     for index, book in enumerate(books):
         if targets[index] is None:
-            for path in itertools.chain(first(book), candidates(book)):
-                other = (path.exists() and key(path) != key(book.path) if where == REPLACE
-                         else made and made.belongs_to_another(path, book))
+            for path in itertools.chain([] if copying else first(book), candidates(book)):
+                # A copy never takes the place of a file that is no copy of the same book.
+                other = (path.exists() and key(path) != key(book.path) if where == REPLACE or copying
+                         else any(store.belongs_to_another(path, book) for store in others))
                 if key(path) not in taken and not other:
                     break
             taken.add(key(path))
@@ -1166,7 +1190,7 @@ UPDATING = "Updating"           # only the tags, which has no figure for how far
 
 
 def convert(book, target, settings, tools, progress=None, cancelled=None,
-            parts=1, pool=None, log=None, queued=None, debug=False, stage=None):
+            parts=1, pool=None, log=None, queued=None, debug=False, stage=None, over_copy=False):
     """Convert one book and check the result. The original is only ever read.
 
     progress is called with a list of (seconds done, seconds in total), one for every part that is
@@ -1174,11 +1198,13 @@ def convert(book, target, settings, tools, progress=None, cancelled=None,
     is one, in that many parts at the same time. queued is called once all of it is waiting in the
     pool. log gets lines of text, and with debug also the commands and all that ffmpeg says. debug
     can be a function, which is asked every time, so that it can change while a book is converted.
-    stage is called with the names in STAGES. Encoding only calls progress.
+    stage is called with the names in STAGES. Encoding only calls progress. over_copy says that what is at target is a copy
+    of the original from copy_with_tags, which may be replaced.
     """
     tools = tools.until(cancelled, log)
     _refuse_originals(book, target)
-    _refuse_others(target, tools)
+    if not (over_copy and target.is_file() and not _other_sound(book, target, tools)):
+        _refuse_others(target, tools)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The final name only appears once the book is complete and checked.
     part = target.with_name(target.name + ".part")
@@ -1285,6 +1311,78 @@ def update_tags(book, target, tools):
         _check(book, part, tools)
         tools.go_on()
         os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
+
+
+def _other_sound(book, path, tools):
+    """Why this file cannot be a copy of the book with other tags, or an empty text."""
+    result = read_book(path, tools)
+    if (result.codec, result.sample_rate, result.channels) != (book.codec, book.sample_rate, book.channels):
+        return "sound is another one"
+    return _other_length(book, result)
+
+
+def copy_problems(book, path, tools):
+    """What a copy of the original does not have as the book has it now. An empty list means that it has everything."""
+    result, problems = read_book(path, tools), []
+    if problem := _other_sound(book, path, tools):
+        problems.append(problem)
+
+    def plain(tags, name):
+        values = tags.get(name, [])
+        return " ".join("; ".join(_split_genres(values) if name == "GENRE" else values).split())
+    # What follows from the other tags is filled in, and may be there without being in the book.
+    want, there = _join_date(book.tags), _join_date(result.tags)
+    lost = [name for name in {**want, **there} if plain(there, name) != plain(want, name)
+            and (name in want or name not in _derived(want))]
+    if lost:
+        problems.append("tags differ (" + ", ".join(sorted(lost)) + ")")
+    if read_cover(book, tools) != read_cover(result, tools):
+        problems.append("cover differs")
+    if len(book.chapters) != len(result.chapters) or any(
+            abs(a[0] - b[0]) >= 0.25 or a[1] != b[1] for a, b in zip(book.chapters, result.chapters)):
+        problems.append(f"chapters differ ({len(book.chapters)} expected, {len(result.chapters)} found)")
+    return problems
+
+
+def copy_with_tags(book, target, tools, own=False):
+    """A copy of the file of a book with its edits. The sound is not encoded again, and the original is only read.
+
+    own says that what is at target is an older copy of the same book, which it replaces. No other file is ever replaced.
+    """
+    if target.exists() and any(os.path.samefile(target, path) for path in book.originals):
+        raise ConversionError("The copy with the new tags would replace the original. Choose another output folder.")
+    if target.exists():
+        if not own:
+            raise ConversionError(f"There is already another file called {target.name}, so no copy was made.")
+        if problem := _other_sound(book, target, tools):
+            raise OtherLength(problem)
+    part = unfinished(target)
+    if part.exists() and any(os.path.samefile(part, path) for path in book.originals):
+        raise ConversionError("The original has the name of a temporary file. Rename it first.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # New chapters need the file twice for a moment.
+    needed = book.path.stat().st_size * (2 if book.chapters != book.file_chapters else 1) + (1 << 20)
+    if (free := shutil.disk_usage(target.parent).free) < needed:
+        raise ConversionError(f"There is not enough room on the drive for a copy. It needs {needed >> 20:,} MiB, and "
+                              f"{free >> 20:,} MiB are free.")
+    try:
+        copy_file(book.path, part, tools)
+        changed = copy.copy(book)
+        changed.path = part
+        save_tags(changed, tools)
+        if problems := copy_problems(book, part, tools):
+            raise ConversionError("The copy did not match the book: " + "; ".join(problems))
+        tools.go_on()
+        if target.exists() and not own:         # it came in the meantime
+            raise ConversionError(f"There is already another file called {target.name}, so no copy was made.")
+        os.replace(part, target)
+    except OSError as error:
+        if error.errno == errno.ENOSPC:
+            raise ConversionError("The drive is full, so no copy was made.") from None
+        raise
     finally:
         part.unlink(missing_ok=True)
     return target

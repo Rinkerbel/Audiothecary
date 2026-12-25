@@ -20,7 +20,7 @@ from converter.window import app, metadata_dialog
 from converter.window.metadata_dialog import OTHERS, MetadataDialog
 from converter.window.remembered import RememberedBooks
 from converter.window.widgets import MessageBox
-from test_app import drop, wait, window  # noqa: F401  (fixture)
+from test_app import change_originals, drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixture)
 from test_same_book import FULL, RULE, make
 
@@ -117,6 +117,7 @@ def test_from_the_conversion_on(window, m4b, tmp_path, restart, monkeypatch):  #
     drop(window, moved)
     window.rows[0].book.set_chapters(NEW)
     window._edited(window.rows)
+    change_originals(window)
     window.update_tags()
     wait(lambda: not window.running)
     window = restart()
@@ -131,6 +132,7 @@ def test_every_way(window, files, restart, monkeypatch, written, removed, again,
     window.rows[0].book.set_chapters(NEW)
     window._edited(window.rows)
     if written:
+        change_originals(window)
         window.update_tags()
         wait(lambda: not window.running)
         assert read_book(moved, TOOLS).chapters == NEW and not window.rows[0].book.is_edited()
@@ -160,6 +162,7 @@ def test_what_was_taken_out_on_purpose(window, files):  # noqa: F811
     drop(window, bare)
     window.rows[0].book.set_chapters([])
     window._edited(window.rows)
+    change_originals(window)
     window.update_tags()
     wait(lambda: not window.running)
     assert len(read_book(bare, TOOLS).chapters) < 2

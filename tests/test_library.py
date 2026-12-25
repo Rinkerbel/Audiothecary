@@ -15,7 +15,7 @@ from converter.books import library
 from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Known, Library, Record
 from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
 from converter.window.widgets import wrap
-from test_app import drop, wait, window  # noqa: F401  (fixture)
+from test_app import change_originals, drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixture)
 
 JPEG = b"\xff\xd8\xff" + b"x" * 5000
@@ -143,6 +143,7 @@ def test_offer_for_a_copy(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(MetadataDialog, "exec", lambda dialog: True)
     window.known_before.action.click()
     assert window.rows[0].book.chapter_names == ["New", "Chapters"] and window.known_before.isHidden()
+    change_originals(window)
     window.update_tags()
     wait(lambda: not window.running)
     assert read_book(copy, TOOLS).chapter_names == ["New", "Chapters"] and m4b.read_bytes() == original

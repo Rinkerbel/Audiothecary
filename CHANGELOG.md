@@ -138,6 +138,9 @@ The text under a version becomes the text of its release on GitHub.
 - **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and the line
   below shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
   converted already stays where it is when its tags change. With tags in the folder, **Keep folder structure** does nothing.
+- **Update tags no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder
+  or next to its original, whichever you chose under **Save to**. The sound is not encoded, and the status is **Tags copied**. It
+  only writes into the originals with **Replace the originals**, and asks first.
 - **Update tags can also rename the files,** for example to `{series} {part} - {title}`. It is off until you tick it, and you
   see all new names first. A file is never replaced: if a name is taken, or two books would get the same one, they keep their
   names and only get their tags. **Ctrl+Z** gives the old names back.

@@ -17,7 +17,7 @@ from converter.books import drives
 from converter.books.edits import EditStore
 from converter.books.written import WrittenStore
 from converter.window.table import Row
-from test_app import drop, window  # noqa: F401  (fixture)
+from test_app import change_originals, drop, window  # noqa: F401  (fixture)
 from test_app import wait
 from test_engine import TOOLS, cover, digest, make_source  # noqa: F401  (fixture)
 
@@ -61,11 +61,11 @@ def test_all_converted_books(window, books, no_encoding):  # noqa: F811
     before = {path: digest(path) for path in books.glob("*.flac")}
     drop(window, books)
     window.settings.bitrate = 96            # the encoder settings do not matter
-    assert run(window) == ("Updated 1 book. 1 was already up to date. 1 has not been converted yet.")
+    assert run(window) == ("Updated 1 book. 1 was already up to date. 1 has to be converted first.")
     assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Tale"]
     assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
     assert [by_name(window)[name].status for name in "abc"] == ["Updated", "Done", "Ready"]
-    assert run(window) == ("Updated 0 books. 2 were already up to date. 1 has not been converted yet.")
+    assert run(window) == ("Updated 0 books. 2 were already up to date. 1 has to be converted first.")
     assert {path: digest(path) for path in books.glob("*.flac")} == before
     # An edit is taken over, also when books that are converted already would be encoded again.
     window.replace.setChecked(True)
@@ -92,7 +92,7 @@ def test_another_length_is_left_alone(window, books, no_encoding, tmp_path):  # 
     before = digest(books / "Converted" / "b.m4b")
     drop(window, books)
     window.remove_done.setChecked(True)     # that is about converting
-    assert run(window) == ("Updated 1 book. 1 has not been converted yet. 1 was left alone, because its "
+    assert run(window) == ("Updated 1 book. 1 has to be converted first. 1 was left alone, because its "
                            "converted file has another length.")
     assert digest(books / "Converted" / "b.m4b") == before and len(window.rows) == 3
     assert by_name(window)["b"].status == "Already converted"
@@ -106,7 +106,7 @@ def test_stopped_and_failed(window, books, monkeypatch):  # noqa: F811
         window.stop.set()
         raise engine.Cancelled()
     monkeypatch.setattr(engine, "needs_update", stopping)
-    assert run(window) == ("Stopped. Updated 0 books. 1 has not been converted yet. 2 were not looked at.")
+    assert run(window) == ("Stopped. Updated 0 books. 1 has to be converted first. 2 were not looked at.")
     assert [by_name(window)[name].status for name in "ab"] == ["Already converted"] * 2
     monkeypatch.setattr(engine, "needs_update", real)
 
@@ -176,6 +176,7 @@ def own(request, tmp_path, cover):  # noqa: F811
 def test_edits_go_into_the_file_itself(window, own, cover, chapters, no_encoding):  # noqa: F811
     before, size = sound(own), own.stat().st_size
     drop(window, own)
+    change_originals(window)
     row = window.rows[0]
     assert not window.update_button.isEnabled()
     row.book.set("title", "New")
@@ -220,15 +221,20 @@ def test_both_kinds_and_a_file_that_cannot_be_written(window, books, no_encoding
     rows = by_name(window)
     for name in ("own", "z", "c"):
         rows[name].book.set("title", "New " + name)
-    alone.chmod(0o444)
-    text = run(window)
-    assert "1 failed" in text and "1 has not been converted yet" in text
-    if rows["own"].status == "Failed":              # root on Linux may write everything
-        assert "could not be written" in rows["own"].detail and rows["own"].book.is_edited()
+    assert "1 has to be converted first" in run(window)
     assert digest(source) == before                 # it has a converted file, which was updated
     assert read_book(books / "Converted" / "z.m4b", TOOLS).title == "New z"
+    assert rows["own"].status == "Tags copied" and read_book(alone, TOOLS).title != "New own"
+    change_originals(window)
+    window.table.select_rows([rows["own"]])
+    alone.chmod(0o444)
+    window.update_button.click()
+    wait(lambda: not window.running)
+    if rows["own"].status == "Failed":              # root on Linux may write everything
+        assert "could not be written" in rows["own"].detail and rows["own"].book.is_edited()
     alone.chmod(0o644)
-    run(window)
+    window.update_button.click()
+    wait(lambda: not window.running)
     assert rows["own"].status == "Updated" and read_book(alone, TOOLS).title == "New own"
 
 
@@ -244,6 +250,7 @@ def many(tmp_path, window):  # noqa: F811
     for number in range(1, 6):
         shutil.copy(first, folder / f"{number}.m4b")
     drop(window, folder)
+    change_originals(window)
     for number, row in enumerate(window.rows):
         row.book.set("title", f"New {number}")
     window._edited(window.rows)

@@ -8,13 +8,15 @@ from converter.audio.engine import JOINED
 
 
 class MadeStore:
+    FILE, NAMES = "converted.json", "given-names.json"
+
     def __init__(self, folder):
-        self.file = Path(folder) / "converted.json"
+        self.file = Path(folder) / self.FILE
         try:
             self.targets = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.targets = {}           # original: the file that was made from it last
-        self.names = self.file.with_name("given-names.json")
+        self.names = self.file.with_name(self.NAMES)
         try:
             self.given = set(json.loads(self.names.read_text(encoding="utf-8")))
         except (OSError, TypeError, ValueError):
@@ -69,6 +71,17 @@ class MadeStore:
         self.originals[self._key(target)] = self._key(book.key)
         self._save()
 
+    def is_of(self, path):
+        """Whether this was made from a file that is still there."""
+        original = self.originals.get(self._key(path), "").removesuffix(JOINED)
+        return bool(original) and os.path.isfile(original)
+
+    def forget(self, path):
+        """This file is something else now."""
+        if original := self.originals.pop(self._key(path), None):
+            self.targets.pop(original, None)
+            self._save()
+
     def _save(self):
         self._write(self.file, self.targets)
 
@@ -78,3 +91,8 @@ class MadeStore:
         temporary = file.with_suffix(".tmp")
         temporary.write_text(json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, file)
+
+
+class TaggedStore(MadeStore):
+    """The same for copies of originals that only got other tags, see engine.copy_with_tags. They are not converted books."""
+    FILE, NAMES = "tagged-copies.json", "tagged-copies-names.json"
