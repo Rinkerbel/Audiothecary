@@ -1578,9 +1578,10 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
 def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811
     editor.show()
     table = editor.table
-    room = table.visualRect(table.model().index(2, LOCK))
     table.selectRow(2)
     for locked in ({editor.chapters[2][0]}, set()):
+        QApplication.processEvents()        # the columns can move a little
+        room = table.visualRect(table.model().index(2, LOCK))
         QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, room.center())
         QTest.qWait(QApplication.doubleClickInterval() + 20)        # else the second one is a double click
         assert editor.locked == locked
