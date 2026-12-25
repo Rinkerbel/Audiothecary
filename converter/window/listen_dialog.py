@@ -224,12 +224,20 @@ class _Task:
             _save("pace_reading", f"{self.reading / self.read * 3600:.1f}")
 
 
+class OwnEars:
+    """Stands in the list of what can listen. The tag editor does the rest, see listen_yourself() there."""
+    key, name = "ears", "Your own ears, free (BYOE)"
+    about = ("Bring your own ears: the app finds the pauses and plays what comes after each. You write down the chapter, or "
+             "skip it. Chapters that the book already has stay, and it does not stop at those.")
+
+
 class ListenDialog(QDialog):
     """After exec(), result_ has the chapters and pauses those of the whole book. memory is a dict with what was
     heard in this book before, for the next time that this window opens. chapters are those that the book has now."""
 
     stage = Signal(str, float)
     one_heard = Signal(int, float, str, float)       # which book, where, what was heard, seconds of sound
+    FOR_ONE = True              # whether it is about one book, that somebody can listen to
     HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
 
@@ -256,6 +264,8 @@ class ListenDialog(QDialog):
         self.where.addItem("This computer, free", None)
         for service in speech.SERVICES:
             self.where.addItem(service.name + (" (works like OpenAI)" if not service.base else ""), service)
+        if self.FOR_ONE:
+            self.where.addItem(OwnEars.name, OwnEars)
         self.local_model, self.model = QComboBox(), QComboBox(editable=True)
         self.model.setInsertPolicy(QComboBox.NoInsert)
         self.model.lineEdit().setPlaceholderText("Name of the model")
@@ -535,12 +545,16 @@ class ListenDialog(QDialog):
         return self.where.currentData()
 
     @property
+    def by_ear(self):
+        return self.service is OwnEars
+
+    @property
     def is_local(self):
         return self.service is None
 
     def _chose(self):
         """Another service, with what was typed for it the last time."""
-        if service := self.service:
+        if (service := self.service) and not self.by_ear:
             for edit, name in ((self.key, "key"), (self.address, "address")):
                 edit.setText(_saved(f"{service.key}_{name}"))
             try:
@@ -573,6 +587,8 @@ class ListenDialog(QDialog):
         """Remember what was chosen, for the next time."""
         service = self.service
         _save("with", service.key if service else "")
+        if self.by_ear:
+            return
         _save("words", self.words.text().strip())
         chosen = self.missing.currentData()
         _save("missing", getattr(chosen, "key", chosen) or "no")
@@ -926,7 +942,27 @@ class ListenDialog(QDialog):
         self.local_grid.setHorizontalSpacing(self.form.horizontalSpacing())
         self.local_grid.setVerticalSpacing(self.form.verticalSpacing())
 
+    def _refresh_own_ears(self):
+        """There is nothing to choose for them."""
+        for row in range(self.form.rowCount()):
+            self.form.setRowVisible(row, False)
+        self.form.setRowVisible(self.where, True)
+        for part in (self.about, self.bar, self.live, self.use_likely):
+            part.hide()
+        self.note.setText(OwnEars.about)
+        self.note.show()
+        self.cancel.setText("Cancel")
+        self.go.setText("Start")
+        self.go.setEnabled(True)
+        self._can_grow(False)
+        self.refreshed.emit()
+
     def _refresh(self):
+        if self.by_ear:
+            self._refresh_own_ears()
+            return
+        self.about.show()
+        self.form.setRowVisible(self.more, True)
         busy, service, local = self.work.busy, self.service, self.is_local
         listening_now = busy and not self.asking
         if not self.on_disk and self.local_model.currentData() != self.recommended():
@@ -970,6 +1006,10 @@ class ListenDialog(QDialog):
     # ---- listening
 
     def start(self):
+        if self.by_ear:
+            self._keep()
+            self.accept()
+            return
         if self.likely:             # back to the settings
             self._drop_likely()
             self._refresh()
