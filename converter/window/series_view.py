@@ -59,51 +59,48 @@ BOOK_ORDERS = {
 ALWAYS = {"title", "author", "narrator", "series", "part", "chapters", "length", "size", "new size", "status",
           "cover", "files"}      # every row has these already, so they cannot be chosen
 
-# What else can be shown, always in this order: the icon, how many letters there is room for, and whether it can get more.
-# Tags that somebody added come before the file name.
+# What else can be shown: the icon, and how many letters there is room for at most. "" is a tag that somebody added.
 DETAILS = {
-    "genre": ("genre", 18, 1.6), "date": ("date", 10, 1), "publisher": ("publisher", 20, 1.6), "language": ("language", 9, 1),
-    "codec": ("codec", 6, 1), "codec profile": ("settings", 8, 1), "bitrate": ("bitrate", 9, 1),
-    "sample rate": ("sample rate", 9, 1), "channels": ("channels", 10, 1), "channel layout": ("channel layout", 8, 1),
-    "container": ("container", 12, 1), "asin": ("number", 12, 1), "isbn": ("number", 15, 1), "": ("tag", 18, 1.6),
-    "file name": ("file", 30, 9), "folder": ("folder", 30, 9), "description": ("text", 40, 9)}
+    "date": ("date", 12), "publisher": ("publisher", 30), "genre": ("genre", 32), "language": ("language", 14),
+    "codec": ("codec", 8), "codec profile": ("settings", 10), "bitrate": ("bitrate", 10), "sample rate": ("sample rate", 10),
+    "channels": ("channels", 11), "channel layout": ("channel layout", 12), "container": ("container", 14),
+    "isbn": ("number", 18), "asin": ("number", 14), "": ("tag", 28), "file name": ("file", 60), "folder": ("folder", 60),
+    "description": ("text", 60)}
+ABOUT = "date", "publisher"         # below the names, and shown at first. The others are in a second column
+# What belongs together begins on a line of its own there, if any of it is shown.
+TOGETHER = (("genre", "language"),
+            ("codec", "codec profile", "bitrate", "sample rate", "channels", "channel layout", "container"),
+            ("isbn", "asin"), ("",), ("file name", "folder"), ("description",))
 AMOUNTS = {"bitrate", "sample rate"}        # these end on one line, so that they can be compared
 ICON, GAP = 18, 16                          # pixels for the icon of a detail, and between two of them
-ABOUT = ("genre", "date", "publisher", "language", "description")       # these are about the book, and below its names
 LEAST, MOST = 34, 0.55      # letters that the names keep beside the other details, and how much of the room those get at most
 
 
-def in_grid(wanted, width, fill=False):
-    """(line, left, width) for each of these (width, how much of it at most), below each other in columns, the same for every
-    book. What can get much more has a line of its own. With fill, columns that can use it get what is left."""
-    short = [(wide, wide * most) for wide, most in wanted if most < 3]
-
-    def columns(count):
-        return [max(wide for wide, _ in short[place::count]) for place in range(count)]
-    count = max((n for n in range(1, len(short) + 1) if sum(columns(n)) + GAP * (n - 1) <= width), default=1)
-    wides, found, column, line = columns(count) if short else [], [], 0, 0
-    if fill and short:
-        most = [max(most for _, most in short[place::count]) for place in range(count)]
-        spare, growing = width - sum(wides) - GAP * (count - 1), [n for n in range(count) if most[n] > wides[n]]
-        for left, place in zip(range(len(growing), 0, -1), growing):
-            extra = max(0, min(spare / left, most[place] - wides[place]))
-            wides[place], spare = wides[place] + extra, spare - extra
-    for wide, most in wanted:
-        if most < 3:
-            found.append((line, sum(wides[:column]) + GAP * column, min(wides[column], width)))
-            column += 1
-        else:
-            line += column > 0
-            found.append((line, 0, width))
-            column = count
-        if column >= count:
-            line, column = line + 1, 0
+def in_lines(groups, width):
+    """(line, left, width) for each width in these groups. Every group begins on a new line, and goes on below that if it
+    does not fit."""
+    found, line = [], 0
+    for group in filter(None, groups):
+        left = 0
+        for wide in group:
+            wide = min(wide, width)
+            if left and left + wide > width:
+                line, left = line + 1, 0
+            found.append((line, left, wide))
+            left += wide + GAP
+        line += 1
     return found
 
 
 def hours(seconds):
     minutes = round(seconds / 60)
     return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
+
+
+def small_font(font):
+    font = QFont(font)
+    font.setPointSizeF(font.pointSizeF() * 0.95)
+    return font
 
 
 def in_order(items, value, down):
@@ -143,7 +140,8 @@ class SeriesView(QAbstractScrollArea):
         self.height_of_row = self.height_of_name = self.height_of_cover = 0
         self.by, self.order, self.down = "Series", "Name", False
         self.books, self.books_down = "Series and part", False
-        self.extra, self.closed = [], set()
+        self.extra, self.closed = list(ABOUT), set()
+        self.wide = {}          # see _measure
         self.details = []       # (column, icon, top, left, width) in a row, see _place_details
         self.names_width = self.taller = 0
         self.setFocusPolicy(Qt.StrongFocus)
@@ -163,7 +161,7 @@ class SeriesView(QAbstractScrollArea):
 
     def state(self):
         return {"by": self.by, "order": self.order, "down": self.down, "books": self.books,
-                "books_down": self.books_down, "extra": self.extra, "closed": sorted(self.closed)}
+                "books_down": self.books_down, "extra": self.extra, "chosen": True, "closed": sorted(self.closed)}
 
     def restore(self, state):
         """Anything that is missing or wrong stays as usual."""
@@ -173,9 +171,10 @@ class SeriesView(QAbstractScrollArea):
             if state.get(name) in choices:
                 setattr(self, name, state[name])
         self.down, self.books_down = state.get("down") is True, state.get("books_down") is True
-        for name, kind in (("extra", list), ("closed", set)):
-            found = state.get(name)
-            setattr(self, name, kind(x for x in found if isinstance(x, str)) if isinstance(found, list) else kind())
+        extra, closed = ([x for x in found if isinstance(x, str)] if isinstance(found := state.get(name), list) else []
+                         for name in ("extra", "closed"))
+        # Older versions showed nothing at first, and saved that as if it was chosen.
+        self.extra, self.closed = extra if extra or state.get("chosen") is True else list(ABOUT), set(closed)
 
     def _change(self, **values):
         for name, value in values.items():
@@ -250,40 +249,46 @@ class SeriesView(QAbstractScrollArea):
             return f"{text} channel{'' if text == '1' else 's'}"
         return f"{column.label} {text}" if text and column.key not in DETAILS and text.isdigit() else text
 
+    def _measure(self):
+        """{key of a column: (column, width)} of what is shown: what the longest text of all books needs, so that it is the same for each of them.
+        What no book has gets no place."""
+        font = small_font(self.font())
+        metrics, letter = QFontMetrics(font), self.fontMetrics().horizontalAdvance("0")
+        self.wide = {}
+        for column in self._offered():
+            if column.key in self.extra:
+                texts = {self.detail(column, row)[:100] for row in self.table.books.rows}
+                if longest := max(map(metrics.horizontalAdvance, texts), default=0):
+                    most = DETAILS.get(column.key, DETAILS[""])[1] * letter
+                    self.wide[column.key] = column, ICON + min(longest + 2, most)
+
     def _place_details(self):
         """Where each detail is in a row: the same place in every one, also if a book does not have it.
 
-        What is about the book is below its names. The others are beside that, or below it if there is no room. All of them
-        end before the length, the size and the status.
+        The release date and the publisher are below the names. The others are beside that, or below it if there is no room.
+        All of them end before the length, the size and the status.
         """
-        columns = [column for column in self._offered() if column.key in self.extra]
         letter, line = self.fontMetrics().horizontalAdvance("0"), self.fontMetrics().height() + 1
         end = next(x for x in self._columns(self.viewport().width()) if x is not None)
         room = max(60, end - self._left() - 12)
-
-        def wanted(columns):
-            kinds = [DETAILS.get(column.key, DETAILS[""]) for column in columns]
-            return [(ICON + letters * letter, most) for _, letters, most in kinds]
-        about = [column for column in columns if column.key in ABOUT]
-        others = [column for column in columns if column.key not in ABOUT]
-        sizes_, beside = wanted(others), []
+        kinds = {key: key if key in DETAILS else "" for key in self.wide}
+        about = [key for key in self.wide if kinds[key] in ABOUT]
+        others = [[key for kind in kinds_ for key in self.wide if kinds[key] == kind] for kinds_ in TOGETHER]
+        needed = [[self.wide[key][1] for key in group] for group in others]
+        others, beside = sum(others, []), []
         self.names_width = room
         widest = min(room * MOST, room - LEAST * letter - 2 * GAP)
-        if others and widest >= max(min(wide, 26 * letter) for wide, _ in sizes_):
-            beside = in_grid(sizes_, widest)
-            used = max(left + wide for _, left, wide in beside)
-            self.names_width = room - used - 2 * GAP
+        if others and widest >= min(26 * letter, max(sum(needed, []))):
+            beside = in_lines(needed, widest)
+            self.names_width = room - max(left + wide for _, left, wide in beside) - 2 * GAP
         first = (self.height_of_cover + 14) / 2 + line + 1      # the line below the two with the names, see halves
-        places = [(column, first + number * line, left, wide) for column, (number, left, wide) in zip(
-            about, in_grid(wanted(about), self.names_width, True))]
+        places = [(key, first + number * line, left, wide) for key, (number, left, wide) in zip(
+            about, in_lines([[self.wide[key][1] for key in about]], self.names_width))]
         below = max((top + line for _, top, *_ in places), default=first)
-        if beside:
-            places += [(column, first - 2 * line + number * line, self.names_width + 2 * GAP + left, wide)
-                       for column, (number, left, wide) in zip(others, beside)]
-        else:
-            places += [(column, below + number * line, left, wide)
-                       for column, (number, left, wide) in zip(others, in_grid(sizes_, room))]
-        self.details = [(column, DETAILS.get(column.key, DETAILS[""])[0], *place) for column, *place in places]
+        top, start = (first - 2 * line, self.names_width + 2 * GAP) if beside else (below, 0)
+        places += [(key, top + number * line, start + left, wide)
+                   for key, (number, left, wide) in zip(others, beside or in_lines(needed, room))]
+        self.details = [(self.wide[key][0], DETAILS[kinds[key]][0], *place) for key, *place in places]
         bottom = max((top + line for _, _, top, *_ in self.details), default=0)
         self.taller = max(0, round(bottom + 8 - self.height_of_cover - 15))
 
@@ -293,8 +298,10 @@ class SeriesView(QAbstractScrollArea):
 
     # ---- where everything is
 
-    def arrange(self):
+    def arrange(self, measure=True):
         """Work out the groups, and where each row and each name of a group is."""
+        if measure:
+            self._measure()
         self.groups = self._groups()
         line = self.fontMetrics().height()
         self.height_of_cover, self.height_of_name = max(60, 2 * line + 22) - 15, line + 16
@@ -468,8 +475,7 @@ class SeriesView(QAbstractScrollArea):
             painter.setPen(self.palette().placeholderText().color())
             painter.drawText(view, Qt.AlignCenter, EMPTY)
             return
-        small = QFont(self.font())
-        small.setPointSizeF(small.pointSizeF() * 0.95)
+        small = small_font(self.font())
         scrolled, selected = self.verticalScrollBar().value(), set(self.table.selected_rows())
         for top, height, row, group in self.places:
             rect = QRect(0, top - scrolled, view.width(), height)
@@ -671,7 +677,7 @@ class SeriesView(QAbstractScrollArea):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.arrange()
+        self.arrange(measure=False)
 
     def scrollContentsBy(self, dx, dy):
         self.viewport().update()

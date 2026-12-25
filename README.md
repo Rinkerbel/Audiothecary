@@ -81,7 +81,8 @@ hide and edit in. The other view has larger rows in groups, by series at first, 
 beside them. A click on the name of a group selects all of its books, and the arrow in front of it or a double click
 collapses it. Collapsed books are still converted by **Convert all**. The button with the sliders, next to those two,
 has the rest: groups by series, author, narrator, genre or none, the order of the groups, the order of the books in
-each group, more details to show for each book (each with an icon, in a column of its own), and collapsing or expanding everything. A book with several
+each group, more details to show for each book, and collapsing or expanding everything. The release date and the publisher are
+below the names of a book, and the other details are in a second column, or below that in a narrow window. A book with several
 genres is in the group of each of them, and is still converted once.
 
 Both show the same books, and **Convert all** takes them in the order that you see. Small copies of the covers are kept

@@ -164,8 +164,9 @@ The text under a version becomes the text of its release on GitHub.
 - **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and **Result**
   shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
   converted already stays where it is when its tags change. With tags in the folder, **Keep folder structure** does nothing.
-- **The library has a second column** for facts about the file, such as the codec, the bitrate and the folder. What is about the
-  book stays below its names. Nothing runs below the length, the size and the status any more. In a narrow window, the second
+- **The library has a second column.** Below the names of a book are only its release date and publisher, and they are shown at
+  first. Everything else that you choose is in the second column, with what belongs together on one line, such as the codec with
+  the bitrate and the ISBN with the ASIN. What you do not show leaves no gap. Nothing runs below the length, the size and the status any more. In a narrow window, the second
   column moves below the first.
 - Several genres are shown with commas, such as "Fantasy, Isekai". In the files and where you edit them, nothing changes.
 - **Update tags no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 from converter.audio.engine import Book
 from converter.window import app, look
 from converter.window.look import ChapterStrip, Thumbs
-from converter.window.series_view import ABOUT, DETAILS, SeriesView, groups, in_grid
+from converter.window.series_view import ABOUT, DETAILS, SeriesView, groups, in_lines
 from converter.window.table import Row
 from converter.window.widgets import wrap
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
@@ -538,14 +538,15 @@ def shown(view, row):
 
 def test_details_have_a_fixed_order_and_place(books):
     view = books.series
-    for name in ("Bitrate", "Codec", "Genre"):      # not in the order in which they are chosen
-        pick(view.menu(), "Show for each book", name)
-    assert [column.label for column, *_ in view.details] == ["Genre", "Codec", "Bitrate"]
     first, second = books.rows[:2]
     first.book.set("GENRE", "A very long genre " * 9)
     first.book.codec, second.book.codec = "aac", "opus"
+    first.book.bitrate = 64000
+    for name in ("Bitrate", "Codec", "Genre"):      # not in the order in which they are chosen
+        pick(view.menu(), "Show for each book", name)
+    assert [column.label for column, *_ in view.details] == ["Genre", "Codec", "Bitrate"]
     places = [[place.left() for _, _, place in view._spots_of_details(view.rect_of(row))] for row in (first, second)]
-    assert places[0] == places[1] == sorted(places[0])
+    assert places[0] == places[1] and places[0][0] == places[0][1] < places[0][2]       # the genre has a line of its own
     _, _, place = list(view._spots_of_details(view.rect_of(first)))[1]
     assert view.tooltip(place.center().toPoint()) == wrap("Codec: aac")
     _, _, place = list(view._spots_of_details(view.rect_of(second)))[0]
@@ -554,6 +555,7 @@ def test_details_have_a_fixed_order_and_place(books):
 
 def test_every_detail_has_an_icon_and_fits(books):
     view = books.series
+    fill(books)
     view.extra = [column.key for column in view._offered()]
     for icon in {kind[0] for kind in DETAILS.values()}:
         picture = QPixmap(24, 24)
@@ -575,14 +577,44 @@ def test_every_detail_has_an_icon_and_fits(books):
         assert not view.grab().isNull()
 
 
-def test_places_in_a_grid():
-    assert in_grid([], 100) == []
-    assert in_grid([(30, 1), (40, 1.6), (50, 1), (20, 1)], 110) == [(0, 0, 50), (0, 66, 40), (1, 0, 50), (1, 66, 40)]
-    assert in_grid([(30, 1), (40, 1), (50, 1)], 60) == [(0, 0, 50), (1, 0, 50), (2, 0, 50)]
-    assert in_grid([(30, 1), (90, 9), (20, 1)], 100) == [(0, 0, 30), (1, 0, 100), (2, 0, 30)]
-    assert in_grid([(500, 1)], 100) == [(0, 0, 100)]
-    assert in_grid([(40, 2), (44, 1)], 120, True) == [(0, 0, 60), (0, 76, 44)]      # the first one gets what is left
-    assert in_grid([(40, 1.5), (44, 1)], 200, True) == [(0, 0, 60), (0, 76, 44)]    # but not more than it can use
+def test_places_in_lines():
+    assert in_lines([], 100) == in_lines([[], []], 100) == []
+    assert in_lines([[30, 40], [], [50]], 100) == [(0, 0, 30), (0, 46, 40), (1, 0, 50)]
+    assert in_lines([[60, 60], [500]], 100) == [(0, 0, 60), (1, 0, 60), (2, 0, 100)]
+
+
+def fill(books):
+    """Every detail that can be shown gets a value in the first book."""
+    book = books.rows[0].book
+    for column in books.series._offered():
+        if column.edits:
+            book.set(column.edits, f"Some {column.label} " * (30 if column.key == "description" else 1))
+    book.codec, book.profile, book.bitrate, book.sample_rate, book.channels = "aac", "LC", 64000, 44100, 2
+    book.channel_layout, book.container = "stereo", "mov,mp4"
+
+
+def test_details_follow_what_is_shown(books):
+    view, row = books.series, books.rows[0]
+    fill(books)
+    row.book.set("ISBN", "9780000000000")
+    row.book.set("ASIN", "B000000000")
+
+    def lines(*extra):
+        view.extra = list(extra)
+        view.arrange()
+        found = {}
+        for column, _, top, *_ in view.details:
+            found.setdefault((column.key in ABOUT, top), []).append(column.key)
+        return [keys for _, keys in sorted(found.items())]
+    books.resize(1900, 900)
+    QApplication.processEvents()
+    assert lines("asin", "bitrate", "isbn", "codec", "genre", "language") == [
+        ["genre", "language"], ["codec", "bitrate"], ["isbn", "asin"]]
+    assert lines("asin", "isbn") == [["isbn", "asin"]]
+    assert lines("asin", "publisher", "date") == [["asin"], ["date", "publisher"]]
+    apart = [left for *_, left, _ in view.details]
+    row.book.set("ASIN", "")
+    assert lines("asin", "publisher", "date") == [["date", "publisher"]] and apart      # nothing is kept free for it
 
 
 CHOICES = [[], ["genre"], ["genre", "date", "publisher", "language"], ["description"], ["codec"], ["file name"],
@@ -594,6 +626,7 @@ CHOICES = [[], ["genre"], ["genre", "date", "publisher", "language"], ["descript
 def test_nothing_in_a_row_overlaps(books, extra):
     """The details never go below the length, the size and the status, however wide the view is."""
     view, row = books.series, books.rows[0]
+    fill(books)
     view.extra = [column.key for column in view._offered()] if extra is None else extra
     beside = set()
     for width in (*range(260, 2000, 37), 2560, 3840):
@@ -644,7 +677,7 @@ def test_more_details(books):
     row.book.set("GENRE", "Fantasy")
     row.book.channels = 2
     pick(view.menu(), "Show for each book", "Genre")
-    assert shown(view, row) == ["Fantasy"] and view.height_of_row > height
+    assert shown(view, row) == ["Fantasy"]
     pick(view.menu(), "Show for each book", "Channels")
     assert shown(view, row) == ["Fantasy", "2 channels"] and shown(view, books.rows[1]) == ["", ""]
     assert not view.grab().isNull()
@@ -661,6 +694,8 @@ def test_the_choices_are_remembered(books):
     pick(view.menu(), "Sort groups by", "Descending")
     pick(view.menu(), "Sort books by", "Release date")
     pick(view.menu(), "Show for each book", "Genre")
+    for name in ("Release date", "Publisher"):      # those are shown at first
+        pick(view.menu(), "Show for each book", name)
     view.fold("Tales")
     assert books.series_options.isVisible()
     state = view.state()
@@ -678,7 +713,12 @@ def test_the_choices_are_remembered(books):
         view.restore({"order": "Name", "books": "Series and part"})
         view.restore(wrong)
         assert view.state() == {"by": "Series", "order": "Name", "down": False, "books": "Series and part",
-                                "books_down": False, "extra": [], "closed": ["a"] if wrong else []}
+                                "books_down": False, "extra": ["date", "publisher"], "chosen": True,
+                                "closed": ["a"] if wrong else []}
+    view.restore({"extra": []})             # of an older version, where nothing was shown at first
+    assert view.extra == ["date", "publisher"]
+    view.restore({"extra": [], "chosen": True})
+    assert view.extra == []
 
 
 def test_many_books_stay_quick(books):

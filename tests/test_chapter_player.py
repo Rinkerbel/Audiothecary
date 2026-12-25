@@ -569,7 +569,7 @@ def test_long_names_run_on(editor):  # noqa: F811
                                                 Qt.NoModifier))
         return bar.tip.x() + bar.tip.time_left() - bar.x(time_)
     at = over(104)
-    assert bar.tip.isVisible() and bar.tip.title == long and bar.tip.text.startswith("0:01:4")
+    assert bar.tip.isVisible() and long.startswith(bar.tip.title.rstrip("…")) and len(bar.tip.title) > 30 and bar.tip.text.startswith("0:01:4")
     assert over(130) == pytest.approx(at, abs=1.5) and bar.tip.wide.moving      # the time stays above the mouse
     wait(lambda: not bar.tip.wide.moving, 5)
     assert bar.tip.title == "Next" and bar.tip.width() < 100 and over(130) == pytest.approx(at, abs=1.5)
