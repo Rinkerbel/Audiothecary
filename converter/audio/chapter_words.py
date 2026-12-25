@@ -4,6 +4,8 @@ word_lists.py has the lists. This makes all numbers of them that a book can have
 zwanzig, and reads them in what was heard.
 """
 
+import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -173,6 +175,84 @@ def _made(code, ones, firsts):
     return tuple({_key(name): number for number, names in reversed(table.items()) for name in names} for table in (cards, ordinals))
 
 
+file = None         # with the changes of the user. The app says where. Without one, nothing is kept
+changes = {}        # {code: {"words": {kind: line}, "numbers": line, ...}} with only what is different from LISTS
+version = 0         # goes up with every change, for what is made of these words
+
+
+def built(lists):
+    """The same as languages(), of other lists. For who is still changing them."""
+    return {code: _built(code, one) for code, one in lists.items()}
+
+
+def lists_of(code):
+    """The lines of a language, with the changes of the user. Empty for one that is unknown."""
+    own, usual = changes.get(code, {}), LISTS.get(code, {})
+    return {"name": "", "order": "both", "numbers": "", "ordinals": "", **usual, **own,
+            "words": {**usual.get("words", {}), **own.get("words", {})}}
+
+
+def _checked(lists):
+    """What can be used of the changes of one language. Raises ValueError if it is something else."""
+    if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
+        raise ValueError
+    found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
+    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS}
+    if not all(isinstance(text, str) for text in [*found.values(), *words.values()]) or found.get("order", "both") not in ORDERS:
+        raise ValueError
+    return found | ({"words": words} if words else {})
+
+
+def _take(new):
+    global version
+    changes.clear()
+    changes.update(new)
+    version += 1
+    languages.cache_clear()
+
+
+def load(path):
+    """Reads the changes of the user. Gives what is wrong with the file, or an empty text. A part that is wrong is left
+    out, and the rest is still used."""
+    global file
+    file, new, wrong = path, {}, []
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        for code, lists in kept.items():
+            try:
+                new[code] = _checked(lists)
+                if code not in LISTS and not split(new[code].get("words", {}).get("chapter", "")):
+                    raise ValueError
+            except ValueError:
+                new.pop(code, None)
+                wrong.append(code)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError) as error:
+        wrong.append(str(error))
+    _take(new)
+    return f"Some of your words for chapters could not be used ({', '.join(wrong)}). They are in {path}." if wrong else ""
+
+
+def change(code, lists):
+    """The lines of a language from now on. Only what is different from the usual ones is kept. None gives the usual ones back,
+    and removes a language of the user."""
+    usual, new = LISTS.get(code), dict(changes)
+    new.pop(code, None)
+    if lists is not None:
+        before = usual or {}
+        different = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if lists[key] != before.get(key, "")}
+        words = {kind: line for kind, line in lists["words"].items() if line != before.get("words", {}).get(kind, "")}
+        if different or words:
+            new[code] = different | ({"words": words} if words else {})
+    if file is not None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        part = file.with_name(file.name + ".part")
+        part.write_text(json.dumps(new, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(part, file)
+    _take(new)
+
+
 def _built(code, lists):
     numbers, firsts = _made(code, _listed(lists.get("numbers", "")), _listed(lists.get("ordinals", "")))
     if code == "en":
@@ -184,7 +264,7 @@ def _built(code, lists):
 @lru_cache(1)
 def languages():
     """{code: Language}"""
-    return {code: _built(code, lists) for code, lists in LISTS.items()}
+    return {code: _built(code, lists_of(code)) for code in [*LISTS, *(code for code in changes if code not in LISTS)]}
 
 
 def _loosely(word):
@@ -203,7 +283,7 @@ def any_of(words):
     return rf"(?<!\w)(?:{'|'.join(map(_loosely, some)) or '(?!)'})(?!\w)"
 
 
-def _around(word):
+def around(word):
     """Whether the number is inside this word, as in 第N章."""
     return bool(re.search(r"(?<![A-Za-z])N(?![A-Za-z])", word)) and len(word) > 1
 
@@ -247,14 +327,14 @@ class Counted:
     """Words that have a number, such as chapter or part, in all languages at once. The language of the book goes first where
     two of them do not agree."""
 
-    def __init__(self, kind, codes, own=()):
-        there = languages()
+    def __init__(self, kind, codes, own=(), there=None):
+        there = there or languages()
         self.numbers, self.firsts, self.templates, self.dotted = {}, {}, [], set()
         plain = {}
         for code in codes:
             language = there[code]
             for word in language.has(kind):
-                if _around(word):
+                if around(word):
                     self.templates.append(word)
                     continue
                 key = folded(word)
@@ -268,7 +348,7 @@ class Counted:
         for code in reversed(codes[:6]):
             everything |= there[code].numbers
         for word in own:
-            if _around(word):
+            if around(word):
                 self.templates.insert(0, word)
             else:
                 plain[folded(word)] = word
@@ -345,23 +425,23 @@ def number_at(text, at, numbers):
     return None
 
 
-def in_order(code=""):
+def in_order(code="", there=None):
     """The codes of all languages, that of the book first and then English."""
-    there = languages()
+    there = there or languages()
     return [*dict.fromkeys([*([code] if code in there else []), "en", *there])]
 
 
-def alone(kinds, code=""):
+def alone(kinds, code="", there=None):
     """The words that can stand alone. Short ones only count in the language of the book."""
-    return [word for other, language in languages().items() for word in language.has(*kinds)
+    return [word for other, language in (there or languages()).items() for word in language.has(*kinds)
             if other in (code, "en") or len(word) >= SURE or (len(word) > 1 and not word.isascii() and ord(word[0]) > 0x3000)]
 
 
-def numbers_alone(code=""):
+def numbers_alone(code="", there=None):
     """The numbers that announce a chapter without any word. In another language than that of the book, they often are
     ordinary words."""
-    found = {}
-    for one in ([code] if code in languages() else ["de", "nl", "fr", "es"]) + ["en"]:
-        language = languages()[one]
+    found, there = {}, there or languages()
+    for one in ([code] if code in there else ["de", "nl", "fr", "es"]) + ["en"]:
+        language = there[one]
         found = {**{name: number for name, number in language.numbers.items() if name not in language.firsts}, **found}
     return found

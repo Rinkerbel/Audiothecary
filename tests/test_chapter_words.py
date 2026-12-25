@@ -45,7 +45,7 @@ def test_every_language_can_count():
     for code, language in chapter_words.languages().items():
         chapters = listening.Words(language=code).chapters
         for word in language.has("chapter"):
-            if not chapter_words._around(word):
+            if not chapter_words.around(word):
                 for name, number in language.numbers.items():
                     found = chapters.search(f"{word} {name}.")
                     assert found and found.number == number, (code, name, number)

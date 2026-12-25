@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
-from converter.audio import engine, joining
+from converter.audio import chapter_words, engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
     book_list, checks, clean_up, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions,
@@ -186,6 +186,7 @@ class Window(QMainWindow):
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
         kept_pauses.folder = folder / "pauses"
+        self.words_wrong = chapter_words.load(folder / "chapter words.json")
         pictures = Pictures(folder)         # one for both, because each knows what it uses
         self.edits, self.made, self.library = EditStore(folder, pictures), MadeStore(folder), Library(folder, pictures)
         self.tagged = TaggedStore(folder)
@@ -269,6 +270,8 @@ class Window(QMainWindow):
         self._log(f"{NAME} {engine.VERSION}" + (f" newest ({NEWEST})" if NEWEST else ""))
         if note:
             self._log(note)
+        if self.words_wrong:
+            self._log(self.words_wrong)
         if moved := self.edits.moved:
             self._log(f"Moved {moved} cover{'' if moved == 1 else 's'} to {self.edits.covers}")
         lookup.log = self.signals.log.emit      # it is used from other threads

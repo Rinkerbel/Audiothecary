@@ -184,7 +184,7 @@ def test_find_goes_from_long_to_short_pauses():
 def test_find_without_announcements():
     found, said, duration = book_of(5, random.Random(1))
     result = find(found, duration, lambda spots, _: ["Then it rained."] * len(spots))
-    assert not result.chapters and "may not announce" in result.note and result.heard[0] == (0, "Then it rained.")
+    assert not result.chapters and "No numbers were heard" in result.note and len(result.places) > 4 and result.heard[0] == (0, "Then it rained.")
 
 
 @pytest.mark.parametrize("text", [
@@ -287,6 +287,18 @@ def test_only_the_missing_part_is_searched():
     reader.find(thorough=Thorough())
     long = [spot.listen for spot in reader.asked if spot.length == listening.LONG]
     assert long and min(long) > 1200 and max(long) < 2003
+
+
+def test_an_epilogue_after_a_short_pause():
+    """It is found while the app looks for the end credits."""
+    pauses, said = [], {}
+    for n in range(1, 9):
+        pauses += [Pause(n * 600 - 3, n * 600)] + [Pause(n * 600 + k * 9, n * 600 + k * 9 + 0.65) for k in range(2, 50)]
+        said[pauses[-49].mark] = f"Chapter {n}. It was dark. And"
+    pauses = [pause for pause in pauses if pause.end < 5230] + [Pause(5250, 5250.7), Pause(5300, 5303)]
+    said[pauses[-2].mark] = "Epilogue. Years later"
+    result = find(pauses, 5400, lambda spots, _: [said.get(spot.mark, "Then it rained.") for spot in spots])
+    assert result.chapters[-1] == (pauses[-2].mark, "Epilogue")
 
 
 def test_a_very_long_part_is_not_searched():
@@ -893,8 +905,10 @@ def test_window_without_announcements(listener):
     listener.key.setText("made-up")
     listener.start()
     wait(lambda: not listener.work.busy, 20)
-    assert not listener.result() and "may not announce" in listener.note.text()
-    assert "And then he" in listener.heard.toPlainText() and listener.go.isEnabled()
+    assert not listener.result() and listener.heard.isHidden() and "no numbers" in listener.likely.about.text()
+    assert listener.likely.table.item(1, 3).text() == "And then he" and listener.use_likely.isEnabled()
+    listener.go.click()             # back to the settings
+    assert not listener.likely and not listener.settings.isHidden() and listener.use_likely.isHidden()
 
 
 def test_window_stops(listener, monkeypatch):
