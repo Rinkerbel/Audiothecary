@@ -43,7 +43,7 @@ from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
 from converter.window import check_window, listen_dialog, theme, widgets
-from converter.window.book_info import BookInfo, Value
+from converter.window.book_info import BookInfo, PathValue, Value
 from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
 from converter.window.covers_dialog import CoversDialog
@@ -422,8 +422,8 @@ class Window(QMainWindow):
         saving.addWidget(self.browse)
         saving.addWidget(self.open_output)
         saving.addWidget(self.about_place, 1)
-        self.example = Value(Qt.ElideMiddle)        # where the selected book goes, if that depends on its tags
-        self.example.setForegroundRole(QPalette.PlaceholderText)
+        self.result = PathValue()       # where the selected book goes
+        self.result.setAccessibleName("Result")
         self.keep_folders = QCheckBox("Keep folder structure")
         self.keep_folders.setChecked(self.store.value("Conversion/keep_folders", False, bool))
         self.keep_folders.toggled.connect(
@@ -453,11 +453,12 @@ class Window(QMainWindow):
         self.remove_done.setChecked(self.store.value("Conversion/remove_done", False, bool))
         self.remove_done.toggled.connect(
             lambda on: self.store.setValue("Conversion/remove_done", on))
-        self.also_rename = QCheckBox("Name files from tags")
+        self.also_rename = QCheckBox("Rename files")
         self.also_rename.setChecked(self.store.value("Names/rename", False, bool))
         self.also_rename.toggled.connect(lambda on: self.store.setValue("Names/rename", on))
-        self.also_rename.setToolTip(widgets.wrap("For new files, and with Update tags also for those that are there already. "
-                                                 "Only originals that you replace are shown to you first."))
+        self.also_rename.setToolTip(widgets.wrap("Gives files a name from their tags. This is for new files, and with Update tags also for "
+                                                 "those that are there already. Originals only get other names with "
+                                                 "Replace the originals, and you see those first."))
         self.names = _NoWheel(editable=True)
         self.names.setAccessibleName("Pattern for the names of the files")
         self.names.addItems(naming.FILE_NAMES)
@@ -468,6 +469,9 @@ class Window(QMainWindow):
         self.names_said = self.names.currentText()
         self.insert_name = PlacesButton(self.names.lineEdit())
         for widget in (self.names, self.insert_name):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)        # so that nothing below it moves
+            widget.setSizePolicy(policy)
             widget.setVisible(self.also_rename.isChecked())
             self.also_rename.toggled.connect(widget.setVisible)
         self.names.editTextChanged.connect(self._names_changed)
@@ -541,12 +545,13 @@ class Window(QMainWindow):
 
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
+        # First the folder, then the name, and then what both of them give.
+        result = QHBoxLayout()
+        result.addWidget(self.result)
         for row, (text, line) in enumerate((
-                ("Save to:", saving), ("", naming_line), ("", options), ("Encoder:", encoder))):
-            row += row > 1          # below the folder and the names is the example
+                ("Save to:", saving), ("", options), ("", naming_line), ("Result:", result), ("Encoder:", encoder))):
             grid.addWidget(QLabel(text), row, 0)
             grid.addLayout(line, row, 1)
-        grid.addWidget(self.example, 2, 1)
         buttons = QHBoxLayout()
         for widget in (self.log_button, self.theme, self.puzzle):
             buttons.addWidget(widget)
@@ -2283,7 +2288,7 @@ class Window(QMainWindow):
         self.keep_folders.setEnabled(not self.running and self._where() == engine.FOLDER and not made_of_tags)
         self.keep_folders.setToolTip(widgets.wrap("The placeholders in the output folder already say which folders are made."
                                                   if made_of_tags else ""))
-        self._show_example()
+        self._show_result()
         self.start_button.setText("Stop" if self.running else "Convert all")
         change_icon(self.start_button, "stop" if self.running else "start")
         self.thumbs.pause(self.running and self._where() == engine.REPLACE)
@@ -2335,7 +2340,7 @@ class Window(QMainWindow):
         self.about_place.setText(f"The new files get{engine.BESIDE} in their names."
                                  if self._where() == engine.NEXT_TO else
                                  "The originals go to the recycle bin. Update tags changes them.")
-        self._show_example()
+        self._show_result()
 
     def _pattern(self):
         """The pattern for the names of files, or an empty text if they are not named from tags."""
@@ -2350,27 +2355,39 @@ class Window(QMainWindow):
             self.names_said = self.names.currentText()
             journal.say(f"Names of files: {self.names_said}")
 
-    def _show_example(self):
-        """Where the selected book goes, if that depends on its tags."""
-        text, pattern = self.output.text().strip(), self._pattern()
-        in_folder = self._where() == engine.FOLDER and naming.has_places(text)
-        shown = in_folder or self.also_rename.isChecked()
-        self.example.setVisible(shown)
-        if not shown:
-            return
-        row = next(iter([*self.table.selected_rows()[:1], *self.rows[:1]]), None)
-        book = row.book if row else engine.Book(Path("The Glass Harbour"), tags={
+    def _show_result(self):
+        """Where the selected book goes, with its folder and its name."""
+        text, pattern, where = self.output.text().strip(), self._pattern(), self._where()
+        in_folder = where == engine.FOLDER
+        if in_folder and not Path(text).expanduser().is_absolute():
+            return self.result.say("Choose an output folder.")
+        if in_folder and naming.unknown(text):
+            return self.result.say(f"{naming.unknown(text)[0]} is not known.")
+        if self.also_rename.isChecked() and (problem := naming.problem(pattern)):
+            return self.result.say(problem)
+        selected = self.table.selected_rows()
+        row = next(iter([*selected[:1], *self.rows[:1]]), None)
+        book = row.book if row else engine.Book(Path.home() / "The Glass Harbour.m4b", tags={
             "ALBUM": ["The Glass Harbour"], "ARTIST": ["Ann Example"], "COMPOSER": ["Bob Example"], "SERIES": ["Harbour"],
             "SERIES-PART": ["1"], "DATE": ["2020"], "GENRE": ["Fantasy"], "PUBLISHER": ["Example House"]})
-        ending = (engine.BESIDE if self._where() == engine.NEXT_TO else "") + f".{self.settings.container}"
-        wrong = f"{naming.unknown(text)[0]} is not known. " if in_folder and naming.unknown(text) else ""
-        if self.also_rename.isChecked() and (problem := naming.problem(pattern)):
-            self.example.show_text(f"{wrong}{problem}")
-            return
-        output = naming.OutputFolder(text) if self._where() == engine.FOLDER and text else None
-        name = (pattern and naming.file_name(pattern, book, output.root if output else book.path.parent, ending)
-                or book.path.stem) + ending
-        self.example.show_text(f"{wrong}Example: {output.of(book, name) / name if output else name}")
+        note = "" if selected else "(first book in the list)" if row else "(made-up book)"
+        ending = f".{self.settings.container}"
+        if where == engine.REPLACE and engine.is_converted(book, self.settings) and not self.replace.isChecked():
+            ending = book.path.suffix       # only its tags can change
+        extra = engine.BESIDE if where == engine.NEXT_TO else ""
+        output, place = naming.OutputFolder(text), self.places.get(row)
+        folder = output.root if in_folder else book.path.parent
+        if row and row.there and place and place.target:       # it is converted already, and stays in its folder
+            folder, usual = place.target.parent, place.target.name
+        else:
+            usual = book.path.stem + extra + ending
+            if in_folder and output.levels:
+                name = pattern and naming.file_name(pattern, book, folder, extra + ending)
+                folder = output.of(book, name + ending if name else usual)
+            elif in_folder and self.keep_folders.isChecked():
+                folder /= book.subfolder
+        name = pattern and naming.file_name(pattern, book, folder, extra + ending)
+        self.result.show_path(folder / (name + extra + ending if name else usual), note)
 
     def _made_with(self, target):
         return target, asdict(self.settings)
@@ -2437,10 +2454,11 @@ class Window(QMainWindow):
             self._refresh(look=False)
         if late or said != [(row.status, row.detail) for row in self.table.selected_rows()]:
             self._show_details()
+        self._show_result()
 
     def _selection_changed(self):
         self._show_details()
-        self._show_example()
+        self._show_result()
         self._count_selected()
 
     def _count_selected(self):

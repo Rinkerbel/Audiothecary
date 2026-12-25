@@ -52,22 +52,29 @@ def row_of(window, name):  # noqa: F811
 def test_the_box_and_its_example(window, folder, tmp_path):  # noqa: F811
     window.show()
     drop(window, folder / "a.m4b")
-    assert window.also_rename.text() == "Name files from tags" and not window.also_rename.isChecked()
-    assert window.names.isHidden() and window.insert_name.isHidden() and window.example.isHidden()
+    assert window.also_rename.text() == "Rename files" and not window.also_rename.isChecked()
+    assert window.names.isHidden() and window.insert_name.isHidden()
+    assert window.result.full.endswith("a.m4b") or "Choose" in window.result.full
+    height = window.minimumSizeHint().height()
     window.also_rename.setChecked(True)
-    assert not (window.names.isHidden() or window.insert_name.isHidden() or window.example.isHidden())
+    assert not (window.names.isHidden() or window.insert_name.isHidden())
+    assert window.minimumSizeHint().height() == height      # nothing moves
     window.names.setCurrentText("{author} - {title}")
     window.output.setText(str(tmp_path / "out" / "{author}"))
     window._refresh()
-    assert window.example.toolTip().endswith(str(tmp_path / "out" / "A B" / "A B - Tale.m4b")) or \
-        str(tmp_path / "out" / "A B" / "A B - Tale.m4b") in window.example.full
+    assert window.result.toolTip().endswith(str(tmp_path / "out" / "A B" / "A B - Tale.m4b")) or \
+        str(tmp_path / "out" / "A B" / "A B - Tale.m4b") in window.result.full
     edit(window, window.rows[0], title="Newer")
     window._refresh()
-    assert "A B - Newer.m4b" in window.example.full
+    assert "A B - Newer.m4b" in window.result.full
+    folder_part, name, _ = window.result.parts()
+    assert name == "A B - Newer.m4b" and not folder_part.endswith(name)
+    window.save_to(REPLACE)
+    assert window.result.full == str(folder / "A B - Newer.m4b")
     window.save_to(NEXT_TO)
-    assert "A B - Newer (Audiothecary).m4b" in window.example.full
+    assert "A B - Newer (Audiothecary).m4b" in window.result.full
     window.names.setCurrentText("{wrong}")
-    assert "{wrong}" in window.example.full
+    assert "{wrong}" in window.result.full
     window.start_button.click()
     assert not window.running and not window.starting.busy and "names of the files" in window.left.text()
     window.names.setCurrentText("{title}")

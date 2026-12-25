@@ -3,14 +3,14 @@
 import math
 
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QPalette, QPixmap, QTextOption
+from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
     QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
-from converter.books.sizes import size_text
 from converter.books.fields import as_shown
+from converter.books.sizes import size_text
 from converter.window import widgets
 from converter.window.look import ChapterStrip, icon_label
 from converter.window.table import RED, ROW_COLORS, clock, joined_from
@@ -90,6 +90,52 @@ class Value(QLineEdit):
         super().focusOutEvent(event)
         if event.reason() != Qt.PopupFocusReason:       # its menu can still copy the text
             self._fit()
+
+
+class PathValue(Value):
+    """Where a file goes. The folder is weaker than the name and is shortened first, and behind them can be a few words."""
+
+    def __init__(self):
+        super().__init__(Qt.ElideMiddle)
+        self.name = self.note = ""
+
+    def show_path(self, path, note=""):
+        self.name, self.note = path.name, note
+        self.show_text(str(path))
+        self.update()
+
+    def say(self, text):
+        """Something else than a path."""
+        self.name = self.note = ""
+        self.show_text(text)
+        self.update()
+
+    def _fit(self):
+        super()._fit()
+        if self.name:
+            self.setToolTip(wrap(self.full))
+
+    def parts(self):
+        """The folder, the name and the note as they fit."""
+        metrics, room = self.fontMetrics(), self.width() - 4
+        name = metrics.elidedText(self.name, Qt.ElideMiddle, room)
+        room -= metrics.horizontalAdvance(name)
+        note = f"   {self.note}" if self.note else ""
+        if metrics.horizontalAdvance(note) > room / 3:
+            note = ""
+        folder = metrics.elidedText(self.full[:-len(self.name)], Qt.ElideMiddle, room - metrics.horizontalAdvance(note))
+        return folder, name, note
+
+    def paintEvent(self, event):
+        if self.hasFocus() or not self.name:
+            super().paintEvent(event)
+            return
+        painter, left = QPainter(self), 0
+        weak, strong = self.palette().placeholderText().color(), self.palette().color(QPalette.Active, QPalette.Text)
+        for text, color in zip(self.parts(), (weak, strong, weak)):
+            painter.setPen(color)
+            painter.drawText(self.rect().adjusted(left, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine, text)
+            left += painter.fontMetrics().horizontalAdvance(text)
 
 
 class Description(QTextBrowser):

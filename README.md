@@ -34,8 +34,8 @@ with ` (Audiothecary)` in the name. **Replace the originals** moves each origina
 new file is finished. The app asks before every run, and this has to be chosen again after a restart.
 
 **Insert** puts tags in the output folder, such as `Converted\{author}\{series}`, so that every book gets a folder from its own
-tags. There are `{author}`, `{series}`, `{part}`, `{title}`, `{year}`, `{narrator}`, `{genre}`, `{publisher}`, `{asin}` and `{isbn}`. The line below shows
-where the selected book goes. What a book does not have is left out, together with its brackets, dashes and words such as
+tags. There are `{author}`, `{series}`, `{part}`, `{title}`, `{year}`, `{narrator}`, `{genre}`, `{publisher}`, `{asin}` and `{isbn}`. **Result**
+shows where the selected book goes, with its folder and its name. What a book does not have is left out, together with its brackets, dashes and words such as
 "Book". Characters that Windows does not allow become spaces. A book that was converted already stays where it is when its
 tags change. **Keep folder structure** is grey then, because the tags already say which folders are made.
 
@@ -164,8 +164,8 @@ the list, right-click it and choose **Remove missing books**.
 - **Update tags** only writes **into the originals** if you choose **Replace the originals** under **Save to**, and it asks first.
   So you can add finished books just to edit their tags. No copy of the old tags is kept, so only **Ctrl+Z** and then
   **Update tags** brings them back, until you close the app.
-- **Name files from tags**, below **Save to**, gives files names from a pattern such as `{series} {part} - {title}`. Without a
-  series, that is only the title. **Insert** has a list of tags, and the line below shows the name for the selected book. It counts for
+- **Rename files**, below **Save to**, gives files names from a pattern such as `{series} {part} - {title}`. Without a
+  series, that is only the title. **Insert** has a list of tags, and **Result** shows the whole path of the selected book, or of the first one. It counts for
   every file that the app writes: new books, copies with the new tags, and with **Update tags** also the files that are there already.
   With **Replace the originals**, the original gets the name too, and the app shows all new names first.
 - No file is ever replaced by a new name. If the name of a new file is taken, it gets a number. A file that is there already keeps its

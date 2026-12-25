@@ -148,8 +148,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
   longer bold in the list. The original stays the source and is not changed.
 - Patterns are written the same way everywhere, as `{author} - {title}`. Your own patterns with `%author%` still work.
-- **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and the line
-  below shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
+- **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and **Result**
+  shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
   converted already stays where it is when its tags change. With tags in the folder, **Keep folder structure** does nothing.
 - **The library has a second column** for facts about the file, such as the codec, the bitrate and the folder. What is about the
   book stays below its names. Nothing runs below the length, the size and the status any more. In a narrow window, the second
@@ -158,8 +158,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Update tags no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder
   or next to its original, whichever you chose under **Save to**. The sound is not encoded, and the status is **Tags copied**. It
   only writes into the originals with **Replace the originals**, and asks first.
-- **Name files from tags** is a box below **Save to**, for example for `{series} {part} - {title}`. It has the pattern next to it,
-  a list of tags to insert and an example. It counts for converting and for **Update tags**. A name that is taken is never replaced: a
+- **Rename files** is a box below **Save to**, for example for `{series} {part} - {title}`. It has the pattern next to it,
+  and a list of tags to insert. **Result** below it always shows the whole path of the selected book. It counts for converting and for **Update tags**. A name that is taken is never replaced: a
   new file gets a number, and one that is there already keeps its name. Only originals that you replace are shown to you first.
   **Ctrl+Z** gives the old names back.
 - After **Update tags** or a new name, a book keeps its transcript, its pauses, its hidden remarks and its small cover, and a

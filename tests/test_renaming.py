@@ -270,11 +270,11 @@ def test_the_preview(window, folder):  # noqa: F811
 # ---------------------------------------------------------------- folders from tags
 
 def test_the_output_folder(window, folder):  # noqa: F811
-    assert not window.example.isVisible()
+    assert window.result.full == "Choose an output folder." or window.result.note == "(made-up book)"
     window.output.setText(str(folder / "Converted"))
     window.insert_place.insert("author")
     assert window.output.text() == str(folder / "Converted" / "{author}")
-    assert "Ann Example" in window.example.full and window.example.isVisible() and not window.keep_folders.isEnabled()
+    assert "Ann Example" in window.result.full and window.result.isVisible() and not window.keep_folders.isEnabled()
     drop(window, folder)
     row = window.rows[0]
     edit(window, row, author="..")
@@ -283,7 +283,7 @@ def test_the_output_folder(window, folder):  # noqa: F811
     window.output.setText(str(folder / "Converted" / "{author}" / "{series}"))
     window.table.select_rows([row])
     where = folder / "Converted" / row.book.series
-    assert window.example.full == f"Example: {where / 'a.m4b'}" and window.places[row].target == where / "a.m4b"
+    assert window.result.full == str(where / 'a.m4b') and window.places[row].target == where / "a.m4b"
     window.start_button.click()
     finish(window)
     assert (where / "a.m4b").is_file() and row.status == "Done"
@@ -292,6 +292,24 @@ def test_the_output_folder(window, folder):  # noqa: F811
     update(window)
     assert read_book(where / "a.m4b", TOOLS).series == "Changed" and row.status == "Updated"
     window.output.setText(str(folder / "Converted" / "{autor}" / "{title}"))
-    assert window.example.full.startswith("{autor} is not known.")
+    assert window.result.full.startswith("{autor} is not known.")
     window.save_to(engine.NEXT_TO)
-    assert not window.example.isVisible() and not window.insert_place.isVisible()
+    assert window.result.full.endswith("a (Audiothecary).m4b") and not window.insert_place.isVisible()
+    window.table.clearSelection()
+    assert window.result.note == "(first book in the list)"
+
+
+def test_the_result_is_where_it_goes(window, folder):  # noqa: F811
+    drop(window, folder)
+    row = window.rows[0]
+    window.table.select_rows([row])
+    window.output.setText(str(folder / "Converted"))
+    window.names.setCurrentText("{author} - {title}")
+    for keep, rename in ((False, False), (True, False), (True, True), (False, True)):
+        window.keep_folders.setChecked(keep)
+        window.also_rename.setChecked(rename)
+        assert window.result.full == str(window.places[row].target), (keep, rename)
+    window.result.setFixedWidth(150)
+    before, name, note = window.result.parts()
+    assert window.result.fontMetrics().horizontalAdvance(before + name + note) <= 150
+    assert name and window.result.toolTip()
