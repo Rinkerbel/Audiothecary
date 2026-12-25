@@ -1,0 +1,100 @@
+"""Typing in the list of books, one value below the other."""
+
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QLineEdit
+
+from converter.window.table import Row
+from converter.window.widgets import NumberBox
+from test_app import cell, window  # noqa: F401
+from test_lookup_dialog import make_book
+
+
+@pytest.fixture
+def table(window):  # noqa: F811
+    window.model.add(*(Row(make_book(title=title, author="A", part="1")) for title in ("Cee", "Bee", "Dee")))
+    window.table._show_column(cell(window, "Release date").column(), True)
+    window.activateWindow()
+    window.table.setFocus()
+    QApplication.processEvents()
+    return window.table
+
+
+def go(table, name, row=0):
+    table.setCurrentIndex(cell(table.window(), name).siblingAtRow(row))
+
+
+def write(table, text):
+    """Every key goes where the keyboard is, as with somebody who types."""
+    for key in text:
+        QTest.keyClicks(QApplication.focusWidget(), key)
+
+
+def press(key, *how):
+    QTest.keyClick(QApplication.focusWidget(), key, *how)
+    QApplication.processEvents()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def dates(table):
+    return [row.book.get("DATE") for row in table.books.rows]
+
+
+def test_one_date_below_the_other(table):
+    go(table, "Release date")
+    write(table, "1984")
+    assert isinstance(QApplication.focusWidget(), QLineEdit) and dates(table) == ["", "", ""]
+    press(Qt.Key_Down)
+    assert QApplication.focusWidget() is table and table.selected_rows() == [table.books.rows[1]]
+    write(table, "1985")
+    press(Qt.Key_Return)
+    write(table, "1986")
+    press(Qt.Key_Down)
+    assert dates(table) == ["1984", "1985", "1986"] and table.currentIndex().row() == 2      # there is no next one
+    press(Qt.Key_Up)
+    write(table, "1999")            # replaces what was there
+    press(Qt.Key_Escape)
+    assert dates(table)[1] == "1985"
+    write(table, "2000")
+    press(Qt.Key_Return, Qt.ShiftModifier)
+    assert dates(table) == ["1984", "2000", "1986"] and table.currentIndex().row() == 0
+
+
+def test_in_a_sorted_list(table):
+    """The book moves with its new title, and the next one is still the one that was below it."""
+    go(table, "Title")
+    table.sortByColumn(table.currentIndex().column(), Qt.AscendingOrder)
+    go(table, "Title")
+    write(table, "Zed")
+    press(Qt.Key_Down)
+    assert [row.book.title for row in table.ordered_rows()] == ["Cee", "Dee", "Zed"]
+    assert table.selected_rows()[0].book.title == "Cee"
+
+
+def test_numbers(table):
+    go(table, "Part")
+    write(table, "12")
+    press(Qt.Key_Down)
+    write(table, "x")               # is no number
+    press(Qt.Key_Down)
+    assert [row.book.part for row in table.books.rows] == ["12", "1", "1"]
+    go(table, "Part")
+    press(Qt.Key_F2)
+    assert isinstance(QApplication.focusWidget(), NumberBox)
+    press(Qt.Key_Up)                # counts, because nothing was typed
+    press(Qt.Key_Return)
+    assert table.books.rows[0].book.part == "13" and table.currentIndex().row() == 1
+
+
+def test_where_nothing_can_be_typed(table):
+    go(table, "Length", 2)
+    write(table, "b")
+    assert table.currentIndex().row() == 2 and table.state() == QAbstractItemView.NoState
+    go(table, "Title", 2)
+    for key in (Qt.Key_Backspace, Qt.Key_Escape, Qt.Key_Space):
+        press(key)
+        assert table.state() == QAbstractItemView.NoState and table.currentIndex().row() == 2
+    table.books.lock(True)          # while books are converted
+    write(table, "c")
+    assert table.state() == QAbstractItemView.NoState and table.currentIndex().row() == 2

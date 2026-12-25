@@ -13,6 +13,9 @@ The text under a version becomes the text of its release on GitHub.
 - The tag editor suggests one genre at a time, also for books that have several, and again after each `;`.
 - **The list of books is easier to read.** Every book has its cover, its status is an icon with a word, and one that
   failed says why. Finished books are no longer green all over, only those that need attention have a colour.
+- **You can type straight into the list,** as in a spreadsheet. Click a cell and type, and it replaces what was there. Enter or
+  the arrow down saves it and goes to the same column of the next book, so that a row of dates is quickly typed. The cell
+  has a thin line around it. Escape leaves it as it was, and a letter no longer jumps to another book.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is
   still there, but hidden until you choose it.
 - The details of a book say AAC-LC or HE-AAC, and the encoder settings say that the app makes AAC-LC, the usual kind.

@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from typing import Callable, NamedTuple
 
 from PySide6.QtCore import (
-    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPointF, QRectF,
+    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPointF, QRectF,
     QSortFilterProxyModel, Qt, Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QLineEdit, QMenu, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTableView,
@@ -400,8 +400,27 @@ class TintedDelegate(QStyledItemDelegate):
 
     def createEditor(self, parent, option, index):
         if self.parent().books.columns[index.column()].number:
-            return NumberBox(index.data(Qt.EditRole) or "", parent)
+            box = NumberBox(index.data(Qt.EditRole) or "", parent)
+            box.selectAll()     # what is typed replaces it, as in the other fields
+            return box
         return super().createEditor(parent, option, index)
+
+    def eventFilter(self, editor, event):
+        """Enter and the arrows go on in the same column of the next row, for typing one value after the other."""
+        if event.type() == QEvent.KeyPress and not event.modifiers() & ~(Qt.KeypadModifier | Qt.ShiftModifier):
+            key, back = event.key(), event.modifiers() & Qt.ShiftModifier
+            steps = {Qt.Key_Return: -1 if back else 1, Qt.Key_Enter: -1 if back else 1}
+            if not back and not (isinstance(editor, NumberBox) and not self.parent().typing):
+                steps |= {Qt.Key_Down: 1, Qt.Key_Up: -1}        # in a number that was clicked, they count
+            if key in steps:
+                # The row can get another place in the list with its new value, so the next one is looked for before that.
+                table = self.parent()
+                there = table.next_cell(steps[key])
+                self.commitData.emit(editor)
+                self.closeEditor.emit(editor, QStyledItemDelegate.NoHint)
+                table.setCurrentIndex(QModelIndex(there))
+                return True
+        return super().eventFilter(editor, event)
 
     def updateEditorGeometry(self, editor, option, index):
         """Over the whole cell, with its text where the text of the cell is."""
@@ -445,7 +464,7 @@ class TintedDelegate(QStyledItemDelegate):
         row, column = books.rows[place.row()], place.column()
         cell = books._cells(row)[column]
         option.index = index
-        option.state &= ~QStyle.State_HasFocus      # the row shows where the keyboard is
+        option.state &= ~QStyle.State_HasFocus      # paint() shows where typing goes
         option.features |= QStyleOptionViewItem.HasDisplay
         option.displayAlignment = NUMBERS if books.columns[column].right else WORDS
         option.text = cell.shown or "–"     # only here, so that searching and sorting do not see it
@@ -584,6 +603,12 @@ class TintedDelegate(QStyledItemDelegate):
             self._paint_cover(painter, option, row)
         if option.state & QStyle.State_Selected and column == table.first_column():
             painter.fillRect(option.rect.adjusted(0, 0, 3 - option.rect.width(), 0), look.accent())
+        if index == table.currentIndex() and option.state & QStyle.State_Active and table.hasFocus() and (
+                index.flags() & Qt.ItemIsEditable):
+            painter.save()
+            painter.setPen(QPen(look.accent(), 1))
+            painter.drawRect(option.rect.adjusted(1 if column != table.first_column() else 4, 1, -3, -3))
+            painter.restore()
         if row.book.files and column == table.books.badge:
             self._paint_badge(painter, option, row, table.books.columns[column].right)
         tint = ROW_BRUSHES.get(row.status)
@@ -656,8 +681,10 @@ class BookTable(QTableView):
         self.setModel(self.sorter)
         self.setItemDelegate(TintedDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
-        # One click on a selected row edits the cell, a double click is for the tag editor.
-        self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed)
+        # One click on a selected row edits the cell, and so does typing. A double click is for the tag editor.
+        self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed
+                             | QAbstractItemView.AnyKeyPressed)
+        self.typing = False     # whether the cell is edited because somebody typed on it
         look.soften_selection(self)
         self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
         self.setShowGrid(False)
@@ -676,6 +703,29 @@ class BookTable(QTableView):
         header.sectionResized.connect(self._resized)
         header.sectionMoved.connect(lambda *_: self._fill_view())
         self.reset_columns()
+
+    def edit(self, index, *how):
+        if not how:
+            return super().edit(index)
+        trigger, event = how
+        typed = trigger == QAbstractItemView.AnyKeyPressed
+        # Backspace and Escape come here as well, and a space selects.
+        if typed and event.type() == QEvent.KeyPress and (not event.text().isprintable() or event.text().isspace()):
+            return False
+        before, self.typing = self.typing, typed or self.typing and trigger == QAbstractItemView.NoEditTriggers
+        if done := super().edit(index, trigger, event):
+            return done
+        self.typing = before
+        return False
+
+    def keyboardSearch(self, text):
+        """Typing never goes to another book, also not where nothing can be edited."""
+
+    def next_cell(self, step):
+        """The cell above or below the current one, or the same at the end of the list."""
+        now = self.currentIndex()
+        there = now.siblingAtRow(now.row() + step)
+        return QPersistentModelIndex(there if there.isValid() else now)
 
     def _resized(self, index, before, now):
         if not self.filling and before and now:     # 0 is a hidden column
