@@ -12,7 +12,7 @@ from converter.window.widgets import CutTips, OkCancel, Ticks, WholeRows, line_u
 
 AUTOMATIC = "Automatic"
 LABELS = {field.name: field.label for field in default_fields()} | {
-    fill.COVER: "Cover", fill.CHAPTERS: "Chapters"}
+    "SUBTITLE": "Subtitle", fill.COVER: "Cover", fill.CHAPTERS: "Chapters"}
 TICK, BOOK, FIELD, NOW, NEW, FROM = range(6)
 
 

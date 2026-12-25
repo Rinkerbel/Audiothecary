@@ -37,7 +37,7 @@ class Field:
 
 
 def default_fields():
-    return [Field("Title", "title"), Field("Subtitle", "SUBTITLE"), Field("Author", "author"),
+    return [Field("Title", "title"), Field("Author", "author"),
             Field("Narrator", "narrator"),
             Field("Series", "series"), Field("Part", "part", "number"), Field("Genre", "GENRE"),
             Field("Release date", "DATE", "date"), Field("Publisher", "PUBLISHER"),
@@ -45,13 +45,18 @@ def default_fields():
             Field("ISBN", "ISBN"), Field("Description", "DESCRIPTION", "long")]
 
 
+def is_old_default(fields):
+    """Whether these are the fields of older versions, which nobody changed."""
+    usual = default_fields()
+    return fields == [usual[0], Field("Subtitle", "SUBTITLE"), *usual[1:]]
+
+
 def info_column(label):
     return Field(label, INFO + label.casefold(), INFO_KINDS[label])
 
 
 def default_columns():
-    tags = [Field(f.label, f.name, "text" if f.kind == "long" else f.kind) for f in default_fields()
-            if f.name != "SUBTITLE"]
+    tags = [Field(f.label, f.name, "text" if f.kind == "long" else f.kind) for f in default_fields()]
     return tags + [info_column(label) for label in INFO_KINDS]
 
 

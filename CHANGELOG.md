@@ -119,6 +119,8 @@ The text under a version becomes the text of its release on GitHub.
 - The tag editor suggests authors, narrators, series, genres, publishers and languages while you type.
 - **Removing a tag under Other tags no longer changes a field.** If the part came from the tag `PART`, for example, it stays
   in the field, in its own tag.
+- The subtitle has no field of its own any more, unless you changed the list of fields. It is under Other tags, and the online
+  lookup still fills it in.
 - The **Delete** key removes the marked tags under Other tags, and hovering over a field shows the tag that it is saved as.
 
 **Online lookup**

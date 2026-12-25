@@ -12,7 +12,7 @@ from converter.books import checks, fill, name_parser, side_files, suggestions
 from converter.window import app, look
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
-from converter.window.fill_dialog import FillDialog
+from converter.window.fill_dialog import LABELS, FillDialog
 from converter.window.table import Row
 from converter.window.widgets import wrap
 from test_app import drop, wait, window     # noqa: F401  (a fixture)
@@ -437,3 +437,7 @@ def test_signs_in_the_list(window, tmp_path):  # noqa: F811
     wait(lambda: second.remarks == ("It has no title.",), 20)
     second.status, second.detail = "Failed", "Broken"
     assert not look.needs_attention(second) and look.status_tip(second) == "Broken"
+
+
+def test_everything_that_can_be_filled_in_has_a_name():
+    assert not {*fill.ORDER, fill.COVER, fill.CHAPTERS} - set(LABELS)

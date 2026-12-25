@@ -14,7 +14,8 @@ from PySide6.QtGui import QGuiApplication
 
 from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings
 from converter.books.fields import (
-    INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, problem)
+    INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, is_old_default,
+    problem)
 from converter.window.table import make_column
 
 store = None        # of the running app, for the windows that remember their size
@@ -166,8 +167,8 @@ def _load_list(store, section, required):
 
 
 def load_fields(store):
-    entries = _load_list(store, "TagFields", VOICE_FIELDS)
-    return [field for field, _ in entries] or default_fields()
+    found = [field for field, _ in _load_list(store, "TagFields", VOICE_FIELDS)]
+    return default_fields() if not found or is_old_default(found) else found
 
 
 def save_fields(store, shown):

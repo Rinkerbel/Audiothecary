@@ -188,3 +188,15 @@ def test_the_window_stays_where_it_was(window):  # noqa: F811
         assert window.geometry() == place
     window.close()
     window.deleteLater()
+
+
+def test_the_subtitle_is_no_field_any_more(tmp_path):
+    """Except for those who changed the list, and kept it."""
+    store, usual = open_ini(tmp_path / "settings.ini"), default_fields()
+    assert "SUBTITLE" not in [field.name for field in usual]
+    old = [usual[0], Field("Subtitle", "SUBTITLE"), *usual[1:]]
+    settings.save_fields(store, old)
+    assert settings.load_fields(store) == usual
+    for own in (old[:-1], old + [Field("Mood", "MOOD")], [old[1], old[0], *old[2:]]):
+        settings.save_fields(store, own)
+        assert settings.load_fields(store) == own
