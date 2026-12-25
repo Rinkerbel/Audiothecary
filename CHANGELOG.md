@@ -11,6 +11,8 @@ The text under a version becomes the text of its release on GitHub.
   failed says why. Finished books are no longer green all over, only those that need attention have a colour.
 - **The size of a book and of the new one are in one column,** with a bar for what is left of it. The column New size is
   still there, but hidden until you choose it.
+- The texts in the app are about players in general, no longer about the Voice player. Your files work in Voice as before. The
+  details of a book say AAC-LC or HE-AAC, and the encoder settings say that the app makes AAC-LC, the usual kind.
 - **A second view shows the books in groups,** by series, author, narrator or genre, with the details beside them. The two buttons at the top right switch
   between the views. A group can be collapsed, and the button next to them has the kind of groups,
   the order of the groups and of the books in them, and more details to show.

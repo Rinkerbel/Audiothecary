@@ -1,4 +1,4 @@
-"""Changes many chapter names at once, and shows what Voice makes of a name. No window code in here."""
+"""Changes many chapter names at once, and shows what the Voice player makes of a name. No window code in here."""
 
 import re
 

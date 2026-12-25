@@ -252,7 +252,7 @@ class BookModel(QAbstractTableModel):
             shown = " ".join(text.split())[:300]
             empty = not shown
             if empty and column.key == "title":
-                shown = book.path.stem      # Voice also shows it for a book without a title
+                shown = book.path.stem      # players also show it for a book without a title
             changed = bool(original and column.edits
                            and original.get(column.edits) != book.get(column.edits))
             # A one-line editor would lose the line breaks of long texts. The tag editor keeps them.
@@ -288,7 +288,7 @@ class BookModel(QAbstractTableModel):
         if not self.is_empty(index):
             return column.key == "status" and look.status_tip(row) or column.text(row)
         if column.key == "title":
-            return "No title. This is the file name, as Voice shows it."
+            return "No title. This is the file name, which players usually show then."
         if column.key == "files":
             return "A single file"
         return "No " + (column.label if column.label[:2].isupper() else

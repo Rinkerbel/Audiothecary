@@ -71,16 +71,16 @@ class EncoderDialog(QDialog):
         self._hint(top, 2, "Recommended for speech: 32 kbps.")
         self._row(top, 3, "Encoder mode:", self.mode, None,
                   "Auto: switches between Opus's speech and music methods throughout the file.\n\n"
-                  "Voice: clearer speech at low bitrates.\n\n"
+                  "Voice: for speech, which is clearer at low bitrates.\n\n"
                   "Music: better for music, weaker for speech at low bitrates.")
-        self._hint(top, 4, "Recommended: Voice, for clearer speech at low bitrates.")
+        self._hint(top, 4, "Recommended: Voice. It is meant for speech.")
         self._row(top, 5, "File type:", self.container, None)
         self._hint(top, 6, "Recommended: .m4b, for the widest tag support. Use .opus for players "
                            "that cannot play Opus in m4b.")
 
         head, aac, foot = QGridLayout(), QGridLayout(), QGridLayout()
         self._row(head, 0, "Encoder:", self.encoder, None)
-        self._hint(head, 1, "AAC is for players that do not know Opus. At 32 kbps, Opus sounds clearly better.")
+        self._hint(head, 1, "AAC is for players that do not know Opus. It is AAC-LC, the usual kind. At 32 kbps, Opus sounds clearly better.")
         self._row(aac, 0, "Bitrate:", self.aac_bitrate, aac_box)
         aac.addLayout(aac_quick, 1, 1, 1, 2)
         self._hint(aac, 2, "Recommended for speech: 64 kbps. The file type is always .m4b.")
@@ -1235,7 +1235,7 @@ class ListDialog(QDialog):
 class FieldsDialog(ListDialog):
     title, noun, fixed = "Customize fields", "field", VOICE_FIELDS
     note = ("This only changes the tag editor. Books keep the tag of a removed field, under Other "
-            "tags. The Voice app uses the greyed out tags, so those fields stay.")
+            "tags. The greyed out tags are the ones that players use, so those fields stay.")
 
 
 class ColumnsDialog(ListDialog):
