@@ -562,7 +562,8 @@ def test_names_of_the_printed_book(window, monkeypatch):
         return True
     monkeypatch.setattr(NamesOnline, "exec", run)
     monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: True)
-    editor.look_for_names([Paper()])
+    assert "on Paper" in editor.printed_button.toolTip()
+    editor.printed_button.click()
     assert [name for _, name in editor.chapters] == ["One", "Two"]
 
 

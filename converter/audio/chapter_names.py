@@ -35,25 +35,72 @@ def words(number):
 NUMBERS = {"1, 2, 3": str, "01, 02, 03": lambda n: f"{n:02}", "One, Two, Three": words, "I, II, III": roman}
 
 
-def number_all(names, pattern, first=1, style="1, 2, 3"):
-    """{n} in the pattern is the number and {title} the name so far."""
+def number_all(names, pattern, first=1, style="1, 2, 3", skip=0):
+    """{n} in the pattern is the number and {title} the name so far. The first ones to skip stay as they are, such as an
+    introduction."""
     write = NUMBERS[style]
-    found = []
-    for number, name in enumerate(names, first):
+    found = list(names[:skip])
+    for number, name in enumerate(names[skip:], first):
         text = re.sub(r"\{(n|title)\}", lambda m: write(number) if m[1] == "n" else name, pattern)
         # Without a title, what would have been before it is not needed either.
         found.append(re.sub(r"[\s:.,–—-]+$", "", text) if not name else text)
     return found
 
 
+def shift_numbers(names, by):
+    """Adds to the first number in every name, for names that are one chapter off. It stays as wide as it was: 09 becomes 10,
+    and 01 becomes 02. Below 0, it stays what it is."""
+    def shifted(match):
+        new = int(match[0]) + by
+        return match[0] if new < 0 else str(new).zfill(len(match[0]) if match[0][0] == "0" else 0)
+    return [re.sub(r"[0-9]+", shifted, name, count=1) for name in names] if by else list(names)
+
+
+class Unusable(ValueError):
+    """What was typed cannot be used, and why."""
+
+
+_COUNTER = re.compile(r"\$\{([^{}]*)\}")
+_GROUP = re.compile(r"\$\$|\\\\|\$\{([^{}]*)\}|[$\\]([0-9]{1,2})")
+
+
+def _counter(options):
+    """The numbers of a counter as in PowerRename: ${}, or with some of ${start=10,increment=5,padding=3}."""
+    values = {"start": 1, "increment": 1, "padding": 0}
+    for option in filter(None, re.split(r"[,\s]+", options)):
+        name, _, value = option.partition("=")
+        if name not in values or not re.fullmatch(r"-?[0-9]{1,6}", value) or name == "padding" and not 0 <= int(value) <= 20:
+            raise Unusable(f"“{option}” does not belong in a counter. Write it like ${{start=1,increment=1,padding=2}}.")
+        values[name] = int(value)
+    return lambda count: f"{values['start'] + count * values['increment']:0{values['padding']}}"
+
+
 def replace_text(names, old, new, match_case=False, pattern=False):
-    """Raises re.error if the pattern cannot be used."""
+    """${} in new counts the names in which something is found. In a pattern, $1 or \\1 is what its first group found.
+    Raises re.error or Unusable if something cannot be used."""
     if not old:
         return list(names)
     search = re.compile(old if pattern else re.escape(old), 0 if match_case else re.IGNORECASE)
-    if pattern:
-        return [search.sub(new, name) for name in names]
-    return [search.sub(lambda _: new, name) for name in names]
+    counters = {options: _counter(options) for options in _COUNTER.findall(new)}
+
+    def group(match, digits):
+        """$12 is group 1 and a 2 if there are not that many groups."""
+        for length in range(len(digits), 0, -1):
+            if int(digits[:length]) <= search.groups:
+                return (match[int(digits[:length])] or "") + digits[length:]
+        raise Unusable(f"There is no group {digits[0]}. A group is a part between ( and ).")
+
+    def written(match, count):
+        if not pattern:
+            return _COUNTER.sub(lambda part: counters[part[1]](count), new)
+        return _GROUP.sub(lambda part: group(match, part[2]) if part[2] else counters[part[1]](count) if part[1] is not None
+                          else part[0][0], new)
+    found, count = [], 0
+    for name in names:
+        changed, times = search.subn(lambda match, count=count: written(match, count), name)
+        found.append(changed)
+        count += times > 0
+    return found
 
 
 def _title_case(name):
@@ -82,12 +129,13 @@ CASES = {"Title Case": _title_case, "Sentence case": _sentence_case, "UPPER CASE
 
 
 def change_case(names, case):
-    return [CASES[case](name) for name in names]
+    """Names in one of CASES, or as they are."""
+    return [CASES[case](name) if case in CASES else name for name in names]
 
 
-def cut(names, count, at_end=False):
-    """Without so many characters at the start or the end."""
-    return [(name[:max(0, len(name) - count)] if at_end else name[count:]) for name in names]
+def cut(names, start, end=0):
+    """Without so many characters at the start and at the end."""
+    return [name[start:max(start, len(name) - end)] for name in names]
 
 
 def move(names, step):

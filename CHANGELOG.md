@@ -82,9 +82,11 @@ The text under a version becomes the text of its release on GitHub.
   With the right mouse button on the words, you can transcribe a part again with another model, or clear the transcript.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
-  estimated times.
-- **Change names…** numbers, finds and replaces, and changes upper and lower case for many chapters at once, with
-  a preview.
+  estimated times. It warns about chapters that moved a lot, and reads each book only once.
+- **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
+  all together and with a preview. It has counters as in PowerRename and `$1` for groups.
+- **Edit as text…** has all names in one text, with a line for each chapter.
+- **Names of the printed book,** from Open Library.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
   computer with a Whisper model that you choose and download first, also on a graphics card with CUDA or Vulkan, or online with your own key at Groq, OpenAI, Google

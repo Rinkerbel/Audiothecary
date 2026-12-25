@@ -221,7 +221,8 @@ the list, right-click it and choose **Remove missing books**.
   above the box to make it higher. Select some words, and they become the name of the chapter, are added to it, or begin a
   new chapter. The right mouse button on a word makes a new chapter there.
   **+ 30s more**, **+ 30s before** and **+ 30s from here** listen to that much more, or to what is left, with the model or
-  service that you chose the last time in **Find by listening…**. Click it again to stop. With a model on this computer,
+  service that you chose the last time in **Find by listening…**. Click it again to stop. It always listens from one longer
+  pause to another, about 20 seconds or more, so a few words that were there already can change a little. With a model on this computer,
   and with the Whisper models at Groq and OpenAI, the time of every word is known. With other services it is an estimate, so
   the marked word can be a little off.
   With the right mouse button you can also transcribe the selected words, or those in view, once more with any model that you
@@ -229,8 +230,13 @@ the list, right-click it and choose **Remove missing books**.
   Chapters and names never change with that.
   The words are kept in the folder `transcripts` in the data folder, which you can delete at any time.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, for example after they came from the online
-  lookup with estimated times. It reads the whole book once. Locked chapters stay, and the others are fitted around them. The
-  first chapter is always locked, because it starts with the book.
+  lookup with estimated times. Locked chapters stay, and the others are fitted around them. The first chapter is always
+  locked, because it starts with the book. With 5 chapters or more, it first tries to fit all of them together, which also
+  works for the chapters of a recording that is longer or shorter, such as one with another introduction. If they do not
+  match, each chapter goes to the best pause within 20 seconds. One that moves more than 5 seconds, unlike those around it,
+  gets a warning sign. A chapter starts a quarter of a second before the first sound after the pause.
+  The whole book is read only once: its pauses are kept in the folder `pauses` in the data folder, which you can delete at any
+  time.
   With 5 chapters or more, it first tries to find a place for all of them together, so they can also be a few minutes off.
   If they do not match like that, or if there are fewer, each one goes to the best pause within 20 seconds.
   A warning sign shows where there is no clear pause.
@@ -297,11 +303,17 @@ the list, right-click it and choose **Remove missing books**.
   Prices and limits often change. The window says from when its prices are and has links to the pages of the service.
   Under **More options** you can fill in your own price and limits, which then count for that model.
   The prices of OpenRouter are looked up when you choose it, and Groq tells the app how much your account can do in a day.
-- **Change names…** numbers with a pattern, finds and replaces, changes upper and lower case, removes characters or
-  moves the names to other chapters. It changes the selected chapters if there are several, or all.
+- **Change names…** moves the names to other chapters, finds and replaces, removes characters, changes upper and lower
+  case and numbers with a pattern, as many of these at once as you like. It changes the selected chapters if there are
+  several, or all. In **Replace with**, `${}` counts, and `${start=10,increment=5,padding=3}` gives 010, 015 and so on, as
+  in PowerRename. With a regular expression, `$1` is what its first group found. Voice puts a number
+  before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
+- **Edit as text…** shows all names in one text with a line for each chapter, to change them there or to paste a list.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
-- The arrows for undo and redo also go through the changes of the chapters. **Undo all** brings back the chapters of the file.
+- **Printed book…** looks on Open Library for the names of the chapters in the printed book.
+- The arrows for undo and redo also go through the changes of the chapters, and keep the steps of a book while you go through
+  the list with **Back** and **Next**. **Undo all** brings back the chapters of the file.
 
 ### What is written for which player
 
@@ -367,7 +379,7 @@ the files of the app. For the sites in the table below, unpack `lookup-sources.z
 | RanobeDB | Light novels, with their narrators |
 | Hardcover | Books of all kinds. Needs a free key of your own |
 | Yen Press, Seven Seas | The audiobooks of these publishers |
-| Open Library | Chapter names of some printed books, for **From a file… > Look for the printed book…** |
+| Open Library | Chapter names of some printed books, for **Printed book…** |
 
 For Hardcover, make a key with the scope `read:catalog` in your account there. Then click the button with the sliders on the card of Hardcover in
 the window with the plugins. The app keeps the key as plain text in `settings.ini`, so do not share that file.

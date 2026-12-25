@@ -5,6 +5,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+LONGEST = 28        # seconds that Whisper can take at a time, with a little to spare
 OVERLAP = 3         # seconds that a further piece shares with what is known, so that no word is cut in two
 TAIL = 30           # words on both sides that are compared to find where two pieces meet
 SLACK = 7           # seconds that the time of a word can be off
@@ -15,6 +16,8 @@ EDGE = 0.3, 1.2     # seconds. A word that begins so close to the start or the e
 HOLE = 4            # seconds of sound without a word, after which it is worth to listen there again
 FEW = 3             # words. If there are less in such a place, it was music
 LEAST = 0.3         # seconds of sound. In less nobody says anything
+LONG = 0.6          # seconds of a pause between two sentences. Shorter ones are often in the middle of one
+ENOUGH = 20         # seconds. With less than this, Whisper often gets the words wrong
 SHORT = 0.05        # seconds. No word is shorter, so if two begin as close as this, one of the times is wrong
 
 
@@ -146,6 +149,37 @@ def filled(text, start, end, pauses, hear, times=3):
     return filled(text, start, end, pauses, hear, times - 1) if times > 1 else text
 
 
+def with_context(start, end, pauses, duration=0):
+    """(start, end) of what to listen to for the words from start to end. It begins and ends in a longer pause, so not in
+    the middle of a sentence and never halfway a word, and it is about ENOUGH seconds long or more.
+
+    More is heard than was asked for, so afterwards only use what is needed, or what fits what was known: see Transcript.add.
+    """
+    most = duration or float("inf")
+    start, end = max(0, start), min(end, most)
+    short = max(0, ENOUGH - (end - start)) / 2          # what is missing on both sides
+    marks = [((pause.start + pause.end) / 2, pause) for pause in pauses or ()]
+
+    def edge(place, way, limit, room):
+        """room is how much more there can be without a second piece."""
+        if not short and any(pause.length >= LONG and pause.start - 0.05 <= place <= pause.end + 0.05 for _, pause in marks):
+            return place
+        wanted = place + way * short
+        if (wanted - limit) * way >= -2:
+            return limit            # the book begins or ends there
+        nearest, furthest = max(min(short, OVERLAP), short - 5), short + (4 if short else 10)
+        found = [(mark, pause.length, (mark - place) * way) for mark, pause in marks if (limit - mark) * way >= 0]
+        # A long pause is better, but one of 2 seconds is as good as one of 10, and it may not be far away.
+        good = [one for one in found if one[1] >= LONG and nearest <= one[2] <= furthest]
+        found = ([one for one in good if one[2] <= room] or good
+                 or [one for one in found if max(nearest, OVERLAP) <= one[2] <= furthest])
+        if not found:
+            return wanted if short >= OVERLAP else place + way * OVERLAP
+        return max(found, key=lambda one: min(one[1], 2) - abs(one[0] - wanted) / 10)[0]
+    first = max(0, edge(start, -1, 0, LONGEST - (end - start) - max(short, OVERLAP)))
+    return first, min(most, edge(end, 1, most, LONGEST - (end - first)))
+
+
 def in_pause(place, pauses):
     """Otherwise a word could be cut in two here."""
     return any(pause.start - 0.05 <= place <= pause.end + 0.05 for pause in pauses or ())
@@ -196,6 +230,10 @@ class Transcript:
                 new.start = new.words[0][0]
             if len(new.words) > 2 and new.words[-1][0] > end - EDGE[1] and not last and not in_pause(end, pauses):
                 new.end = new.words.pop()[0]
+        return self.join(new)
+
+    def join(self, new):
+        """Another run, of which the words that were known already stay. Says whether anything is new."""
         start, end = new.start, new.end
         if any(run.start <= start + 0.01 and run.end >= end - 0.01 for run in self.runs):
             return False

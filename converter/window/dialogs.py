@@ -358,6 +358,21 @@ class Done:
     key: object = None      # the field in which the typing may go on
 
 
+@dataclass
+class Kept:
+    """A book that was shown before in the same window, so that its steps can still be undone."""
+    base: object            # a copy from before the first change, which the steps are about
+    form: Form              # as it was saved
+    done: list
+    undone: list
+    chapters: dict          # see ChapterEditor.kept
+    saved: tuple            # what the book had then. If it is different now, the steps do not fit any more
+
+
+def _tags_of(book):
+    return {name: list(values) for name, values in book.tags.items()}, book.new_cover
+
+
 class _Keys(QObject):
     """Undo and redo for the whole window. Otherwise, the field with the cursor takes the keys for itself."""
 
@@ -414,6 +429,7 @@ class TagEditor(QDialog):
         self.at = next((n for n, book in enumerate(self.in_list) if book is books[0]), 0)
         self.saved_others = 0   # how many other books got something from the online lookup
         self.online = {}        # place in self.books: the Choice of what was found online
+        self.kept, self.bases, self.saved_form = {}, [_copy(books[0])] if single else books, None     # see _bring_back
         self.shown = fields or default_fields()
         self.known_books, self.suggested = list(known) or self.in_list, {}
         self.described = {}     # what previous volumes are looked for in, by the id of the book
@@ -508,7 +524,7 @@ class TagEditor(QDialog):
         form = QFormLayout()
         self.fields, self.start, self.differing = {}, {}, set()
         for field in self.shown:
-            values = {book.get(field.name) for book in self.books}
+            values = {book.get(field.name) for book in self.bases}
             text = values.pop() if len(values) == 1 else None
             if field.kind == "long" or "\n" in (text or ""):
                 shown = LongText(text or "", field.tag)
@@ -553,10 +569,10 @@ class TagEditor(QDialog):
         self.others.setMinimumHeight(70)
         self.before = {}
         taken = {field.tag for field in self.shown} | {field.name for field in self.shown}
-        taken |= {book.tag_of(field.name) for book in self.books for field in self.shown}
-        names = {n for book in self.books for n in book.tags}
+        taken |= {book.tag_of(field.name) for book in self.bases for field in self.shown}
+        names = {n for book in self.bases for n in book.tags}
         for name in sorted(names - taken):
-            values = {book.get(name) for book in self.books}
+            values = {book.get(name) for book in self.bases}
             self.before[name] = values.pop() if len(values) == 1 else DIFFERENT
             self._put_row(name, self.before[name], True)
         self.others.itemChanged.connect(self._row_changed)
@@ -850,8 +866,6 @@ class TagEditor(QDialog):
         self.heading.show_text(f"Book {self.at + 1} of {count}: {title}")
         self.back.setEnabled(self.at > 0)
         self.next.setEnabled(self.at + 1 < count)
-        self.cancel.setToolTip(wrap("Discards the changes to this book. The books before it are saved."
-                                    if count > 1 else ""))
 
     def _show_chapters(self):
         """The tab with the chapters, which only a single book has."""
@@ -885,10 +899,17 @@ class TagEditor(QDialog):
             return
         tab = self.tabs.currentIndex()
         self.setUpdatesEnabled(False)
+        self._keep()
         self.at, self.online, self.books, self.saved_others = number, {}, [self.in_list[number]], 0
+        kept = self.kept.get(id(self.books[0]))
+        if kept and kept.saved != _tags_of(self.books[0]):
+            kept = None
+        self.bases = [kept.base if kept else _copy(self.books[0])]
         self._fill()
         self._show_chapters()
         self._start_over()
+        if kept:
+            self._bring_back(kept)
         self.tabs.setCurrentIndex(tab)
         self._show_place()
         self._show_note()
@@ -907,13 +928,30 @@ class TagEditor(QDialog):
             self.chapters.table.setFocus()
         self.setUpdatesEnabled(True)
 
+    def _keep(self):
+        """This book, for when somebody comes back to it."""
+        book = self.books[0]
+        self.kept[id(book)] = Kept(self.bases[0], self._form(), self.done_steps, self.undone_steps,
+                                   self.chapters.kept(), _tags_of(book))
+
+    def _bring_back(self, kept):
+        """The steps of a book that was shown before. The form is compared with the book from before all of them."""
+        fits = self.chapters.bring_back(kept.chapters)
+        self._show_form(kept.form)
+        self.now = self.saved_form = self._form()
+        if fits:
+            self.done_steps, self.undone_steps = kept.done, kept.undone
+        self.arrows.refresh()
+
     def _start_over(self):
         """Another book, whose steps have nothing to do with those before. The main window can undo what was saved."""
-        self.done_steps, self.undone_steps, self.now = [], [], self._form()
+        self.done_steps, self.undone_steps, self.now, self.saved_form = [], [], self._form(), None
         self.arrows.refresh()
         self._find_previous()
 
     def _is_changed(self):
+        if self.saved_form is not None:
+            return self._form() != self.saved_form or self.chapters.is_changed
         return bool(self.changes() or self.online or self.chapters and self.chapters.is_changed)
 
     def _save(self):
@@ -946,7 +984,7 @@ class TagEditor(QDialog):
                  "chapters": any(c.chapters for c in self.online.values())}
         if len(self.books) > 1 and self.online:
             text = f"OK also saves what was found online for {len(self.online)} of these books."
-        elif any(extra.values()):
+        elif any(extra.values()) and not (self.saved_form and self.online == self.saved_form.online):
             text = f"OK also saves the new {' and '.join(n for n, new in extra.items() if new)}."
         if others := self.saved_others:
             text = f"What was found online for {journal.books(others)} besides this one was saved. {text}".strip()
@@ -962,6 +1000,9 @@ class TagEditor(QDialog):
     def _apply(self, books, changes):
         for number, book in enumerate(books):
             choice = self.online.get(number, Choice())
+            if self.saved_form is not None:         # the changes are those since the first time that it was shown
+                base = _copy(self.bases[number])
+                book.tags, book.new_cover, book.has_cover = base.tags, base.new_cover, base.has_cover
             for name, text in [*choice.values.items(), *changes]:
                 book.set(name, text)
             if choice.cover is not None:

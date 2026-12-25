@@ -32,6 +32,14 @@ def smaller(font, by=1.0):
     return font
 
 
+def gliding(font):
+    """For text that moves. With this hinting, Windows can put letters between two pixels, so they do not tremble, and it
+    is sharper than without any."""
+    font = QFont(font)
+    font.setHintingPreference(QFont.PreferVerticalHinting)
+    return font
+
+
 class _DrawnButton(QAbstractButton):
     """A button that is only a drawing. It never keeps the focus after a click, so that the keys stay with the player."""
 
@@ -372,7 +380,7 @@ class CloseUp(_Line):
 
     def __init__(self):
         super().__init__("Sound around this place")
-        self.setFixedHeight(58)
+        self.setFixedHeight(round(self.TOP + 35))
         self.flags, self.selected, self.over = [], None, None
         self.holds = None       # (row, time) of the flag that is dragged
         self.pressed = None     # (row, x) of the flag below the mouse button, which is not dragged yet
@@ -384,7 +392,11 @@ class CloseUp(_Line):
         self.glide = Glide(self, self._glided, CALM)
         self.clock, self.frames = None, Frames(self, self._play_on)     # clock gives the place while it is playing
         self.told = 0           # where it began when turned was sent
-        self.written = {}       # text: its shape and width
+
+    @property
+    def TOP(self):
+        """Where the sound is drawn, below the flags. The time at the mouse comes right above that, so over the flags."""
+        return QFontMetricsF(self.font()).height() + 6
 
     # ---- which part is shown
 
@@ -492,7 +504,7 @@ class CloseUp(_Line):
 
     def labels(self):
         """(row, text, rectangle, x) of every flag that is in view, from left to right."""
-        metrics = QFontMetricsF(smaller(self.font()))
+        metrics = QFontMetricsF(gliding(self.font()))
         rows = [row for row in range(len(self.flags)) if self.begin <= self._time_of(row) <= self.end]
         places = [self.x(self._time_of(row)) for row in rows] + [self.width() + 1]
         found = []
@@ -600,29 +612,20 @@ class CloseUp(_Line):
         first = bisect_right(self.pauses, begin, key=lambda pause: pause.end)
         return self.pauses[first:bisect_left(self.pauses, end, lo=first, key=lambda pause: pause.start)]
 
-    def _shape(self, text, font):
-        """(shape, width) of a text. Letters only go on whole pixels, and would tremble while everything else glides."""
-        if (text, font.key()) not in self.written:
-            if len(self.written) > 500:
-                self.written.clear()
-            shape = QPainterPath()
-            shape.addText(0, 0, font, text)
-            self.written[text, font.key()] = shape, QFontMetricsF(font).horizontalAdvance(text)
-        return self.written[text, font.key()]
-
-    def _write(self, painter, text, middle, line, color):
-        shape, wide = self._shape(text, painter.font())
-        painter.fillPath(shape.translated(middle - wide / 2, line), color)
+    @staticmethod
+    def _write(painter, text, middle, line, color):
+        painter.setPen(color)
+        painter.drawText(QPointF(middle - QFontMetricsF(painter.font()).horizontalAdvance(text) / 2, line), text)
 
     def lengths(self, font):
         """(text, middle) for the longer pauses. If two are too close to each other, the longer one is written, so that
         it does not depend on what else is in view."""
         more = 50 * self.span / max(1, self.width() - 2 * self.EDGE)       # so much of a text can be in view
-        spots = []
+        spots, metrics = [], QFontMetricsF(font)
         for pause in self._between(self.begin - 3 * more, self.end + 3 * more):
             if pause.length >= 1:
                 text = f"{pause.length:.1f} s"
-                spots.append((self.x((pause.start + pause.end) / 2), self._shape(text, font)[1] / 2, pause.length, text))
+                spots.append((self.x((pause.start + pause.end) / 2), metrics.horizontalAdvance(text) / 2, pause.length, text))
         spots.sort()
         hidden = set()
         for one, (x, half, length, _) in enumerate(spots):
@@ -637,10 +640,10 @@ class CloseUp(_Line):
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        small = smaller(self.font())
+        small = gliding(smaller(self.font()))
         painter.setFont(small)
         metrics = QFontMetricsF(small)
-        top, high, at = metrics.height() + 6, 15, self.x(self.shown)
+        top, high, at = self.TOP, 15, self.x(self.shown)
         strong, weak = working(palette) if self.isEnabled() else faint(palette, 0.3), faint(palette, 0.28)
         last = min(self.end, self.duration) if self.duration else self.end
         pauses = self._between(self.begin, self.end)
@@ -664,6 +667,7 @@ class CloseUp(_Line):
         for text, middle in self.lengths(small):
             self._write(painter, text, middle, line, faint(palette, 0.62))
         labels = self.labels()
+        painter.setFont(gliding(self.font()))
         for label in sorted(labels, key=lambda label: label[0] == self.selected):
             self._flag(painter, label, top + high + 5)
         if self.begin <= self.shown <= self.end:

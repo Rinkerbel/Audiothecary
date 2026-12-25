@@ -23,7 +23,7 @@ class NamesOnline(QDialog):
 
     def __init__(self, book, sources, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Chapter names of the printed book")
+        self.setWindowTitle(f"Chapter names of the printed book, from {' and '.join(source.name for source in sources)}")
         self.count, self.sources = len(book.chapters), sources
         self.lists, self.number, self.stopped = [], 0, threading.Event()
         self.signals = _Signals()

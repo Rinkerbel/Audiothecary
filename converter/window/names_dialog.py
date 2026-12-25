@@ -1,35 +1,40 @@
-"""The window that changes many chapter names at once."""
+"""The window that changes many chapter names at once, in several ways together."""
 
 import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QHeaderView, QLabel, QLineEdit, QSpinBox,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSpinBox,
+    QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
 from converter.audio import chapter_names
 from converter.books import settings
-from converter.window.widgets import OkCancel, WholeRows, line_up
+from converter.window.widgets import OkCancel, WholeRows, line_up, wrap
+
+AS_IT_IS = "Leave as it is"
 
 
 class ChangeNames(QDialog):
-    """names() has all names of the book afterwards. Only those of rows are changed."""
+    """names() has all names of the book afterwards. Only those of rows are changed.
+
+    All changes are in view and are made from top to bottom. One that is empty or 0 does nothing.
+    """
 
     def __init__(self, names, rows=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Change names")
         self.before = list(names)
         self.rows = sorted(rows) if rows else list(range(len(names)))
-        self.after, self.good = list(names), True
-        self.what, self.pages = QComboBox(), QStackedWidget()
-        self._number_page()
-        self._replace_page()
-        self._case_page()
-        self._cut_page()
-        self._move_page()
-        self.what.currentIndexChanged.connect(self.pages.setCurrentIndex)
-        self.what.currentIndexChanged.connect(self.refresh)
+        self.after = list(names)
+        self.parts = QVBoxLayout()
+        self.parts.setSpacing(4)
+        self._move_part()
+        self._replace_part()
+        self._cut_part()
+        self._case_part()
+        self._number_part()
+        self.parts.addStretch()
         self.table = QTableWidget(len(self.rows), 2)
         self.table.setHorizontalHeaderLabels(["Now", "New"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -40,83 +45,126 @@ class ChangeNames(QDialog):
         line_up(self.table)
         self.note = QLabel(wordWrap=True)
         self.box = OkCancel(self)
-        about = ("All chapters are changed." if len(self.rows) == len(names)
-                 else f"Only the {len(self.rows)} selected chapters are changed.")
+        about = ("All chapters are changed. Select some in the list first to change only those."
+                 if len(self.rows) == len(names) else f"Only the {len(self.rows)} selected chapters are changed.")
+        inside = QWidget()
+        inside.setLayout(self.parts)
+        self.parts.setContentsMargins(0, 0, 8, 0)
+        scroll = QScrollArea(widgetResizable=True)      # for a low screen
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(inside)
+        scroll.setFixedWidth(max(330, inside.minimumSizeHint().width() + 20))
+        right = QVBoxLayout()
+        right.addWidget(self.table, 1)
+        right.addWidget(self.note)
+        halves = QHBoxLayout()
+        halves.setSpacing(14)
+        halves.addWidget(scroll)
+        halves.addLayout(right, 1)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.what)
-        layout.addWidget(self.pages)
         layout.addWidget(QLabel(about))
-        layout.addWidget(self.table, 1)
-        layout.addWidget(self.note)
+        layout.addLayout(halves, 1)
         layout.addWidget(self.box)
-        self.resize(620, 560)
-        settings.keep_size(self, "change_names")
+        self.resize(960, 640)
+        settings.keep_size(self, "change_names_together")
+        self.old.setFocus()
         self.refresh()
 
-    def _page(self, title, *rows):
-        page = QWidget()
-        form = QFormLayout(page)
-        form.setContentsMargins(0, 0, 0, 0)
-        for caption, widget in rows:
-            form.addRow(caption, widget) if caption else form.addRow(widget)
-            for signal in ("textChanged", "toggled", "valueChanged", "currentIndexChanged"):
+    # ---- what can be changed
+
+    def _part(self, title, *rows):
+        """A group of fields below a title. Rows are (caption, widget, tooltip)."""
+        heading = QLabel(f"<b>{title}</b>")
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 10)
+        form.setVerticalSpacing(5)
+        for caption, widget, *tip in rows:
+            label = QLabel(caption)
+            label.setMinimumWidth(105)
+            form.addRow(label, widget) if caption else form.addRow(widget)
+            for one in (label, widget):
+                one.setToolTip(wrap(tip[0] if tip else ""))
+            for signal in ("editTextChanged", "textChanged", "toggled", "valueChanged", "currentIndexChanged"):
                 if hasattr(widget, signal):
                     getattr(widget, signal).connect(self.refresh)
-                    break
-        self.what.addItem(title)
-        self.pages.addWidget(page)
+            if isinstance(widget, QSpinBox):
+                widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.parts.addWidget(heading)
+        self.parts.addLayout(form)
 
-    def _number_page(self):
-        self.pattern = QComboBox(editable=True)
-        self.pattern.addItems(["Chapter {n}: {title}", "Chapter {n}", "{n}. {title}", "{title}"])
-        self.pattern.editTextChanged.connect(self.refresh)
-        self.first, self.style_of = QSpinBox(minimum=0, maximum=9999, value=1), QComboBox()
-        self.style_of.addItems(chapter_names.NUMBERS)
-        self._page("Number", ("Pattern:", self.pattern), ("First number:", self.first),
-                   ("Numbers:", self.style_of),
-                   ("", QLabel("{n} is the number and {title} the name that is there now.")))
+    def _move_part(self):
+        self.step = QSpinBox(minimum=-999, maximum=999)
+        self._part("Move names", ("Chapters down:", self.step,
+                                  "Gives every name to a later chapter, or to an earlier one with a number below 0. "
+                                  "The times stay."))
 
-    def _replace_page(self):
+    def _replace_part(self):
         self.old, self.new = QLineEdit(), QLineEdit()
-        self.match_case = QCheckBox("Match upper and lower case")
-        self.expression = QCheckBox("Regular expression, with \\1 for the first group")
-        self._page("Find and replace", ("Find:", self.old), ("Replace with:", self.new),
-                   ("", self.match_case), ("", self.expression))
+        self.match_case, self.expression = QCheckBox("Match upper and lower case"), QCheckBox("Regular expression")
+        counter = ("${} counts the names in which something is found: 1, 2, 3. "
+                   "${start=10,increment=5,padding=3} gives 010, 015, 020.")
+        self._part("Find and replace", ("Find:", self.old), ("Replace with:", self.new, counter), ("", self.match_case),
+                   ("", self.expression, "In Replace with, $1 is what the first group between ( and ) found, and $0 all "
+                                         "that was found. $$ is a $."))
+        self.new.setPlaceholderText("${} is a counter")
 
-    def _case_page(self):
+    def _cut_part(self):
+        self.from_start, self.from_end = QSpinBox(maximum=500), QSpinBox(maximum=500)
+        self._part("Remove characters", ("From the start:", self.from_start), ("From the end:", self.from_end))
+
+    def _case_part(self):
         self.case = QComboBox()
-        self.case.addItems(chapter_names.CASES)
-        self._page("Upper and lower case", ("Write as:", self.case))
+        self.case.addItems([AS_IT_IS, *chapter_names.CASES])
+        self._part("Upper and lower case", ("Write as:", self.case))
 
-    def _cut_page(self):
-        self.count, self.place = QSpinBox(minimum=0, maximum=500, value=0), QComboBox()
-        self.place.addItems(["At the start", "At the end"])
-        self._page("Remove characters", ("How many:", self.count), ("Where:", self.place))
+    def _number_part(self):
+        self.shift = QSpinBox(minimum=-9999, maximum=9999)
+        self.numbered = QCheckBox("Number the chapters")
+        self.pattern = QComboBox(editable=True)
+        self.pattern.addItems(["Chapter {n}", "Chapter {n}: {title}", "{n}. {title}"])
+        self.style_of = QComboBox()
+        self.style_of.addItems(chapter_names.NUMBERS)
+        self.first = QSpinBox(maximum=9999, value=1)
+        self.begin = QSpinBox(minimum=self.rows[0] + 1 if self.rows else 1, maximum=self.rows[-1] + 1 if self.rows else 1)
+        self._part("Numbers",
+                   ("Add to numbers:", self.shift, "Adds this to the first number in every name. With 1, Chapter 4 becomes "
+                                                   "Chapter 5. With -1, it becomes Chapter 3."),
+                   ("", self.numbered),
+                   ("Pattern:", self.pattern, "{n} is the number, and {title} the name after the changes above."),
+                   ("Written as:", self.style_of),
+                   ("First number:", self.first),
+                   ("From chapter:", self.begin, "The chapters before this one keep their names, such as an introduction."))
+        self.needs_number = (self.pattern, self.style_of, self.first, self.begin)
 
-    def _move_page(self):
-        self.step = QSpinBox(minimum=-999, maximum=999, value=1)
-        self._page("Move names to other chapters", ("Chapters down:", self.step),
-                   ("", QLabel("The times stay. A number below 0 moves the names up.")))
+    # ---- what comes out of it
 
-    def _change(self, names):
-        return (
-            lambda: chapter_names.number_all(names, self.pattern.currentText(), self.first.value(),
-                                             self.style_of.currentText()),
-            lambda: chapter_names.replace_text(names, self.old.text(), self.new.text(),
-                                               self.match_case.isChecked(), self.expression.isChecked()),
-            lambda: chapter_names.change_case(names, self.case.currentText()),
-            lambda: chapter_names.cut(names, self.count.value(), self.place.currentIndex() == 1),
-            lambda: chapter_names.move(names, self.step.value()),
-        )[self.what.currentIndex()]()
+    def _changed(self, names):
+        names = chapter_names.move(names, self.step.value())
+        names = chapter_names.replace_text(names, self.old.text(), self.new.text(), self.match_case.isChecked(),
+                                           self.expression.isChecked())
+        names = chapter_names.cut(names, self.from_start.value(), self.from_end.value())
+        names = chapter_names.change_case(names, self.case.currentText())
+        names = chapter_names.shift_numbers(names, self.shift.value())
+        if self.numbered.isChecked():
+            skip = sum(row + 1 < self.begin.value() for row in self.rows)
+            names = chapter_names.number_all(names, self.pattern.currentText(), self.first.value(),
+                                             self.style_of.currentText(), skip)
+        return names
 
     def refresh(self, *_):
         if not hasattr(self, "box"):
             return
+        for widget in self.needs_number:
+            widget.setEnabled(self.numbered.isChecked())
         old, problem = [self.before[row] for row in self.rows], ""
         try:
-            new = [" ".join(name.split()) for name in self._change(old)]
-        except (re.error, IndexError) as error:
+            new = self._changed(old)
+        except chapter_names.Unusable as error:
+            new, problem = old, str(error)
+        except re.error as error:
             new, problem = old, f"This expression cannot be used: {error}"
+        new = [name if name == before else " ".join(name.split()) for name, before in zip(new, old)]
         self.after = list(self.before)
         for number, row in enumerate(self.rows):
             self.after[row] = new[number]
