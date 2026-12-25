@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import time
 from itertools import product
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -15,7 +16,7 @@ from converter.audio import engine
 from converter.audio.engine import read_book, save_tags
 from converter.books import library
 from converter.books.library import CHAPTERS, COVER, Known, Library, Record, offers
-from converter.window import app
+from converter.window import app, metadata_dialog
 from converter.window.metadata_dialog import OTHERS, MetadataDialog
 from converter.window.remembered import RememberedBooks
 from converter.window.widgets import MessageBox
@@ -490,3 +491,113 @@ def test_many_known_books_share_one_notice(window, tmp_path, monkeypatch):  # no
     chosen = dialog.chosen()
     assert len(dialog.books) == len(chosen) == 40 and notice.isHidden()
     assert all({*kinds} >= {library.CHAPTERS, library.PEOPLE, library.SERIES} for _, _, kinds in chosen)
+
+
+# ---------------------------------------------------------------- the covers of edited books
+
+def edited_book(folder, name, picture):
+    record = Record.of(make(folder, name, title=f"Tale {name}", author="Ann"), picture)
+    return record
+
+
+def picture(number, size=300_000):
+    return b"\xff\xd8" + bytes([number]) * size
+
+
+def covers_of(known):
+    return {record.title: record.cover for record in known.all()}
+
+
+def test_every_cover_is_stored_once_and_as_it_was(known, tmp_path):
+    known.put([edited_book(tmp_path, f"{n}", picture(n % 2)) for n in range(20)] + [edited_book(tmp_path, "none", b"")])
+    assert count(known, "covers") == 2 and known.size() < 900_000
+    assert covers_of(known) == {f"Tale {n}": picture(n % 2) for n in range(20)} | {"Tale none": b""}
+    assert known.parts()[:2] == (2 * 300_002, 2) and 0 < known.parts()[2] < known.size()
+    assert {one.record.title for one in known.known() if not one.cover} == {"Tale none"}
+    one = next(one for one in known.known() if one.record.title == "Tale 3")
+    assert known.complete(one).record.cover == picture(1)
+    known.put([edited_book(tmp_path, "3", None)])           # nobody looked, so the one from before stays
+    assert covers_of(known)["Tale 3"] == picture(1)
+    old = str(make(tmp_path, "3").path)
+    known.move({old: old + "x"})
+    assert covers_of(known)["Tale 3"] == picture(1)
+    known.put([edited_book(tmp_path, f"{n}", picture(7)) for n in range(1, 20, 2) if n != 3])
+    assert count(known, "covers") == 3
+    known.forget([old + "x"])
+    assert count(known, "covers") == 2 and count(known, "cover_of") == 19
+    known.drop([one for one in known.known() if one.record.title != "Tale none"])
+    assert count(known, "covers") == 0
+    wait(lambda: known.size() < 100_000, 10)
+
+
+def test_forgetting_gives_space_back(known, tmp_path):
+    known.put([edited_book(tmp_path, f"{n}", picture(n, 1_000_000)) for n in range(12)])
+    before = known.size()
+    known.forget([str(make(tmp_path, "0").path)])       # too little to be worth the time
+    assert known.size() == before
+    known.forget([str(make(tmp_path, f"{n}").path) for n in range(1, 11)])
+    assert known.size() < before / 5 and covers_of(known) == {"Tale 11": picture(11, 1_000_000)}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_covers_of_an_older_version_are_put_together(tmp_path, monkeypatch, fails):
+    known = Library(tmp_path / "data")
+    known.put([edited_book(tmp_path, f"{n}", None) for n in range(30)])
+    base = sqlite3.connect(known.file)          # as it was
+    base.execute("drop table covers")
+    base.execute("drop table cover_of")
+    for n in range(30):
+        base.execute("update books set cover = ? where place = ?", (picture(n % 3) if n else b"", str(make(tmp_path, f"{n}").path)))
+    base.execute("pragma user_version = 1")
+    base.commit()
+    base.close()
+    before, wanted = known.size(), {f"Tale {n}": picture(n % 3) if n else b"" for n in range(30)}
+    known = Library(tmp_path / "data")
+    assert covers_of(known) == wanted and known.parts()[1] == 29        # also before that
+    if fails:
+        real, done = Library._put_cover, []
+
+        def broken(base, place, cover):
+            done.append(place)
+            if len(done) == 10:
+                raise sqlite3.OperationalError("database or disk is full")
+            real(base, place, cover)
+        monkeypatch.setattr(Library, "_put_cover", staticmethod(broken))
+    known.flush()
+    assert covers_of(known) == wanted
+    if fails:       # nothing changed, and the next start does it
+        assert count(known, "covers") == 0 and known.size() >= before
+        monkeypatch.undo()
+        known = Library(tmp_path / "data")
+        known.flush()
+    assert covers_of(known) == wanted and count(known, "covers") == 3 and known.size() < before / 5
+    # What a version before this writes afterwards counts too.
+    base = sqlite3.connect(known.file)
+    base.execute("insert into books values (?, 1, ?, ?) on conflict (place) do update set cover = coalesce(excluded.cover, cover)",
+                 (str(make(tmp_path, "5").path), "{}", picture(9)))
+    base.commit()
+    base.close()
+    assert covers_of(known)["Tale 5"] == picture(9)
+
+
+# ---------------------------------------------------------------- where a book is from
+
+def test_the_folder_only_tells_books_apart(known, tmp_path):
+    assert library.told_apart(["C:/a/x/1.m4b", "C:/a/y/1.m4b"]) == ["x", "y"]
+    assert library.told_apart(["C:/a/x/1.m4b", "C:/b/x/1.m4b"]) == [str(Path("a/x")), str(Path("b/x"))]
+    assert library.told_apart(["C:/a/1.m4b", "C:/a/2.m4b"]) == ["1.m4b", "2.m4b"]
+    assert library.told_apart(["C:/Copied books/1.m4b"] * 2) == ["Copied"] * 2 and library.told_apart([]) == []
+    books = [make(tmp_path / folder, "x", length=length, title=title, author="Ann") for folder, length, title in (
+        ("one", 5000, "Tale"), ("two", 6000, "Tale"), ("three", 7000, "Other"))]
+    known.put([Record.of(book, b"") for book in books])
+    window = RememberedBooks(known.known(), known, ())
+    column = 5
+    assert sorted(row[0][column] for row in window.model.rows) == ["Edited", "Edited, one", "Edited, two"]
+    assert all(str(tmp_path) in window.model.data(window.model.index(row, 0), Qt.ToolTipRole) for row in range(3))
+    assert window.space.text().startswith("Space: ") and "chapters and tags" in window.space.text()
+    window.close()
+    one, two, three = known.known()
+    names = metadata_dialog._names([one, two, three])
+    assert not any(folder in name for name in names for folder in ("one", "two", "three"))       # their lengths differ
+    two.record.duration = one.record.duration
+    assert [name.split(" · ")[-1] for name in metadata_dialog._names([one, two])] == ["one", "two"]

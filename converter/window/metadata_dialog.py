@@ -27,9 +27,7 @@ MISSING = {library.TITLE: "title", library.PEOPLE: "author or narrator", library
 
 
 def _folder_name(place):
-    """The folders for copies say nothing about a book, and the first one was even called "From phone"."""
-    name = Path(place).parent.name
-    return "Copied" if name in ("From phone", "Copied books") else name
+    return library.told_apart([place])[0]
 
 
 def _why_not(record, book, kind, looking=False):
@@ -62,12 +60,22 @@ def _where(known):
     return ", ".join(filter(None, (_folder_name(known.record.place), FROM[known.how].lower())))
 
 
-def _name(known):
+def _name(known, folder=""):
     if isinstance(known, Together):
         return f"All that is known ({len(known.ones)} copies)"
     record = known.record
     return " · ".join(filter(None, (record.title, clock(record.duration), f"{known.count} chapters" * (known.count > 1),
-                                    _folder_name(record.place))))
+                                    folder)))
+
+
+def _names(ones):
+    """For the list of sources. Only those that look the same say where they are from."""
+    names = list(map(_name, ones))
+    for name in {name for name in names if names.count(name) > 1}:
+        same = [number for number, other in enumerate(names) if other == name]
+        for number, folder in zip(same, library.told_apart([ones[number].record.place for number in same])):
+            names[number] = _name(ones[number], folder)
+    return names
 
 
 def _places(known, others=()):
@@ -211,11 +219,12 @@ class MetadataDialog(QDialog):
             source.addItem(_name(whole), whole)
             source.setItemData(1, wrap("The best of everything that is known about this recording:\n"
                                        + _places(whole.ones[0], whole.ones[1:])), Qt.ToolTipRole)
+        names = iter(_names([*(one for one, _ in like), *files, *volumes]))
         for some in (like, [(one, ()) for one in files], [(one, ()) for one in volumes]):
             if some and source.count() > 1:
                 source.insertSeparator(source.count())
             for one, others in some:
-                source.addItem(_name(one), one)
+                source.addItem(next(names), one)
                 source.setItemData(source.count() - 1, wrap(_places(one, others)), Qt.ToolTipRole)
         source.insertSeparator(source.count())
         source.addItem(OTHERS, OTHERS)

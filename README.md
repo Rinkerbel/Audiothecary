@@ -143,7 +143,8 @@ the list, right-click it and choose **Remove missing books**.
   forget some with **Del**. That never changes a file. For example, add the books on your player, copy their new chapters, and press **Update tags**.
 - The app remembers the metadata of every book that you edited, and of the newest 5000 others that it read, in `library.db`
   in the data folder, also after they are gone from the list. Of books that were only read, the cover is not kept, so it can
-  only be copied while that file is still there. A copy with nothing new only notes where it is, and a file without any tags
+  only be copied while that file is still there. Those of edited books are kept in full size, because they can be copied into
+  another book, each different one once. They are nearly all of the size of that file, often 1 or 2 MB per book. A copy with nothing new only notes where it is, and a file without any tags
   and chapters is not kept. If you add the same recording from another place, it offers to copy that. It also does so if a book in the
   list, or one that was there before, has a title, names, a series, a cover or chapters that the new file lacks. What you took out of a book on purpose is not offered for it. A long file without a title and an
   author is recognized by its length alone, and then the app says that it may be the same. Nothing is copied before you
