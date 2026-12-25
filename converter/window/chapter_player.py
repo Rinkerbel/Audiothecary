@@ -480,6 +480,7 @@ class CloseUp(_Line):
         self.flags, self.selected, self.over = [], None, None
         self.olds = []          # (row, where it started before) of chapters that moved
         self.holds = None       # (row, time) of the flag that is dragged
+        self.grip = 0           # how far the mouse is from the start of that flag, in pixels
         self.pressed = None     # (row, x) of the flag below the mouse button, which is not dragged yet
         self.grabbed = None     # (x, begin) while the middle button is down
         self.known, self.pauses = [], []        # the parts that were listened to, as (start, end), and all their pauses
@@ -732,14 +733,16 @@ class CloseUp(_Line):
             self.show_from(self.grabbed[1] - (x - self.grabbed[0]) * self.span / pixels, smoothly=False)
             return
         if self.pressed and self.movable and self.pressed[0] and abs(x - self.pressed[1]) >= GRIP:     # not the first one
-            self.holds, self.pressed = (self.pressed[0], self.flags[self.pressed[0]][0]), None
+            start = self.flags[self.pressed[0]][0]
+            self.grip = self.pressed[1] - self.x(start)         # so that it does not jump to the mouse
+            self.holds, self.pressed = (self.pressed[0], start), None
         if self.pressed:
             return
         if self.holds:
             row = self.holds[0]
             low = self.flags[row - 1][0] + 0.001
             high = (self.flags[row + 1][0] if row + 1 < len(self.flags) else self.duration or float("inf")) - 0.001
-            time = self.snapped(self.time(x), bool(event.modifiers() & Qt.ShiftModifier))
+            time = self.snapped(self.time(x - self.grip), bool(event.modifiers() & Qt.ShiftModifier))
             self.holds = row, min(max(time, low), high)
             self.flag_dragged.emit(*self.holds)
             self.update()

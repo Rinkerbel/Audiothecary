@@ -18,6 +18,7 @@ CLEARLY = 0.3           # by how much a chapter must fit better than chance woul
 FEWEST = 5              # chapters. With less, chance fits as well
 NEARBY = 20             # seconds in which a pause is looked for if there is only one chapter to go by
 FAR = 5                 # seconds that a chapter can move otherwise than those around it, before somebody should look at it
+SOUND_AFTER = 3         # seconds of sound that have to come after the start of a chapter
 AT_A_PAUSE = 0.6        # which part of the chapters has to start at a pause before the others are the odd ones
 UNCHECKED = "This time comes from somewhere else and was not compared with this recording yet."
 NO_PAUSE = "There is no pause here, so this time may not fit this recording."
@@ -116,6 +117,18 @@ def fit(expected, pauses, duration, locked=None, others=()):
     return Fit(starts, doubtful, fits)
 
 
+def before_sound(pauses, duration):
+    """Without the pauses at the very end, after which there is hardly any sound. No chapter begins there, although the silence
+    at the end of a book is often the longest one of all."""
+    sound, last = 0, duration
+    for number in range(len(pauses) - 1, -1, -1) if duration else ():
+        sound += max(0, last - pauses[number].end)
+        if sound >= SOUND_AFTER:
+            return pauses[:number + 1]
+        last = pauses[number].start
+    return [] if duration else pauses
+
+
 def near(place, pauses, low, high, way=0):
     """The most likely pause for one chapter, which has to start between low and high, or None. With way -1 or 1 it is the
     next one before or after the place."""
@@ -140,6 +153,7 @@ def each(starts, pauses, duration, locked=None):
 def snap(starts, pauses, duration, locked=None, others=()):
     """Every chapter goes to a pause: all of them together if they match this recording as a whole, also if that is longer or
     shorter, and otherwise each by itself. fits says which of the two it was. For the rest, see fit()."""
+    pauses = before_sound(pauses, duration)
     result = fit(starts, pauses, duration, locked, others)
     if not result.fits:
         result = each(starts, pauses, duration, locked)
