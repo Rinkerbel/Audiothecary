@@ -289,6 +289,18 @@ def test_only_the_missing_part_is_searched():
     assert long and min(long) > 1200 and max(long) < 2003
 
 
+def test_an_epilogue_after_a_short_pause():
+    """It is found while the app looks for the end credits."""
+    pauses, said = [], {}
+    for n in range(1, 9):
+        pauses += [Pause(n * 600 - 3, n * 600)] + [Pause(n * 600 + k * 9, n * 600 + k * 9 + 0.65) for k in range(2, 50)]
+        said[pauses[-49].mark] = f"Chapter {n}. It was dark. And"
+    pauses = [pause for pause in pauses if pause.end < 5230] + [Pause(5250, 5250.7), Pause(5300, 5303)]
+    said[pauses[-2].mark] = "Epilogue. Years later"
+    result = find(pauses, 5400, lambda spots, _: [said.get(spot.mark, "Then it rained.") for spot in spots])
+    assert result.chapters[-1] == (pauses[-2].mark, "Epilogue")
+
+
 def test_a_very_long_part_is_not_searched():
     reader = Reader([(3, "Chapter 1.", True), (300, "Chapter 2.", True), (600, "Chapter 3.", True),
                      (30000, "Chapter 9.", True)], 30300)

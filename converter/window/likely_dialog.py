@@ -7,9 +7,9 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import pauses
+from converter.audio import pauses, speech
 from converter.audio.engine import chapter_problem
-from converter.audio.listening import OPENING, usual_weight
+from converter.audio.listening import OPENING, Words, places_between, usual_weight
 from converter.audio.player import Player
 from converter.books import settings
 from converter.window.chapter_player import BookBar
@@ -17,6 +17,8 @@ from converter.window.look import accent, faint
 from converter.window.table import clock
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, quiet, wrap
 from converter.window.work import Work
+
+MOST = 60               # places that it listens to at a time
 
 TICK, START, PAUSE, HEARD, NAME = range(5)
 LISTEN = 20             # seconds that are played
@@ -43,12 +45,14 @@ class Strip(BookBar):
 
 
 class LikelyList(QWidget):
-    """The places of a Result, of which the likely ones are ticked. chapters() and doubtful() have what the user made of it."""
+    """The places of a Result, of which the likely ones are ticked. chapters() and doubtful() have what the user made of it.
+    With whole False they are only of a part of the book, and then nothing is ticked at first."""
 
     changed = Signal()
 
-    def __init__(self, book, places, tools, parent=None):
+    def __init__(self, book, places, tools, parent=None, whole=True):
         super().__init__(parent)
+        self.whole = whole
         self.book, self.places, self.tools = book, places, tools
         self.names = [place.name for place in places]
         self.own = {}               # {row: whether the user ticked it}. The slider leaves these alone
@@ -63,8 +67,10 @@ class LikelyList(QWidget):
                                     "unticked yourself stay as they are."))
         least = usual_weight(places, book.duration)
         # To the right are more places, so the shortest pause that counts goes down.
-        self.slider.setValue(sum(weight >= least for weight in self.weights))
-        choice = QHBoxLayout()
+        self.slider.setValue(sum(weight >= least for weight in self.weights) if whole else 0)
+        self.choice = QWidget()
+        choice = QHBoxLayout(self.choice)
+        choice.setContentsMargins(0, 0, 0, 0)
         choice.addWidget(QLabel("Fewer"))
         choice.addWidget(self.slider, 1)
         choice.addWidget(QLabel("More"))
@@ -101,8 +107,10 @@ class LikelyList(QWidget):
         bottom.addWidget(self.note, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for part in (self.about, choice, self.strip):
-            layout.addLayout(part) if part is choice else layout.addWidget(part)
+        for part in (self.about, self.choice, self.strip):
+            layout.addWidget(part)
+        for part in (self.choice, self.strip):
+            part.setVisible(whole)
         layout.addWidget(self.table, 1)
         layout.addLayout(bottom)
         self._slide()
@@ -138,7 +146,7 @@ class LikelyList(QWidget):
         least = self.weights[-count] if count and self.weights else float("inf")
         place = self.places[row]
         # There is no pause before the start of the book, so only a title tells that it is a chapter.
-        return place.weight >= least or not place.start and place.sure and not place.credits
+        return place.weight >= least or self.whole and not place.start and place.sure and not place.credits
 
     def _slide(self):
         self.table.blockSignals(True)
@@ -171,6 +179,10 @@ class LikelyList(QWidget):
             return [(0, found[0][1]), *found[1:]]
         return [(0, "Opening"), *found] if found else []
 
+    def chosen(self):
+        """(start, name) of only those that are ticked."""
+        return [(self.places[row].start, self.names[row]) for row in self.rows()]
+
     def doubtful(self):
         return {self.places[row].start if self.places[row].start > OPENING else 0:
                 NO_NUMBER if self.places[row].sure or row in self.renamed else UNSURE for row in self.rows()
@@ -189,9 +201,10 @@ class LikelyList(QWidget):
 
     def _count(self):
         ticked = len(self.rows())
-        self.about.setText(f"The reader says no numbers. {ticked} of {len(self.places)} places with a long pause before them "
-                           f"{'is' if ticked == 1 else 'are'} ticked as chapters. Names in grey are only the first words, so "
-                           "look at those. Double-click a name to change it.")
+        if self.whole:
+            self.about.setText(f"The reader says no numbers. {ticked} of {len(self.places)} places with a long pause before them "
+                               f"{'is' if ticked == 1 else 'are'} ticked as chapters. Names in grey are only the first words, so "
+                               "look at those. Double-click a name to change it.")
         self._show_strip()
         self.changed.emit()
 
@@ -270,5 +283,99 @@ class LikelyDialog(QDialog):
         self.use.setToolTip(wrap(self.list.problem or ""))
 
     def done(self, result):
+        self.list.stop()
+        super().done(result)
+
+
+class MissingDialog(QDialog):
+    """Looks for a chapter that is missing between two others, in what was heard there already. engine is (what can listen, its
+    name) or None. known(start, end) is as for places_between(). hear_more(memory) gets what was heard here, as
+    {name: {Spot: text}}. After exec(), chosen() has the new chapters."""
+
+    def __init__(self, book, chapter, end, found, known, engine, tools, hear_more, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Look for a missing chapter")
+        self.book, self.begin, self.end, self.pauses, self.known = book, chapter[0], end, found, known
+        self.engine, self.tools, self.hear_more = engine, tools, hear_more
+        self.work, self.list, self.ticked = Work(self), None, {}
+        self.words = Words(language=engine[0].language if engine else "")
+        self.about, self.note = QLabel(wordWrap=True), QLabel(wordWrap=True)
+        name = chapter[1] or "this chapter"
+        self.about.setText(f"These are the places with a pause between {clock(self.begin)} and {clock(end)}, in “{name}”. Tick "
+                           "where a new chapter begins. Double-click its name to change it.")
+        self.more = QPushButton()
+        self.more.clicked.connect(self.listen)
+        box = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.use = box.addButton("Add", QDialogButtonBox.AcceptRole)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.more)
+        bottom.addWidget(self.note, 1)
+        self.room = QVBoxLayout()
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.about)
+        layout.addLayout(self.room, 1)
+        layout.addLayout(bottom)
+        layout.addWidget(box)
+        quiet(self)
+        self.more.setAutoDefault(False)
+        self.resize(820, 520)
+        settings.keep_size(self, "missing_chapter")
+        self.show_places()
+
+    def show_places(self):
+        """With the ticks and names that the user gave already."""
+        before = {start: name for start, name in self.chosen()}
+        if self.list:
+            self.list.stop()
+            self.room.removeWidget(self.list)
+            self.list.hide()
+            self.list.deleteLater()
+        places, self.unheard = places_between(self.pauses, self.begin, self.end, self.known, self.words, self.book.duration)
+        self.list = LikelyList(self.book, places, self.tools, self, whole=False)
+        self.list.about.hide()
+        for row, place in enumerate(places):
+            if place.start in before:
+                self.list.table.item(row, NAME).setText(before[place.start])
+                self.list.table.item(row, TICK).setCheckState(Qt.Checked)
+        self.room.addWidget(self.list)
+        self.list.changed.connect(self._refresh)
+        self._refresh()
+
+    def chosen(self):
+        return self.list.chosen() if self.list else []
+
+    def _refresh(self):
+        count, busy = len(self.chosen()), self.work.busy
+        self.use.setText("Add" if not count else f"Add {count} chapter{'' if count == 1 else 's'}")
+        self.use.setEnabled(bool(count) and not busy)
+        some = min(MOST, len(self.unheard))
+        self.more.setText("Stop" if busy else f"Listen in {some} more place{'' if some == 1 else 's'}")
+        self.more.setEnabled(busy or bool(some and self.engine))
+        self.more.setToolTip("" if self.engine or not some else wrap("There is no speech model yet. Find by listening… has them."))
+        if not busy:
+            self.note.setText("" if self.unheard else "It listened after every pause here.")
+
+    def listen(self):
+        """Also after the shorter pauses, the longest first."""
+        if self.work.busy:
+            self.work.stop()
+            self._refresh()
+            return
+        engine, name = self.engine
+        spots, memory = sorted(self.unheard[:MOST], key=lambda spot: spot.listen), {}
+
+        def then(_, problem):
+            self.hear_more(memory)
+            self.show_places()
+            if problem:
+                self.note.setText(f"It could not listen. {problem}")
+        self.work.start(lambda stopped, _: speech.Remembering(engine, memory).hear(self.book, spots, self.tools.until(stopped)), then)
+        self._refresh()
+        self.note.setText(f"Listening with {name}…")
+
+    def done(self, result):
+        self.work.stop()
         self.list.stop()
         super().done(result)

@@ -422,6 +422,22 @@ def test_epub(tmp_path):
         chapter_import.read(tmp_path / "c.epub")
 
 
+def test_first_words_of_an_epub(tmp_path):
+    path = epub(tmp_path / "a.epub")
+    assert not chapter_import.read(path).openings       # its chapters are not in the file
+    with zipfile.ZipFile(path, "a") as book:
+        book.writestr("OEBPS/1.xhtml", "<html><head><title>Wolf</title></head><body><h1>Chapter 1: Wolf &amp; Spice</h1>"
+                                       "<p>The merchant came at dusk.</p></body></html>")
+        book.writestr("OEBPS/2.xhtml", "<html><body><p>Rain fell.</p></body></html>")
+    assert chapter_import.read(path).openings == ["The merchant came at dusk.", "", "Rain fell."]
+
+
+def test_first_words_after_a_mark():
+    page = "<p>Before.</p><h2 id='two'>Two</h2><p>It was late.</p>"
+    assert chapter_import._openings([("Two", "a.xhtml#two"), ("Three", "gone.xhtml")], {"a.xhtml": page}.__getitem__) == [
+        "It was late.", ""]
+
+
 CUE = 'TITLE "Book"\nFILE "a.mp3" MP3\n TRACK 01 AUDIO\n  TITLE "One"\n  INDEX 01 00:00:00\n' \
       ' TRACK 02 AUDIO\n  TITLE "Two"\n  INDEX 00 61:00:00\n  INDEX 01 61:02:30\n'
 

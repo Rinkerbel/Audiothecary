@@ -34,6 +34,7 @@ class ListenToBooks(ListenDialog):
         self.listened.connect(self._show_book)
         self.what.setItemText(0, "Find the chapters of all books")
         self.what.setItemText(1, "Check the books that have chapters, find those of the others")
+        self.what.setItemText(2, "Keep the starts of the books that have chapters, and only listen for the names")
         self.language.insertItem(0, "That of each book", None)
         self.language.setCurrentIndex(0)
         self.table = QTableWidget(len(books), 5)

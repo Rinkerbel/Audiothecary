@@ -22,6 +22,7 @@ from converter.books import kept_pauses, transcripts
 from converter.window import listen_dialog, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.compare_dialog import CompareDialog
+from converter.window.likely_dialog import MissingDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.names_dialog import ChangeNames
 from converter.window.names_online import NamesOnline
@@ -719,7 +720,45 @@ class ChapterEditor(QWidget):
         menu = QMenu(self)
         delete = menu.addAction("Delete this chapter", lambda: self.remove([row]))
         delete.setEnabled(not self.work.busy)
+        begin, end = self._bounds(row)
+        look = menu.addAction("Look for a missing chapter in it…", lambda: self.look_inside(row))
+        look.setEnabled(not self.work.busy and self.tools is not None and end is not None and end - begin > 2 * SHORTEST)
         widgets.open_menu(menu, point)
+
+    def look_inside(self, row):
+        """A chapter that was not found is a part of the one before it. The pauses of the book say where it can begin."""
+        self.finish()
+        if self.pauses is not None:
+            self._look_inside(row)
+            return
+        tools = self.tools
+
+        def then(found, problem):
+            if problem:
+                self._failed(f"The pauses could not be found. {problem}")
+                return
+            self._know(found)
+            self._look_inside(row)
+        self._begin(lambda stopped, progress: kept_pauses.of(self.book, tools.until(stopped), progress), then)
+
+    def _look_inside(self, row):
+        self.stop_playing()
+        begin, end = self._bounds(row)
+
+        def known(start, until):
+            """What was heard right after a pause. Less than two seconds of it say nothing."""
+            runs = [run for run in self.transcript.taken(start, until) if run.start <= start + 0.5 and run.end >= start + 2]
+            return [word for run in runs for word in run.words] if runs else None
+
+        def heard(memory):
+            if self.transcript.add_heard(memory, self.pauses):
+                transcripts.save(self.book, self.transcript)
+        dialog = MissingDialog(self.book, self.chapters[row], end, self.pauses, known, listen_dialog.saved_engine(self.book),
+                               self.tools, heard, self)
+        if dialog.exec() and (new := dialog.chosen()):
+            self.show_chapters(sorted([*self.chapters, *((round(start, 3), name) for start, name in new)]), what="new chapter")
+            self._visit(new[0][0])
+        self._show_words()
 
     def _copy(self):
         """The selected words, or else the names of the selected chapters."""

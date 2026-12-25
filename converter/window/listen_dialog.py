@@ -30,6 +30,7 @@ from converter.window.words_dialog import WordsDialog
 from converter.window.work import Work
 
 QWIDGETSIZE_MAX = (1 << 24) - 1     # Qt has this only in C++
+ONLY_NAMES = "names"        # what it does with the chapters of a book: True is to check them
 folder = Path("speech")     # the app says where
 
 
@@ -141,6 +142,7 @@ class _Task:
     def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
         self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
         self.words, self.missing, self.pace_name = words, missing, pace_name
+        self.only_names = False     # whether to listen for the names at the starts that a book has, instead of checking
         self.tell_heard = speech.Local.tell_heard
         self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
         self.read, self.reading = 0, 0          # seconds of books, and how long it took to find their pauses
@@ -155,7 +157,7 @@ class _Task:
         engine.tell_heard = self.tell_heard
         return engine
 
-    def listen(self, book, known, memory, tools, tell, names=(), check=()):
+    def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
         engine, found = self._engine(book, self.model), known or kept_pauses.load(book)
@@ -193,12 +195,14 @@ class _Task:
         if self.missing:
             thorough = listening.Thorough(hearing(self._engine(book, self.better)) if self.better else None, voiceless)
         try:
-            result = (listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language) if check else
+            result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language)
+                      if check and self.only_names else
+                      listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language) if check else
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
-                                     engine.language))
+                                     engine.language, openings))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
-        if not check and engine.language in ("", "en"):         # other languages write titles in another way
+        if (not check or self.only_names) and engine.language in ("", "en"):         # other languages write titles in another way
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         if self.card and engine.used_card is False:
             result.note += " The graphics card could not be used, so the processor did the work."
@@ -247,6 +251,7 @@ class ListenDialog(QDialog):
         self.what = QComboBox()
         self.what.addItem("Find the chapters", False)
         self.what.addItem(f"Check the {len(chapters)} chapters that the book has", True)
+        self.what.addItem("Keep the starts, and only listen for the names", ONLY_NAMES)
         self.where = QComboBox()
         self.where.addItem("This computer, free", None)
         for service in speech.SERVICES:
@@ -300,6 +305,7 @@ class ListenDialog(QDialog):
         self.words.setToolTip(wrap("Words that announce a chapter in this book, with commas between them. The app knows "
                                    "chapter, part, prologue, epilogue, afterword and many others already."))
         self.form.addRow("Also listen for:", self.words)
+        self.openings = {}          # {the names of an e-book: the first words of its chapters}
         self.names = QComboBox()
         self.names.addItem("As the reader says them", [])
         if len(names) >= listening.FEWEST:
@@ -497,13 +503,16 @@ class ListenDialog(QDialog):
                                               f"Files with chapters ({kinds})")
         if path:
             try:
-                names = [name for name in chapter_import.read(Path(path)).names if name.strip()]
+                found = chapter_import.read(Path(path))
+                names = [name for name in found.names if name.strip()]
             except chapter_import.CannotRead as error:
                 self._tell(str(error))
                 return
             if len(names) < listening.FEWEST:
                 self._tell(f"{Path(path).name} has too few names.")
                 return
+            if len(found.openings) == len(names):
+                self.openings[tuple(names)] = found.openings
             self.names.insertItem(row, f"Match with the {len(names)} names in {Path(path).name}", names)
             self.names.setCurrentIndex(row)
 
@@ -680,7 +689,8 @@ class ListenDialog(QDialog):
         return 0 if self.pauses is not None else self.book.duration
 
     def _places(self):
-        return (len(self.chapters), 5 * len(self.chapters)) if self.checks else listening.expected(self.book.duration)
+        most = 2 if self.checks == ONLY_NAMES else 5        # those pieces are longer
+        return (len(self.chapters), most * len(self.chapters)) if self.checks else listening.expected(self.book.duration)
 
     def _time(self, model=None):
         """(usual seconds, most seconds, where that comes from), with 0 for what nobody knows. With a model, it is for that
@@ -891,7 +901,9 @@ class ListenDialog(QDialog):
             return
         self.about_names.setText(
             "Listens for these names, also if they are misheard a little or said without a number, and writes them as they "
-            "are in the list." + (" If the times in the book are almost right, checking its chapters is quicker."
+            "are in the list."
+            + (" It also knows a chapter by its first words in the e-book." if tuple(self.names.currentData()) in self.openings else "")
+            + (" If the times in the book are almost right, checking its chapters is quicker."
                                   if self.can_check else ""))
 
     def _can_grow(self, can):
@@ -969,12 +981,12 @@ class ListenDialog(QDialog):
         if not (task := self._task()):
             return
         known, book, memory, names = self.pauses, self.book, self.memory, self.names.currentData() or []
-        check = self.chapters if self.checks else ()
+        check, openings = self.chapters if self.checks else (), self.openings.get(tuple(names), ())
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             task.tell_heard = self._hearer(stopped)
-            return task.listen(book, known, memory, tools, tell, names, check)
+            return task.listen(book, known, memory, tools, tell, names, check, openings)
 
         def then(answer, problem):
             if answer:
@@ -1033,9 +1045,11 @@ class ListenDialog(QDialog):
             return None
         self._keep()
         model = self.local_model.currentData()
-        return _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
+        task = _Task(self.shelf, model, cloud, self.card if self.is_local else None, self.language.currentData(),
                      self.words.text().split(","), self.way,
                      self._pace_name(model))
+        task.only_names = self.checks == ONLY_NAMES
+        return task
 
     def languages(self):
         """Those of the books, with an empty text for one that is not known."""
