@@ -2931,6 +2931,7 @@ class Window(QMainWindow):
         if row.book.files:
             self._remember_joins(self.joins.forget, row.book)
         written = row.book.new_cover
+        self.thumbs.same(row.book, book)
         row.use(book)
         self.history.settled(row)
         self.history.rewritten(row, self.old_covers.pop(row, None), written)
@@ -2962,7 +2963,7 @@ class Window(QMainWindow):
             self._remember_joins(self.joins.move, {old_path: new_path})
             self._in_library(lambda: self.library.move({old_path: new_path}))
             row.use(new)
-            self.thumbs.forget()
+            self.thumbs.same(old, new)
             self.covers.forget()
         try:
             if not own:

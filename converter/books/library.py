@@ -779,6 +779,7 @@ class Library:
         if not self.file.exists():
             return [*found.values(), *seen.values()]
         with self.loading, closing(self._open()) as base:       # the window can still use what is in memory
+            base.execute("begin")       # all of it from one moment, also if a file gets another name meanwhile
             for data, cover in base.execute(f"select data, {_HAS_COVER} from books"):
                 record = Record(**json.loads(data))
                 # What is still to be written is newer, but its cover may not be known yet.

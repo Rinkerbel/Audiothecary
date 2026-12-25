@@ -571,6 +571,11 @@ class Thumbs(QObject):
         self.known.clear()
         self.scaled.clear()
 
+    def same(self, old, new):
+        """The file got another name or other tags, so the picture does not have to be read again."""
+        if (image := self.known.get(self._key(old))) and new.has_cover:
+            self.known[self._key(new)] = image
+
     def pause(self, on):
         """While originals are replaced, nothing else may have them open."""
         self.paused = on

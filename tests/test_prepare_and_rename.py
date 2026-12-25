@@ -179,6 +179,6 @@ def test_converting_after_a_new_name(window, two):  # noqa: F811
     window.undo()
     settle(window)
     assert books(folder) == OLD and books(out / "Tales") == NEW and [row.status for row in two] == ["Done"] * 2
-    window.output.setText(str(out / "{author}"))        # and neither does another folder inside a folder that is not theirs
+    window.output.setText(str(out / "{author}"))        # and neither does another folder
     window.output.setText(str(out / "{series}"))
     assert all(row.there and window.places[row].target.name == name for row, name in zip(two, NEW))

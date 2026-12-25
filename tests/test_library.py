@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import threading
 import time
 
 import pytest
@@ -217,6 +218,30 @@ def test_hundreds_of_books(tmp_path):
     began = time.monotonic()
     assert len(library.offers(new, [*many, *new], known)) == 500
     assert time.monotonic() - began < 3
+
+
+def test_new_names_while_it_is_read(tmp_path):
+    known, stop, problems = Library(tmp_path / "data"), threading.Event(), []
+    known.see([(Record.of(named(tmp_path / f"{n} 0.m4b", title=f"Tale {n}", author="Ann")), False, 1000 + n, False)
+               for n in range(30)])
+    known.flush()
+
+    def look():
+        while not stop.is_set():
+            try:
+                known.loaded.clear()        # as after the start
+                assert len([one for one in known.known() if one.how == library.SEEN]) == 30
+            except Exception as error:
+                problems.append(repr(error))
+                return
+
+    thread = threading.Thread(target=look)
+    thread.start()
+    for turn in range(60):
+        known.move({tmp_path / f"{n} {turn}.m4b": tmp_path / f"{n} {turn + 1}.m4b" for n in range(30)})
+    stop.set()
+    thread.join()
+    assert not problems
 
 
 def test_the_notice(window, m4b, tmp_path, monkeypatch):  # noqa: F811

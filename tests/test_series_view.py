@@ -1,5 +1,6 @@
 """The view that groups the books by series, and what both views draw."""
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -234,6 +235,11 @@ def test_small_covers(window, cover):  # noqa: F811
     image = thumbs.find(book)
     assert isinstance(image, QImage) and max(image.width(), image.height()) == Thumbs.SIDE
     assert len(asked) == 1
+    other = copy.copy(book)                 # another name or other tags, but the same picture
+    other.path, other.size = book.path.with_name("new.m4b"), book.size + 9
+    thumbs.same(book, other)
+    assert thumbs.find(other) is image and thumbs.find(book) is image and len(asked) == 1
+    del thumbs.known[thumbs._key(other)]
     book.set_cover(b"no picture")
     assert thumbs.find(book) is None
     wait(lambda: len(thumbs.known) == 2)

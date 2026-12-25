@@ -141,6 +141,8 @@ The text under a version becomes the text of its release on GitHub.
 - **Update tags can also rename the files,** for example to `{series} {part} - {title}`. It is off until you tick it, and you
   see all new names first. A file is never replaced: if a name is taken, or two books would get the same one, they keep their
   names and only get their tags. **Ctrl+Z** gives the old names back.
+- After **Update tags** or a new name, a book keeps its transcript, its pauses, its hidden remarks and its small cover, and a
+  book that was converted before is still recognized.
 - **Next to the originals,** new files now get ` (Audiothecary)` in their names instead of ` (Opus)` or ` (AAC)`. Books with
   the old names are still recognized.
 - **Remembered books** says what takes the space, which is nearly always the covers of the books that you edited. A cover that

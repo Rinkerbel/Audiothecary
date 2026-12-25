@@ -490,7 +490,7 @@ class BookInfo(QGroupBox):
         description = shared((b.get("DESCRIPTION") for b in books), "")
         if len(rows) > 1:
             covers = sum(b.has_cover for b in books)
-            author, narrator = tag("author"), tag("narrator")
+            author, narrator = (shared((b.get(name) for b in books), f"unknown {name}") for name in ("author", "narrator"))
             self._show(f"{len(rows)} books selected",
                        "different authors" if author == DIFFERENT else author,
                        "different people" if narrator == DIFFERENT else narrator,
