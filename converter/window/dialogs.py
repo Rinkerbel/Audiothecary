@@ -506,10 +506,12 @@ class TagEditor(QDialog):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setSizes([520, 170])
         settings.keep_size(self, "tag_editor", dividers=self.splitter)
-        if start in ("chapters", "listen") and self.chapters:
+        if start in ("chapters", "listen", "snap") and self.chapters:
             self.tabs.setCurrentIndex(1)
             if start == "listen":
                 self.when_drawn = self.chapters.find_by_listening
+            elif start == "snap" and self.chapters.fit_button.isEnabled():
+                self.when_drawn = self.chapters.fit
         if start in self.fields:
             self.fields[start].setFocus()
             QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.fields[start]))

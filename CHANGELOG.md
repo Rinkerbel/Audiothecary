@@ -93,6 +93,8 @@ The text under a version becomes the text of its release on GitHub.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
   estimated times. It warns about chapters that moved a lot, and reads each book only once.
+  The close-up shows the old start of a chapter that moved, with an arrow to the new one. Click it to listen there. A bar below
+  it goes through the chapters that moved or have a warning sign: **It is right**, **Put it back**, or the same for all of them.
 - **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
   all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
 - **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
@@ -229,8 +231,10 @@ The text under a version becomes the text of its release on GitHub.
 - **Change all books** is a new button for a whole series at once: fill in from files, look up online, edit, covers,
   chapters by listening and snapping. If several books are selected, it is about those.
 - **Covers can be converted or shrunk for many books at once,** with a list of what they are now and what they become.
-- **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Compare…** plays the
-  old and the new place.
+- **Chapters can be snapped to pauses for many books at once.** Books with a big move are not ticked, and **Look at it…** opens
+  the chapters of one book with their old and new starts.
+- **Mark as fixed** in Check books is for remarks about chapters, once you listened to them. Locking a chapter is only for
+  **Snap all to pauses**, and is not needed for that.
 - **Fill in from files… shows the names of all files,** with what is read from each in columns beside it. It offers patterns
   that fit your files, and you can make one: select a part of a name in the list and press the button for it. The
   same field can be there more than once, and if it says two different things, the list shows both. It also understands names that

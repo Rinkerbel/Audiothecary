@@ -50,6 +50,7 @@ class Remark:
     text: str
     field: str = ""         # the field of the tag editor that it is about, or "chapters"
     fix: tuple = ()         # what would solve it, as (field, new value) pairs
+    asks: str = ""          # "unsure" or "lost", what of a book it is about if somebody only has to listen
 
 
 def _clock(seconds):
@@ -109,13 +110,13 @@ def _chapters(book):
         if set(doubts.values()) <= {chapter_fit.UNCHECKED, chapter_fit.MOST_ARE_OFF, chapter_fit.ALL_ARE_OFF}:
             what = ("do not seem to fit this recording" if chapter_fit.UNCHECKED not in doubts.values() else
                     "come from somewhere else and were not compared with this recording yet")
-            yield Remark("chapters", f"The times of the chapters {what}.", "chapters")
+            yield Remark("chapters", f"The times of the chapters {what}.", "chapters", asks="unsure")
             unsure = []
         more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
         if unsure:
-            yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
+            yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters", asks="unsure")
     if book.not_heard:
-        yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters")
+        yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters", asks="lost")
     if len(starts) < 2:
         if book.duration > LONG_BOOK:
             yield Remark("chapters", f"It is {_clock(book.duration)} long and has no chapters.", "chapters")

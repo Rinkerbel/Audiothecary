@@ -1610,8 +1610,12 @@ class Window(QMainWindow):
             self._edited([rows[number] for number in taken], "Shrunk or converted")
 
     def snap_chapters(self):
-        """The chapters of the selected books, each to a pause."""
+        """The chapters of the selected books, each to a pause. For one book that is in the tag editor, where one sees and
+        hears what moved."""
         rows = self._editable_rows()
+        if len(rows) == 1:
+            self.edit_tags("snap")
+            return
         dialog = SnapDialog([row.book for row in rows], self.tools, self) if rows else None
         if dialog and dialog.exec():
             self._edited([rows[number] for number in dialog.apply()], "Snapped to pauses")

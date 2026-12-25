@@ -159,6 +159,13 @@ def moved_far(before, after):
     return found
 
 
+def about_move(by):
+    """What is said about a chapter of moved_far()."""
+    far = abs(by)
+    length = f"{far:.0f} seconds" if far < 100 else f"{far / 60:.0f} minutes"
+    return f"This moved {length} {'later' if by > 0 else 'earlier'}, unlike the chapters around it."
+
+
 # ---------------------------------------------------------------- chapters from a site or a file
 
 def unchecked(chapters):

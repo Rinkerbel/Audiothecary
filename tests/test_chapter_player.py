@@ -13,7 +13,7 @@ from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
-from converter.audio import pauses, transcript
+from converter.audio import chapter_fit, pauses, transcript
 from converter.audio.engine import Book
 from converter.audio.listening import Spot
 from converter.audio.pauses import Nearby, Pause
@@ -21,9 +21,11 @@ from converter.audio.speech import Heard
 from converter.audio.stream import Stream
 from converter.audio.transcript import Run, Transcript, filled, timed
 from converter.books import transcripts
+from converter.books.checks import Remark
 from converter.window import listen_dialog, sound, widgets
 from converter.window.chapter_editor import LOCK, ChapterEditor
 from converter.window.chapter_player import BookBar, CloseUp
+from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.transcript_bar import BEFORE, BUSY, HERE, MORE, Gap, Pill, Tag, Word
 from converter.window.transcript_view import about, around, arrange
@@ -1510,3 +1512,96 @@ def test_a_low_screen(window, tmp_path):  # noqa: F811
     room.ensureWidgetVisible(dialog.chapters.words)
     assert not dialog.chapters.words.visibleRegion().isEmpty()
     dialog.reject()
+
+
+# ---------------------------------------------------------------- chapters that were snapped, and warning signs
+
+def snapped_far(editor):
+    """Chapter 4 went 12 seconds further than those around it, and chapter 6 a little."""
+    old = list(editor.chapters)
+    new = [(start + {3: 12, 5: 0.2}.get(row, 2 * bool(row)), name) for row, (start, name) in enumerate(old)]
+    editor.show_chapters(new, was=editor.moved_from([start for start, _ in old], [start for start, _ in new]),
+                         doubtful={new[3][0]: chapter_fit.about_move(12)}, what="snap all to pauses")
+    return old, new
+
+
+def test_the_old_start_beside_the_new_one(editor, played):  # noqa: F811
+    editor.show()
+    old, new = snapped_far(editor)
+    review, view = editor.review, editor.close_up
+    assert [row for row, _ in view.olds] == [1, 2, 3, 4, 6, 7]          # nobody hears a fifth of a second
+    editor.next_to_check()
+    assert editor._row() == 3 and review.text.text() == "“Name 4” moved 12 seconds later, unlike the chapters around it."
+    assert review.next_button.isHidden() and not review.back_button.isHidden()
+    wait(lambda: not view.glide.moving)
+    [place] = [place for row, _, place in view.old_marks() if row == 3]
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, place.center().toPoint())
+    assert editor.place == old[3][0] and editor._row() == 2             # the chapter before it is there now
+    assert "“Name 4”" in review.text.text() and review.other_button.text() == "Go to the new start"
+    review.other_button.click()
+    assert editor.place == new[3][0] and review.other_button.text() == "Go to the old start"
+    review.back_button.click()
+    assert editor.chapters[3] == old[3] and editor.place == old[3][0] and not editor.doubtful
+    assert 3 not in [row for row, _ in view.olds]
+    editor.go_back()
+    assert editor.chapters == new and editor.doubtful and 3 in [row for row, _ in view.olds]
+    editor.table.selectRow(3)
+    review.right_button.click()
+    assert editor.chapters == new and not editor.doubtful and 3 not in [row for row, _ in view.olds] and not editor.locked
+    assert editor._row() == 4 and "moved 2.0 seconds later" in review.text.text() and review.next_button.text() == "Next (4)"
+    editor.go_back()
+    assert editor.doubtful
+    review.all_back_button.click()
+    assert editor.chapters == old and not editor.doubtful and review.isHidden() and not view.olds
+    editor.go_back()
+    review.all_right_button.click()
+    assert editor.chapters == new and not editor.doubtful and not editor.was and review.isHidden()
+
+
+def test_an_old_start_stays_while_its_chapter_is_changed(editor):  # noqa: F811
+    old, new = snapped_far(editor)
+    editor.table.selectRow(3)
+    editor.nudge(1)
+    assert editor.was[editor.chapters[3][0]][0] == old[3][0] and "“Name 4”" in editor.review.text.text()
+    editor.show_new([(0, "One"), (90, "Two")], "")
+    assert not editor.was
+
+
+def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
+    editor.chapters[2:3] = [(editor.true[2] + 0.3, "Name 3")]
+    editor.fit()
+    wait(lambda: not editor.work.busy, 30)
+    assert editor.note.text().startswith("6 chapters moved to a pause. 1 other moved less than half a second.")
+    assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
+
+
+def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811
+    editor.show()
+    table = editor.table
+    room = table.visualRect(table.model().index(2, LOCK))
+    table.selectRow(2)
+    for locked in ({editor.chapters[2][0]}, set()):
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, room.center())
+        QTest.qWait(QApplication.doubleClickInterval() + 20)        # else the second one is a double click
+        assert editor.locked == locked
+
+
+def test_remarks_that_are_solved_by_listening(window, tmp_path):  # noqa: F811
+    book, _ = reading(tmp_path / "a.wav", 3)
+    book.chapters = [(0, "One"), (60, "Two"), (120, "Three")]
+    book.unsure = {60: "Unclear."}
+    snap = Remark("snapping", "The chapters were not snapped to pauses.", "snap")
+    dialog = CheckDialog([book], kinds={"chapters", "title"}, more=[(book, snap)])
+    told = []
+    dialog.fixed.connect(told.append)
+    texts = [remark.text for _, remark in dialog.found]
+    assert snap.text in texts and "Not sure about Two." in texts
+    for text in (snap.text, "Not sure about Two."):
+        dialog.table.selectRow([remark.text for _, remark in dialog.found].index(text))
+        assert dialog.fixed_button.isEnabled()
+        dialog.fixed_button.click()
+        assert text not in [remark.text for _, remark in dialog.found]
+    assert not book.unsure and told == [[book]] and len(book.chapters) == 3 and not dialog.hidden
+    if dialog.found:
+        dialog.table.selectRow(0)
+        assert not dialog.fixed_button.isEnabled()          # such as a missing title

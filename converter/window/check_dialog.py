@@ -61,9 +61,12 @@ class CheckDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._can_do)
         CutTips(self.table)
         self.count = QLabel()
-        self.fix, self.choose_fixes, self.open, self.hide_them, self.what = (QPushButton(text) for text in (
-            "Fix", "Select all with a fix", "Edit book…", "Hide", "What to check"))
+        self.fix, self.choose_fixes, self.open, self.fixed_button, self.hide_them, self.what = (QPushButton(text) for text in (
+            "Fix", "Select all with a fix", "Edit book…", "Mark as fixed", "Hide", "What to check"))
         self.fix.setToolTip(wrap("Gives the selected books what the column Fix says. The main window can undo it."))
+        self.fixed_button.setToolTip(wrap("For remarks about chapters that you listened to and that are right now. Their warning "
+                                          "signs go away too. The main window can undo that."))
+        self.fixed_button.clicked.connect(self.mark_as_fixed)
         self.fix.clicked.connect(self.fix_selected)
         self.choose_fixes.clicked.connect(self.select_fixes)
         self.close_button = QPushButton("Close")
@@ -80,7 +83,7 @@ class CheckDialog(QDialog):
         self.show_again = menu.addAction("Show hidden remarks again", self.show_hidden)
         self.what.setMenu(menu)
         bottom = QHBoxLayout()
-        for button in (self.fix, self.choose_fixes, self.open, self.hide_them, self.what):
+        for button in (self.fix, self.choose_fixes, self.open, self.fixed_button, self.hide_them, self.what):
             button.setAutoDefault(False)
             bottom.addWidget(button)
         bottom.addStretch()
@@ -150,6 +153,7 @@ class CheckDialog(QDialog):
         self.open.setText(OTHER.get(*fields) if len(fields) == 1 and fields <= {*OTHER} else
                           "Edit books…" if books > 1 else "Edit book…")
         self.hide_them.setEnabled(bool(chosen))
+        self.fixed_button.setEnabled(any(self._can_be_fixed(*entry) for entry in chosen))
         self.fix.setEnabled(fixes > 0)
         self.fix.setText(f"Fix ({fixes})" if fixes > 1 else "Fix")
         self.choose_fixes.setEnabled(any(remark.fix for _, remark in self.found))
@@ -171,6 +175,27 @@ class CheckDialog(QDialog):
         if books := checks.fix(self._selected()):
             self.fixed.emit(books)
             self.refresh()
+
+    def _can_be_fixed(self, book, remark):
+        """Whether it only says that somebody has to look at it, so that it is solved once somebody did."""
+        return remark.asks or any(book is other and remark is one for other, one in self.more)
+
+    def mark_as_fixed(self):
+        chosen = [entry for entry in self._selected() if self._can_be_fixed(*entry)]
+        books = {}
+        # Snapping and warning signs are about the same chapters.
+        self.more = [(book, remark) for book, remark in self.more
+                     if not any(book is other and remark is one for other, one in chosen)]
+        for book, remark in chosen:
+            if remark.asks == "unsure":
+                book.unsure = {}
+            elif remark.asks == "lost":
+                book.lost = "", 0
+            if remark.asks:
+                books[id(book)] = book
+        if books:
+            self.fixed.emit(list(books.values()))
+        self.refresh()
 
     def open_books(self):
         """All selected ones together, at the field that their remarks are about."""

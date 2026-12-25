@@ -30,7 +30,7 @@ from converter.window.lookup_dialog import Choice, all_fields, places
 from converter.window.many_books import title_of
 from converter.window.progress import ProgressBar, time_left
 from converter.window.sites_button import SitesButton
-from converter.window.snap_dialog import snapped
+from converter.window.snap_dialog import MOVED, snapped
 from converter.window.widgets import picture_info, wrap
 from converter.window.work import Work
 
@@ -195,13 +195,14 @@ def _chapters(result, plan, tools, stopped, tell):
             try:
                 pauses = kept_pauses.of(book, tools, lambda share: tell(
                     number, (before + share * work[number]) / total if total else None))
-                new, moved, _, remark, good = snapped(book, pauses)
-                if not good or remark and not moved:
+                new, moved, farthest, remark, good = snapped(book, pauses)
+                if not good or remark and farthest <= MOVED:
                     result.remarks.append((number, Remark("snapping", f"The chapters were not snapped to pauses. {remark}",
                                                           SNAP)))
-                elif moved:
+                elif farthest > MOVED:
                     book.set_chapters(new.chapters)
-                    result.moved.append(moved)
+                    if moved:
+                        result.moved.append(moved)
                     book.unsure = dict(new.doubts)
                 else:           # they were right already, also those that came from a site
                     book.unsure = {start: why for start, old in book.doubts.items()

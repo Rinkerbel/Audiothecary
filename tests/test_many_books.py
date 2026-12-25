@@ -14,7 +14,7 @@ from converter.books import kept_pauses
 from converter.window import app
 from converter.window.covers_dialog import CoversDialog
 from converter.window.lookup_dialog import Choice
-from converter.window.snap_dialog import SnapDialog, snapped
+from converter.window.snap_dialog import SnapDialog, SnapReview, snapped
 from converter.window.widgets import OkCancel, picture_info
 
 
@@ -188,3 +188,31 @@ def test_looking_up_many_books(window, four, monkeypatch):  # noqa: F811
     steps = len(window.history.done)
     window.look_up_books()
     assert len(window.history.done) == steps
+
+
+def test_looking_at_one_of_the_books(window, four, monkeypatch):  # noqa: F811
+    length = four[0].book.duration
+    monkeypatch.setattr(kept_pauses.pauses, "everywhere", lambda book, tools, progress: pauses_at(length * 0.5))
+    for row in four:
+        row.book.set_chapters([(0, "One"), (length * 0.5 - 1, "Two")])
+    dialog = SnapDialog([row.book for row in four], TOOLS, window)
+    finished(dialog)
+    dialog.table.selectRow(1)
+
+    def put_back(review):
+        assert review.editor.close_up.olds and not review.editor.review.isHidden()
+        review.editor.put_all_back()
+        review.accept()
+        return True
+    monkeypatch.setattr(SnapReview, "exec", put_back)
+    dialog.compare_button.click()
+    assert dialog.taken()[1].chapters == four[1].book.chapters and dialog.taken()[0].chapters != four[0].book.chapters
+    dialog.reject()
+
+
+def test_one_book_snaps_in_the_tag_editor(window, four, monkeypatch):  # noqa: F811
+    asked = []
+    monkeypatch.setattr(window, "edit_tags", asked.append)
+    window.table.select_rows([four[0]])
+    window.snap_chapters()
+    assert asked == ["snap"]
