@@ -185,6 +185,53 @@ def _paint(painter, name, color):
         case "table":
             for y in (5.5, 12, 18.5):
                 _line(painter, 3.5, y, 20.5, y)
+        case "genre":               # three books on a shelf
+            _line(painter, 4, 20, 4, 6, 8, 6, 8, 20, 4, 20)
+            _line(painter, 8, 6, 8, 3.5, 12.5, 3.5, 12.5, 20, 8, 20)
+            _line(painter, 12.5, 7.5, 16, 6.5, 20.5, 19, 16.8, 20.2, 12.5, 8.5)
+        case "date":
+            painter.drawRoundedRect(QRectF(3.5, 5, 17, 15.5), 1.5, 1.5)
+            _line(painter, 3.5, 10, 20.5, 10)
+            _line(painter, 8, 2.8, 8, 6.8)
+            _line(painter, 16, 2.8, 16, 6.8)
+        case "publisher":
+            _line(painter, 5, 20.5, 5, 3.5, 15, 3.5, 15, 20.5)
+            _line(painter, 15, 10, 20, 10, 20, 20.5)
+            _line(painter, 2.5, 20.5, 21.5, 20.5)
+            for y in (8, 12, 16):
+                _line(painter, 8.8, y, 11.2, y)
+        case "language":
+            _circle(painter, 12, 12, 9)
+            painter.drawEllipse(QPointF(12, 12), 4, 9)
+            _line(painter, 3, 12, 21, 12)
+        case "codec":
+            for x, half in ((4, 2.5), (8, 6), (12, 9), (16, 5), (20, 2)):
+                _line(painter, x, 12 - half, x, 12 + half)
+        case "bitrate":
+            painter.drawArc(QRectF(3, 5, 18, 18), -20 * 16, 220 * 16)
+            _line(painter, 12, 14, 16, 9)
+        case "sample rate":
+            path = QPainterPath(QPointF(2.5, 12))
+            path.cubicTo(6, 0, 8.5, 0, 12, 12)
+            path.cubicTo(15.5, 24, 18, 24, 21.5, 12)
+            painter.drawPath(path)
+        case "channels" | "channel layout":
+            _line(painter, 4, 9, 8, 9, 13, 4.5, 13, 19.5, 8, 15, 4, 15, 4, 9)
+            painter.drawArc(QRectF(11.5, 7.5, 6, 9), -60 * 16, 120 * 16)
+            if name == "channel layout":
+                painter.drawArc(QRectF(11.5, 4, 10, 16), -60 * 16, 120 * 16)
+        case "container":
+            _line(painter, 12, 3, 20, 7.5, 20, 16.5, 12, 21, 4, 16.5, 4, 7.5, 12, 3)
+            _line(painter, 4, 7.5, 12, 12, 20, 7.5)
+            _line(painter, 12, 12, 12, 21)
+        case "number":              # a bar code
+            for x in (3.5, 7, 12, 15.5, 20.5):
+                _line(painter, x, 5, x, 19)
+        case "file":
+            _line(painter, 13, 3, 6, 3, 6, 21, 18, 21, 18, 8, 13, 3, 13, 8, 18, 8)
+        case "text":
+            for y, right in ((5.5, 20.5), (12, 20.5), (18.5, 13)):
+                _line(painter, 3.5, y, right, y)
         case "series":
             _line(painter, 3.5, 4.5, 20.5, 4.5)
             for y in (9, 16):
