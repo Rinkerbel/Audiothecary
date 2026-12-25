@@ -6,6 +6,7 @@ compared with its original before it gets its final name.
 """
 
 import base64
+import itertools
 import json
 import math
 import os
@@ -934,12 +935,13 @@ def read_cover(book, tools):
                 tools, f"Reading the cover of {book.path}")
 
 
-def find_books(paths, output_dir=None, tell=lambda count: None):
+def find_books(paths, output_dir=None, tell=lambda count: None, is_made=lambda path: False):
     """Turn dropped files and folders into (file, subfolder) pairs. tell(count) hears how many there are so far, and can
     raise Cancelled.
 
     Folders are searched all the way down. The output folder and any folder called Converted are
-    left out, so that finished books are not converted a second time.
+    left out, so that finished books are not converted a second time. is_made(path) knows others
+    in those folders.
     """
     output_dir = output_dir and Path(output_dir).resolve()
     found = []
@@ -958,7 +960,7 @@ def find_books(paths, output_dir=None, tell=lambda count: None):
             for name in sorted(names):
                 file = Path(folder) / name
                 if (file.suffix.lower() in EXTENSIONS and not name.startswith(".")
-                        and not _made_beside(file, names)):
+                        and not _made_beside(file, names) and not is_made(file)):
                     found.append((file, Path(folder).relative_to(path)))
         tell(len(found))
     return found
@@ -990,7 +992,11 @@ def look_at_targets(books, originals, plan):
 UNFINISHED = " (converting)"
 
 
-def beside(settings):
+BESIDE = f" ({MAKER})"
+
+
+def _beside_before(settings):
+    """What it was until version 1.6."""
     return f" ({settings.name})"
 
 
@@ -998,11 +1004,11 @@ def _made_beside(file, names):
     """Whether this is a converted book next to its original, or what a crash left of one."""
     if file.stem.endswith(UNFINISHED):
         return True
-    match = re.fullmatch(r"(.+?)(?: \(first \d+ min\))?(?: \(\d+\))? \((Opus|AAC)\)", file.stem)
+    match = re.fullmatch(rf"(.+?)(?: \(first \d+ min\))?(?: \(\d+\))? \(({MAKER}|Opus|AAC)\)", file.stem)
     if not match or not any(
             Path(name).stem == match[1] and Path(name).suffix.lower() in EXTENSIONS for name in names):
         return False
-    if match[2] == "Opus":
+    if match[2] != "AAC":
         return True
     # Many originals are AAC, so one of them could have such a name too.
     try:
@@ -1027,39 +1033,59 @@ def is_converted(book, settings):
 
 
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
-                 made=None, again=False):
+                 made=None, again=False, folder_of=None):
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
     and never takes the file of another book for its own. again says that books that are
-    converted already are encoded once more.
+    converted already are encoded once more. folder_of(book, name) gives the folder inside output_dir
+    if it depends on the book. One that is converted already then stays where it is, because its tags
+    can change later.
     """
     def key(path):
         return os.path.normcase(path)
 
-    def candidates(book):
+    def candidates(book, extra=BESIDE if where == NEXT_TO else ""):
         ending = "." + settings.container
         if where == REPLACE and is_converted(book, settings) and not again:
             ending = book.path.suffix       # only its tags can change
         stem = book.path.stem
         folder = book.path.parent
         if where == FOLDER:
-            folder = Path(output_dir) / book.subfolder if keep_folders else Path(output_dir)
-        extra = beside(settings) if where == NEXT_TO else ""
+            folder = (folder_of(book, stem + ending) if folder_of else
+                      Path(output_dir) / book.subfolder if keep_folders else Path(output_dir))
         yield folder / f"{stem}{extra}{ending}"
         for number in range(2, 100_000):
             yield folder / f"{stem} ({number}){extra}{ending}"
+
+    def is_its_own(book, known):
+        """Whether the file that was made from this book is where it would go now."""
+        places = [path for path, _ in zip(candidates(book), range(50))]
+        if where == NEXT_TO:
+            places += [path for path, _ in zip(candidates(book, _beside_before(settings)), range(50))]
+        if any(key(known) == key(path) for path in places):
+            return True
+        named = made.gave_name(known) and key(known.suffix) == key(places[0].suffix)       # see renaming.py
+        if where == FOLDER and folder_of:
+            inside = key(known).startswith(key(output_dir).rstrip(os.sep) + os.sep)
+            return inside and (named or any(key(known.name) == key(path.name) for path in places))
+        return named and key(known.parent) == key(places[0].parent)
+
+    def first(book):
+        """One that an older version made, if the app no longer knows from what."""
+        old = next(candidates(book, _beside_before(settings))) if where == NEXT_TO else None
+        return [old] if old and old.exists() and not next(candidates(book)).exists() else []
 
     targets = [None] * len(books)
     # First those that have their file already, then the others around them.
     for index, book in enumerate(books):
         known = made and made.target(book)
-        if known and any(key(known) == key(path) for path, _ in zip(candidates(book), range(50))):
+        if known and is_its_own(book, known):
             targets[index] = known
     taken = {key(path) for path in targets if path}
     for index, book in enumerate(books):
         if targets[index] is None:
-            for path in candidates(book):
+            for path in itertools.chain(first(book), candidates(book)):
                 other = (path.exists() and key(path) != key(book.path) if where == REPLACE
                          else made and made.belongs_to_another(path, book))
                 if key(path) not in taken and not other:
@@ -1074,18 +1100,18 @@ def unfinished(target):
     return target.with_name(target.stem + UNFINISHED + target.suffix)
 
 
-def replace_original(originals, new, target, trash, extra=" (Opus)"):
+def replace_original(originals, new, target, trash):
     """Put the finished file new in the place of the originals, which go to the recycle bin.
 
-    trash(path) says whether that worked. extra is for the name of the new file if that is taken.
+    trash(path) says whether that worked.
     At every moment there is at least one complete book.
     """
     if target.exists() and not any(os.path.samefile(target, path) for path in originals):
-        _keep_both(new, target, extra)
+        _keep_both(new, target)
         raise ConversionError(f"There is another file called {target.name}, so the original stays.")
     for number, original in enumerate(originals):
         if not trash(original) or original.exists():
-            kept = _keep_both(new, target, extra)
+            kept = _keep_both(new, target)
             what = "The original" if len(originals) == 1 else original.name
             moved = f" {number} of the {len(originals)} files are there already." if number else ""
             raise ConversionError(f"{what} could not be moved to the recycle bin, so it stays.{moved} "
@@ -1094,10 +1120,10 @@ def replace_original(originals, new, target, trash, extra=" (Opus)"):
     return target
 
 
-def _keep_both(new, target, extra):
-    number, kept = 2, target.with_name(target.stem + extra + target.suffix)
+def _keep_both(new, target):
+    number, kept = 2, target.with_name(target.stem + BESIDE + target.suffix)
     while kept.exists():
-        kept = target.with_name(f"{target.stem} ({number}){extra}{target.suffix}")
+        kept = target.with_name(f"{target.stem} ({number}){BESIDE}{target.suffix}")
         number += 1
     os.replace(new, kept)
     return kept

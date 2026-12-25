@@ -1,0 +1,85 @@
+"""The window that shows the new names of the files before Update tags gives them."""
+
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
+)
+
+from converter.books import naming, renaming, settings
+from converter.window.places import PlacesButton
+from converter.window.widgets import CutTips, OkCancel, WholeRows, line_up, wrap
+
+NOW, NEW, NOTE = range(3)
+
+
+class RenameDialog(QDialog):
+    """plan has a renaming.Rename for each file. Nothing is changed here."""
+
+    def __init__(self, items, names, pattern, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Rename the files")
+        self.items, self.names, self.plan = items, names, []
+        self.pattern = QComboBox(editable=True)
+        self.pattern.addItems(naming.FILE_NAMES)
+        self.pattern.setCurrentText(pattern or naming.FILE_NAMES[0])
+        self.pattern.editTextChanged.connect(self.refresh)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("New name:"))
+        top.addWidget(self.pattern, 1)
+        top.addWidget(PlacesButton(self.pattern.lineEdit()))
+        self.about = QLabel("What a book does not have is left out. Files with the same name, such as a .cue or a cover, are "
+                            "renamed too.", wordWrap=True)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Now", "New", "Note"])
+        line_up(self.table)
+        header = self.table.horizontalHeader()
+        self.table.setColumnWidth(NOW, 270)
+        self.table.setColumnWidth(NOTE, 200)
+        header.setSectionResizeMode(NEW, QHeaderView.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setWordWrap(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setItemDelegate(WholeRows(self.table))
+        CutTips(self.table)
+        self.note = QLabel(wordWrap=True)
+        self.box = OkCancel(self)
+        self.box.button(OkCancel.Ok).setText("Update tags and rename")
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.about)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self.note)
+        layout.addWidget(self.box)
+        self.resize(900, 480)
+        settings.keep_size(self, "rename")
+        self.refresh()
+
+    def text(self):
+        return self.pattern.currentText().strip()
+
+    def refresh(self, *_):
+        problem = naming.problem(self.text())
+        self.plan = [] if problem else renaming.plan(self.items, self.text(), self.names)
+        self.table.setRowCount(len(self.plan))
+        for row, one in enumerate(self.plan):
+            sides = len(one.moves) - 1
+            note = one.why or ("" if one.moves else "It has this name already.")
+            if sides > 0:
+                note = f"With {sides} file{'' if sides == 1 else 's'} of the same name"
+            new = one.path.name if one.moves else ""
+            if one.clash:
+                new, note = one.clash
+            for column, text in ((NOW, one.item.path.name), (NEW, new), (NOTE, note)):
+                item = QTableWidgetItem(text)
+                if one.clash and column == NEW:
+                    item.setForeground(self.palette().color(QPalette.PlaceholderText))
+                item.setToolTip(wrap("\n".join(f"{old.name} \u2192 {new.name}" for old, new in one.moves)
+                                     if column == NOTE and sides > 0 else text))
+                self.table.setItem(row, column, item)
+        count, left = sum(bool(one.moves) for one in self.plan), sum(bool(one.why) for one in self.plan)
+        text = problem or f"{count} of {len(self.plan)} files get a new name."
+        if left:
+            text += f" {left} cannot be renamed and only get{'s its' if left == 1 else ' their'} tags."
+        self.note.setText(text)
+        self.box.button(OkCancel.Ok).setEnabled(not problem)

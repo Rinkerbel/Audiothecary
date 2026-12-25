@@ -780,9 +780,9 @@ def test_where_the_books_go(window, m4b, tmp_path):
     assert targets() == [out / "One" / "Book.m4b", out / "Two" / "Book.m4b"]
     assert window.output.isVisible() and not window.about_place.isVisible()
     window.save_to(engine.NEXT_TO)
-    assert targets() == [p.with_name("Book (Opus).m4b") for p in (first, second)]
+    assert targets() == [p.with_name("Book (Audiothecary).m4b") for p in (first, second)]
     assert not window.output.isVisible() and not window.keep_folders.isEnabled()
-    assert "(Opus)" in window.about_place.text()
+    assert "(Audiothecary)" in window.about_place.text()
     window.save_to(engine.REPLACE)
     assert targets() == [first, second]
     assert "recycle bin" in window.about_place.text()
@@ -816,7 +816,7 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     assert (result.codec, result.title) == ("opus", "A new title")
     assert digest(gone / "0.m4b") == old
     assert "recycle bin" in other.detail and digest(second) == old      # that one could not go
-    assert engine.read_book(second.with_name("Book (Opus).m4b"), TOOLS).codec == "opus"
+    assert engine.read_book(second.with_name("Book (Audiothecary).m4b"), TOOLS).codec == "opus"
     assert row.book.codec == "opus" and not row.has_unsaved_edits() and not window.edits.edits
 
     # From now on the row is about the new file. Its tags can change, but it is not encoded again.

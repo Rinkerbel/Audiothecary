@@ -14,6 +14,11 @@ class MadeStore:
             self.targets = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.targets = {}           # original: the file that was made from it last
+        self.names = self.file.with_name("given-names.json")
+        try:
+            self.given = set(json.loads(self.names.read_text(encoding="utf-8")))
+        except (OSError, TypeError, ValueError):
+            self.given = set()          # converted files that got their name from tags
         self.originals = {self._key(new): old for old, new in self.targets.items()}
 
     @staticmethod
@@ -23,6 +28,28 @@ class MadeStore:
     def target(self, book):
         path = self.targets.get(self._key(book.key))
         return Path(path) if path and os.path.isfile(path) else None
+
+    def gave_name(self, path):
+        return self._key(path) in self.given
+
+    def is_beside(self, path):
+        """Whether this was made from a file in the same folder that is still there."""
+        original = self.originals.get(self._key(path), "").removesuffix(JOINED)
+        return bool(original) and os.path.dirname(original) == self._key(Path(path).parent) and os.path.isfile(original)
+
+    def move(self, old, new):
+        """The same file has another name now. It can be an original, a converted file, or both."""
+        old_key, new_key = self._key(old), self._key(new)
+        if old_key in self.targets:
+            self.targets[new_key] = target = self.targets.pop(old_key)
+            self.originals[self._key(target)] = new_key
+            self._save()
+        if old_key in self.originals:
+            original = self.originals.pop(old_key)
+            self.targets[original], self.originals[new_key] = str(new), original
+            self.given = self.given - {old_key} | {new_key}
+            self._save()
+            self._write(self.names, sorted(self.given))
 
     def belongs_to_another(self, path, book):
         """Only while that other book is still there. It may be this one, moved."""
@@ -38,8 +65,14 @@ class MadeStore:
         self.targets.pop(self.originals.get(self._key(target)), None)
         self.targets[self._key(book.key)] = str(target)
         self.originals[self._key(target)] = self._key(book.key)
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.targets, ensure_ascii=False, indent=1),
-                             encoding="utf-8")
-        os.replace(temporary, self.file)
+        self._save()
+
+    def _save(self):
+        self._write(self.file, self.targets)
+
+    @staticmethod
+    def _write(file, content):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporary, file)

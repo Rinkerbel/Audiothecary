@@ -41,6 +41,21 @@ class WrittenStore:
             self.books[key] = entry
         else:
             del self.books[key]
+        self._save()
+
+    def move(self, old_key, new_key, old, new):
+        """A file has another name now: that of a book, whose keys these are, or one that was converted."""
+        if entry := self.books.pop(old_key, None):
+            self.books[new_key] = entry
+        moved, place = [], os.path.normcase(old)
+        for one in self.books.values():
+            if isinstance(one, dict) and os.path.normcase(str(one.get("target", ""))) == place:
+                one["target"] = str(new)
+                moved.append(one)
+        if entry or moved:
+            self._save()
+
+    def _save(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.file.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.books, ensure_ascii=False, indent=1), encoding="utf-8")
