@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import engine
+from converter.audio import chapter_fit, engine
 from converter.books import fill, kept_pauses, name_parser, settings
 from converter.books.checks import Remark
 from converter.books.history import State, Step, change
@@ -182,6 +182,9 @@ def _chapters(result, plan, tools, stopped, tell):
                 elif moved:
                     book.set_chapters(new.chapters)
                     book.unsure = dict(new.doubts)
+                else:           # they were right already, also those that came from a site
+                    book.unsure = {start: why for start, old in book.doubts.items()
+                                   if (why := chapter_fit.without_these(old))}
             except (engine.ConversionError, OSError, ValueError) as error:
                 result.remarks.append((number, Remark("snapping", f"The pauses could not be found. {error}", SNAP)))
         tell(number + 1)

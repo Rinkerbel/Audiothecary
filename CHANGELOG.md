@@ -79,12 +79,16 @@ The text under a version becomes the text of its release on GitHub.
 - **The words of the reader are below the player,** and scroll along while it plays. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
-  With the right mouse button on the words, you can transcribe a part again with another model, or clear the transcript.
+  With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
+  It listens to whole sentences and only replaces the words that you selected. The line at the bottom shows how far it is.
 - You can move the start of a chapter by a second or a tenth, and snap it to a pause.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, such as those from the online lookup with
   estimated times. It warns about chapters that moved a lot, and reads each book only once.
 - **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
-  all together and with a preview. It has counters as in PowerRename and `$1` for groups.
+  all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
+- **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
+  sign. **Check books…** says it if that was not done yet.
+- A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
 - **Names of the printed book,** from Open Library.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.

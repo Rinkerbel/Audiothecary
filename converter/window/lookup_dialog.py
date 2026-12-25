@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
+from converter.audio import chapter_fit
 from converter.audio.engine import SEPARATOR
 from converter.books import settings
 from converter.books.fields import Field
@@ -56,6 +57,7 @@ class Choice:
     def use_chapters(self, book):
         if self.starts:
             book.set_chapters(list(zip(self.starts, self.chapters)))
+            book.unsure = chapter_fit.unchecked(book.chapters)
         elif self.chapters:
             book.set_chapter_names(self.chapters)
 

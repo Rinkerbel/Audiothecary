@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from converter.audio import chapter_fit
 from converter.audio.engine import SEPARATOR
 from converter.books import suggestions
 from converter.online.lookup import volume
@@ -104,8 +105,14 @@ def _chapters(book):
     starts, names = [start for start, _ in book.chapters], book.chapter_names
     if doubts := book.doubts:
         unsure = [name for start, name in book.chapters if start in doubts]
+        if set(doubts.values()) <= {chapter_fit.UNCHECKED, chapter_fit.MOST_ARE_OFF, chapter_fit.ALL_ARE_OFF}:
+            what = ("do not seem to fit this recording" if chapter_fit.UNCHECKED not in doubts.values() else
+                    "come from somewhere else and were not compared with this recording yet")
+            yield Remark("chapters", f"The times of the chapters {what}.", "chapters")
+            unsure = []
         more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
-        yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
+        if unsure:
+            yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
     if book.not_heard:
         yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters")
     if len(starts) < 2:

@@ -484,6 +484,26 @@ class MessageBox(QMessageBox):
         return MessageBox._show(QMessageBox.Information, parent, title, text, QMessageBox.Ok)
 
 
+class DirectMenu(QMenu):
+    """An entry whose further menu opens beside it can be clicked itself too, for the usual choice of that menu."""
+
+    def _take(self, action):
+        if action is None or not action.menu() or not action.isEnabled():
+            return False
+        action.menu().close()
+        self.close()
+        action.trigger()
+        return True
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton or not self._take(self.actionAt(event.position().toPoint())):
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() not in (Qt.Key_Return, Qt.Key_Enter) or not self._take(self.activeAction()):
+            super().keyPressEvent(event)
+
+
 def open_menu(menu, point):
     """All menus open here, because tests cannot replace QMenu.exec."""
     menu.exec(point)

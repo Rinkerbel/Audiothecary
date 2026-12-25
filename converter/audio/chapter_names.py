@@ -35,15 +35,28 @@ def words(number):
 NUMBERS = {"1, 2, 3": str, "01, 02, 03": lambda n: f"{n:02}", "One, Two, Three": words, "I, II, III": roman}
 
 
-def number_all(names, pattern, first=1, style="1, 2, 3", skip=0):
-    """{n} in the pattern is the number and {title} the name so far. The first ones to skip stay as they are, such as an
-    introduction."""
-    write = NUMBERS[style]
-    found = list(names[:skip])
-    for number, name in enumerate(names[skip:], first):
-        text = re.sub(r"\{(n|title)\}", lambda m: write(number) if m[1] == "n" else name, pattern)
+def number_all(names, pattern, first=1, style="1, 2, 3", keep=()):
+    """{n} in the pattern is the number and {title} the name so far. Those at the places in keep stay as they are and do not
+    count, such as an introduction."""
+    write, number, found = NUMBERS[style], first - 1, []
+    for place, name in enumerate(names):
+        if place in keep:
+            found.append(name)
+            continue
+        number += 1
+        text = re.sub(r"\{(n|title)\}", lambda m, number=number, name=name: write(number) if m[1] == "n" else name, pattern)
         # Without a title, what would have been before it is not needed either.
         found.append(re.sub(r"[\s:.,–—-]+$", "", text) if not name else text)
+    return found
+
+
+def chapters_in(text):
+    """The numbers in a text such as "3, 7-9". Raises Unusable if it is something else."""
+    found = set()
+    for part in filter(None, re.split(r"[,;\s]+", re.sub(r"\s*[-–]\s*", "-", text.strip()))):
+        if not (match := re.fullmatch(r"([0-9]{1,5})(?:-([0-9]{1,5}))?", part)):
+            raise Unusable(f"“{part}” is not a chapter to skip. Write their numbers like 3, 7-9.")
+        found.update(range(int(match[1]), int(match[2] or match[1]) + 1))
     return found
 
 
@@ -61,7 +74,7 @@ class Unusable(ValueError):
 
 
 _COUNTER = re.compile(r"\$\{([^{}]*)\}")
-_GROUP = re.compile(r"\$\$|\\\\|\$\{([^{}]*)\}|[$\\]([0-9]{1,2})")
+_GROUP = re.compile(r"\$\$|\$&|\\\\|\$\{([^{}]*)\}|[$\\]([0-9]{1,2})")
 
 
 def _counter(options):
@@ -76,7 +89,8 @@ def _counter(options):
 
 
 def replace_text(names, old, new, match_case=False, pattern=False):
-    """${} in new counts the names in which something is found. In a pattern, $1 or \\1 is what its first group found.
+    """${} in new counts the names in which something is found. In a pattern, $1 or \\1 is what its first group found, and $0 or
+    $& all that was found, as in other programs.
     Raises re.error or Unusable if something cannot be used."""
     if not old:
         return list(names)
@@ -88,13 +102,13 @@ def replace_text(names, old, new, match_case=False, pattern=False):
         for length in range(len(digits), 0, -1):
             if int(digits[:length]) <= search.groups:
                 return (match[int(digits[:length])] or "") + digits[length:]
-        raise Unusable(f"There is no group {digits[0]}. A group is a part between ( and ).")
+        raise Unusable(f"There is no group {digits[0]}. A group is a part between ( and ). $0 is all that was found.")
 
     def written(match, count):
         if not pattern:
             return _COUNTER.sub(lambda part: counters[part[1]](count), new)
         return _GROUP.sub(lambda part: group(match, part[2]) if part[2] else counters[part[1]](count) if part[1] is not None
-                          else part[0][0], new)
+                          else match[0] if part[0] == "$&" else part[0][0], new)
     found, count = [], 0
     for name in names:
         changed, times = search.subn(lambda match, count=count: written(match, count), name)

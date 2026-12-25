@@ -5,12 +5,13 @@ import subprocess
 import time
 import wave
 from array import array
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from converter.audio import pauses, transcript
 from converter.audio.engine import Book
@@ -732,7 +733,8 @@ def test_a_small_gap(editor, monkeypatch):  # noqa: F811
     place = editor.chapters[2][0]
     for part in range(int(place // 120) - 1, int(place // 120) + 2):
         editor.near.add(part, editor.near.listen(editor.book, part, TOOLS))
-    marks = [(pause.start + pause.end) / 2 for pause in editor.near.pauses() if pause.start > place - 30]
+    marks = [(pause.start + pause.end) / 2 for pause in editor.near.pauses()
+             if pause.start > place - 40 and pause.length >= transcript.LONG]
     before, start, end, after = marks[0], marks[4], marks[5], marks[9]
     editor.transcript.runs = [Run(before, start, [(start - 2, "Zedd")]), Run(end, after, [(end + 1, "Denna")])]
 
@@ -1046,16 +1048,22 @@ def test_transcribing_again(editor, tmp_path, monkeypatch):  # noqa: F811
     row = [words.items[number].text for number in words.words].index("The")
     words.choose((row, row + 2))
     said = Heard.of("not. The Drowned Hell.", [(3, 3.3, "The"), (3.5, 3.9, "Drowned"), (4.2, 4.6, "Hell.")])
+    kept = {}
+    monkeypatch.setattr(widgets, "load", lambda name, usual: kept.get(name, usual))
+    monkeypatch.setattr(widgets, "save", kept.__setitem__)
     engines = [(Engine(OSError("no memory")), "Small"), (Engine(said), "Large & new")]
     monkeypatch.setattr(listen_dialog, "ready_engines", lambda book: engines)
     monkeypatch.setattr(transcript, "HOLE", 99)
     menu = menu_of(editor, monkeypatch, start + 5)
     assert "New chapter here" in menu and any("the selection again (about 1" in name for name in menu)
+    assert menu["> Small"].isChecked() and not menu["> Large && new"].isChecked()       # the first is that of the last search
     menu["> Small"].trigger()
+    assert editor.reading.isVisibleTo(editor) and "%" in editor.about_words.text()
     assert editor.hearing.busy and editor.transcript.as_list() == old and "Small" in editor.about_words.text()
     assert "Stop transcribing" in menu_of(editor, monkeypatch) and words.busy
     wait(lambda: not editor.hearing.busy, 20)
     assert editor.transcript.as_list() == old and "no memory" in editor.note.text() and not steps and not words.busy
+    assert editor.reading.isHidden()
     menu_of(editor, monkeypatch)["> Large && new"].trigger()
     wait(lambda: not editor.hearing.busy, 20)
     now = " ".join(text(run) for run in editor.transcript.runs)
@@ -1067,6 +1075,17 @@ def test_transcribing_again(editor, tmp_path, monkeypatch):  # noqa: F811
     editor.go_on()
     assert "Hell." in text(editor.transcript.runs[-1])
     editor.go_back()
+    assert menu_of(editor, monkeypatch)["> Large && new"].isChecked()       # used last, so a click on the entry uses it
+
+    # A single word that is not heard this time stays.
+    engines[1] = Engine(Heard("")), "Large & new"
+    words.choose((row + 2, row + 2))
+    menu_of(editor, monkeypatch)["> Large && new"].trigger()
+    wait(lambda: not editor.hearing.busy, 20)
+    assert editor.transcript.as_list() == old and "stayed" in editor.note.text()
+    words.choose(None)
+    engines[:] = engines[:1]
+    assert not any(name.startswith("> ") for name in menu_of(editor, monkeypatch))      # there is nothing to choose
 
     # Without a selection it is about what is in view.
     assert not words.chosen and any("what is in view again" in name for name in menu_of(editor, monkeypatch))
@@ -1076,6 +1095,49 @@ def test_transcribing_again(editor, tmp_path, monkeypatch):  # noqa: F811
     assert not menu["Clear the transcript of this book"].isEnabled() and not any("again" in name for name in menu)
     editor.go_back()
     assert editor.transcript.as_list() == old and editor.chapters == chapters and not editor.is_changed
+
+
+def test_only_what_was_asked_for_is_replaced():
+    run = Run(10, 20, [(n + 10, word) for n, word in enumerate("He saw the bell in the cold lake and left".split())])
+    heard = [(n + 10.2, word) for n, word in enumerate("She saw the well in the old lake and wept".split())]
+    new = transcript.replaced(run, heard, 13, 14)
+    assert new.words == [(13.2, "well")] and (new.start, new.end) == (13, 14)
+    new = transcript.replaced(run, heard, 16, 18)
+    assert [word for _, word in new.words] == ["old", "lake"]
+    assert [word for _, word in transcript.replaced(run, heard, 19, 20).words] == ["wept"]
+    # What was missed beside it comes along, and nothing from before the run.
+    more = [(8, "Then"), (9, "so"), *heard[:4], (13.6, "of"), (13.8, "gold"), *heard[4:], (22, "again")]
+    new = transcript.replaced(run, more, 13, 14)
+    assert [word for _, word in new.words] == ["well", "of", "gold"] and new.end <= 14
+    assert [word for _, word in transcript.replaced(run, more, 10, 11).words] == ["She"]
+    assert [word for _, word in transcript.replaced(run, more, 19, 20).words] == ["wept"]
+    assert not transcript.replaced(run, [], 13, 14).words
+    run, heard = Run(0, 5, [(1, "a"), (2, "man"), (3, "child"), (4, "ran")]), [(1, "a"), (2, "man-child"), (3.8, "ran")]
+    assert transcript.replaced(run, heard, 2, 3).words == [(2, "man")]
+    run, heard = Run(0, 5, [(1, "a"), (2, "God"), (3, "stile"), (4, "ran")]), [(1, "a"), (2.6, "god-style"), (4, "ran")]
+    assert transcript.replaced(run, heard, 3, 4).words == [(2.6, "style")]
+
+
+def test_back_to_the_start_of_a_sentence():
+    known = [Pause(5, 6), Pause(9, 9.4), Pause(30, 31)]
+    assert transcript.sentence_edge(12, -1, known) == 5.5 and transcript.sentence_edge(5.2, -1, known) == 5.2
+    assert transcript.sentence_edge(12, 1, known) == 12 and transcript.sentence_edge(25, 1, known) == 30.5
+    assert ChapterEditor._stretch(SimpleNamespace(transcript=SimpleNamespace(runs=[Run(0, 12)]), duration=100), MORE, 12, known) == (
+        5.5, 42)
+
+
+def test_an_entry_with_a_menu_can_be_clicked(window):  # noqa: F811
+    menu, others, done = widgets.DirectMenu(), QMenu(), []
+    entry = menu.addAction("Again", lambda: done.append("usual"))
+    others.addAction("Other", lambda: done.append("other"))
+    entry.setMenu(others)
+    menu.popup(QPoint(50, 50))
+    QTest.mouseClick(menu, Qt.LeftButton, Qt.NoModifier, menu.actionGeometry(entry).center())
+    assert done == ["usual"] and not menu.isVisible()
+    menu.popup(QPoint(50, 50))
+    menu.setActiveAction(entry)
+    QTest.keyClick(menu, Qt.Key_Return)
+    assert done == ["usual"] * 2
 
 
 def test_a_long_part_is_divided():

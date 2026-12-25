@@ -3,7 +3,8 @@
 import pytest
 from PySide6.QtCore import Qt
 
-from converter.audio import engine
+from converter.audio import chapter_fit, engine
+from converter.books import checks
 from converter.books.edits import EditStore
 from converter.window.dialogs import TagEditor
 from converter.window.lookup_dialog import TICK
@@ -63,6 +64,8 @@ def test_estimated_times(server, pictures, tmp_path, more, words, starts):  # no
     wait(lambda: not dialog.isVisible())
     dialog.chosen[0].use_chapters(book)
     assert book.is_edited() and book.chapter_names == NAMES
+    assert set(book.doubts.values()) == {chapter_fit.UNCHECKED} and 0 not in book.doubts
+    assert any("not compared" in remark.text for _, remark in checks.check([book]))
     EditStore(tmp_path).remember([book])
     again = book_of(THEIRS + more)
     EditStore(tmp_path).apply(again)

@@ -28,7 +28,8 @@ def snapped(book, found):
     starts = [start for start, _ in book.chapters]
     result = chapter_fit.snap(starts, found, book.duration)
     moves = [new - old for old, new in zip(starts, result.starts)]
-    doubts = {new: book.doubts[old] for old, new in zip(starts, result.starts) if old in book.doubts}
+    doubts = {new: why for old, new in zip(starts, result.starts)
+              if (why := chapter_fit.without_these(book.doubts.get(old, "")))}
     doubts |= {start: f"{doubts.get(start, '')} {UNCLEAR}".strip()
                for start, unsure in zip(result.starts, result.doubtful) if unsure}
     remarks = []

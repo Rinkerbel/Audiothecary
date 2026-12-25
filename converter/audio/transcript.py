@@ -180,6 +180,60 @@ def with_context(start, end, pauses, duration=0):
     return first, min(most, edge(end, 1, most, LONGEST - (end - first)))
 
 
+def sentence_edge(place, way, pauses, reach=12):
+    """The nearest longer pause from here, back (-1) or on (1), so that a sentence is not cut in two. The place itself if it
+    is in one already, or if there is none nearby."""
+    marks = []
+    for pause in pauses or ():
+        if pause.length >= LONG:
+            if pause.start - 0.05 <= place <= pause.end + 0.05:
+                return place
+            mark = (pause.start + pause.end) / 2
+            if 0 < (mark - place) * way <= reach:
+                marks.append(mark)
+    return min(marks, key=lambda mark: abs(mark - place), default=place)
+
+
+def _counterpart(codes, new, at, time, first):
+    """Where in new the place at of the old words is. first says whether it is the start of what is replaced, and then
+    words that were missed right there belong to it, just as at its end."""
+    touching = [code for code in codes if code[1] <= at <= code[2]]
+    if exact := [c + at - a for tag, a, _, c, _ in touching if tag == "equal"]:
+        return min(exact) if first else max(exact)
+    low, high = min((code[3] for code in touching), default=0), max((code[4] for code in touching), default=len(new))
+    if at in (0, len(codes) and codes[-1][2]):          # there is no word beside it to go by
+        return next((n for n in range(low, high) if new[n][0] >= time - (0.3 if first else 0)), high)
+    return min(range(low, high + 1), key=lambda n: abs((new[n][0] if n < len(new) else new[-1][0] + 0.5) - time) if new else 0)
+
+
+def replaced(run, heard, start, end):
+    """A Run to put in place of the words of run from start to end, with only the words of heard that belong there. heard
+    has (time, word) of a longer stretch, so the words around it say where they begin and end."""
+    old = [word for word in run.words if heard and heard[0][0] - SLACK <= word[0] <= heard[-1][0] + SLACK or
+           start <= word[0] < end]
+    first = next((n for n, (time, _) in enumerate(old) if time >= start), len(old))
+    last = next((n for n, (time, _) in enumerate(old) if time >= end), len(old))
+    codes = SequenceMatcher(None, [_bare(word) for _, word in old], [_bare(word) for _, word in heard],
+                            autojunk=False).get_opcodes()
+    one = _counterpart(codes, heard, first, start, True)
+    two = max(one, _counterpart(codes, heard, last, end, False))
+    low = old[first - 1][0] + SHORT if first else min(run.start, start)
+    high = old[last][0] if last < len(old) else max(run.end, end)
+    words = heard[one:two]
+    # Beside it nothing was known, so there are no words that say where it ends.
+    words = [word for word in words if (first or word[0] >= low - CLOSE) and (last < len(old) or word[0] < high + 0.3)]
+    # Two words that are written as one now, such as man-child, of which only one was asked for.
+    for at, beside, part in ((0, old[first - 1] if first else None, 0), (-1, old[last] if last < len(old) else None, -1)):
+        parts = words[at][1].split("-") if words and beside else []
+        if len(parts) > 1 and _bare(parts[part]) == _bare(beside[1]):
+            words[at] = words[at][0], "-".join(parts[1:] if part == 0 else parts[:-1])
+    words = apart([(min(max(time, low), max(low, high - SHORT)), word) for time, word in words])
+    words = [(min(max(time, low), high), word) for time, word in words]
+    if not words:
+        return Run(start, end)
+    return Run(min(start, words[0][0]), min(high, max(end, words[-1][0] + 0.01)), words)
+
+
 def in_pause(place, pauses):
     """Otherwise a word could be cut in two here."""
     return any(pause.start - 0.05 <= place <= pause.end + 0.05 for pause in pauses or ())

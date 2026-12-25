@@ -105,8 +105,8 @@ class ChangeNames(QDialog):
         counter = ("${} counts the names in which something is found: 1, 2, 3. "
                    "${start=10,increment=5,padding=3} gives 010, 015, 020.")
         self._part("Find and replace", ("Find:", self.old), ("Replace with:", self.new, counter), ("", self.match_case),
-                   ("", self.expression, "In Replace with, $1 is what the first group between ( and ) found, and $0 all "
-                                         "that was found. $$ is a $."))
+                   ("", self.expression, "In Replace with, $1 is what the first group between ( and ) found, and $0 "
+                                         "or $& all that was found. $$ is a $."))
         self.new.setPlaceholderText("${} is a counter")
 
     def _cut_part(self):
@@ -126,7 +126,15 @@ class ChangeNames(QDialog):
         self.style_of = QComboBox()
         self.style_of.addItems(chapter_names.NUMBERS)
         self.first = QSpinBox(maximum=9999, value=1)
-        self.begin = QSpinBox(minimum=self.rows[0] + 1 if self.rows else 1, maximum=self.rows[-1] + 1 if self.rows else 1)
+        self.begin, self.end, self.skip = QComboBox(), QComboBox(), QLineEdit()
+        for box in (self.begin, self.end):
+            for row in self.rows:
+                box.addItem(f"{row + 1}. {self.before[row]}", row)
+            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(12)
+            box.setMaxVisibleItems(20)
+        self.end.setCurrentIndex(self.end.count() - 1)
+        self.skip.setPlaceholderText("Such as 3, 7-9")
         self._part("Numbers",
                    ("Add to numbers:", self.shift, "Adds this to the first number in every name. With 1, Chapter 4 becomes "
                                                    "Chapter 5. With -1, it becomes Chapter 3."),
@@ -134,8 +142,11 @@ class ChangeNames(QDialog):
                    ("Pattern:", self.pattern, "{n} is the number, and {title} the name after the changes above."),
                    ("Written as:", self.style_of),
                    ("First number:", self.first),
-                   ("From chapter:", self.begin, "The chapters before this one keep their names, such as an introduction."))
-        self.needs_number = (self.pattern, self.style_of, self.first, self.begin)
+                   ("From chapter:", self.begin, "The chapters before this one keep their names, such as an introduction."),
+                   ("To chapter:", self.end, "The chapters after this one keep their names, such as an afterword."),
+                   ("Skip chapters:", self.skip, "The numbers of chapters in between that keep their names, such as an "
+                                                 "interlude. The next chapter gets the number that they would have had."))
+        self.needs_number = (self.pattern, self.style_of, self.first, self.begin, self.end, self.skip)
 
     # ---- what comes out of it
 
@@ -147,9 +158,13 @@ class ChangeNames(QDialog):
         names = chapter_names.change_case(names, self.case.currentText())
         names = chapter_names.shift_numbers(names, self.shift.value())
         if self.numbered.isChecked():
-            skip = sum(row + 1 < self.begin.value() for row in self.rows)
+            first, last = self.begin.currentData(), self.end.currentData()
+            if first > last:
+                raise chapter_names.Unusable("The chapter to begin with is after the last one.")
+            left_out = chapter_names.chapters_in(self.skip.text())
+            keep = {place for place, row in enumerate(self.rows) if not first <= row <= last or row + 1 in left_out}
             names = chapter_names.number_all(names, self.pattern.currentText(), self.first.value(),
-                                             self.style_of.currentText(), skip)
+                                             self.style_of.currentText(), keep)
         return names
 
     def refresh(self, *_):

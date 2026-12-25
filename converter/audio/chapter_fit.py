@@ -18,6 +18,12 @@ CLEARLY = 0.3           # by how much a chapter must fit better than chance woul
 FEWEST = 5              # chapters. With less, chance fits as well
 NEARBY = 20             # seconds in which a pause is looked for if there is only one chapter to go by
 FAR = 5                 # seconds that a chapter can move otherwise than those around it, before somebody should look at it
+AT_A_PAUSE = 0.6        # which part of the chapters has to start at a pause before the others are the odd ones
+UNCHECKED = "This time comes from somewhere else and was not compared with this recording yet."
+NO_PAUSE = "There is no pause here, so this time may not fit this recording."
+ALL_ARE_OFF = "All of these chapters seem to be a few seconds too early or too late: there is a longer pause beside each."
+AROUND = 15             # seconds in which such a longer pause is looked for
+MOST_ARE_OFF = "Most of these chapters do not start at a pause, so this time may not fit this recording."
 
 
 @dataclass
@@ -151,3 +157,38 @@ def moved_far(before, after):
         if abs(move) > FAR and all(abs(move - other) > FAR for other in beside):
             found.append(number)
     return found
+
+
+# ---------------------------------------------------------------- chapters from a site or a file
+
+def unchecked(chapters):
+    """start: why, for new chapters of which nobody knows yet whether they fit. The first one always does."""
+    return {start: UNCHECKED for start, _ in chapters[1:]}
+
+
+def compared(starts, pauses):
+    """start: why, for those that do not seem to fit. Between chapters there is a pause. The first one is left out."""
+    long = [pause for pause in pauses if pause.length >= SHORTEST]
+    ends = [pause.end for pause in long]
+
+    def quiet(place):
+        """How long the pause at this place is, or 0."""
+        found = bisect_left(ends, place - 0.2)
+        return long[found].length if found < len(long) and long[found].start - 0.5 <= place else 0
+    off = [start for start in starts[1:] if not quiet(start)]
+    if len(off) > (1 - AT_A_PAUSE) * (len(starts) - 1):
+        return dict.fromkeys(starts[1:], MOST_ARE_OFF)
+    if len(starts) > FEWEST:
+        # After the name of a chapter there is a pause too, but the one before it is longer in most of them.
+        def worth(by):
+            return sum(min(quiet(start + by), 5) for start in starts[1:]) / (len(starts) - 1)
+        if max(worth(by / 4) for by in range(-4 * AROUND, 4 * AROUND + 1) if abs(by) > 4) > 1.1 * worth(0) + 0.2:
+            return dict.fromkeys(starts[1:], ALL_ARE_OFF)
+    return dict.fromkeys(off, NO_PAUSE)
+
+
+def without_these(why):
+    """What is left of a warning once the chapters went to their pauses."""
+    for one in (UNCHECKED, NO_PAUSE, MOST_ARE_OFF, ALL_ARE_OFF):
+        why = why.replace(one, "")
+    return " ".join(why.split())

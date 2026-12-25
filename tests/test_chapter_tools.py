@@ -8,10 +8,12 @@ from array import array
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from converter.audio import chapter_fit, chapter_import, pauses
 from converter.audio.chapter_names import (
-    Unusable, change_case, cut, in_voice, move, number_all, replace_text, roman, shift_numbers, words,
+    Unusable, change_case, chapters_in, cut, in_voice, move, number_all, replace_text, roman, shift_numbers, words,
 )
 from converter.audio.engine import Book
 from converter.books import kept_pauses
@@ -301,7 +303,85 @@ def test_counters_and_groups():
             replace_text(["ab"], "(a)", new, pattern=True)
     assert shift_numbers(["Chapter 9: 5 men", "09", "Intro", "0"], 1) == ["Chapter 10: 5 men", "10", "Intro", "1"]
     assert shift_numbers(["01. A", "0"], -1) == ["00. A", "0"]
-    assert number_all(["Intro", "A", "B"], "{n}. {title}", skip=1) == ["Intro", "1. A", "2. B"]
+    assert number_all(["Intro", "A", "B"], "{n}. {title}", keep={0, 2}) == ["Intro", "1. A", "B"]
+    assert replace_text(["ab"], "a.", "$&$0", pattern=True) == ["abab"]
+    with pytest.raises(Unusable, match="no group 1"):       # as in other programs, it is not all that was found
+        replace_text(["ab"], "a.", "$1", pattern=True)
+    assert chapters_in(" 3, 7 - 9;12") == {3, 7, 8, 9, 12} and chapters_in("") == set()
+    with pytest.raises(Unusable):
+        chapters_in("three")
+
+
+def test_numbering_some_chapters(window):  # noqa: F811
+    dialog = ChangeNames(["Intro", "a", "Interlude", "b", "c", "Afterword"])
+    dialog.numbered.setChecked(True)
+    assert dialog.begin.itemText(2) == "3. Interlude" and dialog.end.currentText() == "6. Afterword"
+    dialog.begin.setCurrentIndex(1)
+    dialog.end.setCurrentIndex(4)
+    dialog.skip.setText("3")
+    assert dialog.names() == ["Intro", "Chapter 1", "Interlude", "Chapter 2", "Chapter 3", "Afterword"]
+    dialog.skip.setText("x")
+    assert "to skip" in dialog.note.text() and dialog.names()[1] == "a"
+    dialog.skip.clear()
+    dialog.end.setCurrentIndex(0)
+    assert "after the last one" in dialog.note.text()
+
+
+def test_chapters_from_somewhere_else(editor):
+    """They have a warning sign until they turn out to start at a pause."""
+    right = [(start, f"New {n}") for n, start in enumerate(editor.true)]
+    right[0] = 0, "New 0"
+    editor.show_found(right)
+    assert set(editor.doubtful.values()) == {chapter_fit.UNCHECKED} and len(editor.doubtful) == len(right) - 1
+    wait(lambda: not editor.checking.busy, 20)
+    assert not editor.doubtful and "All of them start at a pause" in editor.note.text() and editor.reading.isHidden()
+    editor.go_back()
+    editor.go_on()          # it is known by now, so this is quick
+    wait(lambda: not editor.checking.busy, 20)
+    assert not editor.doubtful
+    odd = [*right[:2], (right[2][0] + 3, "Odd"), *right[3:]]
+    editor.show_new(odd, "From x.")
+    wait(lambda: not editor.checking.busy, 20)
+    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 does not")
+    editor.show_new([(0, "0"), *((start + 3, name) for start, name in right[1:])], "")
+    wait(lambda: not editor.checking.busy, 20)
+    assert set(editor.doubtful.values()) == {chapter_fit.MOST_ARE_OFF} and "do not fit" in editor.note.text()
+    editor.fit()
+    ready(editor)
+    assert not any(why in (chapter_fit.MOST_ARE_OFF, chapter_fit.UNCHECKED) for why in editor.doubtful.values())
+
+
+def test_new_chapters_that_are_all_a_little_late():
+    """They are in the pause after the name of the chapter then."""
+    starts = [0, *(100 * n for n in range(1, 9))]
+    known = [pause for start in starts[1:] for pause in (
+        pauses.Pause(start - 3, start + 0.2), pauses.Pause(start + 2, start + 3.5), pauses.Pause(start + 40, start + 40.8))]
+    assert chapter_fit.compared(starts, known) == {}
+    assert set(chapter_fit.compared([0, *(start + 3 for start in starts[1:])], known).values()) == {chapter_fit.ALL_ARE_OFF}
+    assert chapter_fit.compared([0, 100, 210, *starts[3:]], known) == {210: chapter_fit.NO_PAUSE}
+
+
+def test_a_click_edits_a_name(editor):
+    editor.resize(900, 700)
+    editor.show()
+    table = editor.table
+    view, middle = table.viewport(), lambda row, column: table.visualItemRect(table.item(row, column)).center()
+    editing = lambda: table.state() == table.State.EditingState     # noqa: E731
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, middle(1, NAME))
+    assert editor._row() == 1 and not editing()
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, middle(1, START))
+    assert not editing()
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, middle(1, NAME))
+    wait(editing, 2)
+    QTest.keyClicks(QApplication.focusWidget() or view, "Better")
+    editor.finish()
+    assert editor.chapters[1][1] == "Better"
+    table.selectAll()
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, middle(2, NAME))
+    QApplication.processEvents()
+    assert not editing()
+    QTest.mouseDClick(view, Qt.LeftButton, Qt.NoModifier, middle(2, NAME))
+    assert editing()
 
 
 def test_change_names_window(window):  # noqa: F811
@@ -318,7 +398,7 @@ def test_change_names_window(window):  # noqa: F811
     dialog.pattern.setEditText("{n}: {title}")
     dialog.first.setValue(5)
     assert dialog.names() == ["one", "5: SW", "6: SHRE"] and "2 of 2" in dialog.note.text()
-    dialog.begin.setValue(3)
+    dialog.begin.setCurrentIndex(1)
     assert dialog.names() == ["one", "SW", "5: SHRE"]
     dialog.old.setText("(")
     dialog.expression.setChecked(True)

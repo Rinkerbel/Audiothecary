@@ -232,11 +232,13 @@ the list, right-click it and choose **Remove missing books**.
   new chapter. The right mouse button on a word makes a new chapter there.
   **+ 30s more**, **+ 30s before** and **+ 30s from here** listen to that much more, or to what is left, with the model or
   service that you chose the last time in **Find by listening…**. Click it again to stop. It always listens from one longer
-  pause to another, about 20 seconds or more, so a few words that were there already can change a little. With a model on this computer,
+  pause to another, about 20 seconds or more. If the words that were there end in the middle of a sentence, it hears that
+  sentence again as a whole. With a model on this computer,
   and with the Whisper models at Groq and OpenAI, the time of every word is known. With other services it is an estimate, so
   the marked word can be a little off.
-  With the right mouse button you can also transcribe the selected words, or those in view, once more with any model that you
-  have, or clear the transcript of the book. The old words stay until the new ones are there, and undo brings them back.
+  With the right mouse button you can also transcribe the selected words, or those in view, once more, or clear the
+  transcript of the book. A click uses the model of the last time, and if you have more of them, they are in a menu beside
+  it. It listens to whole sentences, but only replaces the words that you selected. The old words stay until the new ones are there, and undo brings them back.
   Chapters and names never change with that.
   The words are kept in the folder `transcripts` in the data folder, which you can delete at any time.
 - **Snap all to pauses** moves all chapters to the pauses of your recording, for example after they came from the online
@@ -247,9 +249,10 @@ the list, right-click it and choose **Remove missing books**.
   gets a warning sign. A chapter starts a quarter of a second before the first sound after the pause.
   The whole book is read only once: its pauses are kept in the folder `pauses` in the data folder, which you can delete at any
   time.
-  With 5 chapters or more, it first tries to find a place for all of them together, so they can also be a few minutes off.
-  If they do not match like that, or if there are fewer, each one goes to the best pause within 20 seconds.
   A warning sign shows where there is no clear pause.
+- **Chapters from a site or a file** have a warning sign until the app compared them with your recording. The chapter editor
+  does that by itself: it looks for a pause at every start, and only those without one keep their sign. **Check books…**
+  also says it if the chapters of a book were never compared, or do not seem to fit.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5" or "Epilogue". The app
   listens to a few seconds after every long pause, so it finds nothing if the reader never announces chapters.
   It also writes the title that comes after the number, but only if at least half of the chapters have one. Otherwise it
@@ -316,8 +319,11 @@ the list, right-click it and choose **Remove missing books**.
 - **Change names…** moves the names to other chapters, finds and replaces, removes characters, changes upper and lower
   case and numbers with a pattern, as many of these at once as you like. It changes the selected chapters if there are
   several, or all. In **Replace with**, `${}` counts, and `${start=10,increment=5,padding=3}` gives 010, 015 and so on, as
-  in PowerRename. With a regular expression, `$1` is what its first group found. Voice puts a number
+  in PowerRename. With a regular expression, `$1` is what its first group between `(` and `)` found, and `$0`
+  or `$&` is all that was found. You choose with which chapter the numbers begin and end, and which ones in between are
+  skipped. Voice puts a number
   before every chapter and leaves out what only repeats it. Keep the mouse on a name to see that, if it differs.
+- **To change one name,** click it in the list while its chapter is selected, or double-click it.
 - **Edit as text…** shows all names in one text with a line for each chapter, to change them there or to paste a list.
 - **From a file…** takes the names from the table of contents of an e-book (EPUB without copy protection) or a list with
   one name on every line. A cue sheet, CSV or JSON file can bring the times too. You can also drop the file on the list.
