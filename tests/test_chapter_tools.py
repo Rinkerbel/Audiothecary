@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from converter.audio import chapter_fit, chapter_import, pauses
 from converter.audio.chapter_names import change_case, cut, in_voice, move, number_all, replace_text, roman, words
 from converter.audio.engine import Book
+from converter.books import kept_pauses
 from converter.window import chapter_editor, widgets
 from converter.window.chapter_editor import LOCK, NAME, START, ChapterEditor, NamesDialog
 from converter.window.names_dialog import ChangeNames
@@ -364,3 +365,29 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     editor.show_chapters([])
     editor.read_file(tmp_path / "a.epub")
     assert "only has names" in editor.note.text()
+
+
+def test_chapters_that_moved_a_lot():
+    far = chapter_fit.moved_far
+    assert far([0, 100, 200, 300], [0, 130, 230, 330]) == []            # an introduction that this recording has
+    assert far([0, 100, 200, 300], [0, 101, 212, 301]) == [2] and far([0, 100, 200], [0, 100, 190]) == [2]
+    assert far([0, 100, 200], [0, 104.9, 200]) == []
+    found = [pauses.Pause(98, 100.5), pauses.Pause(214, 218), pauses.Pause(299, 301)]
+    result = chapter_fit.snap([0, 100, 200, 300], found, 400)
+    assert not result.fits and result.far == [2] and result.starts[1:] == [100.25, 217.75, 300.75]
+
+
+def test_pauses_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(kept_pauses, "folder", tmp_path / "pauses")
+    book, reads = Book(path=tmp_path / "a.m4b", size=5, duration=60), []
+    monkeypatch.setattr(pauses, "everywhere", lambda *_: reads.append(1) or [pauses.Pause(3.02, 4.1), pauses.Pause(7, 8.5)])
+    first = kept_pauses.of(book, None)
+    assert kept_pauses.of(book, None) == first == kept_pauses.load(book) and len(reads) == 1
+    book.size = 6               # another file
+    assert kept_pauses.load(book) is None
+    next((tmp_path / "pauses").iterdir()).write_text("nonsense")
+    book.size = 5
+    assert kept_pauses.load(book) is None
+    monkeypatch.setattr(kept_pauses, "folder", None)
+    kept_pauses.save(book, first)
+    assert kept_pauses.load(book) is None

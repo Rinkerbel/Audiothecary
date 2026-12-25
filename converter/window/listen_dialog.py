@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from converter import journal
 from converter.audio import chapter_import, graphics, listening, pauses, room, speech, speed
 from converter.audio.engine import audio_language, processors
-from converter.books import settings
+from converter.books import kept_pauses, settings
 from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.live import Live
@@ -171,12 +171,13 @@ class _Task:
     def listen(self, book, known, memory, tools, tell, names=(), check=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
-        engine, found = self._engine(book, self.model), known
+        engine, found = self._engine(book, self.model), known or kept_pauses.load(book)
         if found is None:
             text = READING
             tell(text, 0)
             began = time.monotonic()
             found = pauses.everywhere(book, tools, lambda share: tell(text, share))
+            kept_pauses.save(book, found)
             self.read, self.reading = self.read + book.duration, self.reading + time.monotonic() - began
 
         def hearing(engine):

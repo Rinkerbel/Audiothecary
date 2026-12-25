@@ -1,20 +1,27 @@
 """The window with what may need attention before books are converted."""
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget,
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
+from converter.audio.engine import SEPARATOR
 from converter.books import checks, settings
-from converter.window.widgets import CutTips, WholeRows, line_up, wrap
+from converter.books.fields import default_fields
+from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
+
+
+BOOK, REMARK, FIX = range(3)
+LABELS = {field.name: field.label for field in default_fields()}
 
 
 class CheckDialog(QDialog):
-    """Shows remarks(kinds, hidden) and asks for a book to be opened with edit(book, field)."""
+    """Shows remarks(kinds, hidden) and asks for books to be opened with edit(books, field). The books that it changed
+    itself are in fixed(books)."""
 
     edit = Signal(object, str)
-    swap = Signal(object)
+    fixed = Signal(object)
     changed = Signal()          # the kinds or the hidden remarks
 
     def __init__(self, books, kinds=None, hidden=(), parent=None):
@@ -23,25 +30,35 @@ class CheckDialog(QDialog):
         self.books, self.hidden = books, {tuple(entry) for entry in hidden}
         self.kinds = set(checks.KINDS) - checks.USUALLY_OFF if kinds is None else set(kinds)
         self.found = []
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Book", "Remark"])
+        self.order = QComboBox()
+        self.order.addItems(["By book", "By kind of remark"])
+        self.order.setAccessibleName("Order")
+        self.order.setCurrentIndex(settings.store.value("Check/by_kind", 0, int) if settings.store is not None else 0)
+        self.order.currentIndexChanged.connect(self._reorder)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Book", "Remark", "Fix"])
         line_up(self.table)
-        self.table.setColumnWidth(0, 270)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setColumnWidth(BOOK, 230)
+        self.table.setColumnWidth(FIX, 270)
+        self.table.horizontalHeader().setSectionResizeMode(REMARK, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setWordWrap(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setItemDelegate(WholeRows(self.table))
-        self.table.doubleClicked.connect(lambda _: self.open_book())
+        for column in (BOOK, FIX):
+            self.table.setItemDelegateForColumn(column, BothEnds(self.table))
+        self.table.doubleClicked.connect(lambda _: self.open_books())
         self.table.itemSelectionChanged.connect(self._can_do)
         CutTips(self.table)
         self.count = QLabel()
-        self.open, self.swap_names, self.hide_them, self.what = (QPushButton(text) for text in (
-            "Edit book…", "Swap names", "Hide", "What to check"))
-        self.swap_names.clicked.connect(self.swap_selected)
+        self.fix, self.choose_fixes, self.open, self.hide_them, self.what = (QPushButton(text) for text in (
+            "Fix", "Select all with a fix", "Edit book…", "Hide", "What to check"))
+        self.fix.setToolTip(wrap("Gives the selected books what the column Fix says. The main window can undo it."))
+        self.fix.clicked.connect(self.fix_selected)
+        self.choose_fixes.clicked.connect(self.select_fixes)
         self.close_button = QPushButton("Close")
-        self.open.clicked.connect(self.open_book)
+        self.open.clicked.connect(self.open_books)
         self.hide_them.clicked.connect(self.hide_selected)
         self.close_button.clicked.connect(self.reject)
         menu = QMenu(self.what)
@@ -54,16 +71,19 @@ class CheckDialog(QDialog):
         self.show_again = menu.addAction("Show hidden remarks again", self.show_hidden)
         self.what.setMenu(menu)
         bottom = QHBoxLayout()
-        for button in (self.open, self.swap_names, self.hide_them, self.what):
+        for button in (self.fix, self.choose_fixes, self.open, self.hide_them, self.what):
             button.setAutoDefault(False)
             bottom.addWidget(button)
         bottom.addStretch()
         bottom.addWidget(self.close_button)
+        top = QHBoxLayout()
+        top.addWidget(self.count, 1)
+        top.addWidget(self.order)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.count)
+        layout.addLayout(top)
         layout.addWidget(self.table, 1)
         layout.addLayout(bottom)
-        self.resize(780, 520)
+        self.resize(1000, 560)
         settings.keep_size(self, "check_books")
         self.refresh()
 
@@ -78,10 +98,14 @@ class CheckDialog(QDialog):
         self.found = [(book, remark) for book, remark in everything
                       if self.entry(book, remark) not in self.hidden]
         self.table.setRowCount(len(self.found))
+        if self.order.currentIndex():
+            kinds = list(checks.KINDS)
+            self.found.sort(key=lambda entry: kinds.index(entry[1].kind))
         before = None
         for number, (book, remark) in enumerate(self.found):
             name = book.title or book.path.name
-            for column, text in enumerate((name if book is not before else "", remark.text)):
+            for column, text in ((BOOK, name if book is not before else ""), (REMARK, remark.text),
+                                 (FIX, self.about_fix(remark))):
                 item = QTableWidgetItem(text)
                 item.setToolTip(wrap(text))
                 self.table.setItem(number, column, item)
@@ -99,22 +123,46 @@ class CheckDialog(QDialog):
     def _selected(self):
         return [self.found[index.row()] for index in self.table.selectionModel().selectedRows()]
 
+    @staticmethod
+    def about_fix(remark):
+        """Such as "Part: 7"."""
+        return ", ".join(f"{LABELS.get(name, name)}: {' / '.join(value.split(SEPARATOR)) or 'nothing'}"
+                         for name, value in remark.fix)
+
     def _can_do(self):
         chosen = self._selected()
-        self.open.setEnabled(len({id(book) for book, _ in chosen}) == 1)
+        books, fixes = len({id(book) for book, _ in chosen}), sum(bool(remark.fix) for _, remark in chosen)
+        self.open.setEnabled(books > 0)
+        self.open.setText("Edit books…" if books > 1 else "Edit book…")
         self.hide_them.setEnabled(bool(chosen))
-        self.swap_names.setVisible(any(remark.kind == "swapped" for _, remark in self.found))
-        self.swap_names.setEnabled(any(remark.kind == "swapped" for _, remark in chosen))
+        self.fix.setEnabled(fixes > 0)
+        self.fix.setText(f"Fix ({fixes})" if fixes > 1 else "Fix")
+        self.choose_fixes.setEnabled(any(remark.fix for _, remark in self.found))
 
-    def swap_selected(self):
-        for book, remark in self._selected():
-            if remark.kind == "swapped":
-                self.swap.emit(book)
+    def _reorder(self, by_kind):
+        if settings.store is not None:
+            settings.store.setValue("Check/by_kind", by_kind)
         self.refresh()
 
-    def open_book(self):
-        if self.open.isEnabled() and (chosen := self._selected()):
-            self.edit.emit(chosen[0][0], chosen[0][1].field)
+    def select_fixes(self):
+        self.table.clearSelection()
+        chosen = QItemSelection()
+        for row, (_, remark) in enumerate(self.found):
+            if remark.fix:
+                chosen.select(self.table.model().index(row, BOOK), self.table.model().index(row, FIX))
+        self.table.selectionModel().select(chosen, QItemSelectionModel.Select)
+
+    def fix_selected(self):
+        if books := checks.fix(self._selected()):
+            self.fixed.emit(books)
+            self.refresh()
+
+    def open_books(self):
+        """All selected ones together, at the field that their remarks are about."""
+        if chosen := self._selected():
+            fields = {remark.field for _, remark in chosen}
+            self.edit.emit(list({id(book): book for book, _ in chosen}.values()),
+                           fields.pop() if len(fields) == 1 else "")
             self.refresh()
 
     def hide_selected(self):

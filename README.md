@@ -304,12 +304,24 @@ follow when you change the title, author, series or part:
 
 ## Fill in and check tags
 
-- **Fill in from files…** in the menu of a book guesses its tags from the names of the file and its folders. Choose a
-  pattern such as `%author% - %series% %part% - %title%` if the guess is wrong. A `/` stands for a folder. It also
+- **Change all books** has everything that works on many books at once, in the order in which you would do it for a new
+  series. If several books are selected, it is about those and says how many. Every entry is one step that can be undone.
+- **Fill in from files…** guesses the tags from the names of the files and their folders. Every book is a row with its file
+  name, and what will be filled in is ticked. A click on a heading ticks the whole column. If the guess is wrong, **Patterns
+  that fit** says what the usual patterns would read from your files. To make your own, press **Use the selected file name**,
+  select a part of it, such as the author, and press the button for that. A `/` stands for a folder. It also
   reads `metadata.json` (Audiobookshelf), OPF files (calibre), `desc.txt`, `reader.txt` and a cover next to the book. In a
   folder with several books, only files with the name of the book count.
-- **Check books…** lists what may need attention. **What to check** turns checks on and off, and **Hide** is for a remark
-  that is fine as it is.
+- **Check books…** lists what may need attention: missing tags, small covers, missing volumes, typing errors, and what
+  is different from the rest of a series. The column **Fix** shows the new value where the app knows one. Select some
+  remarks, or press **Select all with a fix**, and **Fix** does them all in one step that can be undone. **Edit books…**
+  opens all selected books at once. **What to check** turns checks on and off, and **Hide** is for a remark that is
+  fine as it is. The app has no dictionary: it finds typing errors by comparing your books with each other.
+- **Convert or shrink covers…** makes the covers of all selected books smaller with the same settings, and shows what they are
+  now and what they become. Only those that get clearly smaller are ticked. Covers of 1500 pixels are sharp on a phone.
+- **Snap chapters to pauses…** moves the chapters of all selected books to the pauses in their sound. Books where a chapter
+  moved a lot, or whose chapters do not match the recording, are not ticked. **Compare…** shows the old and the new times, and
+  plays both. The app keeps the pauses that it found, so the next time is quick.
 - **Fill from previous** in the tag editor fills the empty fields from the volume before this one in the series, also from
   a book that you converted before. Keep the mouse on it to see which one. It is grey if none is known.
 - In the online lookup, **Several sites** puts together what the sites say about the same recording. The button next to it

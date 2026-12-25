@@ -610,6 +610,14 @@ class WholeRows(QStyledItemDelegate):
         option.state &= ~QStyle.State_HasFocus
 
 
+class BothEnds(WholeRows):
+    """For names that are too long: the books of a series often differ only at the end."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.textElideMode = Qt.ElideMiddle
+
+
 class Divider(QSplitterHandle):
     """The handle between two parts of a window. It is not there to see while it cannot be used."""
 
