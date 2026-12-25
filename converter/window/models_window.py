@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import heard_right, room, speech, speed
+from converter.audio import graphics, heard_right, room, speech, speed
 from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.theme import follow
@@ -121,21 +121,25 @@ class _Row(QAbstractButton):
 
 class _Program(QWidget):
     """One way to run the models: a graphics card or the processor, with the program that it needs."""
-    KINDS = {"cuda": ("CUDA", "Only for graphics cards of NVIDIA"),
-             "vulkan": ("Vulkan", "For graphics cards of every brand"),
-             None: ("Processor", "Slower. Also finds speech after music")}
+    KINDS = {"cuda": ("CUDA", "Only for NVIDIA cards, from the GTX 750 and the 900 series on"),
+             "vulkan": ("Vulkan", "For cards of every brand, if their driver has Vulkan 1.2"),
+             None: ("Processor", "Works without a graphics card, but is slower")}
 
-    def __init__(self, card, several):
-        """several is whether there are more cards for Vulkan, and then their names tell them apart."""
+    def __init__(self, card, several=False, problem=""):
+        """several is whether there are more cards for Vulkan, and then their names tell them apart. With a problem, it cannot
+        work on this computer."""
         super().__init__()
-        self.card = card
+        self.card, self.problem = card, problem
         name, about = self.KINDS[card and card.kind]
+        about = problem or about
+        self.usual = about
         if several and card and card.kind == "vulkan":
             name += f", {card.name}"
-        self.about = _label(about, small=True)
+        self.about = _label(about, small=True, wraps=True)
         self.choice, self.state, self.button = QRadioButton(name), _label(small=True), QPushButton()
         self.button.setAutoDefault(False)
         self.choice.setAccessibleDescription(about)
+        self.choice.setEnabled(not problem)
         below = QHBoxLayout()
         below.setContentsMargins(self.choice.style().pixelMetric(QStyle.PM_ExclusiveIndicatorWidth)
                                  + self.choice.style().pixelMetric(QStyle.PM_RadioButtonLabelSpacing), 0, 0, 0)
@@ -206,6 +210,7 @@ class ModelsWindow(QDialog):
         super().__init__(listener)
         self.setWindowTitle("Speech models")
         self.listener, self.shelf, self.work = listener, listener.shelf, Work(self)
+        self.trying, self.tried = Work(self), listener.tried        # {card: what is wrong with its program, or empty}
         spoken = next(iter(listener.languages()), "")
         self.language = spoken if heard_right.wrong("small", spoken) is not None else "en"
         self.problem, self.rows, self.keys = "", [], None
@@ -226,13 +231,19 @@ class ModelsWindow(QDialog):
         self.programs, cards = [], QButtonGroup(self)
         choices = [listener.runs_on.itemData(place) for place in range(listener.runs_on.count())]
         several = sum(card is not None and card.kind == "vulkan" for card in choices) > 1
+        kinds = {card and card.kind for card in choices}
+        for card, problem in ((graphics.CUDA, graphics.cuda_problem()), (graphics.Card("vulkan", ""), graphics.vulkan_problem())):
+            if problem and card.kind not in kinds:
+                self.programs.append(_Program(card, problem=problem))
         for place, card in enumerate(choices):
             program = _Program(card, several)
             cards.addButton(program.choice)
             program.choice.setChecked(place == listener.runs_on.currentIndex())
             program.choice.toggled.connect(lambda on, place=place: on and listener.runs_on.setCurrentIndex(place))
-            program.button.clicked.connect(lambda _, program=program: self._get_or_remove(program))
             self.programs.append(program)
+        self.programs.sort(key=lambda program: ["cuda", "vulkan", None].index(program.card and program.card.kind))
+        for program in self.programs:
+            program.button.clicked.connect(lambda _, program=program: self._get_or_remove(program))
             left.addWidget(program)
 
         self.name, self.star, self.about = _label(bold=True), _star(), _label(wraps=True)
@@ -400,16 +411,42 @@ class ModelsWindow(QDialog):
 
     def _show_programs(self):
         """whisper.cpp for every card. On Linux, the user installs it."""
+        self._try_programs()
         for program in self.programs:
             there = bool(self.shelf.program(program.card))
+            problem = self.tried.get(program.card) if there else None
+            testing = there and self.trying.busy and problem is None and not program.problem
             size = self.shelf.program_size(program.card) if there else sum(
                 file.size for file, _ in self.shelf.needed(None, program.card))
             can_get = there or bool(size)
-            program.state.setText((f"✓ Downloaded, {room.text(size)}" if size else "✓ Installed") if there else
-                                  room.text(size) if can_get else "Install whisper.cpp first")
+            how = ("Testing…" if testing else "Does not work" if problem or program.problem else "✓ Works" if problem == "" else
+                   "✓ Downloaded" if size else "✓ Installed")
+            program.state.setText(f"{how}{f', {room.text(size)}' if size and not testing else ''}" if there else
+                                  "" if program.problem else room.text(size) if can_get else "Install whisper.cpp first")
+            program.about.setText(problem or program.usual)
             program.button.setText("Delete" if there else "Download")
             program.button.setAccessibleName(f"{program.button.text()} the program for {program.choice.text()}")
-            program.button.setVisible(bool(size))
+            program.button.setVisible(bool(size) and not testing and (there or not program.problem))
+
+    def _try_programs(self):
+        """Every program that is there works for a second, because only that shows whether the card really does it."""
+        if self.trying.busy or self.work.busy or not self.listener.tools or not self.listener.on_disk:
+            return
+        cards = [program.card for program in self.programs
+                 if not program.problem and program.card not in self.tried and self.shelf.program(program.card)]
+        if not cards:
+            return
+
+        def job(stopped, _):
+            return {card: speech.try_program(self.shelf, card, self.listener.tools.until(stopped)) for card in cards}
+
+        def then(found, problem):
+            self.tried.update(dict.fromkeys(cards, str(problem)) if problem else found)
+            for card, wrong in self.tried.items():
+                if wrong and card in cards:
+                    journal.say(f"The speech program for {card.name if card else 'the processor'} does not work: {wrong}")
+            self._show_programs()
+        self.trying.start(job, then)
 
     def _reason(self):
         if self.listener.card and self.model.key == speech.BETTER:
@@ -444,6 +481,8 @@ class ModelsWindow(QDialog):
             journal.say(f"The download failed: {problem}" if problem else "The download is complete")
             self.problem = str(problem or "") if model or program else ""
             self._changed(model if none_before else None)
+        self.trying.stop()
+        self.tried.clear()
         self.problem = f"Downloading {what}"
         self.bar.setValue(0)
         self.work.start(job, then)
@@ -483,6 +522,7 @@ class ModelsWindow(QDialog):
         self.problem = ""
         try:
             self.shelf.remove_program(program.card)
+            self.tried.pop(program.card, None)
             journal.say(f"Deleted the speech program for: {name}")
         except OSError as error:
             self.problem = f"It could not be deleted: {error}"
@@ -510,4 +550,5 @@ class ModelsWindow(QDialog):
 
     def done(self, result):
         self.listener.refreshed.disconnect(self.refresh)
+        self.trying.stop()
         super().done(result)

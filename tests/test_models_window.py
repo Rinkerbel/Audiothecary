@@ -65,8 +65,20 @@ def test_windows_gets_every_program_once(shelf, monkeypatch):
     monkeypatch.setattr(speech.sys, "platform", "win32")
     assert [name for _, name in shelf.missing(MEDIUM)] == ["program.zip", MEDIUM.file_name, speech._SILERO]
     assert [name for _, name in shelf.missing(MEDIUM, graphics.CUDA)] == [
-        "program-gpu.zip", MEDIUM.file_name, "program.zip", speech._SILERO]
-    assert [name for _, name in shelf.missing(None, graphics.CUDA)] == ["program-gpu.zip", "program.zip", speech._SILERO]
+        "program-gpu.zip", MEDIUM.file_name, speech._SILERO]
+    assert [name for _, name in shelf.missing(None, graphics.CUDA)] == ["program-gpu.zip", speech._SILERO]
+
+
+def test_what_finds_speech_is_in_every_program(shelf, monkeypatch):
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    put(shelf, speech._SILERO)
+    assert shelf.speech_finder() is None
+    program = shelf.folder / "program-gpu" / "Release" / "whisper-vad-speech-segments.exe"
+    program.parent.mkdir(parents=True)
+    program.with_name("whisper-cli.exe").write_text("program")
+    assert [name for _, name in shelf.extras()] == ["program.zip"]      # one that is not complete
+    program.write_text("program")
+    assert shelf.speech_finder() == (str(program), shelf.folder / speech._SILERO)
 
 
 def test_the_uncompressed_model_is_only_there_for_who_has_it(shelf):
@@ -256,6 +268,7 @@ def test_the_programs(models, monkeypatch):
     monkeypatch.setattr(listen_dialog, "folder", models.shelf.folder)
     monkeypatch.setattr(room, "card_memory", lambda card: None)
     monkeypatch.setattr(models_window.MessageBox, "question", lambda *_: QMessageBox.Yes)
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "")
     listener.show_cards([graphics.CUDA])
 
     def get(shelf, model, stopped, progress, card):
@@ -289,8 +302,10 @@ def test_the_rest_of_a_model_from_an_earlier_version(models):
     assert models.rest.isHidden()
 
 
-def test_names_of_cards_are_only_there_to_tell_them_apart(listener):  # noqa: F811
+def test_names_of_cards_are_only_there_to_tell_them_apart(listener, monkeypatch):  # noqa: F811
     first, second = graphics.Card("vulkan", "Radeon", 1), graphics.Card("vulkan", "Intel", 0, True)
+    monkeypatch.setattr(graphics, "cuda_problem", lambda: "")
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "")
     for cards, names in (([graphics.CUDA, first], ["CUDA", "Vulkan", "Processor"]),
                          ([first, second], ["Vulkan, Radeon", "Vulkan, Intel", "Processor"])):
         listener.show_cards(cards)
@@ -325,3 +340,59 @@ def test_what_finds_speech_comes_by_itself(listener, monkeypatch, problem):  # n
         again = ModelsWindow(listener)
         assert not again.work.busy
         again.done(0)
+
+
+# ---------------------------------------------------------------- whether they work
+
+def test_what_the_driver_says(monkeypatch):
+    monkeypatch.setattr(graphics.sys, "platform", "win32")
+    monkeypatch.setattr(graphics, "has_nvidia", lambda: True)
+    for generation, version, said in (((8, 9), 12000, ""), ((8, 9), 11080, "528.33"), ((5, 0), 12040, ""), ((12, 0), 13000, ""),
+                                      ((6, 1), 12020, "551.61"), ((3, 5), 11040, "The Card is too old")):
+        monkeypatch.setattr(graphics, "nvidia", lambda: ("Card", generation, version))
+        assert said in graphics.cuda_problem() and bool(said) == bool(graphics.cuda_problem())
+    monkeypatch.setattr(graphics, "nvidia", lambda: None)
+    monkeypatch.setattr(graphics, "vulkan_cards", list)
+    assert graphics.cuda_problem() and graphics.cards() == []
+    monkeypatch.setattr(graphics, "has_nvidia", lambda: False)
+    assert "no NVIDIA card" in graphics.cuda_problem()
+
+
+@pytest.mark.parametrize("code, messages, card, said", [
+    (0, b"whisper_backend_init_gpu: using CUDA0 backend", graphics.CUDA, ""),
+    (0, b"loaded CUDA backend\nno GPU found", graphics.CUDA, "does not use the graphics card"),
+    (0, b"no GPU found", None, ""), (0xC0000135, b"", None, "Visual C++"), (1, b"error: no", graphics.CUDA, "error: no")])
+def test_a_program_is_tried(shelf, monkeypatch, code, messages, card, said):
+    commands = []
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech, "_execute", lambda command, *_, **__: (commands.append(command), (code, b"", messages))[1])
+    assert speech.try_program(shelf, card, None) is None and not commands      # without a model
+    put(shelf, SMALL.file_name)
+    problem = speech.try_program(shelf, card, None)
+    assert said in problem and bool(said) == bool(problem) and ("-ng" in commands[0]) == (card is None)
+
+
+def test_the_window_says_what_works(listener, monkeypatch):  # noqa: F811
+    tried = []
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech.Shelf, "program_size", lambda *_: 5 << 20)
+    monkeypatch.setattr(speech.Local, "hear", lambda *_: [])
+    monkeypatch.setattr(speech, "try_program", lambda _, card, __: (tried.append(card), "It does not." if card else "")[1])
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "No card for that.")
+    listener.show_cards([graphics.CUDA])
+    ModelsWindow(listener).done(0)
+    assert not tried                    # nothing to try it with
+    downloaded(listener, SMALL.key)
+    listener.look_again()
+    dialog = ModelsWindow(listener)
+    card, vulkan, processor = dialog.programs
+    assert processor.state.text() == "Testing…"
+    wait(lambda: not dialog.trying.busy)
+    assert tried == [graphics.CUDA, None]
+    assert card.state.text() == "Does not work, 5 MB" and card.about.text() == "It does not."
+    assert processor.state.text() == "✓ Works, 5 MB"
+    assert not vulkan.choice.isEnabled() and vulkan.about.text() == "No card for that."
+    dialog.done(0)
+    again = ModelsWindow(listener)
+    assert not again.trying.busy and len(tried) == 2
+    again.done(0)

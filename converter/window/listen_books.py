@@ -132,6 +132,7 @@ class ListenToBooks(ListenDialog):
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             for row, book in to_do:
+                self.row, task.tell_heard = row, self._hearer(stopped, row)
                 def about(text, share, row=row):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:
@@ -156,6 +157,9 @@ class ListenToBooks(ListenDialog):
                         "Books that had chapters already are not ticked."))
         self._say_start(task, [book for _, book in to_do], checks)
         self._begin(job, then)
+
+    def _name_of(self, row):
+        return self.books[row].title or self.books[row].path.name
 
     def _show_book(self, row, answer):
         self.known[row], result, problem = answer

@@ -504,6 +504,13 @@ class Thorough:
     voiceless: object = None
 
 
+def _links(plain, ours):
+    """(the chapters, whether they are those of the list) from the hits without and with a list."""
+    plain, ours = chain_of(_once(plain)), chain_of(_once(ours))
+    with_list = len(ours) >= FEWEST and len(ours) >= len(plain) / 2
+    return ours if with_list else plain, with_list
+
+
 class _Search:
     """What was heard in one book, and what follows from it."""
 
@@ -541,10 +548,7 @@ class _Search:
 
     def look(self):
         """What was found so far: with the list, if it seems to be of this book."""
-        plain = chain_of(_once(self.hits(self.words.heading)))
-        ours = chain_of(_once(self.hits(self.listed.find))) if self.listed else []
-        self.with_list = len(ours) >= FEWEST and len(ours) >= len(plain) / 2
-        self.links = ours if self.with_list else plain
+        self.links, self.with_list = _links(self.hits(self.words.heading), self.hits(self.listed.find) if self.listed else [])
 
     def rounds(self, spots, text):
         """Until a round brings nothing new."""
@@ -634,6 +638,27 @@ class _Search:
         after = [_spot(pause) for pause in self.pauses[first:first + 40] if pause.end < spot.listen + LONG]
         grid = [spot.listen + GRID * n for n in range(LONG // GRID)]
         return after + [Spot(at, at) for at in grid if at < self.duration - 1]
+
+
+class SoFar:
+    """The chapters in what was heard up to now, for who watches."""
+
+    def __init__(self, words=(), names=()):
+        self.words = Words(words)
+        self.listed = Names(names, self.words) if names else None
+        self.plain, self.ours = [], []
+
+    def add(self, mark, text):
+        """Whether this begins like a chapter."""
+        text = " ".join(text.split())
+        if head := self.words.heading(text):
+            self.plain.append((mark, head))
+        if own := self.listed and self.listed.find(text):
+            self.ours.append((mark, own))
+        return bool(head or own)
+
+    def count(self):
+        return len(_links(self.plain, self.ours)[0])
 
 
 def find(pauses, duration, hear, progress=lambda text, share: None, words=(), names=(), thorough=None):

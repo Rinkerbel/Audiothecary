@@ -423,6 +423,11 @@ def fetch(download, target, stopped=lambda: False, progress=lambda share: None):
         part.unlink(missing_ok=True)
 
 
+@dataclass(frozen=True)
+class _AnyCard:
+    kind: str
+
+
 class Shelf:
     """The folder with the program and the models."""
 
@@ -442,9 +447,13 @@ class Shelf:
         """Whether the program is missing and the app cannot download it."""
         return sys.platform != "win32" and not self.program()
 
+    def _any_program(self, name=WHISPER):
+        """That for the processor, or else that for a graphics card."""
+        return next(filter(None, (self.program(card, name) for card in (None, _AnyCard("cuda"), _AnyCard("vulkan")))), "")
+
     def speech_finder(self):
-        """(program, its model), or None if they are not there."""
-        program, model = self.program(name=SPEECH_FINDER), self.folder / _SILERO
+        """(program, its model), or None if they are not there. It is in the download of every program."""
+        program, model = self._any_program(SPEECH_FINDER), self.folder / _SILERO
         return (program, model) if program and model.is_file() else None
 
     def model(self, model, language=""):
@@ -482,7 +491,8 @@ class Shelf:
         """[(Download, name)] that comes along and is not there yet, but it also works without: the version of the model for
         only English, and what finds the places where somebody speaks."""
         extras = [(file, name) for file, name in (model.downloads[1:] if model else ()) if not (self.folder / name).is_file()]
-        if sys.platform == "win32" and not self.program(name=SPEECH_FINDER):
+        # A program that somebody put there by hand can lack what finds speech.
+        if sys.platform == "win32" and self._any_program() and not self._any_program(SPEECH_FINDER):
             extras.append((PROGRAM, "program.zip"))
         if (sys.platform == "win32" or self.program(name=SPEECH_FINDER)) and not (self.folder / _SILERO).is_file():
             extras.append((VOICES, _SILERO))
@@ -490,10 +500,8 @@ class Shelf:
 
     @property
     def never_complete(self):
-        """Whether something was downloaded before what finds speech came along with it. If the user deleted the program
-        for the processor, which also has a part of that, its model is still there."""
-        return (not (self.folder / _SILERO).is_file() and bool(self.extras())
-                and any(map(self.model, self.models())))
+        """Whether something was downloaded before what finds speech came along with it."""
+        return not (self.folder / _SILERO).is_file() and bool(self.extras()) and any(map(self.model, self.models()))
 
     def missing(self, model=None, card=None):
         """[(Download, name)] of all that is not there yet: what is needed, and the extras."""
@@ -622,10 +630,48 @@ _CANNOT_START = {
     0xC000001D: "The processor of this computer is too old for it."}
 
 
+def _why(code, messages):
+    return _CANNOT_START.get(code & 0xFFFFFFFF) or _last_lines(messages) or f"error {code}"
+
+
+def _options(card):
+    """How the program starts, so that it takes this card."""
+    options = dict(IN_BACKGROUND)
+    if card and card.kind == "vulkan":
+        options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(card.place)}
+    return options
+
+
+def _used(card, messages):
+    """Whether the card did the work. Without it, the program goes on with the processor and calls that a success."""
+    return f"using {card.kind}".encode() in messages.lower()
+
+
+def try_program(shelf, card, tools):
+    """Lets the program listen to a second of silence with the smallest model that is there. Gives what is wrong, or an
+    empty text if it works. None without a model or a program."""
+    program, there = shelf.program(card), [path for path in map(shelf.model, shelf.models()) if path]
+    if not program or not there:
+        return None
+    with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+        sound = Path(folder) / "silence.wav"
+        sound.write_bytes(_wav(array("h")))
+        command = [program, "-m", str(min(there, key=lambda path: path.stat().st_size)), "-l", "en", "-nt", "-ac", str(SOUND),
+                   "-f", str(sound), *(() if card else ("-ng",))]
+        try:
+            code, _, messages = _execute(command, tools, "The test of the speech program", options=_options(card))
+        except OSError as error:
+            return f"It could not start: {error}"
+    if code:
+        return f"It stopped: {_why(code, messages)}"
+    return "" if not card or _used(card, messages) else "It runs, but it does not use the graphics card."
+
+
 class Local:
     """With a Card, that does the work. used_card says afterwards whether it did."""
 
     together = TOGETHER
+    tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
 
     def __init__(self, shelf, model, language="", card=None):
         self.program, self.model, self.language = shelf.program(card), shelf.model(model, language), language
@@ -662,12 +708,20 @@ class Local:
             # The exact times do not go together with flash attention.
             times = ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
 
-            options = dict(IN_BACKGROUND)
-            if self.card and self.card.kind == "vulkan":
-                options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(self.card.place)}
+            options = _options(self.card)
+
+            told = 0
+
+            def tell(count):
+                nonlocal told
+                for spot, path in zip(spots[told:count], texts[told:count]):
+                    self.tell_heard(spot, path.read_text("utf-8", "replace") if path.exists() else "")
+                told = max(told, count)
 
             def look():
-                progress(sum(path.exists() for path in texts))
+                there = sum(path.exists() for path in texts)
+                tell(max(0, there - 1))    # the last one may not be complete
+                progress(there)
                 return tools.stopped()
             try:
                 code, _, messages = _execute(command + times, replace(tools, stopped=look), "Speech recognition",
@@ -679,11 +733,12 @@ class Local:
             except OSError as error:
                 raise SpeechFailed(f"The speech program could not start: {error}") from None
             if code or not texts[0].exists():
-                why = _CANNOT_START.get(code & 0xFFFFFFFF) or _last_lines(messages) or f"error {code}"
+                why = _why(code, messages)
                 hint = " Try it without the graphics card." if self.card else ""
                 raise SpeechFailed(f"The speech program did not work. {why}{hint}")
             if self.card:
-                self.used_card = self.used_card is not False and f"using {self.card.kind}".encode() in messages.lower()
+                self.used_card = self.used_card is not False and _used(self.card, messages)
+            tell(len(spots))
             progress(len(spots))
             return [self._heard(path) for path in texts]
 
@@ -757,6 +812,7 @@ def _google_limit(details):
 class Cloud:
     TRIES, LONGEST_WAIT = 5, 90
     together = 12           # pieces after which what was heard is kept
+    tell_heard = staticmethod(lambda spot, text: None)      # as that of Local
 
     def __init__(self, service, key, language="", model="", base="", per_minute=0):
         self.service, self.key, self.language = service, key, language
@@ -783,6 +839,7 @@ class Cloud:
                 raise
             with lock:
                 done.append(spot)
+                self.tell_heard(spot, text)
                 progress(len(done) / len(spots))
             return text
         with ThreadPoolExecutor(self.service.at_once) as pool:

@@ -1,0 +1,84 @@
+"""What the window for listening shows while it works."""
+
+import threading
+
+from converter.audio import listening, speech
+from converter.window import live
+from converter.window.live import Live
+from test_app import wait, window  # noqa: F401
+from test_listening import choose, fake, listener, needs_scripts  # noqa: F401
+
+
+def lines(shown):
+    return shown.text.toPlainText().splitlines()
+
+
+def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
+    now = [100.0]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+    shown = Live()
+    assert "Measuring" in str(shown.facts()[0]) and lines(shown) == []
+    shown.read(3600, 6)
+    assert [fact.value for fact in shown.facts()][:2] == ["600 times", "60 min"]
+    now[0] += 50                    # was for something else
+    shown.new_step()
+    for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
+        now[0] += 0.5
+        shown.said(0, "", mark, text, 8)
+    shown._show()
+    speed, sound, heard, chapters = shown.facts()
+    assert (speed.value, sound.value, sound.more) == ("16 times", "32 s", "in 4 places")
+    assert (heard.value, chapters.value) == ("8", "2")
+    assert [line.split("  ")[1] for line in lines(shown)] == ["Chapter 1. The Hill", "Then he", "(nothing)", "Chapter 2."]
+    shown.end()
+    assert not shown.timer.isActive()
+
+
+def test_every_book_has_its_own_chapters(window):  # noqa: F811
+    shown = Live()
+    for row, name in enumerate(("One", "Two")):
+        for number in (1, 2, 3):
+            shown.said(row, name, number * 100, f"Chapter {number}.", 8)
+    shown._show()
+    assert shown.facts()[3].value == "3" and [lines(shown)[0], lines(shown)[4]] == ["One", "Two"]
+    shown.end()
+
+
+def test_it_counts_the_chapters_like_the_search():
+    so_far = listening.SoFar(names=["The Hill", "The Boy", "The Mill"])
+    assert [so_far.add(mark, text) for mark, text in ((0, "The Hill. It was"), (90, "And then"), (200, "The Boy. He"),
+                                                      (300, "The Mill. A"))] == [True, False, True, True]
+    assert so_far.count() == 3
+
+
+def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F811
+    go_on = threading.Event()
+
+    def hear(self, book, spots, tools, progress):
+        for spot in spots:
+            self.tell_heard(spot, "Chapter 1. The Hill" if not spot.mark else "Then he")
+        go_on.wait(20)
+        return ["Then he"] * len(spots)
+    monkeypatch.setattr(speech.Cloud, "hear", hear)
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    assert listener.live.isHidden()
+    listener.start()
+    assert not listener.live.isHidden() and listener.settings.isHidden()
+    wait(lambda: listener.live.places)
+    listener.live._show()
+    assert any("Chapter 1. The Hill" in line for line in lines(listener.live))
+    go_on.set()
+    wait(lambda: not listener.work.busy)
+    assert listener.live.isHidden() and not listener.live.timer.isActive()
+
+
+@needs_scripts
+def test_every_piece_is_told_once(tmp_path, fake):  # noqa: F811
+    from test_listening import TOOLS, recording
+    book, told = recording(tmp_path / "a.wav", [20, 2, 20]), []
+    engine = speech.Local(fake, speech.MODELS[0])
+    engine.tell_heard = lambda spot, text: told.append((spot, text.strip()))
+    spots = [listening.Spot(at, at) for at in (0, 10, 22)]
+    said = engine.hear(book, spots, TOOLS)
+    assert told == [(spot, text.strip()) for spot, text in zip(spots, said)]

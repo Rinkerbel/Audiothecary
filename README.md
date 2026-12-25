@@ -229,10 +229,15 @@ the list, right-click it and choose **Remove missing books**.
     English, because it hears that better. It comes along with the download. A long book can take from minutes to more than
     an hour, and without a graphics card the processor is busy all that time. Another model for whisper.cpp also appears
     there if you put it in the folder `speech` in the data folder, with a name like `ggml-dutch.bin`.
-    **Runs on** shows what can do the work, and what is downloaded for it. That is the processor (8 MB), an NVIDIA card with
-    CUDA, which needs another version of whisper.cpp of 671 MB, or any card whose driver has Vulkan 1.2, such as those of
-    AMD, Intel and NVIDIA (41 MB). What finds speech after music comes along with every download. It needs the program for
-    the processor (whisper.cpp 1.9.2 from its own page on GitHub), so that comes along too. On Linux, install whisper.cpp yourself first, with support for your card.
+    **Runs on** shows what can do the work, and tests for about a second whether it really does:
+    - The processor. Its program is 8 MB.
+    - CUDA, 671 MB, for NVIDIA cards from the GTX 750 and the 900 series on. The 30 and 40 series need driver 528.33 or
+      newer, the others 551.61.
+    - Vulkan, 41 MB, for cards of every brand if their driver has Vulkan 1.2 and 16-bit storage. Some older graphics
+      inside processors do not have that.
+
+    What finds speech after music (1 MB) comes along with every download. On Linux, install whisper.cpp yourself first, with
+    support for your card.
   - **Online,** with a key of your own at Groq, OpenAI, Google Gemini, DeepSeek or OpenRouter. This is quick, also on a
     slow computer, and usually costs a few cents. Short pieces of the book are sent there. The key is kept as plain
     text in `settings.ini`. Claude is not among them, because it does not take sound.
@@ -240,6 +245,7 @@ the list, right-click it and choose **Remove missing books**.
 
   The window shows the time, memory, cost and privacy of what you chose. When a model is there for the first
   time, the app tests for some seconds how quick it is on your computer, and it learns from every book after that.
+  While it listens, the window shows the text that the model hears and what it has found so far.
 
   Under **More options**, **Also listen for** takes more words that announce a chapter, such as "Letter" or "Canto". With **Chapter names** you can
   give it the names of the chapters, for example from an e-book. It then also finds chapters where the reader only

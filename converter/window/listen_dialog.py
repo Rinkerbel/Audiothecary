@@ -17,6 +17,7 @@ from converter.audio.engine import audio_language, processors
 from converter.books import settings
 from converter.books.languages import LANGUAGES
 from converter.window import look
+from converter.window.live import Live
 from converter.window.models_window import ModelsWindow
 from converter.window.table import clock
 from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
@@ -142,6 +143,9 @@ def time_left(spent, share, shown=False):
     return f"About {whole // 60} h {whole % 60:02} min left."
 
 
+READING = "Reading the book to find its pauses"
+
+
 class _Task:
     """Listens to one book after another with the same settings, outside the window. Without cloud, it does so on this
     computer. The language can be None, for that of each book. missing is how chapters that are missing are looked for:
@@ -150,6 +154,7 @@ class _Task:
     def __init__(self, shelf, model, cloud, card, language, words, missing, pace_name):
         self.shelf, self.model, self.cloud, self.card, self.language = shelf, model, cloud, card, language
         self.words, self.missing, self.pace_name = words, missing, pace_name
+        self.tell_heard = speech.Local.tell_heard
         self.seconds, self.places, self.starts, self.shares = 0, 0, 0, []
         self.read, self.reading = 0, 0          # seconds of books, and how long it took to find their pauses
 
@@ -159,14 +164,16 @@ class _Task:
 
     def _engine(self, book, model):
         language = speech.language_of(audio_language(book)) if self.language is None else self.language
-        return self.cloud.with_language(language) if self.cloud else speech.Local(self.shelf, model, language, self.card)
+        engine = self.cloud.with_language(language) if self.cloud else speech.Local(self.shelf, model, language, self.card)
+        engine.tell_heard = self.tell_heard
+        return engine
 
     def listen(self, book, known, memory, tools, tell, names=(), check=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
         engine, found = self._engine(book, self.model), known
         if found is None:
-            text = "Reading the book to find its pauses"
+            text = READING
             tell(text, 0)
             began = time.monotonic()
             found = pauses.everywhere(book, tools, lambda share: tell(text, share))
@@ -222,6 +229,7 @@ class ListenDialog(QDialog):
     heard in this book before, for the next time that this window opens. chapters are those that the book has now."""
 
     stage = Signal(str, float)
+    one_heard = Signal(int, float, str, float)       # which book, where, what was heard, seconds of sound
     refreshed = Signal()        # for the window with the models
 
     def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=()):
@@ -234,6 +242,8 @@ class ListenDialog(QDialog):
         self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
         self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
+        self.tried = {}             # what the window with the models found out about the programs
+        self.row = 0                # of the book that it works on
         self.asking = False         # whether the work is only the list of models
         self.stage.connect(self._show_stage)
         intro = QLabel("Finds chapters that the reader announces, such as “Chapter 5”.", wordWrap=True)
@@ -317,6 +327,8 @@ class ListenDialog(QDialog):
         self.bar, self.note = QProgressBar(maximum=1000), QLabel(wordWrap=True)
         self.heard = QPlainTextEdit(readOnly=True)
         self.heard.hide()
+        self.live = Live()
+        self.one_heard.connect(self._show_said)
         self.go, self.cancel = QPushButton(), QPushButton("Cancel")
         self.go.clicked.connect(self.start)
         self.cancel.clicked.connect(self.reject)
@@ -331,6 +343,7 @@ class ListenDialog(QDialog):
         layout.addWidget(self.bar)
         layout.addWidget(self.note)
         layout.addWidget(self.heard, 1)
+        layout.addWidget(self.live, 1)
         layout.addStretch()
         layout.addLayout(buttons)
         self.resize(600, self.sizeHint().height())
@@ -875,6 +888,9 @@ class ListenDialog(QDialog):
         self._line_up()
         self._show_facts()
         self.bar.setVisible(listening_now)
+        self.live.setVisible(listening_now)
+        if not listening_now:
+            self.live.end()
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
         self.cancel.setText("Stop" if busy else "Cancel")
@@ -905,6 +921,7 @@ class ListenDialog(QDialog):
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
+            task.tell_heard = self._hearer(stopped)
             return task.listen(book, known, memory, tools, tell, names, check)
 
         def then(answer, problem):
@@ -926,7 +943,7 @@ class ListenDialog(QDialog):
             self._refresh()
         self.heard.hide()
         self._say_start(task, [book], check)
-        self._begin(job, then)
+        self._begin(job, then, names if not check else [name for _, name in check])
 
     def _task(self):
         """What does the listening with the settings of now, or None if something is wrong with them."""
@@ -962,13 +979,29 @@ class ListenDialog(QDialog):
                 self.stage.emit(text, share)
         return tell
 
-    def _begin(self, job, then):
+    def _hearer(self, stopped, row=0):
+        def heard(spot, text):
+            if not stopped.is_set():
+                self.one_heard.emit(row, spot.mark, text, spot.length)
+        return heard
+
+    def _show_said(self, row, mark, text, length):
+        if self.work.busy:
+            self.live.said(row, self._name_of(row), mark, text, length)
+
+    @staticmethod
+    def _name_of(row):
+        """Of a book, if there are several."""
+        return ""
+
+    def _begin(self, job, then, names=()):
         self.asking = False
         self.trying.stop()
         self.tested.discard(self.testing)
         self.testing = ""
         self.note.setText("")
         self.stage_name, self.stage_began, self.shows_left = "", 0, False
+        self.live.begin(self.words.text().split(","), names)
         self.work.start(job, then)
         self._show_stage("Starting", 0)
         self._refresh()
@@ -978,6 +1011,9 @@ class ListenDialog(QDialog):
             now = time.monotonic()
             if text != self.stage_name:
                 self.stage_name, self.stage_began, self.shows_left = text, now, False
+                self.live.new_step()
+            if text.endswith(READING):
+                self.live.read(share * self._books()[self.row].duration, now - self.stage_began)
             self.bar.setValue(round(share * 1000))
             left = time_left(now - self.stage_began, share, self.shows_left)
             self.shows_left = bool(left)
@@ -997,6 +1033,7 @@ class ListenDialog(QDialog):
             super().reject()
 
     def done(self, result):
+        self.live.end()
         self.trying.stop()
         self.looking.stop()
         self.pricing.stop()

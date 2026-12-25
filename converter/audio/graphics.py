@@ -30,6 +30,49 @@ def has_nvidia():
     return Path("/proc/driver/nvidia/version").exists()
 
 
+# What is in the program for CUDA that the app downloads: ready-made code for the 30 and 40 series, and for the others code
+# that the driver has to translate, which only one as new as CUDA 12.4 can. (version of CUDA, that of the driver)
+_OLDEST_CARD, _READY_MADE = (5, 0), ((8, 6), (8, 9))
+_DRIVER, _NEWER_DRIVER = (12000, "528.33"), (12040, "551.61")
+
+
+@lru_cache(1)
+def nvidia():
+    """(name, its generation as two numbers, the newest CUDA that the driver knows) of the best NVIDIA card, or None."""
+    try:
+        library = ctypes.WinDLL("nvcuda.dll") if sys.platform == "win32" else ctypes.CDLL("libcuda.so.1")
+        version, count, device = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        name, first, second = ctypes.create_string_buffer(200), ctypes.c_int(), ctypes.c_int()
+        if (library.cuInit(0) or library.cuDriverGetVersion(ctypes.byref(version))
+                or library.cuDeviceGetCount(ctypes.byref(count)) or not count.value
+                or library.cuDeviceGet(ctypes.byref(device), 0) or library.cuDeviceGetName(name, len(name), device)
+                or library.cuDeviceGetAttribute(ctypes.byref(first), 75, device)
+                or library.cuDeviceGetAttribute(ctypes.byref(second), 76, device)):
+            return None
+    except (OSError, AttributeError):
+        return None
+    return name.value.decode("utf-8", "replace"), (first.value, second.value), version.value
+
+
+def cuda_problem():
+    """Why CUDA cannot work here, as far as the driver knows, or an empty text."""
+    if not has_nvidia():
+        return "There is no NVIDIA card here, or its driver is missing."
+    if sys.platform != "win32":
+        return ""           # the user made or chose that program
+    if not (found := nvidia()):
+        return "The driver of the NVIDIA card does not offer CUDA."
+    name, generation, version = found
+    if generation < _OLDEST_CARD:
+        return f"The {name} is too old for it."
+    needed, called = _DRIVER if generation in _READY_MADE else _NEWER_DRIVER
+    return f"It needs a newer NVIDIA driver, at least {called}." if version < needed else ""
+
+
+def vulkan_problem():
+    return "" if vulkan_cards() else "No graphics card here has a driver with Vulkan 1.2 and what else it needs."
+
+
 class _About(ctypes.Structure):     # VkApplicationInfo
     _fields_ = [("kind", ctypes.c_int), ("next", ctypes.c_void_p), ("app", ctypes.c_char_p), ("version", ctypes.c_uint32),
                 ("engine", ctypes.c_char_p), ("engine_version", ctypes.c_uint32), ("api", ctypes.c_uint32)]
@@ -49,7 +92,8 @@ def _library():
 @lru_cache(1)
 def vulkan_cards():
     """The cards whose driver has a new enough Vulkan, the separate ones first."""
-    return _with_devices(lambda library, devices: _sorted([_facts(library, device) for device in devices]), [])
+    return _with_devices(lambda library, devices: _sorted(
+        [_facts(library, device) if _has_small_numbers(library, device) else (0, 0, "") for device in devices]), [])
 
 
 def _with_devices(use, usual):
@@ -87,6 +131,17 @@ def vulkan_memory(place):
     return _with_devices(use, 0)
 
 
+def _has_small_numbers(library, device):
+    """Whether the card can keep numbers of 16 bits, which the program for Vulkan needs."""
+    small = (ctypes.c_uint64 * 8)(1000083000)               # VkPhysicalDevice16BitStorageFeatures
+    every = (ctypes.c_uint64 * 64)(1000059000, ctypes.addressof(small))     # VkPhysicalDeviceFeatures2, 240 bytes
+    try:
+        library.vkGetPhysicalDeviceFeatures2(ctypes.c_void_p(device), every)
+    except AttributeError:          # a version of Vulkan from before that
+        return False
+    return bool(struct.unpack_from("=I", bytes(small), 16)[0])
+
+
 def _facts(library, device):
     """The first part of VkPhysicalDeviceProperties: (version of Vulkan, kind, name)."""
     room = (ctypes.c_uint64 * 256)()        # it needs 824 bytes
@@ -103,4 +158,4 @@ def _sorted(facts):
 
 def cards():
     """All ways to use a graphics card, the best first."""
-    return [CUDA] * has_nvidia() + vulkan_cards()
+    return [CUDA] * (not cuda_problem()) + vulkan_cards()
