@@ -475,11 +475,14 @@ def test_the_close_up_glides_with_the_screen(window):  # noqa: F811
     paint = view.paintEvent
     view.paintEvent = lambda event: (drawn.append((view.begin, dict(view.lengths(view.font())))), paint(event))
     view.turn_to(100, playing=True)             # only once, and it goes on by itself
-    QTest.qWait(800)
+    interval, start = view.frames.interval(), time.monotonic()
+    wait(lambda: len(drawn) > 40, 10)           # a computer that is busy takes longer for it
+    took = time.monotonic() - start
     view.turn_to(view.clock())
     assert not view.frames.isActive()
     begins = [begin for begin, _ in drawn]
-    assert 30 < len(drawn) < 70 and begins == sorted(begins) and begins[-1] - begins[0] == pytest.approx(0.8, abs=0.1)
+    assert interval <= 1000 / 30 and len(drawn) <= took * 1000 / interval + 5        # as often as the screen, and no more
+    assert begins == sorted(begins) and begins[-1] - begins[0] == pytest.approx(took, abs=0.15)
     # The lengths stay the same ones, and are between two pixels like everything else.
     assert {tuple(texts) for _, texts in drawn} == {("1.0 s", "2.0 s")}
     assert len({round(texts["2.0 s"] % 1, 2) for _, texts in drawn}) > 5
