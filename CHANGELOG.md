@@ -138,6 +138,11 @@ The text under a version becomes the text of its release on GitHub.
   speech program left it out.
 - Fewer words are missing in what was transcribed: the speech program no longer skips parts of a piece, and where two
   pieces meet, nothing between is lost if the reader says the same words twice.
+- **Chapters are found in 24 languages,** with their numbers in words, also as "Drittes Kapitel" or "Third chapter". Set
+  **Language of the book** in the window for listening if you know it, because short words such as the Turkish "Son" only
+  count then.
+- **A number that was misheard is put right.** "Chapter 40" or "Chapter fawn" between 13 and 15 becomes 14, with a remark that
+  says what was heard. If there is more than one possible number, it stays missing. "Chapter two hundred and ten" is no longer read as 2.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

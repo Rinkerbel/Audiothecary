@@ -192,14 +192,14 @@ def test_find_without_announcements():
     "This has been a production of the National Library Service.", "We hope you have enjoyed this book.",
     "This book was recorded in the studios of", "Copyright 1994 by", "[Music] Here ends the book"])
 def test_endings(text):
-    assert listening.is_ending(text)
+    assert listening.Words().is_ending(text)
 
 
 @pytest.mark.parametrize("text", [
     "", "The end of the road was near.", "End of side one. Turn the tape", "End of tape 4.", "You have heard the rumors",
     "I hope you have enjoyed your stay", "Thank you for listening.", "The ending was sad.", "This was a book he knew"])
 def test_no_endings(text):
-    assert not listening.is_ending(text)
+    assert not listening.Words().is_ending(text)
 
 
 @pytest.mark.parametrize("said, name", [
@@ -274,10 +274,11 @@ def test_chapters_without_a_pause(without):
 def test_another_model_for_misheard_chapters():
     """Chapter 6 has a pause, so no long search is needed. The first model never understands its number."""
     reader = Reader(book(), 4000, deaf={"6"})
-    assert reader.find(thorough=Thorough()).missing == [6]
+    guessed = reader.find(thorough=Thorough())
+    assert not guessed.missing and len(guessed.doubtful) == 1
     reader.asked.clear()
     found = reader.find(thorough=Thorough(reader.better))
-    assert not found.missing and len(found.chapters) == 10
+    assert not found.missing and not found.doubtful and len(found.chapters) == 10
     assert all(spot.length == listening.CLIP for spot in reader.asked)
 
 

@@ -1,0 +1,124 @@
+"""The words and numbers that announce a chapter in every language, and numbers that were not heard right."""
+
+import pytest
+
+from converter.audio import chapter_words, listening
+from converter.audio.listening import find
+from converter.audio.pauses import Pause
+
+
+@pytest.mark.parametrize("text, name, number", [
+    ("Chapter two hundred and ten. It was", "Chapter 210", 210), ("Chapter one oh five. It was", "Chapter 105", 105),
+    ("Chapter XL. It was", "Chapter 40", 40), ("Third chapter. It was", "Chapter 3", 3),
+    ("The twenty-first chapter. It was", "Chapter 21", 21), ("Drittes Kapitel. Es war", "Kapitel 3", 3),
+    ("3. Kapitel. Es war", "Kapitel 3", 3), ("Kapitel hunderteinundzwanzig. Es", "Kapitel 121", 121),
+    ("Eerste hoofdstuk. Het was", "Hoofdstuk 1", 1), ("Vingt et unième chapitre. Il", "Chapitre 21", 21),
+    ("Chapitre premier. Il", "Chapitre 1", 1), ("Chapitre quatre-vingt-dix-neuf. Il", "Chapitre 99", 99),
+    ("Capítulo vigésimo primeiro. O", "Capítulo 21", 21), ("Capitolo ventuno. Il", "Capitolo 21", 21),
+    ("Rozdział dwudziesty pierwszy. Był", "Rozdział 21", 21), ("Глава двадцать первая. Он", "Глава 21", 21),
+    ("Розділ третій. Він", "Розділ 3", 3), ("Kapitola druhá. Byl", "Kapitola 2", 2), ("Kapitel tjugoett. Det", "Kapitel 21", 21),
+    ("Kapitel enogtyve. Det", "Kapitel 21", 21), ("Kapittel tjueen. Det", "Kapittel 21", 21),
+    ("Luku kaksikymmentäyksi. Se", "Luku 21", 21), ("Birinci Bölüm. Bir", "Bölüm 1", 1), ("Bölüm yirmi bir. Bir", "Bölüm 21", 21),
+    ("Huszonegyedik fejezet. Egy", "Fejezet 21", 21), ("Capitolul al treilea. Era", "Capitolul 3", 3),
+    ("Κεφάλαιο είκοσι ένα. Ήταν", "Κεφάλαιο 21", 21), ("अध्याय तीन। वह", "अध्याय 3", 3), ("الفصل الثالث. كان", "الفصل 3", 3),
+    ("第二十一章 风暴。他", "第21章", 21), ("第3章。", "第3章", 3), ("제12장. 그", "제12장", 12),
+    ("Capitulo treinta y dos. Era", "Capitulo 32", 32)])
+def test_other_languages(text, name, number):
+    found = listening.heading(text)
+    assert (found.name, found.number, found.sure) == (name, number, True)
+
+
+@pytest.mark.parametrize("text", ["The third chapter was long.", "Three chapters. It was", "Son. He said", "Tak. He said",
+                                  "Chapter fawn. It was", "Kapitel für Kapitel las er"])
+def test_no_chapters(text):
+    assert not listening.heading(text)
+
+
+def test_short_words_only_count_in_the_language_of_the_book():
+    assert listening.Words(language="tr").heading("Ek. Bir").name == "Ek"
+    assert listening.Words(language="tr").is_ending("Son.") and not listening.Words().is_ending("Son.")
+    assert listening.Words(language="sv").heading("Sex. Det var").number == 6 and not listening.heading("Sex. It was")
+
+
+def test_every_language_can_count():
+    """All numbers of a list are read as what they are, and those between the tens are there."""
+    for code, language in chapter_words.languages().items():
+        chapters = listening.Words(language=code).chapters
+        for word in language.has("chapter"):
+            if not chapter_words._around(word):
+                for name, number in language.numbers.items():
+                    found = chapters.search(f"{word} {name}.")
+                    assert found and found.number == number, (code, name, number)
+                break
+        if len(language.numbers) > 200:
+            assert set(range(1, 100)) <= set(language.numbers.values()), code
+
+
+def test_own_words_with_a_number_in_the_middle():
+    words = listening.Words(["Canto N", "Brief"])
+    assert words.heading("Canto three. The hill").name == "Canto 3" and words.heading("Brief zwölf. Es").number == 12
+
+
+def listened(said, language=""):
+    """What is found if these texts are heard every 400 seconds."""
+    pauses, texts, now = [], {}, 0.0
+    for text in said:
+        pauses.append(Pause(now + 397, now + 400))
+        texts[pauses[-1].mark] = text
+        now += 400
+
+    def hear(spots, progress):
+        return [texts.get(spot.mark, "and he went on.") for spot in spots]
+    result = find(pauses, now + 400, hear, language=language)
+    return [name for _, name in result.chapters if name != "Opening"], result
+
+
+def said(*names):
+    return [f"{name}. it was dark. And" for name in names]
+
+
+def test_a_misheard_number_between_two_others():
+    names, result = listened(said("Chapter 1", "Chapter 2", "Chapter 30", "Chapter 4", "Chapter 5"))
+    assert names == [f"Chapter {n}" for n in range(1, 6)] and not result.missing
+    [why] = result.doubtful.values()
+    assert "“Chapter 30” was heard here" in why
+
+
+@pytest.mark.parametrize("heard", ["Chapter fawn", "Chapter to", "Chapter", "Chapter too"])
+def test_a_number_that_cannot_be_read(heard):
+    names, result = listened(said("Chapter 1", heard, "Chapter 3", "Chapter 4"))
+    assert names == [f"Chapter {n}" for n in range(1, 5)] and len(result.doubtful) == 1
+
+
+def test_the_same_number_twice():
+    names, result = listened(said("Chapter 1", "Chapter 2", "Chapter 4", "Chapter 4", "Chapter 5"))
+    assert names == [f"Chapter {n}" for n in range(1, 6)] and len(result.doubtful) == 1
+
+
+def test_two_in_a_row_are_read_in_order():
+    names, _ = listened(said("Chapter 1", "Chapter fawn", "Chapter 50", "Chapter 4", "Chapter 5", "Chapter 6"))
+    assert names == [f"Chapter {n}" for n in range(1, 7)]
+
+
+def test_it_does_not_guess_if_there_is_a_choice():
+    names, result = listened(said("Chapter 1", "Chapter fawn", "Chapter 4", "Chapter 5", "Chapter 6"))
+    assert "Chapter 2" not in names and result.missing == [2, 3]
+
+
+def test_a_last_chapter_without_a_number_is_shown():
+    names, result = listened(said("Chapter 1", "Chapter 2", "Chapter 3", "Chapter fawn"))
+    assert names[-1] == "Chapter 4" and "guess" in list(result.doubtful.values())[0]
+
+
+def test_a_misheard_chapter_keeps_its_title():
+    texts = said("Chapter 1", "Chapter 2", "Chapter 30", "Chapter 4", "Chapter 5")
+    names, _ = listened([text.replace(". it was dark", f". The Road {n}. It was dark") for n, text in enumerate(texts)])
+    assert names[2] == "Chapter 3: The Road 2"
+
+
+def test_a_check_knows_a_number_that_sounds_the_same():
+    pauses = [Pause(n * 400 - 3, n * 400) for n in range(1, 5)]
+    texts = dict(enumerate(said("Chapter 1", "Chapter to", "Chapter 3", "Chapter for"), 1))
+    result = listening.check(pauses, 2000, [(n * 400, f"Chapter {n}") for n in range(1, 5)],
+                             lambda spots, progress: [texts[round(spot.mark / 400)] for spot in spots])
+    assert not result.doubtful and len(result.right) == 4

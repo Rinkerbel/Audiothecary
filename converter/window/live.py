@@ -45,9 +45,9 @@ class Live(QWidget):
         self.timer.timeout.connect(self._show)
         self.begin()
 
-    def begin(self, words=(), names=()):
-        self.words, self.names = words, names
-        self.book, self.so_far, self.waiting = None, SoFar(words, names), []
+    def begin(self, words=(), names=(), language=""):
+        self.so_far_of = lambda: SoFar(words, names, language)
+        self.book, self.so_far, self.waiting = None, self.so_far_of(), []
         self.places = self.spoken = self.chapters = 0
         self.sound = self.busy = 0          # seconds of what was heard, and how long that took
         self.sound_read, self.reading = 0, 0
@@ -76,7 +76,7 @@ class Live(QWidget):
         self.spoken += len(text.split())
         if book != self.book:
             if self.book is not None:       # every book has its own chapters
-                self.so_far = SoFar(self.words, self.names)
+                self.so_far = self.so_far_of()
             self.book = book
             if name:
                 self.waiting.append((name, "", True))
