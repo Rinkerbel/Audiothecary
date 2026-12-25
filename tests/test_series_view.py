@@ -3,16 +3,17 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QColor, QHelpEvent, QImage, QPalette
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt
+from PySide6.QtGui import QColor, QHelpEvent, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from converter.audio.engine import Book
 from converter.window import app, look
 from converter.window.look import ChapterStrip, Thumbs
-from converter.window.series_view import SeriesView, groups
+from converter.window.series_view import DETAILS, SeriesView, groups, in_columns
 from converter.window.table import Row
+from converter.window.widgets import wrap
 from test_app import cell, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover               # noqa: F401  (a fixture)
 
@@ -525,15 +526,65 @@ def test_how_a_collapsed_series_is_doing():
     assert SeriesView.summary(rows) == ("Done", "good")
 
 
+def shown(view, row):
+    return [view.detail(column, row) for column, *_ in view.details]
+
+
+def test_details_have_a_fixed_order_and_place(books):
+    view = books.series
+    for name in ("Bitrate", "Codec", "Genre"):      # not in the order in which they are chosen
+        pick(view.menu(), "Show for each book", name)
+    assert [column.label for column, *_ in view.details] == ["Genre", "Codec", "Bitrate"]
+    first, second = books.rows[:2]
+    first.book.set("GENRE", "A very long genre " * 9)
+    first.book.codec, second.book.codec = "aac", "opus"
+    places = [[place.left() for _, _, place in view._spots_of_details(view.rect_of(row))] for row in (first, second)]
+    assert places[0] == places[1] == sorted(places[0])
+    _, _, place = list(view._spots_of_details(view.rect_of(first)))[1]
+    assert view.tooltip(place.center().toPoint()) == wrap("Codec: aac")
+    _, _, place = list(view._spots_of_details(view.rect_of(second)))[0]
+    assert view.tooltip(place.center().toPoint()) == ""     # it has none, and its place stays empty
+
+
+def test_every_detail_has_an_icon_and_fits(books):
+    view = books.series
+    view.extra = [column.key for column in view._offered()]
+    for icon in {kind[0] for kind in DETAILS.values()}:
+        picture = QPixmap(24, 24)
+        picture.fill(Qt.transparent)
+        painter = QPainter(picture)
+        look.paint_icon(painter, icon, QRectF(0, 0, 24, 24), QColor("black"))
+        painter.end()
+        image = picture.toImage()
+        assert any(image.pixelColor(x, y).alpha() for x in range(24) for y in range(24)), icon
+    for width in (1500, 800, 640):
+        books.resize(width, 700)
+        QApplication.processEvents()
+        view.arrange()
+        row = view.rect_of(books.rows[0])
+        spots = [place for *_, place in view._spots_of_details(row)]
+        assert len(spots) == len(view.extra) > 10
+        assert all(place.right() <= view.viewport().width() and place.bottom() <= row.bottom() + 1 for place in spots)
+        assert not any(one.intersects(other) for one in spots for other in spots if one is not other)
+        assert not view.grab().isNull()
+
+
+def test_places_in_columns():
+    assert in_columns([], 100) == []
+    assert in_columns([(50, 1), (34, 1), (20, 1)], 100) == [(0, 0, 50), (0, 66, 34), (1, 0, 20)]
+    assert in_columns([(40, 2), (44, 1)], 120) == [(0, 0, 60), (0, 76, 44)]     # the first one gets what is left
+    assert in_columns([(500, 9)], 100) == [(0, 0, 100)]
+
+
 def test_more_details(books):
     view, row = books.series, books.rows[0]
     height = view.height_of_row
     row.book.set("GENRE", "Fantasy")
     row.book.channels = 2
     pick(view.menu(), "Show for each book", "Genre")
-    assert view.more_of(row) == "Fantasy" and view.height_of_row > height
+    assert shown(view, row) == ["Fantasy"] and view.height_of_row > height
     pick(view.menu(), "Show for each book", "Channels")
-    assert view.more_of(row) == "Fantasy · Channels 2" and view.more_of(books.rows[1]) == ""
+    assert shown(view, row) == ["Fantasy", "2 channels"] and shown(view, books.rows[1]) == ["", ""]
     assert not view.grab().isNull()
     offered = [action.text() for action in view.menu().actions()[3].menu().actions()]
     assert "Bitrate" in offered and not {"Title", "Status", "Size"} & set(offered)

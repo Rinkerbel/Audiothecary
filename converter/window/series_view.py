@@ -3,7 +3,7 @@
 It shows the same rows as the table and selects them there, so everything else only has to know the table.
 """
 
-from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
@@ -58,6 +58,41 @@ BOOK_ORDERS = {
 ALWAYS = {"title", "author", "narrator", "series", "part", "chapters", "length", "size", "new size", "status",
           "cover", "files"}      # every row has these already, so they cannot be chosen
 
+# What else can be shown, always in this order: the icon, how many letters there is room for, and whether it can get more.
+# Tags that somebody added come before the file name.
+DETAILS = {
+    "genre": ("genre", 18, 1.6), "date": ("date", 10, 1), "publisher": ("publisher", 20, 1.6), "language": ("language", 9, 1),
+    "codec": ("codec", 6, 1), "codec profile": ("settings", 8, 1), "bitrate": ("bitrate", 9, 1),
+    "sample rate": ("sample rate", 9, 1), "channels": ("channels", 10, 1), "channel layout": ("channel layout", 8, 1),
+    "container": ("container", 12, 1), "asin": ("number", 12, 1), "isbn": ("number", 15, 1), "": ("tag", 18, 1.6),
+    "file name": ("file", 30, 9), "folder": ("folder", 30, 9), "description": ("text", 40, 9)}
+AMOUNTS = {"bitrate", "sample rate"}        # these end on one line, so that they can be compared
+ICON, GAP = 18, 16                          # pixels for the icon of a detail, and between two of them
+
+
+def in_columns(wanted, width):
+    """(line, left, width) for each of these (width, how much of it at most), the same for every book. What does not fit
+    goes to the next line."""
+    lines, left = [[]], 0
+    for wide, most in wanted:
+        wide = min(wide, width)
+        if left and left + wide > width:
+            lines.append([])
+            left = 0
+        lines[-1].append((wide, most))
+        left += wide + GAP
+    found = []
+    for number, line in enumerate(lines):
+        spare = width - sum(wide for wide, _ in line) - GAP * (len(line) - 1)
+        left = 0
+        for place, (wide, most) in enumerate(line):
+            others = sum(more > 1 for _, more in line[place:])
+            extra = min(spare / others, wide * (most - 1)) if most > 1 else 0
+            spare -= extra
+            found.append((number, left, wide + extra))
+            left += wide + extra + GAP
+    return found
+
 
 def hours(seconds):
     minutes = round(seconds / 60)
@@ -102,6 +137,7 @@ class SeriesView(QAbstractScrollArea):
         self.by, self.order, self.down = "Series", "Name", False
         self.books, self.books_down = "Series and part", False
         self.extra, self.closed = [], set()
+        self.details = []       # (column, icon, line, left, width), see arrange
         self.setFocusPolicy(Qt.StrongFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.viewport().setBackgroundRole(QPalette.Base)
@@ -148,13 +184,12 @@ class SeriesView(QAbstractScrollArea):
         sort.menuAction().setEnabled(self.by != "Nothing")
         self._choices(menu.addMenu("Sort books by"), BOOK_ORDERS, "books", "books_down")
         show = menu.addMenu("Show for each book")
-        for column in self.table.books.columns:
-            if column.key not in ALWAYS:
-                action = show.addAction(column.label.replace("&", "&&"))
-                action.setCheckable(True)
-                action.setChecked(column.key in self.extra)
-                action.toggled.connect(lambda on, key=column.key: self._change(
-                    extra=[other for other in self.extra if other != key] + [key] * on))
+        for column in self._offered():
+            action = show.addAction(column.label.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(column.key in self.extra)
+            action.toggled.connect(lambda on, key=column.key: self._change(
+                extra=[other for other in self.extra if other != key] + [key] * on))
         menu.addSeparator()
         names = {self._key(name) for name, _ in self.groups} if self.by != "Nothing" else set()
         menu.addAction("Collapse all", lambda: self._change(closed=self.closed | names)).setEnabled(
@@ -193,13 +228,35 @@ class SeriesView(QAbstractScrollArea):
         """Whether it is only in collapsed groups."""
         return all(self._key(name) in self.closed for name in GROUPS[self.by][0](row.book) or [""])
 
-    def more_of(self, row):
-        """The chosen details, such as "Fantasy · 2021". Numbers need the name of what they are."""
-        found = []
-        for column in self.table.books.columns:
-            if column.key in self.extra and (text := " ".join(column.text(row).split())):
-                found.append(f"{column.label} {text}" if column.number or text.isdigit() and len(text) < 4 else text)
-        return " · ".join(found)
+    def _offered(self):
+        """What can be shown besides that, in the fixed order."""
+        keys = list(DETAILS)
+        return sorted((column for column in self.table.books.columns if column.key not in ALWAYS), key=lambda column: (
+            keys.index(column.key if column.key in DETAILS else ""), column.label.casefold()))
+
+    @staticmethod
+    def detail(column, row):
+        """The text of a detail. A bare number needs the name of what it is."""
+        text = " ".join(column.text(row).split())
+        if text and column.key == "channels":
+            return f"{text} channel{'' if text == '1' else 's'}"
+        return f"{column.label} {text}" if text and column.key not in DETAILS and text.isdigit() else text
+
+    def _place_details(self):
+        """Where each detail is below the names of a book: the same place in every row, also if a book does not have it."""
+        columns = [column for column in self._offered() if column.key in self.extra]
+        kinds = [DETAILS.get(column.key, DETAILS[""]) for column in columns]
+        letter = self.fontMetrics().horizontalAdvance("0")
+        places = in_columns([(ICON + letters * letter, most) for _, letters, most in kinds],
+                            max(60, self.viewport().width() - self._left() - PADDING))
+        self.details = [(column, icon, *place) for column, (icon, *_), place in zip(columns, kinds, places)]
+
+    def _left(self):
+        """Where the texts of a book begin."""
+        return PADDING + 2 + self.height_of_cover + 12
+
+    def _height_of_details(self):
+        return (self.details[-1][2] + 1) * (self.fontMetrics().height() + 1) if self.details else 0
 
     # ---- where everything is
 
@@ -208,7 +265,8 @@ class SeriesView(QAbstractScrollArea):
         self.groups = self._groups()
         line = self.fontMetrics().height()
         self.height_of_cover, self.height_of_name = max(60, 2 * line + 22) - 15, line + 16
-        self.height_of_row = self.height_of_cover + 15 + (line if self.extra else 0)
+        self._place_details()
+        self.height_of_row = self.height_of_cover + 15 + self._height_of_details()
         y, self.places, self.tops = 0, [], {}
         for name, rows in self.groups:
             if self.by != "Nothing":
@@ -447,16 +505,15 @@ class SeriesView(QAbstractScrollArea):
         side = self.height_of_cover
         top = rect.top() + (rect.height() - 1 - side) / 2
         self.table.thumbs.paint(painter, QRectF(rect.left() + PADDING + 2, top, side, side), book, palette)
+        whole, rect = rect, rect.adjusted(0, 0, 0, -self._height_of_details())      # the details are below all others
         length, size, status = self._columns(rect.width())
         end = next(x for x in (length, size, status) if x is not None)
-        left = rect.left() + PADDING + 2 + side + 12
+        left = rect.left() + self._left()
         painter.setFont(self.font())
-        room, line = QRectF(left, rect.top(), end - left - 12, rect.height()), painter.fontMetrics().height()
-        more = self.more_of(row) if self.extra else ""
-        first, second = halves(room.adjusted(0, 0, 0, -line if more else 0), painter.fontMetrics())
-        if more:
-            paint_text(painter, second.translated(0, line), more, strong, small)
-            painter.setFont(self.font())
+        room = QRectF(left, rect.top(), end - left - 12, rect.height())
+        first, second = halves(room, painter.fontMetrics())
+        self._paint_details(painter, whole, row, strong, weak, small)
+        painter.setFont(self.font())
         self._paint_title(painter, first, row, strong, weak, small)
         self._paint_people(painter, second, book, strong, weak, small)
         if length is not None:
@@ -476,6 +533,20 @@ class SeriesView(QAbstractScrollArea):
         look.paint_status(painter, QRectF(status, rect.top(), rect.width() - status - PADDING, rect.height()), row,
                           palette, self.font(), small,
                           lambda place, color: self.table.turning.seen(self.viewport(), place, color, ground))
+
+    def _spots_of_details(self, rect):
+        """(column, icon, its place) in the row that is there."""
+        line = self.fontMetrics().height() + 1
+        top = rect.top() + rect.height() - self._height_of_details() - 7
+        for column, icon, number, left, wide in self.details:
+            yield column, icon, QRectF(rect.left() + self._left() + left, top + number * line, wide, line)
+
+    def _paint_details(self, painter, rect, row, strong, weak, small):
+        for column, icon, place in self._spots_of_details(rect):
+            if text := self.detail(column, row):
+                paint_icon(painter, icon, QRectF(place.left(), place.center().y() - 6.5, 13, 13), weak)
+                paint_text(painter, place.adjusted(ICON, 0, 0, 0), text, strong, small,
+                           Qt.AlignRight if column.key in AMOUNTS else Qt.AlignLeft)
 
     def _paint_title(self, painter, rect, row, strong, weak, small):
         """The part, the title, and the number of files of a joined book."""
@@ -542,6 +613,10 @@ class SeriesView(QAbstractScrollArea):
         row, _ = self.place_at(point.y())
         if not row:
             return ""
+        for column, _, place in self._spots_of_details(self.rect_of(row)):
+            if place.contains(QPointF(point)):
+                text = column.text(row).strip()
+                return wrap(f"{column.label}: {text}") if text else ""
         if point.x() >= self._columns(self.viewport().width())[2]:
             tells = ROW_COLORS.get(row.status) == RED or row.running or look.needs_attention(row)
             return wrap(look.status_tip(row)) if tells else ""

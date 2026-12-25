@@ -14,6 +14,9 @@ The text under a version becomes the text of its release on GitHub.
 - **A second view shows the books in groups,** by series, author, narrator or genre, with the details beside them. The two buttons at the top right switch
   between the views. A group can be collapsed, and the button next to them has the kind of groups,
   the order of the groups and of the books in them, and more details to show.
+- In the library view, each detail that you add under **Show for each book** has an icon and its own column, in a fixed order, so
+  that for example codec and bitrate line up from book to book. What a book does not have stays empty. The mouse shows the name
+  of a detail and its whole text.
 - **The chapters of the selected book are shown as a strip,** each as wide as it is long. Very short ones stay wide
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
 - The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
