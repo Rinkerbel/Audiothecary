@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine
 from converter.audio.engine import OpusSettings, convert, read_book
-from converter.books import drives
 from converter.books.edits import EditStore
 from converter.books.written import WrittenStore
 from converter.window.table import Row
@@ -262,9 +261,7 @@ def many(tmp_path, window):  # noqa: F811
     return folder
 
 
-@pytest.mark.parametrize("fast", [True, False])
-def test_several_at_once_only_on_a_fast_drive(window, many, monkeypatch, fast):  # noqa: F811
-    monkeypatch.setattr(drives, "is_fast", lambda folder: fast)
+def test_several_at_once(window, many, monkeypatch):  # noqa: F811
     real, lock, now, most, paths, seen = engine.save_tags, threading.Lock(), [], [], [], []
 
     def slow(book, tools):
@@ -284,7 +281,7 @@ def test_several_at_once_only_on_a_fast_drive(window, many, monkeypatch, fast): 
     monkeypatch.setattr(engine, "save_tags", slow)
     window.signals.stage.connect(lambda row, stage: seen.append((stage, row.status)))
     assert run(window) == "Updated 5 books. 1 failed. Select it to see why."
-    assert max(most) == (drives.FAST if fast else 1) and len(paths) == len(set(paths)) == 6
+    assert max(most) == 4 and len(paths) == len(set(paths)) == 6
     assert {stage for stage, _ in seen} == {engine.UPDATING} and not any("%" in status for _, status in seen)
     assert [row.status for row in window.rows] == ["Updated", "Updated", "Failed", "Updated", "Updated", "Updated"]
     assert [read_book(row.book.path, TOOLS).title for row in window.rows] == [
@@ -295,7 +292,6 @@ def test_several_at_once_only_on_a_fast_drive(window, many, monkeypatch, fast): 
 
 
 def test_stopping_several_at_once(window, many, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(drives, "is_fast", lambda folder: True)
     real = engine.save_tags
 
     def stopping(book, tools):
@@ -312,11 +308,23 @@ def test_stopping_several_at_once(window, many, monkeypatch):  # noqa: F811
     assert sorted(path.name for path in many.iterdir()) == [f"{n}.m4b" for n in range(6)]
 
 
-def test_what_a_drive_is(tmp_path, monkeypatch):
-    assert drives.is_fast(tmp_path) in (True, False) and not drives.is_fast(tmp_path / "?" / "no\0thing")
-    monkeypatch.setattr(drives, "is_fast", lambda folder: folder.name != "slow")
-    assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "b" / "2"]) == drives.FAST
-    assert drives.files_at_once([tmp_path / "a" / "1", tmp_path / "slow" / "2"]) == 1
+def test_the_drive_gets_full_while_several_are_written(window, many, monkeypatch, tmp_path):  # noqa: F811
+    """There was room for each of them before they began."""
+    out, together, real = tmp_path / "out", threading.Barrier(4, timeout=20), engine.copy_file
+    window.save_to(engine.FOLDER)
+    window.output.setText(str(out))
+
+    def copy(source, target, tools):
+        if source.stem in "0123":
+            together.wait()
+        real(source, target, tools)
+        if source.stem in "13":
+            raise OSError(engine.errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(engine, "copy_file", copy)
+    assert "2 failed" in run(window)
+    assert [row.status for row in window.rows] == ["Tags copied", "Failed"] * 2 + ["Tags copied"] * 2
+    assert all("drive is full" in window.rows[number].detail for number in (1, 3))
+    assert sorted(path.name for path in out.iterdir()) == ["0.m4b", "2.m4b", "4.m4b", "5.m4b"]
 
 
 # ---------------------------------------------------------------- what is bold

@@ -31,7 +31,7 @@ from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
-    book_list, checks, copying, data_folder, drives, fill, kept_pauses, naming, phone, renaming, settings, suggestions, transcripts,
+    book_list, checks, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions, transcripts,
 )
 from converter.books.book_list import ListStore
 from converter.books.edits import COVERS, EditStore
@@ -74,6 +74,7 @@ NAME = "Audiothecary"
 TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
 # What came out of updating the tags of a book. Nothing for those that were not looked at.
 UPDATED, SAME, OTHER, FAILED, ONLY_NAME, NEW_COPY = "updated", "same", "other length", "failed", "only its name", "new copy"
+UPDATED_TOGETHER = 4        # files at the same time. More is hardly quicker
 UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
 # Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
 PHONE = {True: "phone or media device", False: "phone, media device or another program"}
@@ -3056,10 +3057,8 @@ class Window(QMainWindow):
         covers = self.old_covers
         turns = [threading.Event() for _ in range(len(job) + 1)]
         turns[0].set()
-        # Tags are mostly work for the drive, and there every file is by itself: no two books have the same one.
-        at_once = drives.files_at_once(target for _, target, _ in job) if update else processes
-        if update and len(job) > 1:
-            self.signals.log.emit(f"Updating {at_once if at_once > 1 else 'one'} book{'s' if at_once > 1 else ''} at a time")
+        # Every file is by itself: no two books have the same one.
+        at_once = UPDATED_TOGETHER if update else processes
         with ThreadPoolExecutor(processes) as parts_pool:
             with ThreadPoolExecutor(at_once) as books_pool:
                 for number, item in enumerate(job):

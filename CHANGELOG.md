@@ -155,9 +155,7 @@ The text under a version becomes the text of its release on GitHub.
   and loudness, and who bought it and when. **Update files** also takes them out of books that you converted before. Everything about
   the book stays, and unknown texts in `.m4b` files are now visible under Other tags.
 - Line breaks in a description are the same in every converted file.
-- **Update files does several books at the same time** if they are on a drive in the computer without moving parts, which is about
-  three times as quick. On hard disks, USB drives and in the network, it goes on with one after the other. The status is
-  **Updating** and then **Updated**.
+- **Update files does four books at the same time.** The status is **Updating** and then **Updated**.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
   longer bold in the list. The original stays the source and is not changed.
 - Patterns are written the same way everywhere, as `{author} - {title}`. Your own patterns with `%author%` still work.
