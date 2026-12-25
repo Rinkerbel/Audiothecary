@@ -55,6 +55,7 @@ GRID = 2                # seconds between the places where such a piece is then 
 MOST_THROUGH = 6 * 3600 # seconds that are searched like that in one book, at most
 MUSIC = 2               # seconds without speech that can be music between chapters
 LONGEST_JINGLE = 60     # seconds
+NOT_ITS_MUSIC = 2       # seconds of silence after music
 A_SOUND = 0.5           # seconds. Shorter ones are breaths and clicks, and no part of a jingle
 ANNOUNCED = 3           # seconds in which "Chapter 12" is said, before the silence after it
 NEAR = 60               # seconds from a chapter that the book has, in which its real start is looked for
@@ -540,6 +541,14 @@ def at_jingle(starts, voiceless, pauses, before):
                 sounds.append((at, pause.start))
                 at = pause.end
             sounds = [(one, two) for one, two in [*sounds, (at, part.end)] if two - one >= A_SOUND]
+            # What ends long before the speech belongs to the chapter before it. Music of this one runs into the speech.
+            jingle, end = [], part.end
+            for one, two in reversed(sounds):
+                if end - two >= NOT_ITS_MUSIC:
+                    break
+                jingle.insert(0, (one, two))
+                end = one
+            sounds = jingle
             if sum(two - one for one, two in sounds) >= MUSIC:
                 new = sounds[0][0] - BEFORE_SPEECH if before else part.end - BEFORE_SPEECH
                 new = round(max(part.start, new), 3)

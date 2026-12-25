@@ -103,6 +103,13 @@ def test_a_start_on_the_right_side_stays():
     assert not listening.at_jingle([108.75, 305.75, 502.75], VOICELESS, PAUSES, False)
 
 
+def test_music_that_ends_the_chapter_before_stays_there():
+    """It fades out, then nothing is heard for 4 seconds, and then the chapter begins."""
+    assert not listening.at_jingle([119.75], [Pause(100, 120)], [Pause(100, 100.3), Pause(116, 120)], True)
+    # The same, but with a jingle of its own after the silence.
+    assert listening.at_jingle([119.75], [Pause(100, 120)], [Pause(108, 112), Pause(119, 120)], True) == {119.75: 111.75}
+
+
 def test_only_the_parts_around_the_chapters_are_read():
     assert listening.around_starts([100, 1000, 1100], 1130) == [(40, 160), (940, 1130)]
 
