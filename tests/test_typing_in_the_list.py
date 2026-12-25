@@ -98,3 +98,41 @@ def test_where_nothing_can_be_typed(table):
     table.books.lock(True)          # while books are converted
     write(table, "c")
     assert table.state() == QAbstractItemView.NoState and table.currentIndex().row() == 2
+
+
+def click(table, name, row=0, how=QTest.mouseClick):
+    place = table.visualRect(cell(table.window(), name).siblingAtRow(row)).center()
+    how(table.viewport(), Qt.LeftButton, Qt.NoModifier, place)
+
+
+def test_typing_right_after_a_click(table):
+    """The book is selected already, so the click also edits the cell, but only once it cannot become a double click."""
+    table.resize(1500, 400)
+    table.selectRow(0)
+    click(table, "Release date")
+    write(table, "1984")
+    press(Qt.Key_Down)
+    click(table, "Release date", 1)
+    write(table, "1985")
+    press(Qt.Key_Return)
+    QTest.qWait(QApplication.doubleClickInterval() + 100)
+    assert dates(table) == ["1984", "1985", ""] and table.state() == QAbstractItemView.NoState
+
+
+def test_a_click_edits_and_a_double_click_does_not(table):
+    table.resize(1500, 400)
+    table.doubleClicked.disconnect()        # opens the tag editor
+    table.selectRow(0)
+    click(table, "Release date", how=QTest.mouseDClick)
+    QTest.qWait(QApplication.doubleClickInterval() + 100)
+    assert table.state() == QAbstractItemView.NoState
+    click(table, "Release date")
+    assert table.state() == QAbstractItemView.NoState
+    QTest.qWait(QApplication.doubleClickInterval() + 100)
+    assert table.state() == QAbstractItemView.EditingState
+    write(table, "1984")
+    press(Qt.Key_Return)
+    click(table, "Release date", 1)         # and going away before that edits nothing
+    press(Qt.Key_Up)
+    QTest.qWait(QApplication.doubleClickInterval() + 100)
+    assert table.state() == QAbstractItemView.NoState and dates(table) == ["1984", "", ""]

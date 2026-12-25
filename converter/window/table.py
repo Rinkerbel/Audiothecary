@@ -6,11 +6,11 @@ from typing import Callable, NamedTuple
 
 from PySide6.QtCore import (
     QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPointF, QRectF,
-    QSortFilterProxyModel, Qt, Signal,
+    QSortFilterProxyModel, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QLineEdit, QMenu, QStyle, QStyledItemDelegate,
+    QAbstractItemView, QApplication, QHeaderView, QLineEdit, QMenu, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTableView,
 )
 
@@ -694,6 +694,10 @@ class BookTable(QTableView):
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed
                              | QAbstractItemView.AnyKeyPressed)
         self.typing = False     # whether the cell is edited because somebody typed on it
+        # A click can become a double click, so its cell is edited a little later. Qt would do that too, but it loses
+        # what is typed until then.
+        self.clicked_cell, self.doubled = QPersistentModelIndex(), False
+        self.click_wait = QTimer(self, singleShot=True, timeout=self._edit_clicked)
         look.soften_selection(self)
         self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
         self.setShowGrid(False)
@@ -717,15 +721,37 @@ class BookTable(QTableView):
         if not how:
             return super().edit(index)
         trigger, event = how
+        if trigger == QAbstractItemView.SelectedClicked:
+            if self.doubled or self.state() == QAbstractItemView.EditingState or not index.flags() & Qt.ItemIsEditable:
+                return False
+            self.clicked_cell = QPersistentModelIndex(index)
+            self.click_wait.start(QApplication.doubleClickInterval())
+            return True
         typed = trigger == QAbstractItemView.AnyKeyPressed
         # Backspace and Escape come here as well, and a space selects.
         if typed and event.type() == QEvent.KeyPress and (not event.text().isprintable() or event.text().isspace()):
             return False
         before, self.typing = self.typing, typed or self.typing and trigger == QAbstractItemView.NoEditTriggers
         if done := super().edit(index, trigger, event):
+            self.click_wait.stop()
             return done
         self.typing = before
         return False
+
+    def _edit_clicked(self):
+        if self.clicked_cell == self.currentIndex() and self.state() != QAbstractItemView.EditingState:
+            self.typing = False
+            super().edit(self.currentIndex())
+
+    def mousePressEvent(self, event):
+        self.click_wait.stop()
+        self.doubled = False
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self.click_wait.stop()
+        self.doubled = True         # until the next click, because the button is still released once more
+        super().mouseDoubleClickEvent(event)
 
     def keyboardSearch(self, text):
         """Typing never goes to another book, also not where nothing can be edited."""
