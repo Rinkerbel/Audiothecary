@@ -94,7 +94,7 @@ The text under a version becomes the text of its release on GitHub.
 - **Keys for the player:** the space bar, the left and right arrows for a second, `,` and `.` for a tenth, and
   Ctrl with an arrow for the pause before or after.
 - **The words of the reader are below the player,** and scroll along while it plays, until you scroll
-  away. **Back to the player** then brings you back. A higher box shows more of them. Select some of them to use them as the
+  away. **Back to the player** then brings you back. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
   With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
@@ -107,6 +107,7 @@ The text under a version becomes the text of its release on GitHub.
   estimated times. It warns about chapters that moved a lot, and reads each book only once.
   The close-up shows the old start of a chapter that moved, with an arrow to the new one. Click it to listen there. A bar below
   it goes through the chapters that moved or have a warning sign: **It is right**, **Put it back**, or the same for all of them.
+  No chapter goes to the silence at the very end of the file.
 - **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
   all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
 - **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
@@ -115,8 +116,8 @@ The text under a version becomes the text of its release on GitHub.
   its pauses.
 - A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
-- **Look online…** finds the names of the chapters on Open Library, or lets a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter
-  search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
+- **Look online…** finds the names of the chapters on every site that has them, such as Audnexus, AudioSilo and Open Library, or on those that
+  you choose. It can also let a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
   a key, it asks Google or a chatbot in your browser, and takes the list that you copy there.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own

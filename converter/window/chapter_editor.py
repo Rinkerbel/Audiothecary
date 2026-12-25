@@ -31,7 +31,7 @@ from converter.window.review_bar import ReviewBar
 from converter.window.sound import Sound
 from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
-from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, about, around, arrange
+from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, about, arrange
 from converter.window.widgets import CenteredTicks, Handle, OkCancel, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
@@ -145,9 +145,10 @@ class ChapterEditor(QWidget):
     stepped = Signal(str)
     logged = Signal(str, bool)
 
-    def __init__(self, book, tools=None, sources=()):
+    def __init__(self, book, tools=None, sources=(), region=""):
         super().__init__()
         self.book, self.tools, self.sources, self.sound = book, tools, list(sources), Sound(self)
+        self.region = region        # of the lookup, for sites that have one
         self.duration = book.duration
         self.original, self.before = list(book.file_chapters), list(book.chapters)
         self.chapters = list(book.chapters)
@@ -172,7 +173,7 @@ class ChapterEditor(QWidget):
         self.place = 0              # what the player is at, in seconds
         self.looked_for = None      # the part whose pauses are looked for
         self.held = None            # (row, time) of the chapter that is being dragged
-        self.stretch, self.filled, self.unknown, self.drawn = None, None, 0, None    # what the transcript shows, see _show_words
+        self.stretch, self.unknown, self.drawn = None, 0, None    # what the transcript shows, see _show_words
         self.following = False      # whether the list itself selects a chapter, and not the user
         self.table = ChapterTable()
         self.table.setHorizontalHeaderLabels(["Start", "Length", "Name", "Lock"])
@@ -195,8 +196,8 @@ class ChapterEditor(QWidget):
         self.file_button = self._button("From a file…", self.choose_file,
                                         "Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
                                         "CSV, JSON or another copy of this book")
-        self.printed = [source for source in self.sources if source.has_names]
-        where = ", ".join([*(source.name for source in self.printed), "a model that searches the web"])
+        self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
+        where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
         self.online_button = self._button("Look online…", self.look_for_names,
                                           f"Looks for the chapter names of the book, with {where}, or in the browser")
         self.fit_button = self._button(
@@ -295,7 +296,6 @@ class ChapterEditor(QWidget):
         handle.released.connect(lambda: widgets.save(WORDS_HEIGHT, self.words.height()))
         self.words.sought.connect(self.go_to)
         self.words.returned.connect(self._return_to_player)
-        self.words.resized.connect(self._show_words)
         self.words.opened.connect(self.open_chapter)
         self.words.named.connect(self._name_from_words)
         self.words.divided.connect(lambda text, time: self.divide(self._start_before(time), text))
@@ -486,7 +486,7 @@ class ChapterEditor(QWidget):
         self.reading.setVisible(share is not None)
 
     def _draw(self, say=""):
-        others = self.table.rowCount() != len(self.chapters)
+        others, moved = self.table.rowCount() != len(self.chapters), self._moved_rows()
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.chapters))
         for row, (start, name) in enumerate(self.chapters):
@@ -512,7 +512,7 @@ class ChapterEditor(QWidget):
                     item.setCheckState(Qt.Checked if start in self.locked or not row else Qt.Unchecked)
                 item.setFlags(flags)
                 if column == START:
-                    unsure = start in self.doubtful
+                    unsure = start in self.doubtful and row not in moved        # those have a notice and an old start
                     item.setIcon(warning_icon(self.palette().color(QPalette.Text)) if unsure else QIcon())
                     tip = (f"{self.doubtful[start]} Listen to it, and then choose “It is right” or change it." if unsure else
                            "The first chapter always starts with the book" if row == 0 else "")
@@ -589,7 +589,7 @@ class ChapterEditor(QWidget):
         start, name = self.chapters[row]
         if item.column() == LOCK:
             locked = self.locked ^ {start}
-            self.show_chapters(self.chapters, locked=locked, doubtful=self._without(start),
+            self.show_chapters(self.chapters, locked=locked,        # whether it is right is for the bar below the close-up
                                what=f"lock of chapter {row + 1}")
         elif item.column() == NAME:
             name = " ".join(text.split())
@@ -872,9 +872,9 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book has, from a site or a model. The recording may leave some out, so they can be changed."""
+        """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.printed, self)
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region)
         if not dialog.exec():
             return
         found = dialog.chosen()
@@ -1080,7 +1080,7 @@ class ChapterEditor(QWidget):
             text = f"“{name or f'Chapter {row + 1}'}”: {why}".replace("”: This moved ", "” moved ", 1)
         elif waiting:
             one = len(waiting) == 1
-            text = (f"{len(waiting)} chapter{' has' if one else 's have'} a warning sign." if self.doubtful else
+            text = (f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self.doubtful else
                     f"{len(waiting)} chapter{'' if one else 's'} moved. The close-up shows where "
                     f"{'it' if one else 'they'} started before.")
         at_old = row in moved and abs(self.place - moved[row]) < abs(self.place - self.chapters[row][0])
@@ -1252,15 +1252,12 @@ class ChapterEditor(QWidget):
         """The words around the player with the chapters between them, and the buttons for more words. What is shown only
         changes once the player gets near its edge, so that the text does not run away below the mouse."""
         first, last = self.stretch or (0, -1)
-        runs, room = self.transcript.runs, self.words.words_in_view()
-        filled = room, [(run.start, run.end, len(run.words)) for run in runs]
-        changed = filled != self.filled
-        if changed or not (first <= 0 or self.place > first + BACK / 4) or not self.place < last - AHEAD / 4 and not (
+        if not (first <= 0 or self.place > first + BACK / 4) or not self.place < last - AHEAD / 4 and not (
                 self.duration and first <= self.place <= self.duration <= last):
-            old, (first, last) = self.stretch, around(runs, self.place, self.duration, room)
-            if old and (self.words.away or changed and old[0] <= self.place <= old[1]):
-                first, last = min(first, old[0]), max(last, old[1])         # what somebody reads is not taken away
-            self.stretch, self.filled = (first, last), filled
+            old, (first, last) = self.stretch, (self.place - BACK, self.place + AHEAD)
+            if old and self.words.away:         # what somebody reads is not taken away
+                first, last = min(first, old[0]), max(last, old[1])
+            self.stretch = first, last
         # While it plays where nothing is known, the buttons stay where they are for a while.
         if not self.sound.playing or not 0 <= self.place - self.unknown < AT_ONCE / 2:
             self.unknown = self.place
@@ -1268,8 +1265,8 @@ class ChapterEditor(QWidget):
         if self.held:
             row = self.held[0]
             chapters[row] = self.held[1], chapters[row][1]
-        busy, ready = self.words.busy, self.tools is not None
-        now = self.stretch, self.unknown, row, chapters, filled[1], busy, ready
+        runs, busy, ready = self.transcript.runs, self.words.busy, self.tools is not None
+        now = self.stretch, self.unknown, row, chapters, [(run.start, run.end, len(run.words)) for run in runs], busy, ready
         if now != self.drawn:
             self.drawn = now
             self.words.show_items(arrange(runs, chapters, row, self.unknown, self.duration, first, last, busy, ready))
@@ -1533,7 +1530,7 @@ class ChapterEditor(QWidget):
         def then(found):
             if self.chapters is not before:     # changed while it was listening
                 return
-            best = chapter_fit.near(place, found, *self._between(row), way)
+            best = chapter_fit.near(place, chapter_fit.before_sound(found, self.duration), *self._between(row), way)
             if not best:
                 where = {-1: "before this place", 0: "nearby", 1: "after this place"}[way]
                 self.note.setText(f"There is no pause {where}.")
@@ -1611,8 +1608,8 @@ class ChapterEditor(QWidget):
             if unclear and not whole:
                 say += f" {len(unclear)} had no pause nearby and stayed. They have a warning sign."
             elif unclear:
-                say += (f" {len(unclear)} {'has' if len(unclear) == 1 else 'have'} a warning sign, because the "
-                        "pause there is not clear. Listen to those.")
+                say += (f" {len(unclear)} {'needs' if len(unclear) == 1 else 'need'} a look, because the "
+                        "pause there is not clear.")
             if result.far:
                 rows, one = [str(row + 1) for row in result.far], len(result.far) == 1
                 some = rows[0] if one else f"{', '.join(rows[:-1][:9])} and {rows[-1] if len(rows) <= 10 else 'others'}"

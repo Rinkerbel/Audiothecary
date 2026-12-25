@@ -6,7 +6,7 @@ from converter.online import combine
 
 
 class SitesButton(QPushButton):
-    """For a combine.Several, and hidden for any other source. The menu stays open until all are chosen.
+    """For a combine.Several or something with the same possible, sources and leave_out(), and hidden for any other source. The menu stays open until all are chosen.
 
     closed is called when the menu closes with another choice. Nothing has changed then until it calls use().
     """
@@ -38,10 +38,10 @@ class SitesButton(QPushButton):
         return {name for name, box in self.boxes.items() if box.isChecked()}
 
     def _keep_enough(self, *_):
-        """Fewer than two are no combination, so the last ones cannot be left out."""
+        """The last ones cannot be left out. Fewer than two are no combination, unless the source needs fewer."""
         chosen = self._chosen()
         for box in self.boxes.values():
-            box.setEnabled(not box.isChecked() or len(chosen) > combine.FEWEST)
+            box.setEnabled(not box.isChecked() or len(chosen) > getattr(self.source, "fewest", combine.FEWEST))
         self.setText(f"{len(chosen)} of {len(self.boxes)}")
 
     def finish(self):
