@@ -91,6 +91,19 @@ def can_look_up(online, parent):
     return any(source.finds_books for source in online.sources.values())
 
 
+def places(online):
+    """What can be asked, by its name. Several sites together come first."""
+    sources = {name: source for name, source in online.sources.items() if source.finds_books}
+    together = combine.Several(sources.values(), online.left_out)
+    return {together.name: together, **sources} if len(together.possible) >= combine.FEWEST else sources
+
+
+def all_fields(fields):
+    """Those of the tag editor, and what the lookup can fill in as well."""
+    names = {field.name for field in fields}
+    return [*fields, *(field for field in MORE_FIELDS if field.name not in names)]
+
+
 @dataclass
 class View:
     """What was found and chosen for a book in one place, for when the user comes back to it."""
@@ -237,8 +250,7 @@ class LookupDialog(QDialog):
     def __init__(self, books, fields, online=None, parent=None, covers_only=False, around=None):
         super().__init__(parent)
         self.online = online or Online()
-        names = {f.name for f in fields}
-        self.fields = [*fields, *(f for f in MORE_FIELDS if f.name not in names)]
+        self.fields = all_fields(fields)
         self.in_list = around is not None and len(around[0]) > 1
         first = around[1] if self.in_list else 0
         self.books, self.names, self.ways = around[0] if self.in_list else books, lookup.Chapters(), []
@@ -263,11 +275,7 @@ class LookupDialog(QDialog):
         self.text.setPlaceholderText("Words, an ASIN or an ISBN")
         self.text.returnPressed.connect(self._enter)
         self.place, self.region = QComboBox(), QComboBox()
-        # New ones are for the next window.
-        self.sources = {name: source for name, source in self.online.sources.items() if source.finds_books}
-        together = combine.Several(self.sources.values(), self.online.left_out)
-        if len(together.possible) >= combine.FEWEST:
-            self.sources = {together.name: together, **self.sources}
+        self.sources = places(self.online)      # new ones are for the next window
         for name, source in self.sources.items():
             self.place.addItem(name)
             self.place.setItemData(self.place.count() - 1, wrap(source.about), Qt.ToolTipRole)

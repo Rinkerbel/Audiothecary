@@ -56,6 +56,8 @@ def _paint(painter, name, color):
             _line(painter, 3.5, 15, 5.5, 17, 9, 13)
             _line(painter, 12.5, 6.5, 20.5, 6.5)
             _line(painter, 12.5, 15.5, 20.5, 15.5)
+        case "prepare":
+            _line(painter, 13.5, 3, 5.5, 13.5, 12, 13.5, 10.5, 21, 18.5, 10.5, 12, 10.5, 13.5, 3)
         case "waiting":
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 7, 12, 12, 15.2, 14)

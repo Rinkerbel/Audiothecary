@@ -127,7 +127,7 @@ class Step:
                     f", {start:.3f} “{short(text, 40)}”" for start, text in new.chapters[:5])
 
 
-def _change(book, now, then):
+def change(book, now, then):
     """Give a book what is different between two states."""
     for name in {**now.tags, **then.tags}:
         if now.tags.get(name) != then.tags.get(name):
@@ -273,7 +273,7 @@ class History:
             (self.undone if redo else self.done).pop()
             (self.done if redo else self.undone).append(step)
             for row, old, new in step.changed:
-                _change(row.book, *((old, new) if redo else (new, old)))
+                change(row.book, *((old, new) if redo else (new, old)))
                 row.known = State.of(row.book)
             self.told(step, "Redone" if redo else "Undone")
         return step

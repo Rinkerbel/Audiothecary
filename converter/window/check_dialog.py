@@ -1,6 +1,6 @@
 """The window with what may need attention before books are converted."""
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
@@ -9,24 +9,33 @@ from PySide6.QtWidgets import (
 from converter.audio.engine import SEPARATOR
 from converter.books import checks, settings
 from converter.books.fields import default_fields
+from converter.books.history import State
 from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
 
 
 BOOK, REMARK, FIX = range(3)
 LABELS = {field.name: field.label for field in default_fields()}
 
+ONLINE, SNAP = "online", "snap"     # fields of remarks that another window solves
+OTHER = {ONLINE: "Look up…", SNAP: "Snap chapters…"}
+
 
 class CheckDialog(QDialog):
     """Shows remarks(kinds, hidden) and asks for books to be opened with edit(books, field). The books that it changed
-    itself are in fixed(books)."""
+    itself are in fixed(books).
+
+    more are other remarks, as (book, Remark) pairs. One of those goes away when its book was changed from here. said is a
+    line above the list, and with only, the list is about these of the books.
+    """
 
     edit = Signal(object, str)
     fixed = Signal(object)
     changed = Signal()          # the kinds or the hidden remarks
 
-    def __init__(self, books, kinds=None, hidden=(), parent=None):
+    def __init__(self, books, kinds=None, hidden=(), parent=None, more=(), said="", only=None):
         super().__init__(parent)
         self.setWindowTitle("Check books")
+        self.more, self.only = list(more), None if only is None else {id(book) for book in only}
         self.books, self.hidden = books, {tuple(entry) for entry in hidden}
         self.kinds = set(checks.KINDS) - checks.USUALLY_OFF if kinds is None else set(kinds)
         self.found = []
@@ -80,6 +89,8 @@ class CheckDialog(QDialog):
         top.addWidget(self.count, 1)
         top.addWidget(self.order)
         layout = QVBoxLayout(self)
+        if said:
+            layout.addWidget(QLabel(said, wordWrap=True, textFormat=Qt.PlainText))
         layout.addLayout(top)
         layout.addWidget(self.table, 1)
         layout.addLayout(bottom)
@@ -94,12 +105,14 @@ class CheckDialog(QDialog):
 
     def refresh(self):
         row = self.table.currentRow()
-        everything = checks.check(self.books, self.kinds)
+        order = {id(book): number for number, book in enumerate(self.books) if self.only is None or id(book) in self.only}
+        everything = sorted((entry for entry in (*self.more, *checks.check(self.books, self.kinds)) if id(entry[0]) in order),
+                            key=lambda entry: order[id(entry[0])])
         self.found = [(book, remark) for book, remark in everything
                       if self.entry(book, remark) not in self.hidden]
         self.table.setRowCount(len(self.found))
         if self.order.currentIndex():
-            kinds = list(checks.KINDS)
+            kinds = [*dict.fromkeys(remark.kind for _, remark in self.more), *checks.KINDS]
             self.found.sort(key=lambda entry: kinds.index(entry[1].kind))
         before = None
         for number, (book, remark) in enumerate(self.found):
@@ -113,7 +126,7 @@ class CheckDialog(QDialog):
         books = len({id(book) for book, _ in self.found})
         out = len(everything) - len(self.found)
         text = (f"{len(self.found)} remark{'' if len(self.found) == 1 else 's'} about {books} of "
-                f"{len(self.books)} books" if self.found else "Nothing needs attention")
+                f"{len(order)} books" if self.found else "Nothing needs attention")
         self.count.setText(text + (f", {out} hidden." if out else "."))
         self.show_again.setEnabled(bool(self.hidden))
         if self.found:
@@ -133,7 +146,9 @@ class CheckDialog(QDialog):
         chosen = self._selected()
         books, fixes = len({id(book) for book, _ in chosen}), sum(bool(remark.fix) for _, remark in chosen)
         self.open.setEnabled(books > 0)
-        self.open.setText("Edit books…" if books > 1 else "Edit book…")
+        fields = {remark.field for _, remark in chosen}
+        self.open.setText(OTHER.get(*fields) if len(fields) == 1 and fields <= {*OTHER} else
+                          "Edit books…" if books > 1 else "Edit book…")
         self.hide_them.setEnabled(bool(chosen))
         self.fix.setEnabled(fixes > 0)
         self.fix.setText(f"Fix ({fixes})" if fixes > 1 else "Fix")
@@ -160,9 +175,11 @@ class CheckDialog(QDialog):
     def open_books(self):
         """All selected ones together, at the field that their remarks are about."""
         if chosen := self._selected():
-            fields = {remark.field for _, remark in chosen}
-            self.edit.emit(list({id(book): book for book, _ in chosen}.values()),
-                           fields.pop() if len(fields) == 1 else "")
+            fields, books = {remark.field for _, remark in chosen}, {id(book): book for book, _ in chosen}
+            before = {number: State.of(book) for number, book in books.items()}
+            self.edit.emit(list(books.values()), fields.pop() if len(fields) == 1 else "")
+            changed = {number for number, book in books.items() if State.of(book) != before[number]}
+            self.more = [entry for entry in self.more if entry not in chosen or id(entry[0]) not in changed]
             self.refresh()
 
     def hide_selected(self):

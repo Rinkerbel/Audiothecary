@@ -304,6 +304,12 @@ follow when you change the title, author, series or part:
 
 ## Fill in and check tags
 
+- **Prepare…** does the whole routine for a new series in one go: it fills in from the files, looks the books up online,
+  shrinks the covers and snaps the chapters to pauses. If several books are selected, it is about those, and otherwise about
+  all. The first time you tick the steps and press **Start**. After that it starts by itself with the same steps, and
+  **Stop** changes nothing. It only uses what is sure: clear matches, and only empty fields unless you chose other rules for
+  the lookup. At the end you see what still needs a look, together with the remarks of **Check books**. The whole run is one
+  step to undo.
 - **Change all books** has everything that works on many books at once, in the order in which you would do it for a new
   series. If several books are selected, it is about those and says how many. Every entry is one step that can be undone.
 - **Fill in from files…** guesses the tags from the names of the files and their folders. Every book is a row with its file

@@ -144,6 +144,8 @@ The text under a version becomes the text of its release on GitHub.
   have the same name, titles that are written in another way, fields that only the rest of the series has or that differ
   from it, and a part that is not the number in the title. The new column **Fix** shows what would solve it, and **Fix**
   does that for all selected books in one step. **Edit books…** opens several at once.
+- **Prepare… does a whole series in one go:** fill in from files, look up online, shrink covers and snap chapters. It only
+  uses what is sure, then lists the books that still need a look. One Undo takes all of it back.
 - **Change all books** is a new button for a whole series at once: fill in from files, look up online, edit, covers,
   chapters by listening and snapping. If several books are selected, it is about those.
 - **Covers can be converted or shrunk for many books at once,** with a list of what they are now and what they become.

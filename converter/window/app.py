@@ -43,7 +43,7 @@ from converter.books.sizes import size_text
 from converter.online import combine, lookup, source_files
 from converter.window import check_window, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, Value
-from converter.window.check_dialog import CheckDialog
+from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
 from converter.window.covers_dialog import CoversDialog
 from converter.window.dialogs import ColumnsDialog, CoverDialog, EncoderDialog, TagEditor
@@ -53,6 +53,7 @@ from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.metadata_dialog import MetadataDialog
+from converter.window.prepare_dialog import PrepareDialog
 from converter.window.progress import BottomLine
 from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
@@ -295,12 +296,16 @@ class Window(QMainWindow):
         self.add_folder.clicked.connect(self._choose_folder)
         self.clear.clicked.connect(self._clear)
         self.check = QPushButton("Check books…")
-        self.check.clicked.connect(self.check_books)
+        self.check.clicked.connect(lambda: self.check_books())
+        self.prepare_button = QPushButton("Prepare…")
+        self.prepare_button.setToolTip(widgets.wrap("File names, online lookup, covers and chapters in one go, for the selected "
+                                                    "books or for all of them"))
+        self.prepare_button.clicked.connect(self.prepare)
         self.many = QPushButton()
         self.many.setMenu(QMenu(self.many))
         self.many.menu().aboutToShow.connect(self._fill_many_menu)
         for button, name in ((self.add_files, "add file"), (self.add_folder, "add folder"), (self.clear, "clear"),
-                             (self.check, "check"), (self.many, "tag")):
+                             (self.check, "check"), (self.prepare_button, "prepare"), (self.many, "tag")):
             give_icon(button, name)
         self.count = widgets.ShortLabel()
         self.as_table, self.as_series = QToolButton(), QToolButton()
@@ -320,7 +325,7 @@ class Window(QMainWindow):
         give_icon(self.series_options, "settings")
         self.series_options.hide()
         top = QHBoxLayout()
-        for button in (self.add_files, self.add_folder, self.clear, self.check, self.many):
+        for button in (self.add_files, self.add_folder, self.clear, self.prepare_button, self.many, self.check):
             top.addWidget(button)
         top.addStretch()
         top.addWidget(self.count)
@@ -1574,6 +1579,19 @@ class Window(QMainWindow):
         self.table.select_rows(self.many_rows())
         action()
 
+    def prepare(self):
+        """All steps for a new series in one go, and then what still needs a look."""
+        rows = [] if self.running else self.many_rows()
+        if not rows:
+            return
+        self.lookup.sources = self.lookup.sources or self.lookup.load()
+        dialog = PrepareDialog([row.book for row in rows], self.fields, self.lookup, self.tools, self)
+        prepared = dialog.exec()
+        self._remember_lookup()
+        if prepared:
+            self._edited([rows[number] for number in dialog.apply()], "Prepared")
+            self.check_books([row.book for row in rows], dialog.remarks, dialog.said)
+
     def fill_in(self):
         """Tags from the names of the files and from what other programs put next to them."""
         rows = self._editable_rows()
@@ -1602,11 +1620,12 @@ class Window(QMainWindow):
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
 
-    def check_books(self):
-        """What may need attention before converting. Every remark opens the tag editor or the covers."""
+    def check_books(self, only=None, more=(), said=""):
+        """What may need attention before converting. Every remark opens the window where it can be solved."""
         rows = [row for row in self.ordered_rows() if row.status != MISSING]
         saved = self._stored_checks()
-        dialog = CheckDialog([row.book for row in rows], saved.get("kinds"), saved.get("hidden", ()), self)
+        dialog = CheckDialog([row.book for row in rows], saved.get("kinds"), saved.get("hidden", ()), self,
+                             more, said, only)
         by_book = {id(row.book): row for row in rows}
 
         def edit(books, field):
@@ -1614,7 +1633,8 @@ class Window(QMainWindow):
                 self.show_row(by_book[id(books[0])])
             else:
                 self.table.select_rows([by_book[id(book)] for book in books])
-            self.choose_cover() if field == "cover" else self.edit_tags(field)
+            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters}.get(field)
+            solve() if solve else self.edit_tags(field)
         dialog.edit.connect(edit)
         dialog.fixed.connect(lambda books: self._edited([by_book[id(book)] for book in books], "Fixed by the check"))
         dialog.changed.connect(lambda: self.store.setValue("Check/state", json.dumps(
@@ -2317,6 +2337,7 @@ class Window(QMainWindow):
         count, there = len(rows), sum(row.status != MISSING for row in rows)
         self.many.setText(f"Change {there} books" if there > 1 else "Change all books")
         self.many.setEnabled(not self.running and any(row.status != MISSING for row in self.rows))
+        self.prepare_button.setEnabled(self.many.isEnabled())
         self.selected_button.setText(f"Convert selected ({count})" if count else "Convert selected")
         self.selected_button.setEnabled(self._is_ready() and count > 0)
         why = self._why_no_update(rows or self.rows)
