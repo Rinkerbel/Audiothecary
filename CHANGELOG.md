@@ -142,9 +142,10 @@ The text under a version becomes the text of its release on GitHub.
 - **Update tags no longer changes originals.** A book without a converted file gets a copy with the new tags, in the output folder
   or next to its original, whichever you chose under **Save to**. The sound is not encoded, and the status is **Tags copied**. It
   only writes into the originals with **Replace the originals**, and asks first.
-- **Update tags can also rename the files,** for example to `{series} {part} - {title}`. It is off until you tick it, and you
-  see all new names first. A file is never replaced: if a name is taken, or two books would get the same one, they keep their
-  names and only get their tags. **Ctrl+Z** gives the old names back.
+- **Name files from tags** is a box below **Save to**, for example for `{series} {part} - {title}`. It has the pattern next to it,
+  a list of tags to insert and an example. It counts for converting and for **Update tags**. A name that is taken is never replaced: a
+  new file gets a number, and one that is there already keeps its name. Only originals that you replace are shown to you first.
+  **Ctrl+Z** gives the old names back.
 - After **Update tags** or a new name, a book keeps its transcript, its pauses, its hidden remarks and its small cover, and a
   book that was converted before is still recognized.
 - **Next to the originals,** new files now get ` (Audiothecary)` in their names instead of ` (Opus)` or ` (AAC)`. Books with

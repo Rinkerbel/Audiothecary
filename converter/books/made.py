@@ -34,6 +34,12 @@ class MadeStore:
     def gave_name(self, path):
         return self._key(path) in self.given
 
+    def give_name(self, path):
+        """The name of this file comes from the tags."""
+        if (key := self._key(path)) not in self.given:
+            self.given.add(key)
+            self._write(self.names, sorted(self.given))
+
     def is_beside(self, path):
         """Whether this was made from a file in the same folder that is still there."""
         original = self.originals.get(self._key(path), "").removesuffix(JOINED)

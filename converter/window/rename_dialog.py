@@ -1,4 +1,4 @@
-"""The window that shows the new names of the files before Update tags gives them."""
+"""The window that shows the new names before originals get them. Files in the output folder get theirs without it."""
 
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
@@ -15,7 +15,7 @@ NOW, NEW, NOTE = range(3)
 class RenameDialog(QDialog):
     """plan has a renaming.Rename for each file. Nothing is changed here."""
 
-    def __init__(self, items, names, pattern, parent=None):
+    def __init__(self, items, names, pattern, parent=None, converting=False):
         super().__init__(parent)
         self.setWindowTitle("Rename the files")
         self.items, self.names, self.plan = items, names, []
@@ -27,7 +27,8 @@ class RenameDialog(QDialog):
         top.addWidget(QLabel("New name:"))
         top.addWidget(self.pattern, 1)
         top.addWidget(PlacesButton(self.pattern.lineEdit()))
-        self.about = QLabel("What a book does not have is left out. Files with the same name, such as a .cue or a cover, are "
+        self.about = QLabel(("The new files take the place of the originals, under these names. " if converting else
+                             "The tags are written into the original files, which get these names. ") + "What a book does not have is left out. Files with the same name, such as a .cue or a cover, are "
                             "renamed too. A .cue that names the audio file gets the new name in its text.", wordWrap=True)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Now", "New", "Note"])
@@ -44,7 +45,7 @@ class RenameDialog(QDialog):
         CutTips(self.table)
         self.note = QLabel(wordWrap=True)
         self.box = OkCancel(self)
-        self.box.button(OkCancel.Ok).setText("Update tags and rename")
+        self.box.button(OkCancel.Ok).setText("Convert and rename" if converting else "Update tags and rename")
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.about)

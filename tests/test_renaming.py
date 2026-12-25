@@ -203,9 +203,12 @@ def test_the_converted_file(window, folder, pattern, beside):  # noqa: F811
     one, two = add(window, folder)
     out = folder if beside else folder / "Converted"
     window.save_to(engine.NEXT_TO if beside else engine.FOLDER)
+    window.also_rename.setChecked(False)        # it was converted before the names came from the tags
     window.table.select_rows([one])
     window.selected_button.click()
     finish(window)
+    window.also_rename.setChecked(True)
+    window.names.setCurrentText("{title}")
     ending = " (Audiothecary)" if beside else ""
     original = digest(folder / "a.m4b")
     window.made.targets.clear()         # as if another computer had converted it

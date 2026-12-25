@@ -164,14 +164,17 @@ the list, right-click it and choose **Remove missing books**.
 - **Update tags** only writes **into the originals** if you choose **Replace the originals** under **Save to**, and it asks first.
   So you can add finished books just to edit their tags. No copy of the old tags is kept, so only **Ctrl+Z** and then
   **Update tags** brings them back, until you close the app.
-- **Update tags also renames the files** is a box that is off at first. With it, **Update tags** first shows the new names, which
-  come from a pattern such as `{series} {part} - {title}`. Without a series, that is only the title. The file that gets the tags
-  is renamed: the converted one, the copy, or with **Replace the originals** the original. In that case, files with exactly the same name, such as
-  a `.cue`, `.jpg`, `.opf`, `.json`, `.nfo` or `.txt`, get the new name too, but not if another audiobook has that name as well. Others, such as `cover.jpg` and e-books, keep
-  theirs, and so do the files of a book that has several. No file is ever replaced: if a name is taken, also if only upper and lower case
-  differ, or two books would get the same one, these books keep their names and only get their tags. **Ctrl+Z** gives the
-  old names back, until you close the app. The log has them too. A `.cue` in that folder that names the audio file gets the new
-  name in its `FILE` line, and nothing else in it changes, so that other programs still find the audio.
+- **Name files from tags**, below **Save to**, gives files names from a pattern such as `{series} {part} - {title}`. Without a
+  series, that is only the title. **Insert** has a list of tags, and the line below shows the name for the selected book. It counts for
+  every file that the app writes: new books, copies with the new tags, and with **Update tags** also the files that are there already.
+  With **Replace the originals**, the original gets the name too, and the app shows all new names first.
+- No file is ever replaced by a new name. If the name of a new file is taken, it gets a number. A file that is there already keeps its
+  old name then, and only gets its tags. If you convert a book again with **Allow overwriting**, its file gets the new name, so there is
+  no second one under the old name.
+- Files with exactly the same name, such as a `.cue`, `.jpg`, `.opf`, `.json`, `.nfo` or `.txt`, get the new name too, but not if another
+  audiobook has that name as well. Others, such as `cover.jpg` and e-books, keep theirs. A `.cue` in that folder that names the
+  audio file gets the new name in its `FILE` line, and nothing else in it changes. **Ctrl+Z** gives the old names back, until you close
+  the app. The log has them too.
 - **Look up online…** in the tag editor searches at once, with the ASIN, ISBN, title or file name of the
   book. It asks one site, which you can choose: [Audnexus](https://audnex.us) for the audiobooks of
   Audible, [Yen Press](https://yenpress.com) or [Seven Seas](https://sevenseasentertainment.com). Only

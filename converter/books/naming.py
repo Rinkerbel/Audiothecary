@@ -143,7 +143,9 @@ def problem(pattern):
 
 
 def file_name(pattern, book, folder, ending=""):
-    """The name for the file of a book, without its ending. That only says how long it is."""
+    """The name for the file of a book, without its ending. That only says how long it is. Empty if its tags give none."""
+    if "{title}" in pattern.casefold() and not book.title:
+        return ""
     most = 150
     if sys.platform == "win32":
         most = max(_LEAST, min(most, _LONGEST - len(str(folder)) - len(ending) - _ROOM - 1))

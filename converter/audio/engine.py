@@ -1071,8 +1071,24 @@ def is_converted(book, settings):
     return book.codec == settings.codec and _could_be_ours(book)
 
 
+_lengths = {}       # of files that were looked at before, by (path, size, date)
+
+
+def _as_long_as(book, path):
+    """Whether this file can be the converted book, by its length."""
+    try:
+        facts = path.stat()
+        about = str(path), facts.st_size, facts.st_mtime_ns
+        if about not in _lengths:
+            _lengths[about] = (MP4 if _kind(path) == "mp4" else OggOpus)(path).info.length
+        return abs(_lengths[about] - book.duration) <= max(2, book.duration * 0.01)
+    except (MutagenError, OSError):
+        return False
+
+
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
-                 made=None, again=False, folder_of=None, copies=None, copying=None):
+                 made=None, again=False, folder_of=None, copies=None, copying=None,
+                 name_of=None):
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
@@ -1083,6 +1099,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
 
     copies is a TaggedStore. With copying, this is about copies that only get other tags, which keep the kind of their
     original. "all" plans one for each book, and "known" only gives those that are there, and None for the others.
+
+    name_of(book, folder, ending) gives the name of a new file from the tags, without its ending, or nothing. A file that is
+    there already keeps its name, see renaming.py. With REPLACE it is not used, because that file gets its name at the end.
     """
     if copying:
         made, others = copies, [made]
@@ -1093,16 +1112,22 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
     def key(path):
         return os.path.normcase(path)
 
-    def candidates(book, extra=BESIDE if where == NEXT_TO else ""):
+    name_of = name_of if where != REPLACE else None
+
+    def candidates(book, extra=BESIDE if where == NEXT_TO else "", plain=False):
         ending = "." + settings.container
         if where == REPLACE and is_converted(book, settings) and not again:
             ending = book.path.suffix       # only its tags can change
         ending = book.path.suffix if copying else ending
         stem = book.path.stem
-        folder = book.path.parent
+        folder, tail = book.path.parent, f" (99){extra}{ending}"
+        if name_of and not plain:
+            stem = name_of(book, Path(output_dir) if where == FOLDER else folder, tail) or stem
         if where == FOLDER:
             folder = (folder_of(book, stem + ending) if folder_of else
                       Path(output_dir) / book.subfolder if keep_folders else Path(output_dir))
+            if name_of and not plain:       # there can be less room for it in that folder
+                stem = name_of(book, folder, tail) or book.path.stem
         yield folder / f"{stem}{extra}{ending}"
         for number in range(2, 100_000):
             yield folder / f"{stem} ({number}){extra}{ending}"
@@ -1111,7 +1136,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         """Whether the file that was made from this book is where it would go now."""
         places = [path for path, _ in zip(candidates(book), range(50))]
         if where == NEXT_TO:
-            places += [path for path, _ in zip(candidates(book, _beside_before(settings)), range(50))]
+            places += [path for path, _ in zip(candidates(book, _beside_before(settings), True), range(50))]
+        if name_of:             # from before its name came from the tags
+            places += [path for path, _ in zip(candidates(book, plain=True), range(50))]
         if any(key(known) == key(path) for path in places):
             return True
         named = made.gave_name(known) and key(known.suffix) == key(places[0].suffix)       # see renaming.py
@@ -1122,8 +1149,15 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
 
     def first(book):
         """One that an older version made, if the app no longer knows from what."""
-        old = next(candidates(book, _beside_before(settings))) if where == NEXT_TO else None
-        return [old] if old and old.exists() and not next(candidates(book)).exists() else []
+        old = [next(candidates(book, plain=True))] if name_of else []
+        old += [next(candidates(book, _beside_before(settings), True))] if where == NEXT_TO else []
+        there = [path for path in old if path.exists() and not (name_of and path.samefile(book.path))]
+        return there[:1] if there and not next(candidates(book)).exists() else []
+
+    def is_another(path, book):
+        """Whether a file with a name from tags is another book. Titles are not as rare as the names of files."""
+        copied = copies and copies.target(book)
+        return bool(name_of) and path.exists() and not (copied and key(copied) == key(path)) and not _as_long_as(book, path)
 
     targets = [None] * len(books)
     # First those that have their file already, then the others around them.
@@ -1139,7 +1173,7 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
             for path in itertools.chain([] if copying else first(book), candidates(book)):
                 # A copy never takes the place of a file that is no copy of the same book.
                 other = (path.exists() and key(path) != key(book.path) if where == REPLACE or copying
-                         else any(store.belongs_to_another(path, book) for store in others))
+                         else any(store.belongs_to_another(path, book) for store in others) or is_another(path, book))
                 if key(path) not in taken and not other:
                     break
             taken.add(key(path))

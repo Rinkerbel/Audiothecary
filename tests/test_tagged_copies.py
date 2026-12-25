@@ -288,3 +288,17 @@ def test_a_book_without_an_output_folder(window, folder, monkeypatch):  # noqa: 
     window.update_button.click()
     wait(lambda: said)
     assert said == ["Choose an output folder first."] and not window.running and row_of(window).status == "Ready"
+
+
+def test_the_details_follow_the_place(window, folder, monkeypatch):  # noqa: F811
+    shown = []
+    drop(window, folder / "a.m4b")
+    row = row_of(window)
+    edit(window, row, title="New")
+    update(window)
+    window.table.select_rows([row])
+    monkeypatch.setattr(window.info, "show_rows", lambda rows, *_: shown.append([one.status for one in rows]))
+    window.save_to(REPLACE)
+    assert row.status == "Ready" and shown[-1] == ["Ready"]
+    window.save_to(FOLDER)
+    assert row.status == "Tags copied" and shown[-1] == ["Tags copied"]

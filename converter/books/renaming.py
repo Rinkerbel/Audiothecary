@@ -27,6 +27,7 @@ class Item:
     book: engine.Book
     path: Path
     keeps: str = ""
+    replaced: tuple = ()        # the names of its originals, if the file at path takes their place
 
 
 @dataclass(eq=False)
@@ -57,10 +58,10 @@ def look(items):
     return found
 
 
-def _sides(path, names):
+def _sides(path, names, replaced=()):
     """The files that have the name of this one. If another audiobook has it too, nobody knows whose they are."""
-    stem = _key(path.stem)
-    if any(_key(Path(name).stem) == stem and Path(name).suffix.lower() in engine.EXTENSIONS and _key(name) != _key(path.name)
+    stem, own = _key(path.stem), {_key(name) for name in (path.name, *replaced)}
+    if any(_key(Path(name).stem) == stem and Path(name).suffix.lower() in engine.EXTENSIONS and _key(name) not in own
            for name in names):
         return []
     wanted = {stem + ending for ending in SIDES}
@@ -82,8 +83,12 @@ def plan(items, pattern, names):
             one.why = "Its tags give no name."
             continue
         new += item.keeps
+        there = {_key(name) for name in names[path.parent]} - {_key(path.name)}
+        numbered = re.fullmatch(rf"{re.escape(new.removesuffix(item.keeps))} \(\d+\){re.escape(item.keeps)}", path.stem)
+        if numbered and _key(new + path.suffix) in there:
+            continue            # it got the number because the name was taken, and it still is
         one.moves = [(path.parent / name, path.parent / (new + name[len(path.stem):]))
-                     for name in (path.name, *_sides(path, names[path.parent]))]
+                     for name in (path.name, *_sides(path, names[path.parent], item.replaced))]
         if new == path.stem:
             one.moves = []
     wanted = Counter((new.parent, _key(new.name)) for one in found for _, new in one.moves)

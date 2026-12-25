@@ -142,9 +142,11 @@ def test_prepare_and_converted_files_in_folders_from_tags(window, two):  # noqa:
     window.output.setText(str(out / "{author}" / "{series}"))
     prepare(window)
     before = state(two)
+    window.also_rename.setChecked(False)
     window.table.selectAll()
     window.selected_button.click()
     finish(window)
+    window.also_rename.setChecked(True)
     where = out / "A Writer" / "Tales"
     assert books(where) == OLD and [row.status for row in two] == ["Done"] * 2
     two[0].book.set("series", "Stories")
