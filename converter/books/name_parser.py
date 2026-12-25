@@ -2,15 +2,17 @@
 
 import re
 
-# What a pattern can hold: the name in %…%, the field that it fills, and what is written there.
+# What a pattern can hold: the name in {…}, the field that it fills, and what is written there.
 PLACES = {"title": "title", "author": "author", "narrator": "narrator", "series": "series", "part": "part",
           "year": "DATE", "genre": "GENRE", "publisher": "PUBLISHER", "asin": "ASIN", "isbn": "ISBN", "skip": ""}
+_FIELD = re.compile(rf"\{{({'|'.join(PLACES)})\}}", re.IGNORECASE)
+_OLD = re.compile(rf"%({'|'.join(PLACES)})%", re.IGNORECASE)       # how older versions wrote them
 _SHAPES = {"part": r"\d+(?:[.,]\d+)?", "year": r"\d{4}", "asin": r"[A-Za-z0-9]{10}", "isbn": r"[\dXx-]{10,17}"}
-PATTERNS = ["%author% - %title%", "%author% - %series% %part% - %title%", "%series% %part% - %title%",
-            "%series%, Vol. %part%", "%series%, Vol. %part%: %title%", "%series% Vol. %part% - %title%",
-            "%author% - %series%, Vol. %part%", "%series% - %part% - %title%", "%series% %part%",
-            "%part% - %title%", "%title% - %author%", "%author%/%title%", "%author%/%series%/%title%",
-            "%author%/%series%/%part% - %title%"]
+PATTERNS = ["{author} - {title}", "{author} - {series} {part} - {title}", "{series} {part} - {title}",
+            "{series}, Vol. {part}", "{series}, Vol. {part}: {title}", "{series} Vol. {part} - {title}",
+            "{author} - {series}, Vol. {part}", "{series} - {part} - {title}", "{series} {part}",
+            "{part} - {title}", "{title} - {author}", "{author}/{title}", "{author}/{series}/{title}",
+            "{author}/{series}/{part} - {title}"]
 _NUMBER = r"(?:\d{1,3}(?:[.,]\d{1,2})?)"
 _WORD = r"(?:books?|bk|vol(?:ume)?s?|parts?|pt|band|teil|deel|boek|tome|libro)"
 _PART = re.compile(rf"(?:{_WORD}[\s._#]*|#\s*)?({_NUMBER})\.?", re.IGNORECASE)
@@ -71,8 +73,8 @@ def fitting(books, more=()):
     """(pattern, for how many of these books it fits, what it reads from the first of them), the best one first.
 
     more are other patterns, which come before the usual ones."""
-    usual = [pattern + ending for ending in ("", " [%skip%]") for pattern in PATTERNS]
-    usual += ["%author%/" + pattern for pattern in usual if "/" not in pattern and "%author%" not in pattern]
+    usual = [pattern + ending for ending in ("", " [{skip}]") for pattern in PATTERNS]
+    usual += ["{author}/" + pattern for pattern in usual if "/" not in pattern and "{author}" not in pattern]
     found, deepest = [], min((len(levels(book)) for book in books), default=1)
     for pattern in dict.fromkeys((*more, *usual)):
         try:
@@ -85,27 +87,35 @@ def fitting(books, more=()):
     return sorted(found, key=lambda entry: (depth(entry[0]) > deepest, -entry[1], entry[0] not in more, -len(entry[2])))
 
 
+def modern(pattern):
+    """The same pattern with {title} for %title%."""
+    return _OLD.sub(lambda match: f"{{{match[1].casefold()}}}", pattern)
+
+
+def check(pattern, books):
+    """Raises ValueError for a field that does not exist, unless one of the books has just that in its name, as in Tale {Smith}."""
+    for name in re.findall(r"\{\w+\}|%\w+%", _FIELD.sub(" ", modern(pattern))):
+        if not any(name.casefold() in part.casefold() for book in books for part in all_levels(book)):
+            raise ValueError(f"{name} is not known.")
+
+
 def compile_pattern(pattern):
-    """The expression for a pattern such as %author% - %title%. A / stands for a folder.
+    """The expression for a pattern such as {author} - {title}. A / stands for a folder.
 
     Raises ValueError with what is wrong with it.
     """
-    names = re.findall(r"%(\w*)%", pattern)
-    for name in names:
-        if name.casefold() not in PLACES:
-            raise ValueError(f"%{name}% is not known.")
-    used = [name.casefold() for name in names if name.casefold() != "skip"]
+    pattern = modern(pattern)
+    used = [name.casefold() for name in _FIELD.findall(pattern) if name.casefold() != "skip"]
     if not used:
-        raise ValueError("The pattern needs a field, such as %title%.")
+        raise ValueError("The pattern needs a field, such as {title}.")
     if len(set(used)) < len(used):
         raise ValueError("Every field can be there once.")
-    if re.search(r"%\w+%%\w+%", pattern):
+    if re.search(rf"{_FIELD.pattern}{_FIELD.pattern}", pattern, re.IGNORECASE):
         raise ValueError("There must be something between two fields.")
     text = ""
-    for piece in re.split(r"(%\w+%)", pattern.strip().strip("/\\")):
-        match = re.fullmatch(r"%(\w+)%", piece)
-        if match:
-            name = match[1].casefold()
+    for number, piece in enumerate(_FIELD.split(pattern.strip().strip("/\\"))):
+        if number % 2:          # the name of a field
+            name = piece.casefold()
             text += r"[^/]+?" if name == "skip" else rf"(?P<{name}>{_SHAPES.get(name, '[^/]+?')})"
         else:
             text += re.sub(r"(?:\\ )+", r"\\s+", re.escape(piece.replace("\\", "/")))

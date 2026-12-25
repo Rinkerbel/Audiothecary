@@ -35,6 +35,8 @@ def offers(books, pattern="", beside=None):
     beside has what side_files.read gave before, by the id of the book. Raises ValueError for a pattern
     that cannot be used.
     """
+    if pattern:
+        name_parser.check(pattern, books)
     people = {name for book in books for name in (book.author,) if name}
     found = []
     for book in books:

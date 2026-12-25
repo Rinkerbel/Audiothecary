@@ -34,7 +34,7 @@ with ` (Audiothecary)` in the name. **Replace the originals** moves each origina
 new file is finished. The app asks before every run, and this has to be chosen again after a restart.
 
 **Insert** puts tags in the output folder, such as `Converted\{author}\{series}`, so that every book gets a folder from its own
-tags. There are `{author}`, `{series}`, `{part}`, `{title}`, `{year}`, `{narrator}`, `{genre}` and `{publisher}`. The line below shows
+tags. There are `{author}`, `{series}`, `{part}`, `{title}`, `{year}`, `{narrator}`, `{genre}`, `{publisher}`, `{asin}` and `{isbn}`. The line below shows
 where the selected book goes. What a book does not have is left out, together with its brackets, dashes and words such as
 "Book". Characters that Windows does not allow become spaces. A book that was converted already stays where it is when its
 tags change. **Keep folder structure** is grey then, because the tags already say which folders are made.

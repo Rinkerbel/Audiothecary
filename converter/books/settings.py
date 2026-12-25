@@ -13,6 +13,7 @@ from PySide6.QtCore import QRect
 from PySide6.QtGui import QGuiApplication
 
 from converter.audio.engine import AAC_CUTOFFS, BANDWIDTHS, FRAME_LENGTHS, MODES, AacSettings, OpusSettings, is_reserved
+from converter.books import name_parser
 from converter.books.fields import (
     INFO_KINDS, KINDS, VOICE_FIELDS, Field, default_columns, default_fields, info_column, is_old_default,
     problem)
@@ -32,7 +33,7 @@ def load_patterns(store):
     """The patterns for file names that were used last, the newest first."""
     try:
         found = json.loads(store.value("Fill/patterns", "[]", str)) if store is not None else []
-        return [text for text in found if isinstance(text, str)]
+        return list(dict.fromkeys(name_parser.modern(text) for text in found if isinstance(text, str)))
     except (ValueError, TypeError):
         return []
 
@@ -40,7 +41,7 @@ def load_patterns(store):
 def save_pattern(store, pattern, most=5):
     if store is not None:
         store.setValue("Fill/patterns", json.dumps(
-            list(dict.fromkeys([pattern, *load_patterns(store)]))[:most], ensure_ascii=False))
+            list(dict.fromkeys([name_parser.modern(pattern), *load_patterns(store)]))[:most], ensure_ascii=False))
 
 
 def load_series_view(store):

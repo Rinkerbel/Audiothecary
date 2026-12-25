@@ -9,9 +9,9 @@ from pathlib import Path
 
 from converter.books import name_parser
 
-# The name in {…}, and what it is called in a list.
+# The name in {…}, and what it is called in a list. They mean the same as in name_parser.py.
 PLACES = {"author": "Author", "series": "Series", "part": "Part", "title": "Title", "year": "Year",
-          "narrator": "Narrator", "genre": "Genre", "publisher": "Publisher"}
+          "narrator": "Narrator", "genre": "Genre", "publisher": "Publisher", "asin": "ASIN", "isbn": "ISBN"}
 # Without a series, the first one only leaves the title.
 FILE_NAMES = ["{series} {part} - {title}", "{title}", "{author} - {title}", "{author} - {series} {part} - {title}",
               "{part} - {title}"]

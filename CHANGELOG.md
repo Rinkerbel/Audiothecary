@@ -132,6 +132,7 @@ The text under a version becomes the text of its release on GitHub.
   **Updating** and then **Updated**.
 - **Bold is only what is not in the converted file yet.** Once a book is converted, or its tags are updated, its edits are no
   longer bold in the list. The original stays the source and is not changed.
+- Patterns are written the same way everywhere, as `{author} - {title}`. Your own patterns with `%author%` still work.
 - **The output folder can have tags in it,** such as `Converted\{author}\{series}`. **Insert** has a list of them, and the line
   below shows where the selected book goes. What a book does not have leaves no empty folder, bracket or dash. A book that was
   converted already stays where it is when its tags change. With tags in the folder, **Keep folder structure** does nothing.

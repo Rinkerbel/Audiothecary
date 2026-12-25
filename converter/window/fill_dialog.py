@@ -7,14 +7,13 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
 )
 
-from converter.books import fill, name_parser, settings, side_files
+from converter.books import fill, name_parser, naming, settings, side_files
 from converter.books.fields import default_fields
 from converter.window.widgets import BothEnds, CutTips, OkCancel, Ticks, line_up, wrap
 
 LABELS = {field.name: field.label for field in default_fields()} | {
     "SUBTITLE": "Subtitle", fill.COVER: "Cover", fill.CHAPTERS: "Chapters"}
-PLACES = {"title": "Title", "author": "Author", "narrator": "Narrator", "series": "Series", "part": "Part", "year": "Year",
-          "genre": "Genre", "publisher": "Publisher", "asin": "ASIN", "isbn": "ISBN", "skip": "Anything"}
+PLACES = naming.PLACES | {"skip": "Anything"}
 WIDTHS = {"title": 230, "series": 200, "SUBTITLE": 150, "part": 70, "DATE": 95, "DESCRIPTION": 200}
 FILE = 0
 
@@ -66,7 +65,7 @@ class FillDialog(QDialog):
         for name, label in PLACES.items():
             button = QToolButton(text=label)
             button.setFocusPolicy(Qt.NoFocus)       # so that the selection stays
-            button.setToolTip(wrap(f"Puts %{name}% in place of the selected text."))
+            button.setToolTip(wrap(f"Puts {{{name}}} in place of the selected text."))
             button.clicked.connect(lambda _=False, name=name: self.put(name))
             places.addWidget(button)
         places.addStretch()
@@ -131,7 +130,7 @@ class FillDialog(QDialog):
 
     def put(self, name):
         """The selected part of the text becomes this field, without the spaces around it."""
-        place, start, chosen = f"%{name}%", self.pattern.selectionStart(), self.pattern.selectedText()
+        place, start, chosen = f"{{{name}}}", self.pattern.selectionStart(), self.pattern.selectedText()
         if chosen.strip():
             start += len(chosen) - len(chosen.lstrip())
             self.pattern.setSelection(start, len(chosen.strip()))

@@ -9,7 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
 from converter.audio.engine import Book
-from converter.books import checks, fill, name_parser, side_files, suggestions
+from converter.books import checks, fill, name_parser, naming, settings, side_files, suggestions
 from converter.window import app, look
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
@@ -65,12 +65,12 @@ def test_known_authors_decide_the_order():
 
 def test_patterns():
     book = named("01 - The Tale", "Some One/Tales")
-    pattern = "%author%/%series%/%part% - %title%"
+    pattern = "{author}/{series}/{part} - {title}"
     assert name_parser.with_pattern(book, pattern) == {
         "author": "Some One", "series": "Tales", "part": "1", "title": "The Tale"}
-    assert name_parser.with_pattern(book, "%skip% - %title%") == {"title": "The Tale"}
-    assert name_parser.with_pattern(book, "%title% (%year%)") == {}
-    for wrong in ("%tittle%", "%title%%author%", "%title% %title%", "nothing", "%skip%"):
+    assert name_parser.with_pattern(book, "{skip} - {title}") == {"title": "The Tale"}
+    assert name_parser.with_pattern(book, "{title} ({year})") == {}
+    for wrong in ("{tittle}", "{title}{author}", "{title}%author%", "{title} %Title%", "nothing", "{skip}"):
         with pytest.raises(ValueError):
             name_parser.compile_pattern(wrong)
 
@@ -82,13 +82,13 @@ def lanterns(count=4):
 def test_patterns_that_fit():
     books = [*lanterns(), named("Other Tale", "Some Writer")]
     found = name_parser.fitting(books)
-    assert found[0][:2] == ("%author%/%title%", 5)
-    assert found[1] == ("%author%/%series%, Vol. %part% [%skip%]", 4, {
+    assert found[0][:2] == ("{author}/{title}", 5)
+    assert found[1] == ("{author}/{series}, Vol. {part} [{skip}]", 4, {
         "author": "Some Writer", "series": "Lantern: Nights", "part": "1"})
-    assert all(fits for _, fits, _ in found) and "%title% - %author%" not in [pattern for pattern, *_ in found]
-    assert name_parser.fitting(books, ["%skip%/%title%", "%broken%"])[0][0] == "%skip%/%title%"
+    assert all(fits for _, fits, _ in found) and "{title} - {author}" not in [pattern for pattern, *_ in found]
+    assert name_parser.fitting(books, ["{skip}/{title}", "{broken}"])[0][0] == "{skip}/{title}"
     assert name_parser.shown(books[4]) == "Some Writer/Other Tale"
-    assert name_parser.shown(books[4], "%author%/%series%/%title%") == "books/Some Writer/Other Tale"
+    assert name_parser.shown(books[4], "{author}/{series}/{title}") == "books/Some Writer/Other Tale"
 
 
 def test_a_pattern_from_a_file_name(window):
@@ -100,7 +100,7 @@ def test_a_pattern_from_a_file_name(window):
     for text, name in (("Some Writer", "author"), ("Lantern_ Nights", "series"), ("2 ", "part"), ("ABC", "skip")):
         dialog.pattern.setSelection(dialog.pattern.text().index(text), len(text))
         dialog.put(name)
-    assert dialog.pattern.text() == "%author%/%series%, Vol. %part% [%skip%]"
+    assert dialog.pattern.text() == "{author}/{series}, Vol. {part} [{skip}]"
     dialog.refresh()
     assert "fits 4 of 5" in dialog.about.text() and len(dialog.chosen()) == 12
     assert [dialog.table.horizontalHeaderItem(n).text() for n in range(4)] == ["File", "Author", "Series", "Part"]
@@ -222,9 +222,9 @@ def test_the_window_for_filling_in(window, book):
     assert "author" not in {offer.name for offer in dialog.chosen()} and len(dialog.chosen()) > 5
     dialog.tick(lambda offer: False)
     assert not dialog.chosen() and not dialog.box.button(QDialogButtonBox.Ok).isEnabled()
-    dialog.pattern.setText("%nothing%")
+    dialog.pattern.setText("{nothing}")
     dialog.refresh()
-    assert not dialog.offers and "%nothing% is not known" in dialog.about.text()
+    assert not dialog.offers and "{nothing} is not known" in dialog.about.text()
     dialog.reject()
 
 
@@ -611,3 +611,50 @@ def test_signs_in_the_list(window, tmp_path):  # noqa: F811
 
 def test_everything_that_can_be_filled_in_has_a_name():
     assert not {*fill.ORDER, fill.COVER, fill.CHAPTERS} - set(LABELS)
+
+
+def test_patterns_of_older_versions():
+    book = named("01 - The Tale", "Some One/Tales")
+    old, new = "%Author%/%series%/%part% - %title%", "{author}/{series}/{part} - {title}"
+    assert name_parser.modern(old) == new and name_parser.modern("100% {title} 5%") == "100% {title} 5%"
+    assert name_parser.with_pattern(book, old) == name_parser.with_pattern(book, new) != {}
+    assert name_parser.with_pattern(book, "{author}/%series%/{skip} - %title%")["title"] == "The Tale"
+
+
+def test_saved_patterns_have_the_new_form(tmp_path):
+    from PySide6.QtCore import QSettings
+    store = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    store.setValue("Fill/patterns", json.dumps(["%title% [%skip%]", "{title} [{skip}]", 5, "%author% - %title%"]))
+    assert settings.load_patterns(store) == ["{title} [{skip}]", "{author} - {title}"]
+    settings.save_pattern(store, "%author% - %title%")
+    assert settings.load_patterns(store) == ["{author} - {title}", "{title} [{skip}]"]
+
+
+@pytest.mark.parametrize("name, pattern, wanted", [
+    ("The Tale {Porter}", "{title} {Porter}", {"title": "The Tale"}),          # not a field, but it is in the name
+    ("The Tale {Ray Porter}", "{title} {{narrator}}", {"title": "The Tale", "narrator": "Ray Porter"}),
+    ("100% Tale", "100% {title}", {"title": "Tale"}), ("50%off% Tale", "50%off% {title}", {"title": "Tale"}),
+    ("5%Tale", "5%{title}", {"title": "Tale"}), ("A {b} (2012)", "{title} (%year%)", {"title": "A {b}", "DATE": "2012"})])
+def test_braces_and_percent_signs_in_names(name, pattern, wanted):
+    book = named(name)
+    name_parser.check(pattern, [named("Other"), book])
+    assert name_parser.with_pattern(book, pattern) == wanted
+
+
+def test_an_unknown_field_is_told():
+    for wrong in ("{title} {tittle}", "{title} %tittle%"):
+        with pytest.raises(ValueError, match="tittle. is not known"):
+            fill.offers([named("The Tale")], wrong)
+
+
+def test_names_and_tags_go_both_ways():
+    """What a pattern writes, the same pattern reads again."""
+    book = named("x")
+    for name, value in {"title": "The Tale", "author": "Some One", "series": "Tales", "part": "2", "narrator": "Ray Porter",
+                        "DATE": "2012", "ASIN": "B012345678"}.items():
+        book.set(name, value)
+    for pattern in [*naming.FILE_NAMES, "{author} - {series}, Vol. {part} - {title} ({year}) [{asin}] {{narrator}}"]:
+        made = named(naming.file_name(pattern, book, "x"))
+        read = name_parser.with_pattern(made, pattern)
+        assert read and all(book.get(name) == value or name == "DATE" for name, value in read.items()), pattern
+    assert set(naming.PLACES) | {"skip"} == set(name_parser.PLACES)

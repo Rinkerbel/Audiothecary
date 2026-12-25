@@ -227,7 +227,7 @@ class PrepareDialog(QDialog):
         self.pattern.setAccessibleName("Pattern for the file names")
         self.pattern.addItem("Automatic", "")
         self.pattern.setMaximumWidth(330)
-        last = settings.store.value("Prepare/pattern", "", str) if settings.store is not None else ""
+        last = name_parser.modern(settings.store.value("Prepare/pattern", "", str)) if settings.store is not None else ""
         for pattern, fits, values in name_parser.fitting(self.books, settings.load_patterns(settings.store))[:10]:
             self.pattern.addItem(f"{pattern}  ({fits} of {len(self.books)})", pattern)
             if pattern == last and fits == len(self.books):     # one of another series would read nonsense
