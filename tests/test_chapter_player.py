@@ -28,7 +28,7 @@ from converter.window.chapter_player import BookBar, CloseUp
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.transcript_bar import BEFORE, BUSY, HERE, MORE, Gap, Pill, Tag, Word
-from converter.window.transcript_view import about, around, arrange
+from converter.window.transcript_view import AHEAD, BACK, about, arrange
 from test_app import wait, window  # noqa: F401
 from test_chapter_tools import editor, reading, recording  # noqa: F401
 from test_engine import TOOLS
@@ -1190,22 +1190,34 @@ def test_the_text_follows_the_player(editor, played):  # noqa: F811
 
 
 def test_how_much_text_there_is(editor):  # noqa: F811
-    def book(*parts):
-        return [Run(start, end, [(at, "word") for at in range(int(start), int(end))]) for start, end in parts]
-    assert around([], 1000, 9000, 500) == (700, 1600)
-    assert around(book((0, 9000)), 1000, 9000, 200) == (700, 1600)
-    assert around(book((0, 9000)), 4000, 9000, 1000) == (4000 - 1200, 4000 + 1200)      # a high box shows more
-    first, last = around(book((0, 100), (4000, 4010), (8000, 8100)), 4005, 9000, 50)     # little is transcribed
-    assert first <= 50 and last >= 8050
+    """What is far away in the book stays away, also if hardly anything near the player is transcribed."""
     editor.show()
-    start = editor.chapters[2][0]
-    editor.transcript.runs = book((start, start + 100))
-    editor.go_to(start + 50)
-    before = editor.stretch
-    editor.words.setFixedHeight(editor.words.height() * 3)
+    editor.duration = 9000
+    editor.transcript.runs = [Run(0, 100, [(at, "far") for at in range(100)]),
+                              Run(3900, 5000, [(at, "near") for at in range(3900, 5000)])]
+    editor.go_to(4000)
+    assert editor.stretch == (4000 - BACK, 4000 + AHEAD)
+    times = [item.time for item in editor.words.items if item.time is not None]
+    assert min(times) >= 3900 and max(times) <= 4000 + AHEAD + 1
+
+
+def test_dragging_a_flag_by_its_label(editor, played):  # noqa: F811
+    """The flag keeps its distance to the mouse, and does not jump to it."""
+    editor.resize(900, 800)
+    editor.table.selectRow(2)
+    view, start = editor.close_up, editor.chapters[2][0]
+    wait(lambda: view.pauses and not view.glide.moving, 20)
     QApplication.processEvents()
-    assert editor.stretch[0] <= before[0] and editor.stretch[1] >= before[1]
-    assert editor.filled[0] == editor.words.words_in_view()
+    flag, grabbed = view.x(start), view.x(start) + 30
+    y = next(y for y in range(view.height()) if view.flag_at(QPointF(grabbed, y)) == 2)
+    QTest.mousePress(view, Qt.LeftButton, Qt.ShiftModifier, QPoint(round(grabbed), y))
+    for far in (6, 40):
+        point = QPointF(round(grabbed) + far, y)
+        QApplication.sendEvent(view, QMouseEvent(QMouseEvent.MouseMove, point, view.mapToGlobal(point), Qt.NoButton,
+                                                 Qt.LeftButton, Qt.ShiftModifier))
+        assert view.x(view.holds[1]) == pytest.approx(flag + far, abs=1)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.ShiftModifier, point.toPoint())
+    assert editor.chapters[2][0] == pytest.approx(view.time(flag + 40), abs=0.1)
 
 
 def test_what_somebody_reads_is_not_taken_away(editor, played):  # noqa: F811

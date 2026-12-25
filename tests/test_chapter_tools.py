@@ -503,6 +503,13 @@ def test_chapters_that_moved_a_lot():
     assert not result.fits and result.far == [2] and result.starts[1:] == [100.25, 217.75, 300.75]
 
 
+def test_no_chapter_at_the_end_of_the_file():
+    found = [pauses.Pause(98, 100.5), pauses.Pause(286, 289), pauses.Pause(290, 292), pauses.Pause(293, 300)]
+    assert chapter_fit.before_sound(found, 300) == found[:1]            # after the others are only slivers of sound
+    assert chapter_fit.before_sound(found, 310) == found and chapter_fit.before_sound([], 300) == []
+    assert chapter_fit.snap([0, 100, 285], found, 300).starts[2] == 285
+
+
 def test_pauses_are_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(kept_pauses, "folder", tmp_path / "pauses")
     book, reads = Book(path=tmp_path / "a.m4b", size=5, duration=60), []

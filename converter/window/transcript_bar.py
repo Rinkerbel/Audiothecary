@@ -114,7 +114,6 @@ class TranscriptBar(QAbstractScrollArea):
     tag_menu = Signal(int, object)
     word_menu = Signal(object)
     returned = Signal()                     # it has to follow the player again
-    resized = Signal()
     LINES, LEAST = 4, 2
     SPREAD = 1.4        # of the lines, so that there is room for the small buttons
     SIDE = 8            # pixels beside the text
@@ -162,11 +161,6 @@ class TranscriptBar(QAbstractScrollArea):
         self.home.setFocusPolicy(Qt.NoFocus)
         self.home.adjustSize()
         self.home.hide()
-
-    def words_in_view(self):
-        """About how many words fit in the box, or a few more, in steps so that it does not change with every pixel."""
-        words = self.viewport().height() / self.line * self.viewport().width() / max(1, self._wide("word ", self.font()))
-        return 50 * (int(words / 50) + 1)
 
     def _place_in_view(self):
         """Whether what is said now is in view."""
@@ -297,7 +291,6 @@ class TranscriptBar(QAbstractScrollArea):
         self.old_items = self.items
         self._lay_out()
         self._show_home()
-        self.resized.emit()
 
     def changeEvent(self, event):
         super().changeEvent(event)
