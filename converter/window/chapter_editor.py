@@ -13,15 +13,16 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, pauses, transcript
+from converter.audio import chapter_fit, chapter_import, ears, pauses, transcript
 from converter.audio.chapter_compare import SAME
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
-from converter.audio.listening import ESTIMATED, Spot
+from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
 from converter.books import kept_pauses, transcripts
 from converter.window import listen_dialog, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.compare_dialog import CompareDialog
+from converter.window.ears_bar import EarsBar
 from converter.window.likely_dialog import MissingDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.names_dialog import ChangeNames
@@ -145,9 +146,10 @@ class ChapterEditor(QWidget):
     stepped = Signal(str)
     logged = Signal(str, bool)
 
-    def __init__(self, book, tools=None, sources=()):
+    def __init__(self, book, tools=None, sources=(), region=""):
         super().__init__()
         self.book, self.tools, self.sources, self.sound = book, tools, list(sources), Sound(self)
+        self.region = region        # of the lookup, for sites that have one
         self.duration = book.duration
         self.original, self.before = list(book.file_chapters), list(book.chapters)
         self.chapters = list(book.chapters)
@@ -155,6 +157,7 @@ class ChapterEditor(QWidget):
         self.exact = {}             # start: the one that the site has, for estimated times
         self.was = {}               # start: (the old one, why that was doubtful), for chapters that were snapped
         self.comparing = None       # the start of the chapter that the review bar is about
+        self.round = None           # the ears.Round while somebody goes through the pauses
         self.past, self.future = [], []     # what _state gives, or (start, end, runs) in a _Words
         self.pauses = None          # of the whole book, once they were needed
         self.near = pauses.Nearby(book.duration)        # and until then, those of the parts that were looked at
@@ -195,8 +198,8 @@ class ChapterEditor(QWidget):
         self.file_button = self._button("From a file…", self.choose_file,
                                         "Names from an e-book (EPUB) or a list, or chapters from a cue sheet, "
                                         "CSV, JSON or another copy of this book")
-        self.printed = [source for source in self.sources if source.has_names]
-        where = ", ".join([*(source.name for source in self.printed), "a model that searches the web"])
+        self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
+        where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
         self.online_button = self._button("Look online…", self.look_for_names,
                                           f"Looks for the chapter names of the book, with {where}, or in the browser")
         self.fit_button = self._button(
@@ -288,6 +291,12 @@ class ChapterEditor(QWidget):
                 (self.review.other_start, self.other_start), (self.review.next_one, self.next_to_check),
                 (self.review.all_right, self.all_are_right), (self.review.all_back, self.put_all_back)):
             signal.connect(action)
+        self.ears = EarsBar()
+        for signal, action in (
+                (self.ears.named, self.chapter_heard), (self.ears.skipped, self.skip_pause), (self.ears.again, self._play_pause),
+                (self.ears.before, self.pause_back), (self.ears.played, self.play), (self.ears.stopped, self.end_round),
+                (self.ears.shortest_changed, self._other_pauses)):
+            signal.connect(action)
 
         self.words, handle = TranscriptBar(), Handle()
         self._set_words_height(int(widgets.load(WORDS_HEIGHT, self.words.height())))
@@ -317,6 +326,7 @@ class ChapterEditor(QWidget):
         self.player.addWidget(self.bar)
         self.player.addWidget(self.close_up)
         self.player.addWidget(self.review)
+        self.player.addWidget(self.ears)
         self.player.addLayout(words)
         self.reading = ProgressBar(12)          # while the whole book is read
         self.reading.setFixedWidth(160)
@@ -730,15 +740,11 @@ class ChapterEditor(QWidget):
         if self.pauses is not None:
             self._look_inside(row)
             return
-        tools = self.tools
 
-        def then(found, problem):
-            if problem:
-                self._failed(f"The pauses could not be found. {problem}")
-                return
+        def then(found):
             self._know(found)
             self._look_inside(row)
-        self._begin(lambda stopped, progress: kept_pauses.of(self.book, tools.until(stopped), progress), then)
+        self._begin(lambda tools, progress: kept_pauses.of(self.book, tools, progress), then)
 
     def _look_inside(self, row):
         self.stop_playing()
@@ -875,9 +881,9 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book has, from a site or a model. The recording may leave some out, so they can be changed."""
+        """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.printed, self)
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region)
         if not dialog.exec():
             return
         found = dialog.chosen()
@@ -1044,6 +1050,92 @@ class ChapterEditor(QWidget):
             self.near.all(found)
             self.logged.emit(f"{len(found)} pauses in the whole book", True)
 
+    # ---- finding chapters with your own ears
+
+    def listen_yourself(self):
+        """Goes through the longer pauses with the user, who says where a chapter starts."""
+        if self.pauses is None:
+            def then(found):
+                self._know(found)
+                self.listen_yourself()
+            self._begin(lambda tools, progress: kept_pauses.of(self.book, tools, progress), then)
+            return
+        self.round = ears.Round(self.pauses, self.duration, kept_pauses.skipped(self.book))
+        if not self.round.pauses:
+            self.round = None
+            self._draw("This book has no pauses to go through.")
+            return
+        if not self.chapters:
+            self.show_chapters([(0, "Opening")], what="new chapter")
+        self.ears.show_shortest(self.round.shortest, SHORT_PAUSE, max(pause.length for pause in self.round.pauses))
+        self._next_pause()
+
+    def _next_pause(self):
+        if self.round.go_on(self.chapters):
+            self._play_pause()
+        else:
+            self.end_round("That was the last pause. With a lower number at “Pauses from”, it also stops at shorter ones. "
+                           "Choose Find by listening… again for that." if self.round.shortest > SHORT_PAUSE else
+                           "That was the last pause.")
+
+    def _play_pause(self):
+        """What comes after the pause. It plays on until somebody decides."""
+        self.go_to(self.round.at.mark, show_start=True)
+        if not self.sound.playing and self.tools is not None:
+            self._play(self.round.at.mark)
+        self._show_round()
+
+    def _show_round(self):
+        going = self.round
+        if not going or not going.at:
+            return
+        places, left, row = going.places, len(going.left(self.chapters)), going.row_at(self.chapters)
+        number = sum(pause.mark <= going.at.mark for pause in places)
+        self.ears.show_place(
+            going.at.mark, f"Pause {number} of {len(places)}, at {clock(going.at.mark)}, {going.at.length:.1f} seconds long. "
+            f"{left} left.", ears.next_name(self.chapters, going.at.mark), None if row is None else self.chapters[row][1],
+            number <= 1, not self.work.busy)
+
+    def chapter_heard(self, typed):
+        going = self.round
+        place, row = going.at.mark, going.row_at(self.chapters)
+        name = ears.full_name(typed, usual := ears.next_name(self.chapters, place)) or usual
+        going.keep()
+        if row is not None:
+            if name != self.chapters[row][1]:
+                self._rename(row, name)
+        else:
+            self.show_chapters(sorted([*self.chapters, (round(place, 3), name)]), what="new chapter")
+        self._next_pause()
+
+    def skip_pause(self):
+        going = self.round
+        if (row := going.row_at(self.chapters)) is not None:
+            self.remove([row])
+        going.skip()
+        self._next_pause()
+
+    def pause_back(self):
+        if self.round.go_back():
+            self._play_pause()
+
+    def _other_pauses(self, shortest):
+        self.round.shortest = shortest
+        if self.round.at not in self.round.places:
+            self._next_pause()
+        else:
+            self._show_round()
+
+    def end_round(self, say=""):
+        if self.round is None:
+            return
+        kept_pauses.skip(self.book, self.round.skipped)
+        self.round = None
+        self.ears.end()
+        self.stop_playing()
+        self.setFocus()
+        self._draw(say or "Stopped. Find by listening… goes on from here.")
+
     # ---- chapters to look at
 
     def _moved_rows(self):
@@ -1072,6 +1164,10 @@ class ChapterEditor(QWidget):
         return row if counts(row) else -1
 
     def _show_review(self):
+        if self.round:
+            self.review.show_chapter("", False, False, False, 0, False, False)
+            self._show_round()
+            return
         row, moved, waiting = self._checked_row(), self._moved_rows(), self._to_check()
         text, others = "", len([other for other in waiting if other != row])
         if row >= 0:
@@ -1229,6 +1325,8 @@ class ChapterEditor(QWidget):
 
     def stop(self):
         """The window closes, or shows another book."""
+        if self.round:
+            kept_pauses.skip(self.book, self.round.skipped)
         self.hearing_clock.stop()
         for work in (self.work, self.looking, self.hearing, self.seeking, self.checking):
             work.stop()
@@ -1514,6 +1612,10 @@ class ChapterEditor(QWidget):
         self.logged.emit(f"Transcribing around {time_text(sum(around) / 2)} with {name}", True)
 
     def _name_from_words(self, text, adding):
+        if self.round:
+            self.ears.name.setText(f"{self.ears.name.text()} {text}".strip() if adding else text)
+            self.ears.name.setFocus()
+            return
         row = self._shown
         if row >= 0:
             name = self.chapters[row][1]
@@ -1634,10 +1736,14 @@ class ChapterEditor(QWidget):
 
     def find_by_listening(self):
         self.finish()
+        self.end_round()
         self.stop_playing()
         dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters)
         found = dialog.exec()
         self._know(dialog.pauses)
+        if found and dialog.by_ear:
+            self.listen_yourself()
+            return
         if self.transcript.add_heard(self.heard, self.pauses or ()):
             transcripts.save(self.book, self.transcript)
         self._show_player()
@@ -1658,3 +1764,5 @@ class ChapterEditor(QWidget):
                 say += f" The right ones are locked now, so {FIT} leaves them alone."
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,
                                what="chapters found by listening", was={})
+            if self.doubtful:
+                self._go_to_chapter(self._to_check()[0])

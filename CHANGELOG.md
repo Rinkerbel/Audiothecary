@@ -29,7 +29,9 @@ The text under a version becomes the text of its release on GitHub.
   of a detail and its whole text.
 - **The chapters of the selected book are shown as a strip,** each as wide as it is long. Very short ones stay wide
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
-- The covers in the list are there at once at the next start. The app keeps small copies of them in its data folder, for
+- **Converting uses the pauses that are known already.** A long book is encoded in several parts, which are cut in pauses. If you
+  snapped its chapters to pauses or let the app listen to it before, it does not look for them again.
+- The covers in the list are there at once at the next start, and no longer appear one by one. The app keeps small copies of them in its data folder, for
   the books in the list.
 - **The data folder stays much smaller.** Each cover is kept only once, exactly as it was, and its space is free again when you
   choose another one. Your library moves to this by itself at the next start.
@@ -41,6 +43,7 @@ The text under a version becomes the text of its release on GitHub.
 - No small white window flashes any more when **Fill in from files** and a few other windows open.
 - There is one bar for the progress of everything, only while there is work. Each book has its own in the list, with
   its parts.
+- What moves no longer stutters while books are converted, above all in the library view with many books.
 - **Stop works at once in every step,** also while the app reads or measures a file, looks for quiet moments,
   joins the parts, writes the tags or checks the result. The same goes for closing the window. Only putting a
   finished book in its place is not interrupted.
@@ -116,8 +119,8 @@ The text under a version becomes the text of its release on GitHub.
   its pauses.
 - A click on the name of the selected chapter edits it.
 - **Edit as text…** has all names in one text, with a line for each chapter.
-- **Look online…** finds the names of the chapters on Open Library, or lets a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter
-  search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
+- **Look online…** finds the names of the chapters on every site that has them, such as Audnexus, AudioSilo and Open Library, or on those that
+  you choose. It can also let a model of Google Gemini, OpenAI, Claude, Groq or OpenRouter search the web for them, with your own key. The pages that it used are beside the names, so you can check them first. Without
   a key, it asks Google or a chatbot in your browser, and takes the list that you copy there.
 - **Names from an e-book,** and chapters from cue sheets, CSV and JSON files, or from another copy of the book.
 - **Find by listening…** makes chapters where the reader says something like "Chapter 5". It works on your own
@@ -153,10 +156,24 @@ The text under a version becomes the text of its release on GitHub.
   books at once, **Look at the places…** opens the list of one of them.
 - **Look for a missing chapter in it…** in the menu of a chapter in the tag editor shows every place with a pause in it, with what
   was heard there. Tick one, and it becomes a chapter. It can also listen in more places of only that part.
+- **Bring your own ears.** **Your own ears, free (BYOE)** under **Listen with** needs no speech model: the tag editor plays what comes
+  after each long pause, and you write down the chapter or skip it. Enter goes to the next one, and a number alone
+  becomes "Chapter 5". If you stop halfway, it goes on from there the next time.
 - **Keep the starts, and only listen for the names** is a new choice under **What to do** in the window for listening, for books whose
   chapters are called "Track 01".
 - **An e-book also helps if the reader announces nothing.** When you match with the names in an EPUB file, a chapter is also
   known by its first words. An epilogue after a short pause near the end of the book is found more often.
+- **What was heard is kept while the app listens.** If the app or the computer stops halfway, start it again with the same model and it
+  goes on from there. The same goes for closing the window.
+- **Chapters can start before or after a jingle,** the same for the whole book: **If there is a jingle, start** is under **More options**.
+- **The language of a book is worked out once.** If a book has no language and you choose none, Whisper used to guess it again for
+  every short piece, and not always the same one. Now some pieces decide it for the whole book.
+- **A last chapter that was missed is looked for,** also if it begins long before the end of the book.
+- **If you stop halfway, the chapters that were found until then can be used,** for one book and for several.
+- **After listening to several books, there is a list of the places to look at.** A double click opens that chapter in the chapter
+  editor. A title that was left out, or that may be the first sentence of the chapter, is now in it too.
+- The window no longer stands still at the end of a round, or after listening to a long book.
+- **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
 - **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as

@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
 
 from converter.books.fields import default_fields
+from converter.books import settings
 from converter.online import combine, lookup, source_files
 from converter.online.combine import Several, same_edition
 from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
@@ -629,7 +630,7 @@ def test_names_of_the_printed_book(window, monkeypatch):
     mine.chapters = [(0, "1"), (1000, "2")]
     dialog = NamesOnline(mine, [Paper()], window)
     wait(lambda: dialog.lists)
-    assert dialog.chosen().about == "Right" and "2 chapters: Right" in dialog.editions.item(0).text()
+    assert dialog.chosen().about == "Right" and "2 chapters from Paper: Right" in dialog.editions.item(0).text()
     dialog.reject()
     editor = ChapterEditor(mine, None, [Paper(), Site("One")])
 
@@ -641,6 +642,52 @@ def test_names_of_the_printed_book(window, monkeypatch):
     assert "Paper" in editor.online_button.toolTip()
     editor.online_button.click()
     assert [name for _, name in editor.chapters] == ["One", "Two"]
+
+
+def test_names_of_a_recording(window, monkeypatch):
+    """Those of the audiobook sites are there too, and the user can choose which sites to ask."""
+    monkeypatch.setattr(settings, "store", window.store)
+    mine, theirs = book(), lookup.ChapterList([0, 1000], ["The Lamp", ""], length=600 * 60)
+    mine.chapters = [(0, "1"), (1000, "2")]
+    audio = Site("Audio", (600, TALE), (600, {**TALE, "title": "Another Thing"}), chapters=theirs)
+    slow = Site("Slow", (600, TALE), wait=30, chapters=theirs)
+    dialog = NamesOnline(mine, [Paper(), audio, slow], window)
+    wait(lambda: len(dialog.said) == 2)
+    assert "Searching Slow…" in dialog.about_sites.text() and dialog.go.text() == "Stop" and dialog.progress.isVisibleTo(dialog)
+    assert dialog.which.text() == "3 of 3" and "Audio: 1 found." in dialog.about_sites.text()
+    found = next(one for one in dialog.lists if one.site == "Audio")
+    assert found.names == ["The Lamp", "Chapter 2"] and found.about == "The Tale, read by R Eader, 10 h"
+    assert found.starts == [0, 1000]
+    dialog.go.click()
+    assert dialog.about_sites.text().startswith("Stopped.") and not dialog.progress.isVisibleTo(dialog)
+    dialog.which.boxes["Slow"].setChecked(False)
+    dialog.which.boxes["Paper"].setChecked(False)
+    assert not dialog.which.boxes["Audio"].isEnabled()
+    dialog.which.finish()
+    wait(lambda: not dialog.waiting)
+    assert [one.site for one in dialog.lists] == ["Audio"] and list(dialog.said) == ["Audio"]
+    dialog.reject()
+    again = NamesOnline(mine, [Paper(), audio, slow], window)
+    assert list(again.sites.sources) == ["Audio"]
+    again.title.setText("Another Thing")        # what is typed counts, and not the tags
+    again.search()
+    wait(lambda: not again.waiting and again.lists)
+    assert [one.about.partition(",")[0] for one in again.lists] == ["Another Thing"]
+    again.reject()
+
+
+def test_open_library_with_less_words():
+    asked = []
+
+    class Web:
+        def json(self, address, **query):
+            asked.append((query.get("title"), query.get("author")))
+            if address.endswith("editions.json"):
+                return {"entries": [edition("One", "Two", "Three")]}
+            return {"docs": [{"key": "/works/OL1W", "author_name": ["Tolkien"]}] if "author" not in query else []}
+    lists = openlibrary.source.names("The Hobbit: A Tale", "R Eader, B", Web())
+    assert asked[:3] == [("The Hobbit: A Tale", "R Eader"), ("The Hobbit", "R Eader"), ("The Hobbit: A Tale", None)]
+    assert lists[0].about == "The Hobbit, by Tolkien, Mariner"
 
 
 def test_choosing_the_sites_to_combine(window):

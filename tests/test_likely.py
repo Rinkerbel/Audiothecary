@@ -211,6 +211,24 @@ def test_a_name_that_is_not_heard_stays():
     assert not result.chapters and "No other names" in result.note
 
 
+def test_a_title_that_only_a_short_piece_has():
+    """The model leaves out some titles in the long piece, and gives the sentence after it."""
+    reader = Reader(["The Harbour", "A letter from home", "The very long way back to the old harbour town"])
+    starts, whole = [start for start in reader.texts if start], reader.hear
+
+    def hear(spots, progress):
+        return ["If there are no boats, I will have to make them. The day" if spot.length == WITH_TITLE and spot.mark in starts[:2] else said
+                for spot, said in zip(spots, whole(spots, progress))]
+    result = names_at(reader.pauses, reader.duration, [(start, "Track 1") for start in starts], hear)
+    assert [name for _, name in result.chapters] == ["The Harbour", "A letter from home",
+                                                     "The very long way back to the old harbour town"] and not result.doubtful
+
+
+def test_a_short_sentence_is_better_than_a_track_number():
+    result = names_at([], 5000, [(100, "Track 1"), (900, "Track 2")], lambda spots, _: ["I want ink. The day was" for _ in spots])
+    assert [name for _, name in result.chapters] == ["I want ink"] * 2 and list(result.doubtful) == [100, 900]
+
+
 # ---------------------------------------------------------------- a missing chapter
 
 class Listener:
@@ -239,11 +257,12 @@ def test_a_missing_chapter_from_what_was_heard(window, tmp_path, monkeypatch):  
 
     def use(dialog):
         seen.append([place.name for place in dialog.list.places])
-        assert not dialog.use.isEnabled()
+        assert not dialog.use.isEnabled() and dialog.list.table.currentRow() == 0
         dialog.listen()
         wait(lambda: not dialog.work.busy, 20)
         seen.append([place.name for place in dialog.list.places])
         row = seen[-1].index("Chapter 3")
+        assert dialog.list.table.currentRow() == row and dialog.more.parent() is dialog.list
         dialog.list.table.item(row, TICK).setCheckState(Qt.Checked)
         assert dialog.use.text() == "Add 1 chapter"
         return True

@@ -31,8 +31,8 @@ from converter import FRESH, NEWEST, NOTE, ROOT, journal
 from converter.audio import chapter_words, engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
-    book_list, checks, clean_up, copying, data_folder, fill, kept_pauses, naming, phone, renaming, settings, suggestions,
-    transcripts,
+    book_list, checks, clean_up, copying, data_folder, fill, kept_heard, kept_pauses, naming, phone, renaming, settings,
+    suggestions, transcripts,
 )
 from converter.books.book_list import ListStore
 from converter.books.edits import EditStore
@@ -185,7 +185,7 @@ class Window(QMainWindow):
         self.sources = folder / "sources"
         lookup.Kept.folder, check_window.folder = folder / "lookup-cache", folder / "check-window"
         listen_dialog.folder, transcripts.folder = folder / "speech", folder / "transcripts"
-        kept_pauses.folder = folder / "pauses"
+        kept_pauses.folder, kept_heard.folder = folder / "pauses", folder / "heard"
         self.words_wrong = chapter_words.load(folder / "chapter words.json")
         pictures = Pictures(folder)         # one for both, because each knows what it uses
         self.edits, self.made, self.library = EditStore(folder, pictures), MadeStore(folder), Library(folder, pictures)
@@ -249,7 +249,9 @@ class Window(QMainWindow):
         self.signals.book_read.connect(self._book_read)
         self.signals.read_failed.connect(self._read_failed)
         self.signals.reading_done.connect(self._reading_done)
-        self.signals.progress.connect(self._progress)
+        self.signals.progress.connect(self._heard_progress)
+        # Every part of a book tells how far it is, twice a second. All of that together is enough a few times a second.
+        self.heard, self.telling = {}, QTimer(self, singleShot=True, interval=150, timeout=self._tell_progress)
         self.signals.finished.connect(self._finished)
         self.signals.stage.connect(self._show_stage)
         self.signals.replaced.connect(self._replaced)
@@ -3041,7 +3043,7 @@ class Window(QMainWindow):
                                    lambda parts: self.signals.progress.emit(row, parts),
                                    self.stop, engine.count_parts(length, processes) if split else 1,
                                    parts_pool, log, turns[number + 1].set,
-                                   self.debugging.is_set, stage, row.copied == target)
+                                   self.debugging.is_set, stage, row.copied == target, kept_pauses.load(row.book) or ())
                     if row.copied and row.copied != target:
                         log(f"The copy that only has the tags is still there: {row.copied}")
                 cover_size = row.book.cover_size
@@ -3117,11 +3119,22 @@ class Window(QMainWindow):
 
     def _show_stage(self, row, stage):
         if row.status not in (*FINISHED, "Failed", "Stopped"):
+            self.heard.pop(row, None)       # this is newer
             row.status, row.detail = stage, ""
             self.model.refresh(row)
             if self.table.selected_rows() == [row]:
                 self.info.show_status(row)
             self._show_progress()
+
+    def _heard_progress(self, row, parts):
+        self.heard[row] = parts
+        if not self.telling.isActive():
+            self.telling.start()
+
+    def _tell_progress(self):
+        heard, self.heard = self.heard, {}
+        for row, parts in heard.items():
+            self._progress(row, parts)
 
     def _progress(self, row, parts):
         if row.status in ("Done", "Failed", "Stopped"):
@@ -3269,6 +3282,7 @@ class Window(QMainWindow):
             detail += (" The app cannot change files on the phone or media device." if copy_of[1] else
                        f" The app cannot change the file where it came from, a {PHONE[False]}.")
             detail += " Copy this one back when you are done."
+        self.heard.pop(row, None)
         row.status, row.detail = status, detail
         if status in (*FINISHED, "Failed", MISSING) or self.updating:
             row.seconds, row.parts = self._work(row), None
@@ -3421,6 +3435,9 @@ def main():
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
     garbage.start(app)
+    # Only one thread of Python runs at a time. While one works in the background, the window has to ask for its turn many times
+    # for every picture, and usually waits 5 ms or more each time. Then everything that moves stutters.
+    sys.setswitchinterval(0.0002)
     try:
         store, notes = open_store()
     except OSError as error:
