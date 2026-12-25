@@ -15,7 +15,7 @@ from converter.audio import engine
 from converter.books import book_list
 from converter.window import app
 from converter.window.table import MISSING, RED
-from test_app import cell, drop, finish, wait, window     # noqa: F401  (a fixture)
+from test_app import cell, delete, drop, finish, wait, window     # noqa: F401  (a fixture)
 from test_engine import cover, ffmpeg, m4b                         # noqa: F401  (a fixture)
 from test_join_window import split_book
 
@@ -132,7 +132,7 @@ def test_looking_when_the_window_is_used_again(window, m4b, tmp_path):
 def test_a_file_that_goes_away_before_converting(window, m4b, tmp_path):
     one, two = files(tmp_path / "in", m4b, "a.m4b", "b.m4b")
     drop(window, tmp_path / "in")
-    one.unlink()
+    delete(one)
     window.start_button.click()
     assert sorted(finish(window)) == ["Done", MISSING]
     assert "1 of 2 books" in window.left.text() and "1 book was left out" in window.left.text()

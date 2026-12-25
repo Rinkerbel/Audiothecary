@@ -46,6 +46,17 @@ def window(tmp_path):
     qt.processEvents()
 
 
+def delete(path):
+    """Windows refuses it as long as the app reads the cover, which it does in the background."""
+    def gone():
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:
+            return False
+        return True
+    wait(gone)
+
+
 def wait(ready, seconds=60):
     end = time.monotonic() + seconds
     while not ready():
@@ -181,7 +192,7 @@ def test_menu_entries_that_would_change_nothing(window, m4b, tmp_path):
 
     window.table.selectRow(0)
     assert entry("Show in").isEnabled()
-    window.table.selected_rows()[0].book.path.unlink()
+    delete(window.table.selected_rows()[0].book.path)
     window.check_files()
     wait(lambda: not window.checking)
     assert not entry("Show in").isEnabled()
