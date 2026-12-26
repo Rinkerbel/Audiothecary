@@ -4,10 +4,7 @@ Audiothecary converts audiobooks to small files, and puts their tags, covers and
 
 **[Download](../../releases/latest)** · **[Wiki](../../wiki)** · **[What is new](CHANGELOG.md)**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
-  <img src="docs/library-light.png" alt="The main window, with books in groups by series">
-</picture>
+![Short moving pictures of the app: a cover is found, a chapter snaps to a pause, typing errors are fixed and books get smaller](docs/readme.webp)
 
 ## What it does
 
@@ -18,6 +15,11 @@ Audiothecary converts audiobooks to small files, and puts their tags, covers and
 | **Fix the chapters** | Shows the pauses and the words of the reader, so that every chapter starts in the right place. |
 | **Find the chapters** | Listens for the reader to say "Chapter 5", on your own computer or online. |
 | **Do a whole series** | Looks up, joins and checks many books in one go. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
+  <img src="docs/library-light.png" alt="The main window, with books in groups by series">
+</picture>
 
 Your originals stay as they are, unless you choose to replace them. Every new file is compared with its original.
 
@@ -56,6 +58,7 @@ The app itself does not need AI. Only finding chapters by listening and asking a
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and [Silero VAD](https://github.com/snakers4/silero-vad), which make that possible on your own computer
 - [Voice](https://github.com/PaulWoitaschek/Voice), the audiobook player that this app began for
 - the providers of the book data in [sources](sources)
+- the volunteers of [LibriVox](https://librivox.org), whose recordings are the books in the pictures
 
 ## License
 
