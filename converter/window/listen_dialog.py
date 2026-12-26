@@ -389,13 +389,14 @@ class OwnEars:
 
 
 class _Form(QGridLayout):
-    """Names, fields and the buttons that belong to some of them. Every column is always as wide as its widest part, also if
-    that is hidden, so all fields begin and end at the same place whatever is chosen."""
+    """Names, fields and the buttons that belong to some of them. A field without a button goes on to the right edge. Every
+    column is always as wide as its widest part, also if that is hidden, so no field changes its length with what is chosen."""
     NAME, FIELD, BUTTON = range(3)
 
     def __init__(self):
         super().__init__()
         self.rows = {}              # {field: all that is shown and hidden with it}
+        self.taken = 0              # the first row that has no button of a row above beside it
         self.next = 0               # Not rowCount(), which also counts the second row of a high button
         self.setColumnStretch(self.FIELD, 1)
 
@@ -404,9 +405,10 @@ class _Form(QGridLayout):
         row, label = self.next, QLabel(name, buddy=field)
         self.next += 1
         self.addWidget(label, row, self.NAME)
-        self.addWidget(field, row, self.FIELD)
         if button:
             self.addWidget(button, row, self.BUTTON, high, 1)
+            self.taken = row + high
+        self.addWidget(field, row, self.FIELD, 1, 1 if row < self.taken else 2)
         self.rows[field] = [part for part in (label, field, button) if part]
         for column, part in ((self.NAME, label), (self.BUTTON, button)):
             if part:

@@ -1270,16 +1270,22 @@ def test_the_choices_are_always_as_long(listener):
     dialog.names.insertItem(1, "Match with the 24 names in " + "a very long name of a file " * 9, ["One"] * 24)
     dialog.names.setCurrentIndex(1)
     dialog.show()
-    seen = set()
+    seen = {}
     for place in range(dialog.where.count()):
         dialog.where.setCurrentIndex(place)
         for _ in range(2):
             if not dialog.by_ear:
                 dialog.more.click()
             QTest.qWait(1)
-            seen |= {(field.x(), field.width()) for field in dialog.form.rows
-                     if isinstance(field, (QComboBox, QLineEdit)) and field.isVisible()}
-    assert len(seen) == 1, seen
+            for field in dialog.form.rows:
+                if isinstance(field, (QComboBox, QLineEdit)) and field.isVisible():
+                    seen.setdefault(field, set()).add((field.x(), field.width()))
+    assert len({place for places in seen.values() for place, _ in places}) == 1
+    assert all(len(places) == 1 for places in seen.values()), seen
+    # Those without a button go on above it, to the edge of the window.
+    (_, long), (_, short) = *seen[dialog.where], *seen[dialog.local_model]
+    assert seen[dialog.what] == seen[dialog.jingle] == seen[dialog.where] and seen[dialog.runs_on] == seen[dialog.local_model]
+    assert long > short + dialog.manage.width()
 
 
 @pytest.mark.parametrize("seconds, most, text", [
