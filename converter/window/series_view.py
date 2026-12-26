@@ -658,7 +658,7 @@ class SeriesView(QAbstractScrollArea):
         while len(wanted) > 1 and self._most(wanted, rect.width()) < min(50, max(wanted)):
             wanted.pop()
         most = self._most(wanted, rect.width())
-        if most < 10:
+        if most < min(10, max(wanted, default=0)):      # a name can also be one letter
             return
         for (kind, name), wide in zip(people, wanted):
             wide = min(wide, most)

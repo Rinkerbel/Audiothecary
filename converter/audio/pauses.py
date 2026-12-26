@@ -6,7 +6,7 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, processors
+from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, levels_of, processors
 
 # Speech is still clear in this, and it is quick to go through. The hiss of old tapes is mostly gone.
 RATE, STEP = 2000, 40       # samples a second, and samples that are looked at together
@@ -69,7 +69,7 @@ def clip(book, start, end, tools):
 
 
 def loudness(samples):
-    return [sum(map(abs, samples[i:i + STEP])) / STEP for i in range(0, len(samples) - STEP + 1, STEP)]
+    return [level / STEP for level in levels_of(samples, STEP)]
 
 
 def quiet_below(levels):

@@ -153,6 +153,8 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          # In a release, unlike in a file, the end of a line in the middle of a sentence would be shown.
+          perl -0pi -e 's/\n  (?=\S)/ /g' notes.md
           chmod +x dist/audiothecary
           python3 tools/pack_sources.py
           zip -qr dist/licenses.zip LICENSE licenses

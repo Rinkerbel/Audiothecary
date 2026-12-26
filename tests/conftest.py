@@ -120,9 +120,9 @@ def no_waiting_windows(monkeypatch):
             (QFileDialog, "getOpenFileName", ("", "")), (QFileDialog, "getOpenFileNames", ([], "")),
             (QFileDialog, "getSaveFileName", ("", "")), (QFileDialog, "getExistingDirectory", "")):
         monkeypatch.setattr(kind, name, instead_of(f"{kind.__name__}.{name}", answer))
-    for name in "question", "warning", "information":
-        usual = QMessageBox.No if name == "question" else QMessageBox.Ok
-        monkeypatch.setattr(widgets.MessageBox, name, instead_of(name, usual))
+    # Not question() and the others themselves, so that a call with something missing fails here too.
+    monkeypatch.setattr(widgets.MessageBox, "_show", lambda icon, parent, title, text, buttons, default=None: instead_of(
+        icon.name.lower(), QMessageBox.No if icon == QMessageBox.Question else QMessageBox.Ok)(parent, title, text))
     yield
     if opened:
         pytest.fail("A window waited for an answer:\n" + "\n".join(opened))
