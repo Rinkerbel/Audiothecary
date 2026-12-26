@@ -1386,14 +1386,16 @@ def copy_problems(book, path, tools):
     result, problems = read_book(path, tools), []
     if problem := _other_sound(book, path, tools):
         problems.append(problem)
+    file = MP4(path) if _kind(path) == "mp4" else OggOpus(path)
 
     def plain(tags, name):
         values = tags.get(name, [])
         return " ".join("; ".join(split_genres(values) if name == "GENRE" else values).split())
-    # What follows from the other tags is filled in, and may be there without being in the book.
-    want, there = _join_date(book.tags), _join_date(result.tags)
+    # Reading a book leaves out what follows from its other tags, so that comes from the file itself. A copy without
+    # edits can lack it, because then nothing is written.
+    want, there = _join_date(_tags_to_save(book)), _join_date({**result.tags, **_tags_in(file)})
     lost = [name for name in {**want, **there} if plain(there, name) != plain(want, name)
-            and (name in want or name not in _derived(want))]
+            and (name in there or name in book.tags)]
     if lost:
         problems.append("tags differ (" + ", ".join(sorted(lost)) + ")")
     if read_cover(book, tools) != read_cover(result, tools):
@@ -1450,6 +1452,21 @@ def can_hold_tags(book):
     return not book.files and _kind(book.path) != "other"
 
 
+def _tags_in(file):
+    """The tags of an open file, with those that are left out when a book is read."""
+    return _mp4_to_names(file.tags) if isinstance(file, MP4) else _keep({k.upper(): list(v) for k, v in file.items()})
+
+
+def _tags_to_save(book):
+    """The tags of a book with its edits, and with what follows from them. A value that followed before still does."""
+    before = book.original_tags()
+    others = {name: {n: v for n, v in before.items() if n != name} for name in before}
+    tags = {name: values if values == before.get(name) else _plain_lines({name: values})[name]
+            for name, values in book.tags.items()
+            if values != before.get(name) or _derived(others[name]).get(name) != values}
+    return {**tags, **_derived(tags)}
+
+
 def save_tags(book, tools):
     """Write the edits into the file of the book itself, like a tag editor. The sound stays as it is.
 
@@ -1461,14 +1478,9 @@ def save_tags(book, tools):
         file.add_tags()
     before = book.original_tags()
     if book.tags != before:
-        raw = _mp4_to_names(file.tags) if mp4 else _keep({k.upper(): list(v) for k, v in file.items()})
+        raw = _tags_in(file)
         maker = file.tags.get("\xa9too") if mp4 else file.get("ENCODER")
-        # A value that followed from the other tags still does.
-        others = {name: {n: v for n, v in before.items() if n != name} for name in before}
-        tags = {name: values if values == before.get(name) else _plain_lines({name: values})[name]
-                for name, values in book.tags.items()
-                if values != before.get(name) or _derived(others[name]).get(name) != values}
-        tags.update(_derived(tags))
+        tags = _tags_to_save(book)
         if maker in MAKERS or book.get("DATE") != replace(book, tags=before).get("DATE"):
             tags = _split_date(tags)
         for name in {**raw, **before, **book.tags, **tags}:

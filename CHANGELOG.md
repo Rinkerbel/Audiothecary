@@ -81,6 +81,8 @@
 
 ### 🐛 Fixes
 
+- **Update files** no longer fails with "tags differ (ALBUMARTIST)" when it makes a copy of a book from another program
+  whose album artist is the same as its author.
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

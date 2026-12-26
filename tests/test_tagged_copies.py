@@ -4,6 +4,8 @@ import shutil
 from collections import namedtuple
 
 import pytest
+from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
 from PySide6.QtCore import QSettings
 
 from converter.audio import engine
@@ -94,6 +96,38 @@ def test_a_copy_of_every_kind(own, cover, tmp_path, change):  # noqa: F811
             engine.copy_with_tags(book, target, TOOLS)
         engine.copy_with_tags(book, target, TOOLS, own=True)
         assert not read_book(target, TOOLS).narrator and facts(own.parent) == before
+
+
+def write(path, **tags):
+    """Put tags into a file as another program would. A value of None removes the tag."""
+    file = OggOpus(path) if path.suffix == ".opus" else MP4(path)
+    for name, value in tags.items():
+        key = name if path.suffix == ".opus" else {"ALBUMARTIST": "aART", "ALBUMSORT": "soal"}[name]
+        file.pop(key, None)
+        if value:
+            file[key] = [value]
+    file.save()
+
+
+@pytest.mark.parametrize("there", [None, "A B", "C D"])
+@pytest.mark.parametrize("edits", [
+    {"GENRE": "Z"}, {"series": "S", "part": "2"}, {"author": "E F", "series": "S", "part": "2"}, {"author": "E F"},
+    {"ALBUMARTIST": "G H", "series": "S", "part": "2"}, {"ALBUMARTIST": "", "series": "S", "part": "2"}])
+def test_an_album_artist_from_another_program(own, tmp_path, there, edits):  # noqa: F811
+    write(own, ALBUMARTIST=there)
+    before, book, target = facts(own.parent), read_book(own, TOOLS), tmp_path / "out" / own.name
+    for name, text in edits.items():
+        book.set(name, text)
+    engine.copy_with_tags(book, target, TOOLS)
+    assert not engine.copy_problems(book, target, TOOLS) and facts(own.parent) == before
+    wanted = edits.get("ALBUMARTIST") or (there if there == "C D" and "ALBUMARTIST" not in edits else book.author)
+    file = OggOpus(target) if own.suffix == ".opus" else MP4(target)
+    assert file["ALBUMARTIST" if own.suffix == ".opus" else "aART"] == [wanted]
+    # The check looks at what is in the file, so it sees any other album artist, and one that the book had and is gone.
+    write(target, ALBUMARTIST="Somebody")
+    assert engine.copy_problems(book, target, TOOLS) == ["tags differ (ALBUMARTIST)"]
+    write(target, ALBUMARTIST=None)
+    assert engine.copy_problems(book, target, TOOLS) == ["tags differ (ALBUMARTIST)"] * ("ALBUMARTIST" in book.tags)
 
 
 def test_nothing_is_left_if_it_does_not_work(own, tmp_path, monkeypatch):  # noqa: F811
