@@ -251,6 +251,7 @@ class Window(QMainWindow):
         self.signals.reading_done.connect(self._reading_done)
         self.signals.progress.connect(self._heard_progress)
         # Every part of a book tells how far it is, twice a second. All of that together is enough a few times a second.
+        self.looked_at = set()      # books of the job whose tags were compared or written
         self.heard, self.telling = {}, QTimer(self, singleShot=True, interval=150, timeout=self._tell_progress)
         self.signals.finished.connect(self._finished)
         self.signals.stage.connect(self._show_stage)
@@ -2764,7 +2765,7 @@ class Window(QMainWindow):
         if not update and not targets and any(row.status != MISSING for row in rows):
             MessageBox.information(self, NAME, "Choose an output folder first.")
             return
-        self.job, self.left_out, self.updating = [], 0, update
+        self.job, self.left_out, self.updating, self.looked_at = [], 0, update, set()
         self.not_converted = self.no_edits = 0
         # copying has the books whose tags go into a copy, and whether there is one already.
         self.outcome, self.renames, self.own_files, self.copying, self.new_places = {}, renames or {}, set(), {}, {}
@@ -2791,7 +2792,10 @@ class Window(QMainWindow):
                 if target:
                     self.outcome[row] = row.status
                     row.seconds, row.started, row.parts, row.share = 0, 0, None, 0
-                    row.status, row.detail = "Waiting", ""
+                    # The others are only compared, which is quick, so the list does not show them as work.
+                    name = self.renames.get(row)
+                    if row.status not in FINISHED or row.has_unsaved_edits() or name and (name.moves or name.why):
+                        row.status, row.detail = "Waiting", ""
                     self.job.append((row, target, True))
                 elif engine.can_hold_tags(row.book):
                     self.no_edits += 1
@@ -3010,7 +3014,8 @@ class Window(QMainWindow):
                 if update:
                     stage(engine.CHECKING)
                     try:
-                        needed = engine.needs_update(row.book, target, can_stop)
+                        same_times = self.written.same_times(row.book, target)
+                        needed = engine.needs_update(row.book, target, can_stop, same_times, parts_pool)
                     except engine.OtherLength as error:
                         log(f"The tags were not updated, because the {error}")
                         self.outcome[row] = OTHER
@@ -3018,6 +3023,8 @@ class Window(QMainWindow):
                             row, "Already converted" if before in FINISHED else before,
                             "The converted file has another length, so it was left alone.")
                         return
+                    if (took := time.monotonic() - began) > 2:
+                        log(f"Compared with the converted file in {engine.time_text(took)}")
                     if not needed:
                         self.outcome[row] = SAME
                         row.new_size = target.stat().st_size
@@ -3032,7 +3039,7 @@ class Window(QMainWindow):
                     try:
                         if replacing:
                             engine.copy_file(row.book.path, place, can_stop)
-                        engine.update_tags(row.book, place, can_stop)
+                        engine.update_tags(row.book, place, can_stop, update and same_times, parts_pool)
                     except BaseException:
                         if replacing:
                             place.unlink(missing_ok=True)       # the original is still there
@@ -3106,7 +3113,7 @@ class Window(QMainWindow):
 
     def _show_progress(self):
         if self.updating:
-            done = sum(row.status not in ("Waiting", engine.UPDATING) for row, _, _ in self.job)
+            done = len(self.looked_at)
             self.left.show_parts([(done, len(self.job))])
             if done:
                 self.left.setText(f"{done} of {len(self.job)} books looked at.")
@@ -3283,6 +3290,7 @@ class Window(QMainWindow):
                        f" The app cannot change the file where it came from, a {PHONE[False]}.")
             detail += " Copy this one back when you are done."
         self.heard.pop(row, None)
+        self.looked_at.add(row)
         row.status, row.detail = status, detail
         if status in (*FINISHED, "Failed", MISSING) or self.updating:
             row.seconds, row.parts = self._work(row), None

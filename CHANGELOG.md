@@ -31,6 +31,8 @@ The text under a version becomes the text of its release on GitHub.
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
 - **Converting uses the pauses that are known already.** A long book is encoded in several parts, which are cut in pauses. If you
   snapped its chapters to pauses or let the app listen to it before, it does not look for them again.
+- **Update files is quick for books that did not change,** also for those made of several files or of an MP3. It compares the tags,
+  the cover and the chapters, and only reads all of the sound again if you moved, added or removed chapters.
 - The covers in the list are there at once at the next start, and no longer appear one by one. The app keeps small copies of them in its data folder, for
   the books in the list.
 - **The data folder stays much smaller.** Each cover is kept only once, exactly as it was, and its space is free again when you
@@ -111,6 +113,7 @@ The text under a version becomes the text of its release on GitHub.
   The close-up shows the old start of a chapter that moved, with an arrow to the new one. Click it to listen there. A bar below
   it goes through the chapters that moved or have a warning sign: **It is right**, **Put it back**, or the same for all of them.
   No chapter goes to the silence at the very end of the file.
+  Where music slowly fades in or out, the pause now ends where the music begins. The pauses of each book are found once more for that.
 - **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
   all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
 - **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
@@ -156,6 +159,9 @@ The text under a version becomes the text of its release on GitHub.
   books at once, **Look at the places…** opens the list of one of them.
 - **Look for a missing chapter in it…** in the menu of a chapter in the tag editor shows every place with a pause in it, with what
   was heard there. Tick one, and it becomes a chapter. It can also listen in more places of only that part.
+- **Bring your own ears.** **Your own ears, free (BYOE)** under **Listen with** needs no speech model: the tag editor plays what comes
+  after each long pause, and you write down the chapter or skip it. Enter goes to the next one, and a number alone
+  becomes "Chapter 5". If you stop halfway, it goes on from there the next time.
 - **Keep the starts, and only listen for the names** is a new choice under **What to do** in the window for listening, for books whose
   chapters are called "Track 01".
 - **An e-book also helps if the reader announces nothing.** When you match with the names in an EPUB file, a chapter is also

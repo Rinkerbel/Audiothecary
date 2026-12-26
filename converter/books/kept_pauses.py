@@ -12,7 +12,7 @@ from converter.audio.pauses import Pause
 from converter.books.transcripts import file_name
 
 DAYS = 90           # without use, and then they are removed
-VERSION = 1         # for when pauses are found in another way
+VERSION = 2         # for when pauses are found in another way
 folder = None       # the app says where. Without one, nothing is kept
 
 
@@ -64,10 +64,21 @@ def move(old, new):
 def written(old, new):
     """The file of this book got other tags. That gives it another size, but the sound is the same."""
     if new.size != old.size and (found := load(old)) is not None:
-        save(new, found)
+        save(new, found, skipped(old))
 
 
-def save(book, found):
+def skipped(book):
+    """The places where the user heard that no chapter starts."""
+    return set() if load(book) is None else set(json.loads((folder / file_name(book)).read_text(encoding="utf-8")).get("skipped", ()))
+
+
+def skip(book, places):
+    if (found := load(book)) is not None:
+        save(book, found, places)
+
+
+def save(book, found, places=None):
+    """places are those that were skipped. Without them, those that were known already stay."""
     if folder is None or book.path is None:
         return
     try:
@@ -76,7 +87,7 @@ def save(book, found):
         new = file.with_suffix(".tmp")
         times = [round(time * 100) for pause in found for time in (pause.start, pause.end)]
         new.write_text(json.dumps({"version": VERSION, "book": str(book.path), "size": book.size, "duration": book.duration,
-                                   "pauses": times}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                                   "pauses": times, "skipped": sorted(skipped(book) if places is None else places)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(new, file)
     except OSError:
         pass            # they only have to be found again

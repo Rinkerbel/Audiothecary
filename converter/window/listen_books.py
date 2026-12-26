@@ -28,6 +28,7 @@ class ListenToBooks(ListenDialog):
 
     listened = Signal(int, object)
     HAS_LIST = True
+    FOR_ONE = False
     STOPPED = ("Stopped. The books that were done are kept until you close this window. What was heard is still there the "
                "next time, so that goes quickly then.")
 
