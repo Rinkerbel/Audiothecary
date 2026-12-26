@@ -70,7 +70,7 @@ from converter.window.taskbar import RunProgress
 from converter.window.theme import ThemeButton, follow
 from converter.window.undo_buttons import UndoButtons
 from converter.window.widgets import MessageBox, Notice, Splitter
-from converter.window.work import Message, Soon, Work, deliver
+from converter.window.work import Message, Soon, Work, ahead, deliver
 
 NAME = "Audiothecary"
 TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST else NAME
@@ -193,6 +193,8 @@ class Window(QMainWindow):
         self.written = WrittenStore(folder)
         self.offered, self.refused = [], set()      # see _look_in_library
         self.newly_read, self.just_seen, self.looking = [], [], Soon(self)
+        self.arrived = []           # books that were read and are not in the list yet, see _book_read
+        self.arriving = QTimer(self, singleShot=True, timeout=self._show_arrived)
         self.library_work = ThreadPoolExecutor(1)
         # What the window asks of the disk, each kind by itself.
         self.targets, self.starting, self.fetching = Soon(self), Soon(self), Soon(self)
@@ -963,6 +965,7 @@ class Window(QMainWindow):
 
     def _book_moved(self, old, new):
         """Everything that is known about it goes along."""
+        self._show_arrived()
         places = dict(zip(old.originals, new.originals))
         row = next((row for row in self.rows if row.book.originals == old.originals), None)
         target, copied = self.made.target(old), self.tagged.target(old)
@@ -1152,7 +1155,7 @@ class Window(QMainWindow):
 
     def _read(self, paths, output, known, tools, stop):
         """In a thread of its own. Every step in here can take long on a slow drive."""
-        found, folder, waiting, counted = 0, None, [], 0
+        found, folder, waiting, counted, one_by_one = 0, None, [], 0, threading.Lock()
         say, tools = self.signals.adding.emit, tools.until(stop)
 
         def show():
@@ -1167,6 +1170,20 @@ class Window(QMainWindow):
                 say("found", count - counted)
                 counted = count
             tools.go_on()
+
+        def read(entry):
+            """The book, the seconds and what took most of them. None if it is in the list already."""
+            path, subfolder = entry
+            tools.go_on()
+            began, took = time.monotonic(), {}
+            place = engine.real(path)
+            with one_by_one:
+                if place in known:
+                    return None
+                known.add(place)
+            took["its place"] = time.monotonic() - began
+            book = engine.read_book(path, tools, subfolder, took)
+            return book, time.monotonic() - began, max(took, key=took.get)
         books, searched = [], False
         try:
             if not output:
@@ -1177,7 +1194,8 @@ class Window(QMainWindow):
                                       lambda path: self.made.is_beside(path) or self.tagged.is_of(path))
             say("searched", None)
             searched = True
-            for path, subfolder in books:
+            # Most of the time goes into starting ffprobe, so several files at once are a lot faster.
+            for (path, _), reading in zip(books, ahead(read, books, min(4, engine.processors()))):
                 if path.parent != folder:
                     show()
                     folder = path.parent
@@ -1186,13 +1204,9 @@ class Window(QMainWindow):
                 tools.go_on()
                 say("file", path.name)
                 found += 1
-                began, took = time.monotonic(), {}
                 try:
-                    if engine.real(path) in known:
+                    if not (answer := reading.result()):
                         continue
-                    known.add(engine.real(path))
-                    took["its place"] = time.monotonic() - began
-                    book = engine.read_book(path, tools, subfolder, took)
                 except engine.Cancelled:
                     raise
                 except Exception as error:
@@ -1200,8 +1214,8 @@ class Window(QMainWindow):
                     continue
                 finally:
                     say("read", None)
-                journal.say(f"Read {path.name} in {time.monotonic() - began:.2f} s, most of it for "
-                            f"{max(took, key=took.get)}", True)
+                book, seconds, longest = answer
+                journal.say(f"Read {path.name} in {seconds:.2f} s, most of it for {longest}", True)
                 if self.joins.waits(book):
                     waiting.append(book)
                 else:
@@ -1217,18 +1231,37 @@ class Window(QMainWindow):
         self.signals.reading_done.emit(found)
 
     def _book_read(self, book):
-        # Two quick drops of the same folder are read at the same time.
-        if self._originals() & {engine.real(path) for path in book.originals}:
+        """The first one is shown at once, and the next ones in groups. Showing a book looks at the whole list, so with
+        hundreds of them the window would stand still."""
+        self.arrived.append(book)
+        if not self.arriving.isActive():
+            self._show_arrived()
+
+    def _show_arrived(self):
+        books, self.arrived = self.arrived, []
+        if not books:
             return
-        self.just_seen += self._saw([book])
-        row = Row(book)
-        self.model.add(row)
-        self.history.added(row, self.batch)
-        self.newly_read.append(book)
-        self.just_added.append(book)
-        self._refresh()
-        if len(self.rows) == 1:
-            self.table.selectRow(0)
+        began, known, was_empty = time.monotonic(), self._originals(), not self.rows
+        rows = []
+        for book in books:
+            # Two quick drops of the same folder are read at the same time.
+            places = {engine.real(path) for path in book.originals}
+            if not known & places:
+                known |= places
+                rows.append(Row(book))
+        if rows:
+            books = [row.book for row in rows]
+            self.just_seen += self._saw(books)
+            for row in rows:
+                self.model.add(row)
+                self.history.added(row, self.batch)     # it takes the place of the last row
+            self.newly_read += books
+            self.just_added += books
+            self._refresh()
+            if was_empty:
+                self.table.selectRow(0)
+        # A long list takes longer to show, and the window needs most of the time for itself.
+        self.arriving.start(max(200, round(5000 * (time.monotonic() - began))))
 
     def _read_failed(self, name, error):
         journal.say(f"{name} could not be read: {error}")
@@ -1413,6 +1446,7 @@ class Window(QMainWindow):
             self._take_out([row for row in self.rows if row.status == MISSING])
 
     def _reading_done(self, found):
+        self._show_arrived()
         self.reading -= 1
         self.check_files()      # one that was missing may be among them
         if not self.reading:
@@ -1967,18 +2001,27 @@ class Window(QMainWindow):
 
         def work():
             library.flush()
-            for place in filter(library.knows, undone):
-                library.forget([place])
+            known, ready = library.places(), []
+            if gone := [place for place in undone if place in known]:
+                library.forget(gone)
             for book, record in kept:
-                there = library.knows(record.place)
-                if new_only and there or self.closing.is_set():
+                there = record.place in known
+                if self.closing.is_set():
+                    break
+                if new_only and there:
                     continue
                 if book.new_cover is not None or not there and tools:
                     try:
                         record.cover = engine.read_cover(book, tools) or b""
                     except (engine.ConversionError, OSError):
                         pass
-                library.put([record])
+                ready.append(record)
+                # Writing takes about as long for many as for one, but their covers are in memory until then.
+                if len(ready) == 50:
+                    library.put(ready)
+                    ready = []
+            if ready:
+                library.put(ready)
         if kept or undone:
             self._in_library(work)
 

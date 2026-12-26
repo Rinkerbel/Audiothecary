@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar
 
@@ -554,6 +555,11 @@ def _vorbis_key(name):
 
 # ---------------------------------------------------------------- reading a book
 
+@lru_cache(10_000)      # the list of books asks for it many thousand times, and there are only so many names
+def _plain(tag):
+    return re.sub(r"[\s_-]", "", tag)
+
+
 @dataclass(eq=False)
 class Book:
     path: Path
@@ -661,7 +667,7 @@ class Book:
         """The tags of this book that hold what usually is in this one, the best one first."""
         order = VARIANTS.get(name, [])
         found = [tag for tag in self.tags
-                 if tag == name or re.sub(r"[\s_-]", "", tag) in order]
+                 if tag == name or order and _plain(tag) in order]
         # Often DATE is only the year, and another tag has the whole date. If the years differ, that
         # one is about something else, or was left behind when a program changed the year.
         year = re.match(r"\d{4}", self.tag("DATE"))
@@ -669,7 +675,7 @@ class Book:
                  and re.match(r"\d{4}-\d\d-\d\d", self.tag(tag))
                  and (not year or self.tag(tag).startswith(year[0]))]
         return sorted(found, key=lambda tag: (tag not in whole, tag != name,
-                                              order and order.index(re.sub(r"[\s_-]", "", tag))))
+                                              order and order.index(_plain(tag))))
 
     def tag_of(self, name):
         """The tag that a field shows and changes."""

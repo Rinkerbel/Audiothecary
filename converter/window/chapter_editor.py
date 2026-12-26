@@ -1582,12 +1582,10 @@ class ChapterEditor(QWidget):
             spots = self._pieces(*transcript.with_context(start, end, known, self.duration), known)
             spoken = [spot for spot in spots
                       if transcript.sound_in(spot.listen, spot.listen + spot.length, known) >= transcript.LEAST]
-            texts = dict(zip(spoken, engine.hear(self.book, spoken, own, progress))) if spoken else {}
-
-            def again(start, end):
-                return engine.hear(self.book, [Spot(start, start, end - start)], own)[0]
-            texts = {spot: transcript.filled(text, spot.listen, spot.listen + spot.length, known, again)
-                     for spot, text in texts.items()}
+            texts = engine.hear(self.book, spoken, own, progress) if spoken else []
+            texts = dict(zip(spoken, transcript.filled(
+                [(text, spot.listen, spot.listen + spot.length) for spot, text in zip(spoken, texts)], known,
+                lambda parts: engine.hear(self.book, [Spot(start, start, end - start) for start, end in parts], own))))
             return known, [(spot, texts.get(spot, "")) for spot in spots]
 
         def then(answer, problem):

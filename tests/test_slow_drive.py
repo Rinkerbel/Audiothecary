@@ -2,6 +2,7 @@
 
 import builtins
 import os
+import re
 import shutil
 import threading
 import time
@@ -85,7 +86,7 @@ class Pulse:
 
 
 def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
-    books = slow_books(slow, m4b, 3)
+    books = slow_books(slow, m4b, 6)            # more than are read at the same time
     said, pulse = set(), Pulse()
     window.show()
     pulse.start()
@@ -101,7 +102,7 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
         return not window.reading and not window.checking and not window.targets.busy
     wait(ready)
     assert any(text.startswith("Looking for audiobooks") for text in said)
-    assert any(text.startswith("Reading 2 of 3: b1") for text in said), said
+    assert any(re.match(r"Reading [2-6] of 6: b[1-5]", text) for text in said), said
     assert not window.left.text() and window.cancel_adding.isHidden()
     wait(lambda: not window.total.isVisible())
     assert window.height() == height

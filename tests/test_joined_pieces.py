@@ -66,6 +66,11 @@ def test_music_without_a_tag():
     assert not alone.runs[0].words
 
 
+def filled(text, start, end, pauses, hear):
+    """One piece by itself."""
+    return transcript.filled([(text, start, end)], pauses, lambda parts: [hear(*part) for part in parts])[0]
+
+
 def test_a_short_announcement_that_was_left_out():
     piece = words((40.14, "I"), (40.4, "honestly"), start=34)
     asked = []
@@ -73,15 +78,27 @@ def test_a_short_announcement_that_was_left_out():
     def hear(start, end):
         asked.append((start, end))
         return words((35, "Prologue."), (36.5, "Preparing"), (37.3, "stage."), start=start)
-    assert transcript.filled(piece, 34, 42, MUSIC, hear) == "Prologue. Preparing stage. I honestly" and len(asked) == 1
+    assert filled(piece, 34, 42, MUSIC, hear) == "Prologue. Preparing stage. I honestly" and len(asked) == 1
+
+
+def test_all_pieces_are_heard_again_together():
+    """Every time that a speech program starts, it reads its whole model."""
+    end, asked = words((9, "End"), (9.5, "of"), (10, "it.")), []
+
+    def hear(parts):
+        asked.append(parts)
+        return [words((0, f"Piece{start:.0f}"), (1, "she"), (2, "knows.")) if len(asked) == 1 else Heard() for start, _ in parts]
+    pieces = [(end, 100, 111), (words((0, "All"), (0.5, "here.")), 200, 201), (end, 300, 311)]
+    assert transcript.filled(pieces, [Pause(105, 109), Pause(305, 309)], hear) == [
+        "Piece100 she knows. End of it.", "All here.", "Piece300 she knows. End of it."]
+    assert [len(parts) for parts in asked] == [2, 2] and asked[0][0][0] == 100 and asked[0][1][0] == 300
 
 
 def test_one_word_between_two_pauses():
     pauses = [Pause(10, 13), Pause(13.7, 15.5)]
     piece = words((9, "end."), (15.5, "When"), (15.8, "I"), start=8)
-    assert transcript.filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "Afterword."), start=start)
-                             ) == "end. Afterword. When I"
-    assert transcript.filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "you"), start=start)) is piece
+    assert filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "Afterword."), start=start)) == "end. Afterword. When I"
+    assert filled(piece, 8, 16.5, pauses, lambda start, _: words((13, "you"), start=start)) is piece
 
 
 def test_music_at_the_end_of_a_piece():
