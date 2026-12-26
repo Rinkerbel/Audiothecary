@@ -1,6 +1,24 @@
-# Building Audiothecary
+# Contributing to Audiothecary
 
-How to run it from the code, test it and build it. For using the app, see [README.md](README.md).
+For using the app, see [README.md](README.md).
+
+## Report a bug or an idea
+
+Open an [issue](../../issues). For a bug, say what you did, what happened, your system and the version of the app. The
+log helps too: tick **Debug log** and do it again. Look through the log before you share it, because it has the names of
+your books and folders.
+
+## Change something
+
+1. For something large, open an issue first, so that we can talk about it before you do the work.
+2. Fork the repository, clone your fork and make a branch.
+3. [Get the bin folder](#after-a-fresh-clone-the-bin-folder) and [run the app from the code](#run-from-the-code).
+4. Make your change, with a test for it, and [run the tests](#run-the-tests). Use made-up books of a few minutes, and no
+   real sites.
+5. If people who use the app will notice it, add a line to the newest version in [CHANGELOG.md](CHANGELOG.md).
+6. Open a pull request that says what changes and why. Nothing runs on GitHub for it, so say how you tested it.
+
+A new site for the lookup is one file. [How to write a source](sources/README.md) explains it.
 
 ## After a fresh clone: the bin folder
 
@@ -40,22 +58,6 @@ Linux:
 .venv/bin/python -m pip install pytest
 .venv/bin/python -m pytest
 ```
-
-## Publish a release
-
-GitHub does this. Write what is new under a heading such as `## 1.5` in [CHANGELOG.md](CHANGELOG.md), set
-the same `VERSION` in `converter/audio/engine.py`, and push that. Then push a tag:
-
-```sh
-git tag v1.5
-git push origin v1.5
-```
-
-GitHub then builds and tests both apps, which takes about 15 minutes, and publishes them as a release.
-Only such a tag starts anything there. Tests and builds to try out run on your own computer, see above.
-
-Before a release, `VERSION` and the name of a build to try out end with `-rc1`, `-rc2` and so on, such as
-`1.7-rc1`. Only the commit for the release itself has the plain number, because the tag must match it.
 
 ## Build the Windows exe
 

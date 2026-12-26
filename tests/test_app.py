@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from converter.window.look import status_icon
 from converter.window.progress import ProgressBar
 from converter.window.table import Row, by_date, by_number
 from converter.window.widgets import DateButton, NumberBox, Picture, wrap
+from converter.window.work import ahead
 
 
 @pytest.fixture
@@ -104,6 +106,63 @@ def test_drop_a_folder_and_convert(window, m4b):
     assert len(window.rows) == 1
     window.start_button.click()
     assert window.rows[0].status == "Already converted" and not window.running
+
+
+def test_many_books_are_shown_in_groups(window, m4b, monkeypatch):
+    """The whole list is looked at every time, so doing that for every book takes ever longer."""
+    paths = [m4b.with_name(f"book {number:02}.m4b") for number in range(30)]
+    for path in paths:
+        shutil.copy(m4b, path)
+    looks, usual = [], window._refresh
+    monkeypatch.setattr(window, "_refresh", lambda *a, **k: looks.append(len(window.rows)) or usual(*a, **k))
+    drop(window, *paths, paths[3])
+    assert [row.book.path for row in window.rows] == paths
+    assert len({count for count in looks if count}) < 15, looks
+    window.undo()
+    assert not window.rows
+    window.undo(True)
+    assert [row.book.path for row in window.rows] == paths
+
+
+def test_rows_are_selected_in_pieces(window, m4b):
+    paths = [m4b.with_name(f"book {number}.m4b") for number in range(6)]
+    for path in paths:
+        shutil.copy(m4b, path)
+    drop(window, *paths)
+    rows = window.rows
+    window.table.select_rows([rows[4], rows[0], rows[1], rows[5]])
+    assert window.table.selected_rows() == [rows[0], rows[1], rows[4], rows[5]]
+    assert len(window.table.selectionModel().selection()) == 2
+    window.table.select_rows([])
+    assert not window.table.selected_rows()
+    window.table.selectAll()
+    assert window.table.selected_rows() == rows
+    for row in rows:
+        row.book.set("author", "Ann")
+    window._edited(list(rows))
+    window.library_work.submit(int).result()
+    assert window.library.places() == {str(path) for path in paths}
+    window.undo()
+    window.library_work.submit(int).result()
+    assert not window.library.places()
+
+
+def test_working_ahead():
+    begun, lock = [], threading.Lock()
+
+    def job(number):
+        with lock:
+            begun.append(number)
+        time.sleep(0.01 * (number % 3))
+        if number == 5:
+            raise ValueError(number)
+        return number
+    answers = [one.exception() or one.result() for one in ahead(job, range(12), 3)]
+    assert isinstance(answers.pop(5), ValueError) and answers == [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]
+    begun.clear()
+    for one in ahead(job, range(100), 3):
+        break
+    assert len(begun) < 12          # nothing goes on after the one who wanted them has left
 
 
 def test_stop(window, m4b):

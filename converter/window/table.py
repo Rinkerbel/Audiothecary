@@ -910,17 +910,25 @@ class BookTable(QTableView):
                 for i in range(self.sorter.rowCount())]
 
     def selected_rows(self):
-        chosen = sorted(index.row() for index in self.selectionModel().selectedRows())
+        # Only whole rows are ever selected. Qt's selectedRows() would ask that of every cell, and this is needed many times.
+        chosen = sorted({line for part in self.selectionModel().selection() if part.isValid()
+                         for line in range(part.top(), part.bottom() + 1)})
         return [self.books.rows[self.sorter.mapToSource(self.sorter.index(i, 0)).row()]
                 for i in chosen]
 
+    def selection_of(self, rows):
+        places = {row: place for place, row in enumerate(self.books.rows)}
+        lines = sorted({self.sorter.mapFromSource(self.books.index(places[row], 0)).row() for row in rows} - {-1})
+        # Those below each other are one piece, because Qt gets slow with hundreds of pieces.
+        chosen, first = QItemSelection(), 0
+        for number, line in enumerate(lines, 1):
+            if number == len(lines) or lines[number] != line + 1:
+                chosen.select(self.sorter.index(lines[first], 0), self.sorter.index(line, 0))
+                first = number
+        return chosen
+
     def select_rows(self, rows):
-        chosen = QItemSelection()
-        for row in rows:
-            index = self.sorter.mapFromSource(self.books.index(self.books.rows.index(row), 0))
-            chosen.select(index, index)
-        self.selectionModel().select(
-            chosen, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        self.selectionModel().select(self.selection_of(rows), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
 
     def show_row(self, row):
         self.select_rows([row])

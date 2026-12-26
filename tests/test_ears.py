@@ -16,6 +16,12 @@ def test_the_next_name():
     chapters = [(0, "Opening"), (100, "Chapter 3"), (200, "Interlude"), (300, "Book 2")]
     assert ears.next_name(chapters, 50) == "Chapter 1" and ears.next_name(chapters, 250) == "Chapter 4"
     assert ears.next_name(chapters, 300) == "Chapter 4" and ears.next_name(chapters, 400) == "Book 3"
+    chapters = [(0, "Chapter 2: The Pool of Tears"), (100, "7. The Garden"), (200, "20 Years Later"), (300, "Teil 4 – Ein Tag")]
+    assert [ears.next_name(chapters, place) for place in (50, 150, 250, 350)] == ["Chapter 3", "8", "8", "Teil 5"]
+    chapters = [(0, "Opening"), (100, "Chapter Two: The Pool of Tears"), (200, "Prologue"), (300, "Part I")]
+    assert [ears.next_name(chapters, place) for place in (50, 150, 250, 350)] == ["Chapter 1", "Chapter 3", "Chapter 3", "Part 2"]
+    chapters = [(0, "Opening"), (50, "Prologue"), (100, "Down the Rabbit-Hole"), (200, "Interlude"), (300, "The Pool of Tears")]
+    assert [ears.next_name(chapters, place) for place in (75, 150, 250, 350)] == ["Chapter 1", "Chapter 2", "Chapter 2", "Chapter 3"]
     assert ears.full_name(" 12 ", "Chapter 4") == "Chapter 12" and ears.full_name("4. The  Road", "Chapter 4") == "4. The Road"
 
 

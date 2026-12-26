@@ -1,6 +1,7 @@
 """Small controls that more than one window uses."""
 
 import html
+import math
 import re
 from decimal import Decimal
 
@@ -63,6 +64,36 @@ def picture_info(data):
 def is_number(text):
     """Also true for an empty text."""
     return bool(NUMBER.fullmatch(text))
+
+
+def blurred(picture, size):
+    """This picture so blurred that only its colours are left, a little darker, and cut off to fill this size."""
+    most = max(size.width(), size.height(), 1)
+    wide, high = (max(2, round(24 * side / most)) for side in (size.width(), size.height()))
+    # As few pixels as that are enough for the colours, and quick to blur without another library.
+    image = picture.toImage().convertToFormat(QImage.Format_RGB32)
+    image = image.scaled(QSize(wide, high) * 8, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    image = image.copy((image.width() - wide * 8) // 2, (image.height() - high * 8) // 2, wide * 8, high * 8)
+    image = image.scaled(wide, high, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    rows = [[QColor(image.pixel(x, y)).getRgb()[:3] for x in range(wide)] for y in range(high)]
+    for _ in range(2):      # along the rows, and after turning it along the columns
+        rows = [list(line) for line in zip(*map(_blur_line, rows))]
+    small = QImage(wide, high, QImage.Format_RGB32)
+    for y, line in enumerate(rows):
+        for x, color in enumerate(line):
+            small.setPixelColor(x, y, QColor(*(round(part * 0.7) for part in color)))
+    while small.width() * 2 < size.width():     # in steps, because in one go the few pixels would be seen as stripes
+        small = small.scaled(small.size() * 2, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return small.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
+
+def _blur_line(line):
+    found = []
+    for place in range(len(line)):
+        weights = [math.exp(-((place - other) / 3) ** 2 / 2) for other in range(len(line))]
+        total = sum(weights)
+        found.append(tuple(sum(weight * color[part] for weight, color in zip(weights, line)) / total for part in range(3)))
+    return found
 
 
 class Picture(QWidget):

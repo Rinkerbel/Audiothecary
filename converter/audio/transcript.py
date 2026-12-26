@@ -182,20 +182,29 @@ def without_music(words, start, end, pauses, until=float("inf")):
                                                 or len(words) == 1 and sound_in(start, end, pauses) >= MUSIC + 1))]
 
 
-def filled(text, start, end, pauses, hear, times=3):
-    """The text of a piece with what was left out in it. hear(start, end) listens to a part again. What that leaves out is
-    tried again too, as long as something new is heard."""
-    more = []
-    for one, two in holes(text, start, end, pauses):
-        again = hear(one, two)
-        words = [(first + one - start, last + one - start, word)
-                 for first, last, word in spoken(getattr(again, "words", None) or ()) if one + last < two]
-        more += words if len(words) >= FEW or _announces(words) else []
-    if not more:
-        return text
-    words = sorted([*text.words, *more], key=lambda word: word[0])
-    text = type(text).of(" ".join(word for *_, word in words), words)
-    return filled(text, start, end, pauses, hear, times - 1) if times > 1 else text
+def filled(pieces, pauses, hear, times=3):
+    """The texts of some pieces, each a (text, start, end), with what was left out in them. hear([(start, end), …]) listens to
+    parts again. What that leaves out is tried again too, as long as something new is heard.
+
+    It gets those of all pieces together, because a speech program takes longer to start than to hear one of them.
+    """
+    texts, left = [text for text, _, _ in pieces], range(len(pieces))
+    for _ in range(times):
+        parts = [(number, one, two) for number in left for one, two in holes(texts[number], *pieces[number][1:], pauses)]
+        if not parts:
+            break
+        more = {}
+        for (number, one, two), again in zip(parts, hear([(one, two) for _, one, two in parts])):
+            start = pieces[number][1]
+            words = [(first + one - start, last + one - start, word)
+                     for first, last, word in spoken(getattr(again, "words", None) or ()) if one + last < two]
+            if len(words) >= FEW or _announces(words):
+                more.setdefault(number, []).extend(words)
+        for number, words in more.items():
+            words = sorted([*texts[number].words, *words], key=lambda word: word[0])
+            texts[number] = type(texts[number]).of(" ".join(word for *_, word in words), words)
+        left = list(more)
+    return texts
 
 
 def with_context(start, end, pauses, duration=0):

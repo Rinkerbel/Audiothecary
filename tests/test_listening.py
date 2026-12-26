@@ -17,7 +17,7 @@ from array import array
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 
-from converter.audio import graphics, listening, room, speech, speed
+from converter.audio import engine, graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, compare, summary
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
@@ -1338,6 +1338,36 @@ def test_the_time_that_is_left_after_the_rounds(monkeypatch):
     assert run.left() == pytest.approx(50)
 
 
+def test_the_guess_without_a_test(monkeypatch):
+    models = {model.size: model for model in speech.MODELS}
+    monkeypatch.setattr(speed, "cores", lambda: 12)
+    monkeypatch.setattr(speed, "processors", lambda: 24)
+    monkeypatch.setattr(graphics, "power", lambda card: 85 if card.kind == "cuda" else 0)
+    # What the computer took that all of it comes from. It is quicker than most, so the guess may be a bit higher.
+    for size, on_processor, on_card in (("base", 0.4, 0.135), ("small", 1.07, 0.2), ("medium", 1.93, 0.32),
+                                        ("parakeet", 0.21, 0.1), ("large-v3-turbo", 2.45, 0.165)):
+        assert 0.8 < speed.guess(models[size], None) / on_processor < 1.6
+        assert 0.7 < speed.guess(models[size], graphics.CUDA) / on_card < 1.5
+    small, quick = models["small"], speed.guess(models["small"], graphics.CUDA)
+    monkeypatch.setattr(graphics, "power", lambda card: 5)
+    assert speed.guess(small, graphics.CUDA) > 2 * quick
+    many = speed.guess(small, None)
+    monkeypatch.setattr(speed, "cores", lambda: 2)
+    assert speed.guess(small, None) > 3 * many
+
+
+def test_how_much_a_book_usually_needs():
+    # Hours and places of books that were measured.
+    for hours, places in ((4.9, 112), (6.43, 108), (7.3, 114), (11.88, 164), (12.29, 163), (30.25, 279)):
+        assert speed.usual_work(hours * 3600) == pytest.approx(places, rel=0.15)
+    assert speed.usual_work(300) < 60
+
+
+def test_what_the_computer_has():
+    assert 1 <= engine.cores() <= engine.processors()
+    assert graphics.power(graphics.Card("vulkan", "Nobody has this card")) == 0
+
+
 def test_how_many_threads(monkeypatch):
     small, large = (next(model for model in speech.MODELS if model.key == key) for key in ("small-q5_1", "large-v3-q5_0"))
     for processors, few, all_but_one in ((24, "12", "23"), (12, "8", "11"), (4, "3", "3"), (1, "1", "1")):
@@ -1405,7 +1435,7 @@ def test_a_run_says_something_about_the_next_ones(listener, monkeypatch):
     listener.start()
     wait(lambda: not listener.work.busy, 20)
     assert listener.result() and speed.Speed.of(listen_dialog._saved("pace_small-q5_1"))
-    assert float(listen_dialog._saved("shares_search")) > 0
+    assert float(listen_dialog._saved("needs_search")) > 0
 
 
 def test_the_button_goes_to_the_models(listener, monkeypatch):

@@ -1,5 +1,10 @@
-# Only for a release: a tag such as v1.4 builds and tests the app for Windows and Linux, and publishes it with the
-# text for that version from CHANGELOG.md. Nothing else starts this.
+# Only a tag such as v1.8 starts this. It builds and tests the app for Windows and Linux, which takes about 15 minutes,
+# and publishes it with the text for that version from CHANGELOG.md. To make a release:
+#
+# 1. Write what is new under a heading such as "## 1.8" in CHANGELOG.md, and run python tools/link_commits.py on main.
+# 2. Set the same VERSION in converter/audio/engine.py. Builds to try out before end with -rc1, -rc2 and so on, and only
+#    the commit for the release has the plain number, because the tag must match it.
+# 3. Push that, and then the tag: git tag v1.8 && git push origin v1.8
 name: Build and release
 
 on:

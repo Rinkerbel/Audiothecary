@@ -3,8 +3,8 @@
 import math
 import re
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap, QTextLayout, QTextOption
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
     QSplitter, QSplitterHandle, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
@@ -16,7 +16,7 @@ from converter.window import widgets
 from converter.window.look import ChapterStrip, icon_label
 from converter.window.table import RED, ROW_COLORS, clock, joined_from
 from converter.window.theme import follow
-from converter.window.widgets import Picture, sheets_icon, warning_icon, wrap
+from converter.window.widgets import Picture, blurred, sheets_icon, warning_icon, wrap
 
 CODECS = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "flac": "FLAC", "vorbis": "Vorbis",
           "alac": "ALAC", "eac3": "E-AC-3", "ac3": "AC-3"}
@@ -27,6 +27,7 @@ class Cover(Picture):
     clicked = Signal(QPoint)
     least = 120         # pixels
     lowest, highest = 60, 240       # above the details, so that a low window has room for those
+    EDGE = 7            # pixels of the blurred background above and below the cover
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -34,7 +35,7 @@ class Cover(Picture):
 
     def stand(self, on):
         """Above the details, the cover has their width, and not beside them their height."""
-        self.standing = on
+        self.standing, self.scaled = on, None
         self.setMinimumSize(0, self.lowest if on else 0)
         self.setMaximumSize(16777215, self.highest if on else 16777215)
         self.fit()
@@ -45,6 +46,39 @@ class Cover(Picture):
         if self.standing:
             return
         self.setFixedWidth(max(self.least, min(self.height(), 360)))
+
+    def paintEvent(self, event):
+        """Above the details, a blurred copy of the cover fills the room beside it."""
+        if not self.standing or self.picture.isNull():
+            super().paintEvent(event)
+            return
+        if self.scaled is None:
+            self.scaled = self._on_blurred()
+        QPainter(self).drawPixmap(0, 0, self.scaled)
+
+    def _on_blurred(self):
+        ratio = self.devicePixelRatioF()
+        whole, edge, sharp = self.size() * ratio, round(self.EDGE * ratio), self.ROUND * ratio
+        result = QPixmap(whole)
+        result.fill(Qt.transparent)
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(blurred(self.picture, whole)))
+        painter.drawRoundedRect(result.rect(), sharp, sharp)
+        cover = self.picture.scaled(whole - QSize(2 * edge, 2 * edge), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        place = QRectF(cover.rect())
+        place.moveCenter(QRectF(result.rect()).center())
+        painter.setBrush(QColor(0, 0, 0, 14))       # one over the other, these are a soft shadow
+        for step in range(1, 8):
+            out = step * ratio * 0.6
+            painter.drawRoundedRect(place.adjusted(-out, -out, out, out), sharp + out, sharp + out)
+        painter.translate(place.topLeft())
+        painter.setBrush(QBrush(cover))
+        painter.drawRoundedRect(cover.rect(), sharp * 0.7, sharp * 0.7)
+        painter.end()
+        result.setDevicePixelRatio(ratio)
+        return result
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):

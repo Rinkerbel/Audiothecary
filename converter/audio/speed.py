@@ -5,8 +5,8 @@ import time
 from dataclasses import dataclass, replace
 from statistics import median
 
-from converter.audio import listening, pauses, speech
-from converter.audio.engine import Cancelled, processors
+from converter.audio import graphics, listening, pauses, speech
+from converter.audio.engine import Cancelled, cores, processors
 
 MANY, FEWEST = 12, 3        # places that the test listens to, and after which it can end
 LONGEST = 20                # seconds after which it ends, as soon as it has heard enough
@@ -18,9 +18,9 @@ SMALL_STEPS = 4             # starts of the program for only a few places, such 
 LAST_STEPS = 35             # places after the rounds: long titles, and the end of the last chapter
 MUSIC = 7                   # how many times as long as finding the pauses it takes to find speech in the same sound
 KEPT = 20                   # books of which it is known how much they needed
-# How much books needed, as a part of the most places after long pauses, until there are enough books of this computer. A
-# few need much more, because long stretches are searched for chapters that are missing.
-USUAL = {"plain": (0.3, 0.35, 0.38, 0.5, 0.8), "search": (0.3, 0.35, 0.38, 0.7, 1.5), "check": (1, 1, 1.2, 2, 4)}
+# How much books needed compared to usual_work, until there are enough books of this computer. A few need much more, because
+# long stretches are searched for chapters that are missing. When chapters are checked, it is for each of them.
+USUAL = {"plain": (0.9, 0.95, 1, 1.1, 1.6), "search": (0.9, 1, 1.05, 1.6, 4), "check": (1, 1, 1.2, 2, 4)}
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,33 @@ class Speed:
         """The speed that goes with a run that took this long. The more it listened to, the less counts what was known."""
         each = max(2 * LEAST, (seconds - starts * self.start) / places)
         return Speed(self.start, (CERTAIN * self.each + places * each) / (CERTAIN + places))
+
+
+def guess(model, card):
+    """Seconds for a place without a test, from what was measured with 12 cores and with an RTX 4090. Other computers are
+    not measured yet, so what it says about models compared to each other is better than the number itself."""
+    if card:
+        # A part of it is not for the card. A weak card is not slower by as much as it is weaker, because a strong one is
+        # never busy all the time.
+        power = graphics.power(card)
+        weaker = (85 / power) ** 0.6 if power else 6 if card.built_in else 2.5
+        return (0.06 if model.is_parakeet else 0.1) + 0.12 * (model.on_card or 1) * weaker
+    count = cores()
+    # Only the large models are quicker when every core does two things.
+    twice = 1.4 if model.effort >= speech.LARGE and processors() > count else 1
+    return 2.6 * model.effort / count ** 0.7 / twice
+
+
+def guess_reading():
+    """Seconds for an hour of sound without a test. It took 12 for one core, and most computers are slower than that one."""
+    return 20 / max(1, processors() // 2)
+
+
+def usual_work(duration):
+    """How many places a book of this length usually needs. It listens until nothing new comes, so a long book does not need
+    many times as much as a short one. It goes for books of 4 to 30 hours that were measured. A short sound has few pauses."""
+    hours = duration / 3600
+    return min(75 + 6.8 * hours, 25 + 400 * hours)
 
 
 def work(spot, model, card):
@@ -116,15 +143,15 @@ def with_share(text, share):
     return " ".join([*text.split()[1 - KEPT:], f"{share:.2f}"])
 
 
-def usually(most, shares, already=0):
+def usually(usual, shares, already=0):
     """How much work a book is in all, if it was this much already and is not done. The books that needed more tell it."""
-    more = [share * most for share in shares if share * most > already]
+    more = [share * usual for share in shares if share * usual > already]
     return median(more) if more else already * 1.1
 
 
-def seldom_more(most, shares):
+def seldom_more(usual, shares):
     """What only one of ten books goes beyond."""
-    return sorted(shares)[math.ceil(len(shares) * 0.9) - 1] * most
+    return sorted(shares)[math.ceil(len(shares) * 0.9) - 1] * usual
 
 
 def how_long(seconds, most=False):
@@ -151,10 +178,10 @@ class Pace:
 
 @dataclass
 class Plan:
-    """What is to be done for one book: seconds of sound to read, and the most places after long pauses."""
+    """What is to be done for one book: seconds of sound to read, and how much work such a book usually is."""
     book: object
     to_read: float
-    most: float
+    usual: float
     shares: list
     kind: str = ""              # of the shares, empty if it is no use to keep how much it was
 
@@ -236,13 +263,13 @@ class Forecast:
         elif kind == "music":
             waits += size * (1 - share) * self.music.each(size * share, spent if share else 0)
         so_far = self.done + ahead
-        more = max(0, usually(first.most, first.shares, so_far) - so_far) if self.rounds else 0 if self.last else LAST_STEPS
+        more = max(0, usually(first.usual, first.shares, so_far) - so_far) if self.rounds else 0 if self.last else LAST_STEPS
         waits += to_read * reading + more * pace
-        return waits + sum(plan.to_read * reading + usually(plan.most, plan.shares) * pace for plan in rest)
+        return waits + sum(plan.to_read * reading + usually(plan.usual, plan.shares) * pace for plan in rest)
 
     def share(self):
-        """(kind, how much work this book was, as a part of the most)"""
-        return self.plans[0].kind, self.done / max(1, self.plans[0].most)
+        """(kind, how much work this book was, compared to what is usual)"""
+        return self.plans[0].kind, self.done / max(1, self.plans[0].usual)
 
     @property
     def books(self):

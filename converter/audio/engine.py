@@ -7,6 +7,7 @@ compared with its original before it gets its final name.
 
 import base64
 import copy
+import ctypes
 import errno
 import itertools
 import json
@@ -27,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar
 
@@ -554,6 +556,11 @@ def _vorbis_key(name):
 
 # ---------------------------------------------------------------- reading a book
 
+@lru_cache(10_000)      # the list of books asks for it many thousand times, and there are only so many names
+def _plain(tag):
+    return re.sub(r"[\s_-]", "", tag)
+
+
 @dataclass(eq=False)
 class Book:
     path: Path
@@ -661,7 +668,7 @@ class Book:
         """The tags of this book that hold what usually is in this one, the best one first."""
         order = VARIANTS.get(name, [])
         found = [tag for tag in self.tags
-                 if tag == name or re.sub(r"[\s_-]", "", tag) in order]
+                 if tag == name or order and _plain(tag) in order]
         # Often DATE is only the year, and another tag has the whole date. If the years differ, that
         # one is about something else, or was left behind when a program changed the year.
         year = re.match(r"\d{4}", self.tag("DATE"))
@@ -669,7 +676,7 @@ class Book:
                  and re.match(r"\d{4}-\d\d-\d\d", self.tag(tag))
                  and (not year or self.tag(tag).startswith(year[0]))]
         return sorted(found, key=lambda tag: (tag not in whole, tag != name,
-                                              order and order.index(re.sub(r"[\s_-]", "", tag))))
+                                              order and order.index(_plain(tag))))
 
     def tag_of(self, name):
         """The tag that a field shows and changes."""
@@ -1964,6 +1971,27 @@ def processors():
     """How many processors this app may use. That many processes at the same time are the fastest."""
     count = getattr(os, "process_cpu_count", os.cpu_count)      # new in Python 3.13
     return count() or 1
+
+
+@lru_cache(1)
+def cores():
+    """How many cores the processor has. Many can do two things each, which helps less than another core."""
+    found = 0
+    try:
+        if sys.platform == "win32":
+            size = ctypes.c_uint32()
+            tell = ctypes.windll.kernel32.GetLogicalProcessorInformation
+            tell(None, ctypes.byref(size))
+            said = (ctypes.c_uint64 * (size.value // 8))()
+            if tell(said, ctypes.byref(size)):
+                # Four numbers for each thing that it knows: which processors, what kind, and more about it. 0 is a core.
+                found = sum(kind & 0xFFFFFFFF == 0 for kind in said[1::4])
+        else:
+            found = len({(path.read_text(), path.with_name("physical_package_id").read_text())
+                         for path in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/topology/core_id")})
+    except (OSError, AttributeError):
+        pass
+    return min(found, processors()) or processors()
 
 
 def count_parts(seconds, processes):

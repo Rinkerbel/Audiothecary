@@ -251,11 +251,15 @@ def test_which_books_are_english(listener, tmp_path):  # noqa: F811
     assert dialog.languages() == ["nl"]
 
 
-def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
+def test_a_guess_follows_what_was_measured(listener, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(speed, "cores", lambda: 4)
+    monkeypatch.setattr(speed, "processors", lambda: 4)
     before = listener.speed(MEDIUM)[0].each
     listen_dialog._save("pace_small-q5_1", "1 0.5")
     usual, slow, measured = listener.speed(MEDIUM)
     assert usual.each == pytest.approx(4 / 3) != before and slow.each == pytest.approx(8 / 3) and not measured
+    monkeypatch.setattr(speed, "processors", lambda: 8)     # two for each core, which helps the large models more
+    assert listener.speed(MEDIUM)[0].each == pytest.approx(4 / 3 / 1.4)
     listener.show_cards([graphics.CUDA])
     assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each
 

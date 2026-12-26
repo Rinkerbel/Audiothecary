@@ -19,7 +19,7 @@ from converter.audio.listening import Spot
 from converter.audio.pauses import Nearby, Pause
 from converter.audio.speech import Heard
 from converter.audio.stream import Stream
-from converter.audio.transcript import Run, Transcript, filled, timed
+from converter.audio.transcript import Run, Transcript, timed
 from converter.books import transcripts
 from converter.books.checks import Remark
 from converter.window import listen_dialog, sound, widgets
@@ -226,6 +226,11 @@ def test_only_what_is_said(said, kept):
     known.add(0, 20, heard(*((n, n + 1, word) for n, word in enumerate(said.split()))), last=True)
     timeless.add(0, 20, said)
     assert text(known.runs[0]) == text(timeless.runs[0]) == kept
+
+
+def filled(text, start, end, pauses, hear):
+    """One piece by itself."""
+    return transcript.filled([(text, start, end)], pauses, lambda parts: [hear(*part) for part in parts])[0]
 
 
 def test_what_a_model_leaves_out():

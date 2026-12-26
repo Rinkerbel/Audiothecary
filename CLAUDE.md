@@ -1,7 +1,7 @@
 # Audiothecary
 
-A small personal app for Windows and Linux. [README.md](README.md) says what it does, [BUILDING.md](BUILDING.md) how
-to test and build it.
+A small personal app for Windows and Linux. [README.md](README.md) says what it does, [CONTRIBUTING.md](CONTRIBUTING.md)
+how to test and build it, and the top of `.github/workflows/release.yml` how to release it.
 
 ## How to work here
 
@@ -14,7 +14,10 @@ to test and build it.
 - Originals are never changed, unless **Save to** is **Replace the originals**. Then converting replaces them, and
   **Update files** writes into them.
 - A comment says why something is the way it is, for somebody who only sees the code. Not how it came to be.
-- Plain words in the app and in all texts, no emoji. What changed for the user goes into CHANGELOG.md.
+- Plain words in the app and in all texts, no emoji, except in the headings of CHANGELOG.md.
+- What changed for the user goes into CHANGELOG.md, under the newest version that is not released yet: `### ⭐ Highlights`
+  for the few things that most people will notice, `### ✨ New features`, `### 🔧 Smaller changes` or `### 🐛 Fixes`. Each
+  change is there once. `python tools/link_commits.py` adds the links to the commits, on main with the next change.
 
 ## What goes where
 
