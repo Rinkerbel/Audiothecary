@@ -5,6 +5,8 @@ The text under a version becomes the text of its release on GitHub.
 ## 1.7.1
 
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
+- **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
+  "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
 
 ## 1.7
 

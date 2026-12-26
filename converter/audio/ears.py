@@ -3,19 +3,31 @@
 import re
 
 from converter.audio.chapter_fit import before_sound
-from converter.audio.listening import OPENING, SHORT_PAUSE
+from converter.audio.listening import OPENING, SHORT_PAUSE, heading
 
 PER_HOUR, FEWEST = 6, 20        # places at first. The user can ask for more
 SAME_PLACE = 0.5                # seconds between a place and the start of a chapter there
 ALMOST = 0.1                    # seconds that a place can differ, because kept pauses are rounded
 
 
+# "Chapter 2", and with a title: "Chapter 2: The Garden" or "2. The Garden". Without a sign after it, a number at the start
+# is a part of the title, as in "20 Years Later".
+_NUMBERED = [re.compile(r"(.*?)(\d{1,4})"), re.compile(r"([^\W\d]+ )(\d{1,4})\b\D.*"), re.compile(r"()(\d{1,4}) ?[:.)–—-] .*")]
+
+
 def next_name(chapters, place):
-    """What a chapter there is probably called: the number after that of the one before."""
+    """What a chapter there is probably called: the number after that of the one before. If none of them has a number, they
+    are counted, but not what comes before the first chapter or between them, such as a prologue."""
+    titles = 0
     for start, name in reversed(chapters):
-        if start < place - SAME_PLACE and (found := re.fullmatch(r"(.*?)(\d{1,4})", name.strip())):
+        if start >= place - SAME_PLACE:
+            continue
+        said = heading(name)
+        names = [name.strip(), *([said.name] if said and said.sure else [])]       # which is "Chapter 2" for "Chapter Two"
+        if found := next(filter(None, (one.fullmatch(name) for name in names for one in _NUMBERED)), None):
             return f"{found[1]}{int(found[2]) + 1}"
-    return "Chapter 1"
+        titles += not said and name.strip().casefold() not in ("", "opening")
+    return f"Chapter {titles + 1}"
 
 
 def full_name(typed, usual):
