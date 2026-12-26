@@ -61,7 +61,7 @@ def guess(model, card):
         # never busy all the time.
         power = graphics.power(card)
         weaker = (85 / power) ** 0.6 if power else 6 if card.built_in else 2.5
-        return 0.1 + 0.12 * (model.on_card or 1) * weaker
+        return (0.06 if model.is_parakeet else 0.1) + 0.12 * (model.on_card or 1) * weaker
     count = cores()
     # Only the large models are quicker when every core does two things.
     twice = 1.4 if model.effort >= speech.LARGE and processors() > count else 1

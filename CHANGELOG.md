@@ -12,9 +12,6 @@ The text under a version becomes the text of its release on GitHub.
 - Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.
 - **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
   "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
-- **The first guess of the time fits more kinds of computers.** It looks at the number of cores of the processor, at how strong an
-  NVIDIA card is, and at how long the book is. A model that was tested says much more about the others now. Very long books
-  got a guess that was too high.
 
 ## 1.7
 
