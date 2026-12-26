@@ -15,10 +15,12 @@ LEAST = 0.001               # seconds for a place. No computer is that quick
 ENOUGH = 10                 # places after which a run says something about the speed
 CERTAIN = 20                # places for which what was known before counts in what is measured
 SMALL_STEPS = 4             # starts of the program for only a few places, such as those with a long title
+LAST_STEPS = 35             # places after the rounds: long titles, and the end of the last chapter
+MUSIC = 7                   # how many times as long as finding the pauses it takes to find speech in the same sound
 KEPT = 20                   # books of which it is known how much they needed
 # How much books needed, as a part of the most places after long pauses, until there are enough books of this computer. A
 # few need much more, because long stretches are searched for chapters that are missing.
-USUAL = {"plain": (0.25, 0.3, 0.4, 0.55, 0.9), "search": (0.25, 0.35, 0.45, 0.8, 2.0), "check": (1, 1, 1.2, 2, 4)}
+USUAL = {"plain": (0.3, 0.35, 0.38, 0.5, 0.8), "search": (0.3, 0.35, 0.38, 0.7, 1.5), "check": (1, 1, 1.2, 2, 4)}
 
 
 @dataclass(frozen=True)
@@ -56,9 +58,9 @@ def work(spot, model, card):
     if spot.length <= listening.CLIP:
         return 1
     if model and model.is_parakeet:
-        return spot.length / listening.CLIP
+        return 1 + 0.02 * (spot.length - listening.CLIP) if card else spot.length / listening.CLIP
     # Whisper always looks at 30 seconds, except at the short pieces on the processor. What it writes takes time as well.
-    return 1.3 if card else 2.2
+    return 1 + 0.085 * (spot.length - listening.CLIP) if card else 2.5 if spot.length < 20 else 3
 
 
 def test(engine, book, tools):
@@ -164,6 +166,9 @@ class Forecast:
     def __init__(self, plans=(), pace=None, reading=20):
         """pace is that of the usual engine, and reading the seconds for an hour of sound."""
         self.plans, self.paces, self.reading = list(plans) or [Plan(None, 0, 1, [0])], {None: pace or Pace(1, 1)}, Pace(reading / 3600, 600)
+        self.music = Pace(MUSIC * reading / 3600, 7200)
+        self.rounds = True          # whether it can go on for long. Afterwards, there are a few steps of a known size
+        self.last = False
         self.done = 0               # work on the first book of the plans
         self.ahead, self.other = 0, None        # work that the step still has, and the model for it
         self.now = None             # (kind of step, its size, when it began, share that is done, the pace)
@@ -173,7 +178,14 @@ class Forecast:
         """The work on this book begins, so those before it are done."""
         while len(self.plans) > 1 and self.plans[0].book is not book:
             self.plans.pop(0)
-        self.done, self.ahead, self.now = 0, 0, None
+        self.done, self.ahead, self.now, self.rounds, self.last = 0, 0, None, True, False
+
+    def step(self, text):
+        """What the window shows about the step says how far the search is."""
+        if text.startswith("Listening after") or not self.plans[0].kind or self.plans[0].kind == "check":
+            self.rounds = True
+        elif text.startswith(("Listening", "Looking for missing", "Searching", "Looking for the exact", "Looking for the end")):
+            self.rounds, self.last = False, text.startswith("Looking for the end")
 
     def coming(self, remembered, new, other=None):
         """What a step listens to, which goes in portions. What was heard before takes no time, but it says how far the book
@@ -181,7 +193,7 @@ class Forecast:
         self.done, self.ahead, self.other = self.done + remembered, new, other
 
     def begin(self, kind, size=0, other=None):
-        """A step: hear with its work, read with its seconds of sound, or anything else."""
+        """A step: hear with its work, or read or music with their seconds of sound."""
         self.now = kind, size, time.monotonic(), 0, other
 
     def progress(self, share):
@@ -197,6 +209,8 @@ class Forecast:
         if kind == "read":
             self.reading.work, self.reading.seconds = self.reading.work + size, self.reading.seconds + took
             self.plans[0].to_read = 0
+        elif kind == "music":
+            self.music.work, self.music.seconds = self.music.work + size, self.music.seconds + took
         elif kind == "hear" and size:
             pace = self.paces.setdefault(other, Pace(1, 1))
             pace.work, pace.seconds = pace.work + size, pace.seconds + took
@@ -219,10 +233,11 @@ class Forecast:
         if kind == "read":
             reading = self.reading.each(size * share, spent) if share else reading
             to_read = size * (1 - share)
-        elif kind == "other" and share > 0.02:
-            waits += spent * (1 - share) / share
+        elif kind == "music":
+            waits += size * (1 - share) * self.music.each(size * share, spent if share else 0)
         so_far = self.done + ahead
-        waits += to_read * reading + max(0, usually(first.most, first.shares, so_far) - so_far) * pace
+        more = max(0, usually(first.most, first.shares, so_far) - so_far) if self.rounds else 0 if self.last else LAST_STEPS
+        waits += to_read * reading + more * pace
         return waits + sum(plan.to_read * reading + usually(plan.most, plan.shares) * pace for plan in rest)
 
     def share(self):

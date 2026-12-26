@@ -251,6 +251,11 @@ class _Task:
         (start, name), it only looks whether those are right."""
         kept_heard.load(book, memory)
         self.forecast.next(book)
+        show = tell
+
+        def tell(text, share):
+            self.forecast.step(text)
+            show(text, share)
         engine, found = self._engine(book, self.model), known or kept_pauses.load(book)
         if found is None:
             text = READING
@@ -294,7 +299,7 @@ class _Task:
 
         def voiceless(progress):
             if memory.get("voiceless") is None:
-                self.forecast.begin("other")
+                self.forecast.begin("music", book.duration)
 
                 def told(share):
                     self.forecast.progress(share)
@@ -809,17 +814,16 @@ class ListenDialog(QDialog):
         """(usual Speed, the slowest one that is likely, whether that was measured on this computer)"""
         if known := self._measured(model):
             return known, speed.Speed(known.start * 1.2, known.each * 1.2), True
-        # Until the test, OpenAI says how quick the models are on a card compared to each other. Another one that was tested
-        # here makes the guess better.
+        # Another model that was tested here makes the guess better.
         def work(model):
-            return 1 / (model.quickness or 4) if self.card else model.effort
+            return model.on_card or 1 if self.card else model.effort
         for other in speech.MODELS if model.effort else ():
             if other.key != model.key and (known := self._measured(other)):
                 each = known.each * work(model) / work(other)
                 return speed.Speed(known.start, each), speed.Speed(known.start * 2, each * 2), False
         if self.card:
             slow = 8 if self.card.built_in else 1.5 if self.card.kind == "cuda" else 3
-            than_small = 4 * work(model)
+            than_small = work(model)
             return speed.Speed(2, math.sqrt(0.1 * slow) * than_small), speed.Speed(5, slow * than_small), False
         usual = model.effort * 4 / min(8, processors())
         return speed.Speed(1, usual * 1.4), speed.Speed(3, usual * 3), False

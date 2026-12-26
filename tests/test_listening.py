@@ -574,6 +574,28 @@ if "-nfa" in given:
     assert engine.hear(book, [Spot(1, 1)], TOOLS)[0].strip() == "8 seconds"
 
 
+@needs_scripts
+def test_a_program_that_breaks_off_over_the_times(tmp_path, fake):
+    program = tmp_path / "bin" / "whisper-cli"
+    program.write_text(program.read_text() + """
+if "-dtw" in given and len(targets) in (2, 4):
+    import os
+    for target in targets[1:]:
+        os.remove(target + ".txt")
+    sys.exit(3)
+""")
+    engine, told = speech.Local(fake, speech.MODELS[0]), []
+    engine.tell_heard = lambda spot, text: told.append(spot.mark)
+    said = engine.hear(recording(tmp_path / "a.wav", [20]), [Spot(at, at) for at in range(4)], TOOLS)
+    assert [text.strip() for text in said] == ["8 seconds"] * 4 and told == [0, 1, 2, 3]
+    asked = (tmp_path / "asked").read_text().splitlines()       # all, the second alone, two, the last alone
+    assert [(line.count("'-f'"), "-dtw" in line) for line in asked] == [(4, True), (1, False), (2, True), (1, False)]
+    assert engine.timed == "tiny" and engine.tells_times      # the next ones get exact times again
+    program.write_text(program.read_text().replace('if "-dtw" in given and len(targets) in (2, 4)', "if True").replace("targets[1:]", "targets"))
+    with pytest.raises(speech.SpeechFailed):
+        engine.hear(recording(tmp_path / "b.wav", [20]), [Spot(0, 0)], TOOLS)
+
+
 @pytest.fixture
 def finder(tmp_path, monkeypatch):
     """A program that says there is speech in the first 5 seconds of every piece, and in seconds 15 to 20."""
@@ -1291,6 +1313,36 @@ def test_the_time_that_is_left(monkeypatch):
     assert run.left() == pytest.approx((200 + 50 + 50) * 402 / 42)
     run.next(second)
     assert run.books == 1 and run.left() == pytest.approx(50 * 402 / 42)
+
+
+def test_the_time_that_is_left_after_the_rounds(monkeypatch):
+    now, book = [0.0], object()
+    monkeypatch.setattr(speed.time, "monotonic", lambda: now[0])
+    run = speed.Forecast([speed.Plan(book, 0, 100, [0.5], "search")], speed.Pace(1), 3600 / speed.MUSIC)
+    run.next(book)
+    run.step("Listening after the longest pauses")
+    run.coming(10, 0)
+    assert run.left() == pytest.approx(40)
+    run.begin("music", 600)         # it goes through all of the sound
+    assert run.left() == pytest.approx(600 + 40)
+    now[0] += 300
+    run.progress(0.5)
+    assert run.left() == pytest.approx(300 + 40)
+    now[0] += 300
+    run.end()
+    run.step("Listening longer for the titles")
+    assert run.left() == pytest.approx(speed.LAST_STEPS)
+    run.step("Looking for the end of the last chapter")
+    assert run.left() == 0
+    run.next(book)
+    assert run.left() == pytest.approx(50)
+
+
+def test_how_many_threads(monkeypatch):
+    small, large = (next(model for model in speech.MODELS if model.key == key) for key in ("small-q5_1", "large-v3-q5_0"))
+    for processors, few, all_but_one in ((24, "12", "23"), (12, "8", "11"), (4, "3", "3"), (1, "1", "1")):
+        monkeypatch.setattr(speech, "processors", lambda: processors)
+        assert (speech._threads(small), speech._threads(large)) == (few, all_but_one)
 
 
 def test_the_test_of_the_speed(tmp_path, monkeypatch):

@@ -92,7 +92,7 @@ def main(folder, result, *paths):
     for model in models:
         if model.size in ("small", "medium", "parakeet", "large-v3-turbo"):
             for threads in (4, 6, 8, 12, 16, engine.processors() - 1):
-                speech._threads = lambda threads=threads: str(threads)
+                speech._threads = lambda _, threads=threads: str(threads)
                 told("threads", model=model.key, threads=threads, **one(shelf, model, None, first, tools, CLIP))
                 for processes in (2, 3) if threads in (4, 6) else ():
                     told("threads", model=model.key, threads=threads, processes=processes,

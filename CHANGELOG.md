@@ -202,8 +202,11 @@ The first public version, and the first one called Audiothecary.
 - **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
-- **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as
-  well, also without a graphics card. It knows 25 languages of Europe.
+- **Parakeet is one more speech model,** made by NVIDIA. It hears nearly as well as Large turbo, and without a graphics
+  card it was more than ten times as quick in our test. It knows 25 languages of Europe.
+- Listening no longer fails when Whisper breaks off while it works out the exact time of the words. That one place then gets less exact times.
+- **The large models use the whole processor,** except for one thread that is left for the rest of the computer. With 12 cores, that is almost twice as
+  quick as before. The small ones use every core once, because more did not help them.
 - In dark mode, only the round button that is chosen looks chosen.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
   downloaded, how many words each got wrong in OpenAI's own test in the language of the book, how long this book takes and

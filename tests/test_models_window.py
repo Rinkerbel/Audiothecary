@@ -255,7 +255,7 @@ def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
     before = listener.speed(MEDIUM)[0].each
     listen_dialog._save("pace_small-q5_1", "1 0.5")
     usual, slow, measured = listener.speed(MEDIUM)
-    assert usual.each == pytest.approx(1.5) != before and slow.each == pytest.approx(3) and not measured
+    assert usual.each == pytest.approx(4 / 3) != before and slow.each == pytest.approx(8 / 3) and not measured
     listener.show_cards([graphics.CUDA])
     assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each
 
