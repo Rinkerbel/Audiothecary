@@ -399,3 +399,28 @@ def test_remembered_choices(tmp_path):
     store.forget(join(files))
     (tmp_path / "joined.json").write_text("{broken")
     assert JoinStore(tmp_path).joined == []
+
+
+@pytest.mark.parametrize("kind", ["mp3", "m4a"])
+def test_tags_are_updated_without_reading_all_sound(tmp_path, monkeypatch, kind):
+    """The converted file has the exact times already, unless the chapters were moved since."""
+    files = pieces(tmp_path, [13.337, 9.123, 11.54], kind)
+    target = convert(join(read(files), "each"), tmp_path / "x.m4b", OpusSettings(), TOOLS)
+    book = join(read(files), "each")        # after another start, so that nothing is measured
+    # What files say about their length is often a guess.
+    book.duration += 0.9
+    book.set_chapters([(start * 1.02, name) for start, name in book.chapters])
+    times = [start for start, _ in read_book(target, TOOLS).chapters]
+    decoded, real = [], engine._decode
+    monkeypatch.setattr(engine, "_decode", lambda *args, **more: decoded.append(1) or real(*args, **more))
+    assert not engine.needs_update(book, target, TOOLS, same_times=True)
+    book.set("title", "Another")
+    book.set_chapter_names(["A", "B", "C"])
+    assert engine.needs_update(book, target, TOOLS, same_times=True)
+    update_tags(book, target, TOOLS, same_times=True)
+    found = read_book(target, TOOLS)
+    assert not decoded and found.title == "Another"
+    assert found.chapters == [(pytest.approx(start, abs=0.002), name) for start, name in zip(times, "ABC")]
+    # Of another number of chapters, the times have to be found.
+    book.set_chapters(book.chapters[:2])
+    assert engine.needs_update(book, target, TOOLS, same_times=True) and decoded

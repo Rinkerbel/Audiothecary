@@ -1306,35 +1306,50 @@ class OtherLength(ConversionError):
     """The converted file does not belong to the book as it is now."""
 
 
-def _like_converted(book, target, tools):
-    """The book with its exact length, as when it was converted, if it is needed."""
+def _times_from(book, result):
+    """The book with the length and the times of the chapters of its converted file, or None if they are too far apart."""
+    margin = max(2, book.duration * 0.01)       # what files say about their length is often a guess
+    ours, there = [(book.duration, "")] + book.chapters, [(result.duration, "")] + result.chapters
+    if len(ours) != len(there) or any(abs(a[0] - b[0]) > margin for a, b in zip(ours, there)):
+        return None
+    return replace(book, duration=result.duration, chapters=[(b[0], a[1]) for a, b in zip(ours[1:], there[1:])])
+
+
+def _like_converted(book, target, tools, same_times=False, pool=None):
+    """The book with its exact length, as when it was converted, if it is needed.
+
+    That means decoding all files. same_times says that the times of the chapters did not change since it was converted.
+    Then those of the converted file are right, and nothing has to be decoded.
+    """
     result = read_book(target, tools)
     if not _could_be_ours(result):
         raise ConversionError("The file in the output folder was not made by this app.")
+    if same_times and (book.files or _is_mp3(book.path)) and (known := _times_from(book, result)):
+        return known
     if book.files:
-        return _measured(book, tools)
+        return _measured(book, tools, pool)
     if _is_mp3(book.path) and _other_length(book, result):
         # What an MP3 says about its length is often a guess.
-        exact = _measured(replace(book, files=[replace(book)]), tools)
+        exact = _measured(replace(book, files=[replace(book)]), tools, pool)
         return replace(book, duration=exact.duration, chapters=exact.chapters)
     return book
 
 
-def needs_update(book, target, tools):
+def needs_update(book, target, tools, same_times=False, pool=None):
     """Whether the tags, cover or chapters of a converted book are not those of the book any more."""
-    book = _like_converted(book, target, tools)
+    book = _like_converted(book, target, tools, same_times, pool)
     if problem := _other_length(book, read_book(target, tools)):
         raise OtherLength(problem)
     return bool(compare(book, target, tools))
 
 
-def update_tags(book, target, tools):
+def update_tags(book, target, tools, same_times=False, pool=None):
     """Bring the tags and cover of a book that is already converted up to date. Nothing is encoded.
 
     The new file only takes the place of the old one once it is complete and was checked.
     """
     _refuse_originals(book, target)
-    book = _like_converted(book, target, tools)
+    book = _like_converted(book, target, tools, same_times, pool)
     part = target.with_name(target.name + ".part")
     try:
         copy_file(target, part, tools)

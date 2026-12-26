@@ -31,6 +31,8 @@ The text under a version becomes the text of its release on GitHub.
   enough to be seen, and if there are too many, they share a block. Hover over a block to see what is in it.
 - **Converting uses the pauses that are known already.** A long book is encoded in several parts, which are cut in pauses. If you
   snapped its chapters to pauses or let the app listen to it before, it does not look for them again.
+- **Update files is quick for books that did not change,** also for those made of several files or of an MP3. It compares the tags,
+  the cover and the chapters, and only reads all of the sound again if you moved, added or removed chapters.
 - The covers in the list are there at once at the next start, and no longer appear one by one. The app keeps small copies of them in its data folder, for
   the books in the list.
 - **The data folder stays much smaller.** Each cover is kept only once, exactly as it was, and its space is free again when you

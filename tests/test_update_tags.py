@@ -396,3 +396,48 @@ def test_what_was_written_is_remembered(tmp_path):
     for damaged in ("[1", "[1, 2]", json.dumps({EditStore.key(book): {"size": 5}}), json.dumps({EditStore.key(book): 3})):
         store.file.write_text(damaged)
         assert WrittenStore(tmp_path).of(book, target) is None
+
+
+def test_when_the_times_of_the_chapters_are_known(books, tmp_path):
+    book, target = read_book(books / "a.flac", TOOLS), books / "Converted" / "a.m4b"
+    book.file_chapters = [(0, "One"), (3, "Two")]
+    book.chapters = list(book.file_chapters)
+    store = WrittenStore(tmp_path / "data")
+    assert store.same_times(book, target)       # converted without edits
+    book.set_chapters([(0, "One"), (2.5, "Two")])
+    assert not store.same_times(book, target)
+    store.remember(book, target)
+    book.set_chapter_names(["1", "2"])
+    assert WrittenStore(tmp_path / "data").same_times(book, target)
+    assert not store.same_times(book, books / "other.m4b")
+    # Back to those of the file, but the converted one still has the others.
+    book.chapters = list(book.file_chapters)
+    assert not store.same_times(book, target)
+    # An older version did not write the times.
+    book.set_chapters([(0, "One"), (2.5, "Two")])
+    del store.books[EditStore.key(book)]["times"]
+    assert store.same_times(book, target)
+    book.set_chapter_names(["1", "2"])
+    assert not store.same_times(book, target)
+
+
+def test_books_without_changes_do_not_look_busy(window, books, no_encoding, monkeypatch):  # noqa: F811
+    drop(window, books)
+    run(window)
+    rows, real = by_name(window), engine.needs_update
+    rows["a"].book.set("title", "Other")
+    before, go_on = rows["b"].status, threading.Event()
+
+    def slowly(*args, **more):
+        go_on.wait(10)
+        return real(*args, **more)
+    monkeypatch.setattr(engine, "needs_update", slowly)
+    window.table.clearSelection()
+    window.update_button.click()
+    wait(lambda: rows["a"].status == engine.UPDATING)
+    seen = rows["b"].status, len(window.looked_at)
+    go_on.set()
+    wait(lambda: not window.running)
+    assert seen == (before, 0) and before == "Done"
+    assert [rows[name].status for name in "ab"] == ["Updated", "Done"] and len(window.looked_at) == 2
+    assert window.left.text().startswith("Updated 1 book. 1 was already up to date.")
