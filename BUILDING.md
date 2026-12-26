@@ -14,7 +14,7 @@ computer, because that lacks some of the Opus options.
 Needs Python 3.10 or newer.
 
 - **Windows:** double-click `Start on Windows.bat`.
-- **Linux:** run `./start-linux.sh`. On Debian and Ubuntu, this needs the package `python3-venv`.
+- **Linux:** run `"./Start on Linux.sh"`. On Debian and Ubuntu, this needs the package `python3-venv`.
 
 The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
 next to the app.
@@ -59,7 +59,7 @@ Before a release, `VERSION` and the name of a build to try out end with `-rc1`, 
 
 ## Build the Windows exe
 
-Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat`. It installs
+Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat` in `tools`. It installs
 PyInstaller into `.venv` and makes `dist\Audiothecary.exe`, with Python and `bin` inside.
 Close the app first if it runs from that file.
 
@@ -79,7 +79,7 @@ source is asked to update as soon as it is pushed there. A new file also has to 
   windows.
 - `sources` must stay where it is, because installed apps look there for newer files. A source imports what it
   needs from `lookup`, which the app also offers under that name.
-- `tools` has the scripts for the sources, `ffmpeg` builds the bundled ffmpeg, and `hooks` is for PyInstaller.
+- `tools` has the scripts for the sources and the one that builds the Windows exe, `ffmpeg` builds the bundled ffmpeg, and `hooks` is for PyInstaller.
 
 ## Build the Linux file
 
