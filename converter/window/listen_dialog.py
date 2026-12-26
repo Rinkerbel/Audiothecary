@@ -365,7 +365,7 @@ class _Task:
 
     def keep_pace(self):
         """What this run says about the next ones."""
-        for other, (work, starts, seconds) in self.forecast.used.items():
+        for other, (work, starts, seconds) in list(self.forecast.used.items()):
             if not self.cloud and not self.without_card and work >= speed.ENOUGH and (name := self.pace_names.get(other)):
                 known = speed.Speed.of(_saved(name)) or speed.Speed(0, max(2 * speed.LEAST, seconds / work))
                 _save(name, str(known.after(work, starts, seconds)))
@@ -409,7 +409,7 @@ class ListenDialog(QDialog):
         self.looking_back = Work(self)      # for those chapters
         self.half_way = None        # what shows the chapters that were found until it was stopped
         self.asking = False         # whether the work is only the list of models
-        self.forecast = None        # how long the run takes
+        self.forecast = self.task = None    # how long the run takes, and what does it
         self.stage.connect(self._show_stage)
         self.settings = QWidget()
         self.what = QComboBox()
@@ -873,7 +873,7 @@ class ListenDialog(QDialog):
             usual, slow, measured = self.speed(model)
             if not model.effort and not measured:
                 return None
-            return usual, slow, "Measured on this computer" if measured else "A first guess"
+            return usual, slow, "Measured on this computer" if measured else "A rough guess"
         if pace := self.per_minute.value():
             return (each := speed.Speed(0, 60 / pace)), each, f"{pace} requests a minute"
         return None
@@ -900,7 +900,7 @@ class ListenDialog(QDialog):
         """What tells how long the run still takes."""
         each = self._each()
         known = each[0].seconds(speech.TOGETHER) / speech.TOGETHER if each else 2
-        sure = bool(each) and each[2] != "A first guess"
+        sure = bool(each) and each[2] != "A rough guess"
         forecast = speed.Forecast(self._plans(), speed.Pace(known, speed.CERTAIN if sure else 2), self._reading()[0])
         if self.better and self.is_local:
             usual, _, measured = self.speed(self.better)
@@ -931,9 +931,21 @@ class ListenDialog(QDialog):
                + (" Before that it reads all of the sound once to find the pauses." if self._to_read() else ""))
         if not most:
             return Fact("waiting", "Time", about, tip=tip)
-        low, high = speed.how_long(usual), speed.how_long(most, True)
+        low, high, chosen = speed.how_long(usual), speed.how_long(most, True), model or self.local_model.currentData()
+        link = ("Test speed", self.test_speed) if self.is_local and not self._measured(chosen) and self.can_test(chosen) else ()
         return Fact("waiting", "Time", f"About {low}", f"seldom over {high}" if high != low else "", about,
-                    ((SOFT, 0, 1), (FULL, 0, usual / most)), tip)
+                    ((SOFT, 0, 1), (FULL, 0, usual / most)), tip, link)
+
+    def can_test(self, model):
+        """Whether the speed of a model can be measured now."""
+        return bool(self.tools and self.book.duration > 30 and self.shelf.model(model)
+                    and self.shelf.program(self.card, model.program))
+
+    def test_speed(self):
+        """Of the chosen model, in the window with the models, which closes when it is done."""
+        window = ModelsWindow(self)
+        window.test_and_close()
+        window.exec()
 
     def _memory_fact(self, *models):
         """What the largest of these models uses of the memory of the card, or of the computer."""
@@ -1303,6 +1315,7 @@ class ListenDialog(QDialog):
         if self.better and self.is_local:
             task.pace_names[self.better.key] = pace_name(self.better, self.card)
         self.forecast = task.forecast = self._forecast()
+        self.task = task
         return task
 
     def languages(self):
@@ -1377,6 +1390,7 @@ class ListenDialog(QDialog):
         if self.work.busy:
             if not self.asking:
                 journal.say(f"Stopped: {self.stage_name or 'listening'}")
+                self.task and self.task.keep_pace()     # a part of a book also says how quick the model is
             self.work.stop()
             was_listening = not self.asking
             self.note.setText(self.STOPPED if was_listening else "")

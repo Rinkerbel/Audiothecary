@@ -437,7 +437,7 @@ def test_a_download_ends_with_a_test(models, tested, monkeypatch):
     wait(lambda: not models.work.busy)
     assert tested == [SMALL] and models.listener._measured(SMALL) == speed.Speed(1, 2)
     assert "Measured" in models.listener._time_fact(SMALL).detail and listen_dialog._number("pace_reading")
-    assert models.note.isHidden() and models.try_speed.text() == "Test the speed again"
+    assert models.note.isHidden() and models.try_speed.text() == "Test speed again"
     models.listener.choose_model(SMALL)      # another choice tests nothing
     assert tested == [SMALL]
     models.try_speed.click()
@@ -445,12 +445,41 @@ def test_a_download_ends_with_a_test(models, tested, monkeypatch):
     assert tested == [SMALL] * 2 and models.bar.maximum() == 1000
 
 
-def test_a_program_is_tested_with_the_models_that_are_there(models, tested):
-    downloaded(models.listener, SMALL.key, MEDIUM.key)
-    listen_dialog._save(listen_dialog.pace_name(MEDIUM, None), "1 9")
+def test_a_program_is_tested_with_one_model(models, tested):
+    downloaded(models.listener, SMALL.key, MEDIUM.key, TURBO.key)
+    models.listener.choose_model(MEDIUM)
     models._download(None, models.programs[-1])
     wait(lambda: not models.work.busy)
-    assert tested == [SMALL]            # the other one is known
+    assert tested == [MEDIUM] and models.try_speed.text() == "Test speed of 2 models"
+    models.try_speed.click()            # the others only if somebody asks for it
+    wait(lambda: not models.work.busy)
+    assert tested[1:] == [SMALL, TURBO] and models.try_speed.text() == "Test speed again"
+
+
+def test_what_was_measured_stays_after_a_stop(models, tested, monkeypatch):
+    downloaded(models.listener, SMALL.key, MEDIUM.key)
+    models.listener.choose_model(SMALL)
+
+    def test(engine, _, tools):
+        while engine.model_of is MEDIUM:
+            tools.go_on()
+        return speed.Speed(1, 2)
+    monkeypatch.setattr(speed, "test", test)
+    models.try_speed.click()
+    wait(lambda: models.listener._measured(SMALL))
+    models.close_button.click()
+    assert models.isVisible() and "is kept" in models.note.text() and not models.listener._measured(MEDIUM)
+
+
+def test_a_test_from_the_time_that_is_a_guess(models, tested, monkeypatch):
+    listener = models.listener  # noqa: F811
+    downloaded(listener, SMALL.key, MEDIUM.key)
+    listener.choose_model(SMALL)
+    monkeypatch.setattr(ModelsWindow, "exec", lambda dialog: wait(lambda: not dialog.work.busy))
+    fact = listener._time_fact()
+    assert fact.detail == "A rough guess" and fact.link[0] == "Test speed"
+    listener.about.tiles[0].link.linkActivated.emit("#")
+    assert tested == [SMALL] and not listener._time_fact().link
 
 
 def test_a_program_that_does_not_work(models, tested):

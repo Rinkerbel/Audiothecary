@@ -927,7 +927,7 @@ def test_window_tells_what_the_computer_needs(listener, monkeypatch):
     listener._fill_local()
     listener._refresh()
     needs = listener.local_model.currentData().memory / 1024
-    assert f"Memory: {needs:.1f}" in listener.told() and "A first guess" in listener.told()
+    assert f"Memory: {needs:.1f}" in listener.told() and "A rough guess" in listener.told()
     monkeypatch.setattr(speech.sys, "platform", "win32")
     listener._refresh()
     assert listener.go.text().startswith("Choose") and listener.go.isEnabled() and "Get the program" in listener.told()
@@ -1194,6 +1194,28 @@ def test_more_options(listener):
     assert not listener.words.isHidden() and not ListenDialog(listener.book, TOOLS).words.isHidden()
 
 
+def test_a_stopped_run_says_how_quick_the_model_is(listener, monkeypatch):
+    calls = []
+
+    def hear(self, book, spots, tools, progress):
+        calls.append(spots)
+        while len(calls) > 1:
+            tools.go_on()
+        time.sleep(0.1)
+        return ["Then he"] * len(spots)
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "whisper")
+    monkeypatch.setattr(speech.Local, "hear", hear)
+    monkeypatch.setattr(speech.Local, "together", 1)
+    monkeypatch.setattr(speed, "ENOUGH", 1)
+    downloaded(listener, "small-q5_1")
+    listener._fill_local("small-q5_1")
+    listener.language.setCurrentIndex(listener.language.findData("en"))
+    listener.start()
+    wait(lambda: len(calls) > 1, 20)
+    listener.reject()
+    assert listener._measured(listener.local_model.currentData())
+
+
 def test_the_choices_line_up(listener):
     """Also after More options was opened and closed again, which hides the longest names."""
     dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (9, "Two")])
@@ -1296,7 +1318,7 @@ def test_the_window_never_tests_by_itself(listener, monkeypatch):
     for key in ("small-q5_1", "large-v3-q5_0"):
         listener._fill_local(key)
         listener._refresh()
-        assert "A first guess" in listener.told()
+        assert "A rough guess" in listener.told()
     listener.show_cards([graphics.CUDA])
     listener._refresh()
 

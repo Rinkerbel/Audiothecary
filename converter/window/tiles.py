@@ -23,7 +23,7 @@ class Fact:
     detail: str = ""        # below it
     bar: tuple = ()         # (colour, from, to) with shares of 1
     tip: str = ""
-    link: tuple = ()        # (text, address) of a page about it
+    link: tuple = ()        # (text, address of a page about it, or what to call)
 
     def __str__(self):
         return f"{self.name}: {' '.join(filter(None, (self.value, self.more)))}. {self.detail}".strip()
@@ -66,6 +66,7 @@ class _Tile(QFrame):
         self.picture, self.name, self.value, self.more = QLabel(), QLabel(), QLabel(), QLabel()
         self.detail, self.bar = QLabel(wordWrap=True), Bar()
         self.link = QLabel(openExternalLinks=True, textInteractionFlags=Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        self.link.linkActivated.connect(lambda _: callable(self.fact.link[1]) and self.fact.link[1]())
         font = self.font()
         font.setPointSizeF(font.pointSizeF() * 1.15)
         font.setBold(True)
@@ -98,7 +99,9 @@ class _Tile(QFrame):
     def _colour(self):
         if self.fact:
             self.picture.setPixmap(icon(self.fact.icon, accent()).pixmap(24, 24))
-            text, address = map(escape, self.fact.link or ("", ""))
+            text, address = self.fact.link or ("", "")
+            self.link.setOpenExternalLinks(not callable(address))
+            text, address = escape(text), "#" if callable(address) else escape(address)
             self.link.setText(f'<a href="{address}" style="color: {working(self.palette()).name()}">{text}</a>')
 
     def show_fact(self, fact):
