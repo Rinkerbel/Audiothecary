@@ -2,6 +2,10 @@
 
 The text under a version becomes the text of its release on GitHub.
 
+## 1.7.1
+
+- Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
+
 ## 1.7
 
 The first public version, and the first one called Audiothecary.

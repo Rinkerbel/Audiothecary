@@ -129,3 +129,14 @@ def test_the_window_cleans_up_at_the_start(window, monkeypatch):  # noqa: F811
     window.restore_list()
     wait(lambda: ran)
     assert window.edits.pictures is window.library.pictures and len(window.edits.pictures.users) == 2
+
+
+def test_folders_that_a_crash_left_behind(tmp_path, monkeypatch):
+    monkeypatch.setattr(clean_up.tempfile, "gettempdir", lambda: str(tmp_path))
+    for name, days in (("audiothecary-old", 4), ("audiothecary-new", 1), ("listen-other", 9)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "sound.wav").write_text("x")
+        when = clean_up.time.time() - days * 86400
+        os.utime(tmp_path / name, (when, when))
+    clean_up._temporary()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["audiothecary-new", "listen-other"]

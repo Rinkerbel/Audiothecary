@@ -5,6 +5,8 @@ Tags, chapters, other edits and transcripts always stay, because they cost someb
 
 import json
 import os
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from converter.audio.engine import JOINED, real
 from converter.books import kept_heard, kept_pauses
 from converter.journal import books, say
 
+LEFT_DAYS = 3           # after which a folder in the one for temporary files is of an app that is gone
 COVER_DAYS = 182        # since a converted book was first seen to be off the list
 
 
@@ -27,10 +30,21 @@ def run(folder, edits, library, targets, listed, cover_in, stopped=lambda: False
     edits.pictures.release()
     kept_pauses.clean_up()
     kept_heard.clean_up()
+    _temporary()
     dropped = _covers(Path(folder) / "off-list.json", edits, library, targets, listed, cover_in, stopped)
     if dropped:
         say(f"Forgot the covers of {books(dropped)} that {'was' if dropped == 1 else 'were'} converted and off the list for "
             "half a year. The converted files have them.")
+
+
+def _temporary():
+    """Folders for sound that a crash left behind. A new one can be of an app that is running."""
+    for folder in Path(tempfile.gettempdir()).glob("audiothecary-*"):
+        try:
+            if folder.is_dir() and not folder.is_symlink() and time.time() - folder.stat().st_mtime > LEFT_DAYS * 86400:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass            # it went away by itself
 
 
 def _covers(file, edits, library, targets, listed, cover_in, stopped):

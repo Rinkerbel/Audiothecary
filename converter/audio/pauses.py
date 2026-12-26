@@ -57,7 +57,7 @@ def sound(book, start, end, tools, rate=RATE):
             else:
                 # A pipe gives it in thousands of little pieces. If a dozen of these run at once, the window waits for seconds
                 # until all of them are taken in.
-                with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+                with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
                     target = Path(folder) / "sound"
                     code, _, messages = _execute([*command, str(target)], tools, what, options=IN_BACKGROUND)
                     output = target.read_bytes() if target.exists() else b""
