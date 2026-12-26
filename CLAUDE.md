@@ -5,8 +5,8 @@ how to test and build it, and the top of `.github/workflows/release.yml` how to 
 
 ## How to work here
 
-- While working, run only the tests of what changed. The full set runs before a build or a merge:
-  `python -m pytest -q -n auto`.
+- Run only the tests around what changed, also before it goes on main. The full set runs before a release, and before a
+  large change goes on main: `python -m pytest -q -n auto`.
 - Test with made-up books only, a few minutes long, and never against real sites.
 - Originals are never changed, unless **Save to** is **Replace the originals**. Then converting replaces them, and
   **Update files** writes into them.
