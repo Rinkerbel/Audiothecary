@@ -4,6 +4,8 @@ The text under a version becomes the text of its release on GitHub.
 
 ## 1.7.1
 
+- Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
+  copy of the cover fills the empty space around it.
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
 - Adding many books is several times as fast, and the window no longer stands still while it happens.
 - Editing hundreds of books at once, and undoing that, no longer makes the window wait for seconds.

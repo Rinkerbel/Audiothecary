@@ -663,9 +663,11 @@ class Thumbs(QObject):
         self.ready.emit()
 
     def paint(self, painter, rect, book, palette):
-        """The cover with round corners, or the outline of a book."""
+        """The cover with round corners, as large as it fits, or the outline of a book, which is always square."""
         image = self.find(book)
         if image is None:
+            side = min(rect.width(), rect.height())
+            rect = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(QPen(faint(palette, 0.35), 1))
@@ -680,11 +682,11 @@ class Thumbs(QObject):
             painter.restore()
             return
         sharp = painter.device().devicePixelRatioF()
-        key = image.cacheKey(), round(rect.width() * sharp)
+        key = image.cacheKey(), round(rect.width() * sharp), round(rect.height() * sharp)
         if key not in self.scaled:
             if len(self.scaled) > 2 * self.MOST:
                 self.scaled.clear()
-            small = QPixmap.fromImage(image.scaled(QSize(key[1], key[1]), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            small = QPixmap.fromImage(image.scaled(QSize(*key[1:]), Qt.KeepAspectRatio, Qt.SmoothTransformation))
             picture = QPixmap(small.size())
             picture.fill(Qt.transparent)
             path = QPainterPath()

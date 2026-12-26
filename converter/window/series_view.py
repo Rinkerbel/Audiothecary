@@ -15,6 +15,7 @@ from converter.window.table import EMPTY, RED, ROW_BRUSHES, ROW_COLORS, by_date,
 from converter.window.widgets import PADDING, wrap
 
 ARROW = 20      # pixels in front of the name of a group
+TALLEST = 1.6   # how high a cover can be, as a part of its width. Most covers of paper books are lower
 
 
 def _amount(number):
@@ -560,9 +561,10 @@ class SeriesView(QAbstractScrollArea):
         painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), faint(palette, 0.1))
 
         side = self.height_of_cover
+        high = min(side + self.taller, side * TALLEST)      # a tall cover also has the room beside the lines below the names
         whole, rect = rect, rect.adjusted(0, 0, 0, -self.taller)        # the names stay at the top, beside the cover
         top = rect.top() + (rect.height() - 1 - side) / 2
-        self.table.thumbs.paint(painter, QRectF(rect.left() + PADDING + 2, top, side, side), book, palette)
+        self.table.thumbs.paint(painter, QRectF(rect.left() + PADDING + 2, top, side, high), book, palette)
         length, size, status = self._columns(rect.width())
         end = next(x for x in (length, size, status) if x is not None)
         left = rect.left() + self._left()
