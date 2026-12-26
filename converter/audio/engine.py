@@ -1993,6 +1993,16 @@ def _in_pause(job, around, reach):
     return max(near)[1] if near else None
 
 
+_one_at_a_time = threading.Lock()
+
+
+def levels_of(samples, step):
+    """The loudness of every so many samples, as a sum."""
+    # Only one thread of Python can compute at a time anyway. With a dozen that want to, the window hardly gets a turn.
+    with _one_at_a_time:
+        return [sum(map(abs, samples[i:i + step])) for i in range(0, len(samples) - step + 1, step)]
+
+
 def _quiet_moment(job, around, reach=10):
     """The quietest moment within so many seconds, so that a cut never lands inside a word."""
     start = max(0, around - reach)
@@ -2001,7 +2011,7 @@ def _quiet_moment(job, around, reach=10):
                  "-t", f"{around + reach - start:.3f}", "-ac", "1", "-ar", "8000",
                  "-f", "s16le", "-"], job.tools, f"{SEARCHING} in {job.book.path}")
     samples = array("h", data[:len(data) // 2 * 2])
-    loudness = [sum(map(abs, samples[i:i + 160])) for i in range(0, len(samples) - 159, 160)]
+    loudness = levels_of(samples, 160)
     if len(loudness) < reach * 10:
         raise ConversionError("There is less audio than expected.")
     width = 15      # 0.3 seconds

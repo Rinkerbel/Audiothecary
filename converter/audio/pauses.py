@@ -1,13 +1,12 @@
 """Finds the pauses in the sound of a book, and gives short clips of it. No window code in here."""
 
 import io
-import threading
 import wave
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, processors
+from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, levels_of, processors
 
 # Speech is still clear in this, and it is quick to go through. The hiss of old tapes is mostly gone.
 RATE, STEP = 2000, 40       # samples a second, and samples that are looked at together
@@ -70,7 +69,7 @@ def clip(book, start, end, tools):
 
 
 def loudness(samples):
-    return [sum(map(abs, samples[i:i + STEP])) / STEP for i in range(0, len(samples) - STEP + 1, STEP)]
+    return [level / STEP for level in levels_of(samples, STEP)]
 
 
 def quiet_below(levels):
@@ -132,13 +131,10 @@ def around(book, place, tools, reach=20):
 def everywhere(book, tools, progress=lambda share: None):
     """All pauses of the book, by reading it once in several pieces at the same time."""
     starts = list(range(0, max(1, int(book.duration)), PIECE))
-    # Only one thread of Python can compute at a time anyway. With a dozen that want to, the window hardly gets a turn.
-    done, one_at_a_time = [], threading.Lock()
+    done = []
 
     def piece(start):
-        samples = sound(book, start, start + PIECE, tools)
-        with one_at_a_time:
-            levels = loudness(samples)
+        levels = loudness(sound(book, start, start + PIECE, tools))
         done.append(start)
         progress(len(done) / len(starts))
         return start, levels
