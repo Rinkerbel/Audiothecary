@@ -78,6 +78,25 @@ def _too_old(name, generation, version):
     return f"It needs a newer NVIDIA driver, at least {called}." if version < needed else ""
 
 
+@lru_cache(8)
+def power(card):
+    """How many million million sums an NVIDIA card can do in a second, or 0 if nobody knows. It is the clock times the
+    number of units, which do 128 times two of them at once in every card that CUDA can still work with."""
+    try:
+        library = ctypes.WinDLL("nvcuda.dll") if sys.platform == "win32" else ctypes.CDLL("libcuda.so.1")
+        names = [name for name, _, _ in nvidia_cards()]
+        plain = card.name.partition(" #")[0]
+        place = card.place if card.kind == "cuda" else names.index(plain) if plain in names else -1
+        device, clock, units = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        if (place < 0 or library.cuDeviceGet(ctypes.byref(device), place)
+                or library.cuDeviceGetAttribute(ctypes.byref(clock), 13, device)
+                or library.cuDeviceGetAttribute(ctypes.byref(units), 16, device)):
+            return 0
+        return clock.value * units.value * 256 / 1e9
+    except (OSError, AttributeError):
+        return 0
+
+
 def vulkan_problem():
     return "" if vulkan_cards() else "No graphics card here has a driver with Vulkan 1.2 and what else it needs."
 

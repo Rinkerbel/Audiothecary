@@ -741,11 +741,14 @@ def try_program(shelf, card, tools):
     return "" if not card or _used(card, messages) else "It runs, but it does not use the graphics card."
 
 
+LARGE = 5       # the effort from which a model is quicker with all that the processor can do at once
+
+
 def _threads(model):
     """Measured with 12 cores that do two things each: the large models are twice as quick with all of them as with 8, and the
     small ones are not quicker with more than one for each core."""
     most, usual = max(1, processors() - 1), max(8, processors() // 2)
-    return str(most if model and model.effort >= 5 else min(most, usual))
+    return str(most if model and model.effort >= LARGE else min(most, usual))
 
 
 class Local:
