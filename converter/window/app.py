@@ -3444,8 +3444,9 @@ def main():
     app.setApplicationName(NAME)
     garbage.start(app)
     # Only one thread of Python runs at a time. While one works in the background, the window has to ask for its turn many times
-    # for every picture, and usually waits 5 ms or more each time. Then everything that moves stutters.
-    sys.setswitchinterval(0.0002)
+    # for every picture, and usually waits 5 ms or more each time. Then everything that moves stutters. Not less than 1 ms:
+    # Windows takes that as no wait at all, and with a dozen threads that keep asking, all of them stand still for seconds.
+    sys.setswitchinterval(0.001)
     try:
         store, notes = open_store()
     except OSError as error:
