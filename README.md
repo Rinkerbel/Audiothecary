@@ -41,7 +41,7 @@ Your originals stay as they are, unless you choose to replace them. Every new fi
 | Add a new series | [Many books at once](../../wiki/Many-books-at-once) |
 | Put chapters in the right place | [Editing chapters](../../wiki/Editing-chapters) |
 | Know what my player shows | [Players and their tags](../../wiki/Players-and-their-tags), such as Audiobookshelf and Voice |
-| Run it from the code or build it | [BUILDING.md](BUILDING.md) |
+| Report a bug, help, or build it myself | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Add a site to the lookup | [How to write a source](sources/README.md) |
 
 ## How AI was used
