@@ -56,18 +56,21 @@ def snapped(book, found):
 
 class SnapReview(QDialog):
     """The chapter editor for one of the books, with the old starts beside the new ones. It begins at the chapter with the
-    start at, or at the first one to look at."""
+    start at, or at the first one to look at. was and gone are from chapter_compare.differences(), for chapters that were not
+    only moved."""
 
-    def __init__(self, book, found, tools, parent=None, what="snap all to pauses", at=None):
+    def __init__(self, book, found, tools, parent=None, what="snap all to pauses", at=None, was=None, gone=None):
         super().__init__(parent)
         self.setWindowTitle(f"Chapters of {title_of(book)}")
         self.editor = ChapterEditor(copy.copy(book), tools)
-        starts = [start for start, _ in book.chapters]
-        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what,
-                                  was=self.editor.moved_from(starts, [start for start, _ in found.chapters])
-                                  if len(starts) == len(found.chapters) else {})
-        if rows := [row for row, (start, _) in enumerate(found.chapters) if start == at] or self.editor._to_check():
-            self.editor._go_to_chapter(rows[0])
+        starts, new = ([start for start, _ in chapters] for chapters in (book.chapters, found.chapters))
+        if was is None:
+            was = self.editor.moved_from(starts, new) if len(starts) == len(new) else {}
+        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone)
+        if at in new:
+            self.editor._go_to_chapter(new.index(at))
+        else:
+            self.editor._go_to_place()
         for key, action in ((QKeySequence.Undo, self.editor.go_back), (QKeySequence.Redo, self.editor.go_on)):
             QShortcut(key, self, activated=action)
         layout = QVBoxLayout(self)

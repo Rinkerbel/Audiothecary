@@ -21,6 +21,7 @@ GRIP = 4                    # pixels that the mouse moves before a flag comes al
 PATIENCE = 4                # seconds after somebody looked around in which that stays, also if the player is in view
 BACK = "Back to the player"
 OLD = "old start"
+WIDEST = 130        # pixels, of the name of a chapter that is gone
 QUICK, CALM = 130, 260      # milliseconds of a change that is not a jump
 
 
@@ -472,6 +473,7 @@ class CloseUp(_Line):
     flag_menu = Signal(int, object)         # the row, and the point on the screen
     flag_clicked = Signal(int)
     old_clicked = Signal(int)               # the same for the mark at its old start
+    gone_clicked = Signal(float)            # and for one that is gone: where it started
     turned = Signal()                       # it shows another part of the book
 
     def __init__(self):
@@ -479,6 +481,7 @@ class CloseUp(_Line):
         self.setFixedHeight(round(self.TOP + 35))
         self.flags, self.selected, self.over = [], None, None
         self.olds = []          # (row, where it started before) of chapters that moved
+        self.gone = []          # (where it started, its name) of chapters that are not there any more
         self.holds = None       # (row, time) of the flag that is dragged
         self.grip = 0           # how far the mouse is from the start of that flag, in pixels
         self.pressed = None     # (row, x) of the flag below the mouse button, which is not dragged yet
@@ -625,9 +628,9 @@ class CloseUp(_Line):
 
     # ---- chapters and pauses
 
-    def show_chapters(self, chapters, selected, movable=True, olds=()):
+    def show_chapters(self, chapters, selected, movable=True, olds=(), gone=()):
         """selected is the row whose flag stands out, or -1. The first chapter always starts with the book."""
-        self.flags, self.olds = list(chapters), list(olds)
+        self.flags, self.olds, self.gone = list(chapters), list(olds), list(gone)
         self.selected = selected if 0 <= selected < len(self.flags) else None
         self.movable = movable
         self.update()
@@ -697,6 +700,21 @@ class CloseUp(_Line):
                 found.append((row, x, QRectF(x - wide if left else x, top, wide, self.height() - top - 1)))
         return found
 
+    def gone_marks(self):
+        """(start, x, rectangle of its text, that text) for every chapter in view that is gone."""
+        metrics, found = QFontMetricsF(gliding(smaller(self.font()))), []
+        for start, name in self.gone:
+            if self.begin <= start <= self.end:
+                x, text = self.x(start), metrics.elidedText(f"gone: {' '.join(name.split())}" if name else "gone", Qt.ElideRight, WIDEST)
+                wide = metrics.horizontalAdvance(text) + 10
+                found.append((start, x, QRectF(x - wide if x + wide > self.width() else x, self.TOP + 19, wide,
+                                               self.height() - self.TOP - 20), text))
+        return found
+
+    def gone_at(self, point):
+        return next((start for start, x, place, _ in self.gone_marks()
+                     if place.contains(point) or abs(point.x() - x) <= 4 and point.y() >= self.TOP - 4), None)
+
     def old_at(self, point):
         return next((row for row, x, place in self.old_marks()
                      if place.contains(point) or abs(point.x() - x) <= 4 and point.y() >= self.TOP - 4), None)
@@ -722,6 +740,8 @@ class CloseUp(_Line):
             self.flag_menu.emit(row, event.globalPosition().toPoint())
         elif event.button() == Qt.LeftButton and (old := self.old_at(event.position())) is not None:
             self.old_clicked.emit(old)
+        elif event.button() == Qt.LeftButton and (gone := self.gone_at(event.position())) is not None:
+            self.gone_clicked.emit(gone)
         else:
             self.away = False
             super().mousePressEvent(event)
@@ -751,7 +771,8 @@ class CloseUp(_Line):
         if over != self.over:
             self.over = over
             self.update()
-        old = over is None and self.dragged is None and self.old_at(event.position()) is not None
+        old = over is None and self.dragged is None and (self.old_at(event.position()) is not None
+                                                         or self.gone_at(event.position()) is not None)
         self.setCursor(Qt.PointingHandCursor if old else Qt.ArrowCursor if over is None else Qt.SizeHorCursor if over and self.movable else
                        Qt.PointingHandCursor)
         if over is None:
@@ -845,9 +866,9 @@ class CloseUp(_Line):
                 edge = max(edge, end)
         painter.setClipping(False)
         line = top + high + metrics.ascent() + 2
-        marks = self.old_marks()
+        marks = [*((x, place, OLD) for _, x, place in self.old_marks()), *((x, place, text) for _, x, place, text in self.gone_marks())]
         for text, middle in self.lengths(small):
-            if not any(place.left() - 18 < middle < place.right() + 18 for _, _, place in marks):
+            if not any(place.left() - 18 < middle < place.right() + 18 for _, place, _ in marks):
                 self._write(painter, text, middle, line, faint(palette, 0.62))
         self._old_starts(painter, marks, top, high)
         labels = self.labels()
@@ -861,7 +882,7 @@ class CloseUp(_Line):
             painter.drawEllipse(QPointF(at, top + high + 4), 4, 4)
 
     def _old_starts(self, painter, marks, top, high):
-        """A dashed line where a chapter started before, and an arrow from there to its flag."""
+        """A dashed line where a chapter started before, and an arrow from there to its flag if it still has one."""
         color, y = tone(self.palette(), "odd"), top - 2.5
         painter.save()
         painter.setClipRect(QRectF(self.EDGE, 0, self.width() - 2 * self.EDGE, self.height()))
@@ -880,14 +901,14 @@ class CloseUp(_Line):
             painter.setBrush(color)
             painter.drawPolygon(QPolygonF([QPointF(tip, y), QPointF(tip - 6 * way, y - 3.5), QPointF(tip - 6 * way, y + 3.5)]))
         painter.restore()
-        for _, x, place in marks:
+        for x, place, text in marks:
             painter.setPen(QPen(color, 1.5, Qt.DashLine))
             painter.drawLine(QPointF(x, y), QPointF(x, place.top()))
             painter.setPen(QPen(color, 1))
             painter.setBrush(self.palette().color(QPalette.Window))
             painter.drawRoundedRect(place.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
             metrics = QFontMetricsF(painter.font())
-            self._write(painter, OLD, place.center().x(), place.center().y() + (metrics.ascent() - metrics.descent()) / 2,
+            self._write(painter, text, place.center().x(), place.center().y() + (metrics.ascent() - metrics.descent()) / 2,
                         self.palette().color(QPalette.WindowText))
 
     def _speech(self, painter, start, end, top, high, strong, weak):

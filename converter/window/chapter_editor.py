@@ -14,21 +14,20 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
-from converter.audio.chapter_compare import SAME
+from converter.audio.chapter_compare import SAME, Was, compare, differences, summary, with_old_names
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
 from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
 from converter.books import kept_pauses, transcripts
 from converter.window import listen_dialog, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
-from converter.window.compare_dialog import CompareDialog
 from converter.window.ears_bar import EarsBar
 from converter.window.likely_dialog import MissingDialog
 from converter.window.listen_dialog import ListenDialog
 from converter.window.names_dialog import ChangeNames
 from converter.window.names_online import NamesOnline
 from converter.window.progress import ProgressBar
-from converter.window.review_bar import ReviewBar
+from converter.window.review_bar import Choices, ReviewBar
 from converter.window.sound import Sound
 from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
@@ -36,7 +35,7 @@ from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, arrange
 from converter.window.widgets import CenteredTicks, Handle, OkCancel, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
-START, LENGTH, NAME, LOCK = range(4)
+START, LENGTH, NAME, LOCK, DIFFERENCE = range(5)
 JUMP, STEP, TINY = 10, 1, 0.1       # seconds, of the round buttons, of the arrow keys, and of , and .
 FURTHEST = 600              # seconds in which the keys look for another pause
 WORDS_HEIGHT = "Window/height_of_transcript"
@@ -117,7 +116,7 @@ class ChapterTable(QTableWidget):
     """A click on the name of the chapter that is selected already edits it. A double click edits every field."""
 
     def __init__(self):
-        super().__init__(0, 4)
+        super().__init__(0, 5)
         self.setEditTriggers(self.editTriggers() | QAbstractItemView.SelectedClicked)
         self.several = False
 
@@ -155,8 +154,11 @@ class ChapterEditor(QWidget):
         self.chapters = list(book.chapters)
         self.locked, self.doubtful, self.lost = set(), book.doubts, book.lost     # doubtful is start: why
         self.exact = {}             # start: the one that the site has, for estimated times
-        self.was = {}               # start: (the old one, why that was doubtful), for chapters that were snapped
+        self.was = {}               # start: Was, for chapters that were snapped or that are different from those before
+        self.gone = None            # {start: (name, why it was doubtful)} of those before that were not found. None if nothing
+        #                             was compared
         self.comparing = None       # the start of the chapter that the review bar is about
+        self.missed = None          # or that of one that is gone
         self.round = None           # the ears.Round while somebody goes through the pauses
         self.past, self.future = [], []     # what _state gives, or (start, end, runs) in a _Words
         self.pauses = None          # of the whole book, once they were needed
@@ -178,12 +180,14 @@ class ChapterEditor(QWidget):
         self.stretch, self.unknown, self.drawn = None, 0, None    # what the transcript shows, see _show_words
         self.following = False      # whether the list itself selects a chapter, and not the user
         self.table = ChapterTable()
-        self.table.setHorizontalHeaderLabels(["Start", "Length", "Name", "Lock"])
+        self.table.setHorizontalHeaderLabels(["Start", "Length", "Name", "Lock", "Difference"])
+        self.table.setColumnHidden(DIFFERENCE, True)
         self.table.horizontalHeader().setSectionResizeMode(NAME, QHeaderView.Stretch)
         self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Snap all to pauses leaves locked chapters alone"))
         self.table.horizontalHeaderItem(LOCK).setTextAlignment(Qt.AlignCenter)
         line_up(self.table, START, LENGTH)
-        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 45)):
+        self.table.horizontalHeader().moveSection(DIFFERENCE, LOCK)
+        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 45), (DIFFERENCE, 150)):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -285,9 +289,11 @@ class ChapterEditor(QWidget):
         self.close_up.flag_menu.connect(self._chapter_menu)
         self.close_up.turned.connect(self._look_for_pauses)
         self.close_up.old_clicked.connect(self._go_to_old)
+        self.close_up.gone_clicked.connect(self._go_to_missed)
         self.review = ReviewBar()
         for signal, action in (
                 (self.review.right, self.is_right), (self.review.put_back, self.put_back),
+                (self.review.old_name, self.use_old_name),
                 (self.review.other_start, self.other_start), (self.review.next_one, self.next_to_check),
                 (self.review.all_right, self.all_are_right), (self.review.all_back, self.put_all_back)):
             signal.connect(action)
@@ -411,22 +417,22 @@ class ChapterEditor(QWidget):
     @property
     def _state(self):
         """What a step of undo is about."""
-        return self.chapters, self.locked, self.doubtful, self.was
+        return self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost
 
-    def show_chapters(self, chapters, say="", locked=None, doubtful=None, what="chapters", was=None, step=False):
+    def show_chapters(self, chapters, say="", locked=None, doubtful=None, what="chapters", was=None, gone=None, step=False):
         """Other chapters. Undo brings the ones before back, with step also if only a warning went away. what says what is
-        changed."""
+        changed. was and gone belong together, so without was, both stay."""
         chapters = list(chapters)
         locked = self.locked if locked is None else set(locked)
         doubtful = self.doubtful if doubtful is None else dict(doubtful)
-        was = self.was if was is None else was
+        was, gone = (self.was, self.gone) if was is None else (was, gone)
         if stepped := step or chapters != self.chapters or locked != self.locked:
             self.past.append(self._state)
             self.future.clear()
         starts, before = {start for start, _ in chapters}, self.chapters
         self.chapters, self.locked, self.doubtful = chapters, locked & starts, {
             start: why for start, why in doubtful.items() if start in starts}
-        self.was = {start: old for start, old in was.items() if start in starts}
+        self.was, self.gone = {start: old for start, old in was.items() if start in starts}, gone
         self._stay_at_start(before)
         self._draw(say)
         if stepped:
@@ -496,13 +502,14 @@ class ChapterEditor(QWidget):
 
     def _draw(self, say=""):
         others, moved = self.table.rowCount() != len(self.chapters), self._moved_rows()
+        self.table.setColumnHidden(DIFFERENCE, self.gone is None)
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.chapters))
         for row, (start, name) in enumerate(self.chapters):
             end = self.chapters[row + 1][0] if row + 1 < len(self.chapters) else self.duration
             for column, text in ((START, time_text(start)), (NAME, name),
                                  (LENGTH, clock(end - start) if end > start else ""),
-                                 (LOCK, "")):
+                                 (LOCK, ""), (DIFFERENCE, self._difference(row))):
                 item = self.table.item(row, column)
                 if item is None:
                     item = QTableWidgetItem()
@@ -525,6 +532,8 @@ class ChapterEditor(QWidget):
                     item.setIcon(warning_icon(self.palette().color(QPalette.Text)) if unsure else QIcon())
                     tip = (f"{self.doubtful[start]} Listen to it, and then choose “It is right” or change it." if unsure else
                            "The first chapter always starts with the book" if row == 0 else "")
+                elif column == DIFFERENCE:
+                    tip = text
                 item.setToolTip(wrap(tip))
                 if column in (START, LENGTH):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -575,15 +584,15 @@ class ChapterEditor(QWidget):
             self._draw(problem)
             return
         old, name = self.chapters[row]
-        new, mine = new if new == self.was.get(old, (None,))[0] else round(new, 3), row == self._shown
+        new, mine = new if new == self.was.get(old, Was(None)).start else round(new, 3), row == self._shown
         locked = self.locked - {old} | {new} if old in self.locked else self.locked
         chapters, was = [*self.chapters[:row], (new, name), *self.chapters[row + 1:]], dict(self.was)
-        if (first := was.pop(old, None)) and abs(first[0] - new) > 0.001:
+        if (first := was.pop(old, None)) and self._differs(first, new):
             was[new] = first
         if self.comparing == old:
             self.comparing = new
         self.show_chapters(chapters, say=say, locked=locked, doubtful=self._without(old),
-                           what=f"start of chapter {row + 1}", was=was)
+                           what=f"start of chapter {row + 1}", was=was, gone=self.gone)
         # The player goes along, to hear the new start. But if it plays somewhere else, it goes on there.
         first, after = self._bounds(row)
         if not self.sound.playing or mine and not first <= self.place < after:
@@ -613,8 +622,13 @@ class ChapterEditor(QWidget):
             self._draw()
 
     def _rename(self, row, name):
-        self.show_chapters([*self.chapters[:row], (self.chapters[row][0], name), *self.chapters[row + 1:]],
-                           what=f"name of chapter {row + 1}")
+        start, was = self.chapters[row][0], dict(self.was)
+        if (first := was.get(start)) and first.name == name:        # it has its old name again
+            was[start] = first._replace(name=None)
+            if not self._differs(was[start], start):
+                del was[start]
+        self.show_chapters([*self.chapters[:row], (start, name), *self.chapters[row + 1:]],
+                           what=f"name of chapter {row + 1}", was=was, gone=self.gone)
 
     def nudge(self, by):
         row = self._row()
@@ -633,14 +647,14 @@ class ChapterEditor(QWidget):
 
     def kept(self):
         """What is worth keeping for when this book is shown again: the steps, and what was found out about the sound."""
-        return {name: getattr(self, name) for name in ("chapters", "locked", "past", "future", "near", "pauses", "heard", "exact", "was")}
+        return {name: getattr(self, name) for name in ("chapters", "locked", "past", "future", "near", "pauses", "heard", "exact", "was", "gone")}
 
     def bring_back(self, kept):
         """What kept() gave, if nothing else changed the book since then."""
         self.near, self.pauses, self.heard = kept["near"], kept["pauses"], kept["heard"]
         if fits := self.chapters == kept["chapters"]:
             self.past, self.future, self.exact = kept["past"], kept["future"], kept["exact"]
-            self.locked, self.was = kept["locked"], kept["was"]
+            self.locked, self.was, self.gone = kept["locked"], kept["was"], kept["gone"]
         self._draw(self.note.text())
         return fits
 
@@ -922,7 +936,7 @@ class ChapterEditor(QWidget):
         elif source:
             target.append(self._state)
             before = self.chapters
-            self.chapters, self.locked, self.doubtful, self.was = source.pop()
+            self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost = source.pop()
             self._stay_at_start(before)
             self._draw()
             self._compare()         # if that was not done yet when this was undone
@@ -979,7 +993,7 @@ class ChapterEditor(QWidget):
             return
         row = self._row()
         if not self.following:
-            self.comparing = None
+            self.comparing = self.missed = None
         if not self.following and row >= 0:
             self.go_to(self.chapters[row][0], show_start=True)
         self._refresh()
@@ -994,7 +1008,7 @@ class ChapterEditor(QWidget):
         self.to_start.setEnabled(ready and bool(self.chapters))
         self.to_next.setEnabled(ready and 0 <= row < len(self.chapters) - 1)
         self.close_up.show_chapters(self.chapters, row, not self.work.busy,
-                                    [(row, old) for row, old in self._moved_rows().items()])
+                                    [*self._moved_rows().items()], [(start, name) for start, (name, _) in (self.gone or {}).items()])
         self._show_place()
 
     def _show_place(self, start=None):
@@ -1138,22 +1152,61 @@ class ChapterEditor(QWidget):
 
     # ---- chapters to look at
 
+    @staticmethod
+    def _differs(was, start):
+        """Whether anything is left that a chapter was before."""
+        return was.start is None or was.name is not None or abs(was.start - start) > 0.001
+
     def _moved_rows(self):
-        """row: the old start, for those that were snapped so far away that it can be heard."""
-        return {row: self.was[start][0] for row, (start, _) in enumerate(self.chapters)
-                if start in self.was and abs(start - self.was[start][0]) > SAME}
+        """row: the old start, for those that moved so far that it can be heard."""
+        return {row: self.was[start].start for row, (start, _) in enumerate(self.chapters)
+                if start in self.was and self.was[start].start is not None and abs(start - self.was[start].start) > SAME}
+
+    def _different_rows(self):
+        """Those that moved, are new or have another name."""
+        moved = self._moved_rows()
+        return [row for row, (start, _) in enumerate(self.chapters)
+                if row in moved or start in self.was and (self.was[start].start is None or self.was[start].name is not None)]
+
+    def _difference(self, row):
+        """What is different about a chapter, for the list."""
+        if not (was := self.was.get(self.chapters[row][0])):
+            return ""
+        if was.start is None:
+            return "New"
+        by = self.chapters[row][0] - was.start
+        return ", ".join([*([f"{durations.length(abs(by)) if abs(by) >= 60 else f'{abs(by):.1f} s'} {'later' if by > 0 else 'earlier'}"]
+                            if abs(by) > SAME else []),
+                          *([f"was “{was.name}”" if was.name else "had no name"] if was.name is not None else [])])
 
     def _to_check(self):
-        """The rows of those with a warning sign, or if there are none, of those that moved."""
-        return [row for row, (start, _) in enumerate(self.chapters) if start in self.doubtful] or [*self._moved_rows()]
+        """The rows of those with a warning sign, or if there are none, of those that moved. After two lists were compared, of all
+        that are different or have a warning sign."""
+        doubtful, different = [row for row, (start, _) in enumerate(self.chapters) if start in self.doubtful], self._different_rows()
+        return sorted({*doubtful, *different}) if self.gone is not None else doubtful or different
+
+    def _places_to_check(self):
+        """[(start, row)] of these and of those that are gone, which have no row but -1."""
+        return sorted([*((self.chapters[row][0], row) for row in self._to_check()), *((start, -1) for start in self.gone or ())])
+
+    def _checked_place(self):
+        """(start, row) of what the review bar is about, or None."""
+        if self.missed is not None:
+            if self.missed in (self.gone or {}) and abs(self.place - self.missed) <= LEAD:
+                return self.missed, -1
+            self.missed = None
+        row = self._checked_row()
+        return (self.chapters[row][0], row) if row >= 0 else None
 
     def _checked_row(self):
         """The row that the review bar is about, or -1. It stays the same one between its old and its new start, although
         the chapter before it is selected there."""
-        moved = self._moved_rows()
+        if self.missed is not None:
+            return -1
+        moved, different = self._moved_rows(), self._different_rows()
 
         def counts(row):
-            return row >= 0 and (row in moved or self.chapters[row][0] in self.doubtful)
+            return row >= 0 and (row in different or self.chapters[row][0] in self.doubtful)
         row = next((row for row, (start, _) in enumerate(self.chapters) if start == self.comparing), -1)
         if counts(row):
             places = self.chapters[row][0], moved.get(row, self.chapters[row][0])
@@ -1163,33 +1216,59 @@ class ChapterEditor(QWidget):
         self.comparing = self.chapters[row][0] if counts(row) else None
         return row if counts(row) else -1
 
+    def _about(self, row, moved):
+        """What there is to know about a chapter that the review bar is about."""
+        start, name = self.chapters[row]
+        why, was = self.doubtful.get(start, ""), self.was.get(start)
+        about = f"“{name or f'Chapter {row + 1}'}”"
+        said = [f"was called “{was.name}”" if was.name else "had no name"] if was and was.name is not None else []
+        if was and was.start is None:
+            said = ["is new"]
+        elif row in moved and why.startswith("This moved ") and not said:
+            return f"{about} {why.removeprefix('This ')}"
+        elif row in moved and "This moved " not in why:
+            by = start - moved[row]
+            said.append(f"moved {seconds_text(abs(by))} {'later' if by > 0 else 'earlier'}")
+        return f"{about} {' and '.join(said)}. {why}".strip() if said else f"{about}: {why}"
+
     def _show_review(self):
         if self.round:
-            self.review.show_chapter("", False, False, False, 0, False, False)
+            self.review.show_chapter("", Choices())
             self._show_round()
             return
-        row, moved, waiting = self._checked_row(), self._moved_rows(), self._to_check()
-        text, others = "", len([other for other in waiting if other != row])
+        at, moved, waiting, ready = self._checked_place(), self._moved_rows(), self._places_to_check(), not self.work.busy
+        text, choices, row, at_old = "", Choices(), at[1] if at else -1, False
+        others, all_back = len([place for place in waiting if place != at]), bool(self.gone or self._different_rows())
         if row >= 0:
-            start, name = self.chapters[row]
-            why = self.doubtful.get(start, "")
-            if row in moved and "This moved " not in why:
-                by = start - moved[row]
-                why = f"This moved {seconds_text(abs(by))} {'later' if by > 0 else 'earlier'}. {why}".strip()
-            text = f"“{name or f'Chapter {row + 1}'}”: {why}".replace("”: This moved ", "” moved ", 1)
+            text, was = self._about(row, moved), self.was.get(at[0])
+            at_old = row in moved and abs(self.place - moved[row]) < abs(self.place - at[0])
+            choices = (Choices("Keep it", "Leave it out") if was and was.start is None else
+                       Choices("It is right", "Old start", "Old name", True) if row in moved and was.name is not None else
+                       Choices("It is right", "Put it back" if row in moved else "",
+                               "Use the old name" if was and was.name is not None else "", row in moved))
+        elif at:
+            text = f"“{self.gone[at[0]][0] or 'A chapter without a name'}” started here before, but was not found."
+            choices = Choices("Leave it out", "Put it back")
         elif waiting:
             one = len(waiting) == 1
-            text = (f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self.doubtful else
+            text = (f"{len(waiting)} {'place is' if one else 'places are'} different from the chapters before, or not sure."
+                    if self.gone is not None else
+                    f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self.doubtful else
                     f"{len(waiting)} chapter{'' if one else 's'} moved. The close-up shows where "
                     f"{'it' if one else 'they'} started before.")
-        at_old = row in moved and abs(self.place - moved[row]) < abs(self.place - self.chapters[row][0])
-        self.review.show_chapter(text, row >= 0, row in moved, at_old, others, bool(moved), not self.work.busy)
+        self.review.show_chapter(text, choices, at_old, others, all_back, ready)
 
     def _go_to_old(self, row):
         """Its flag stays the one that this is about, although the player can be in the chapter before now."""
         if row in (moved := self._moved_rows()):
-            self.comparing = self.chapters[row][0]
+            self.comparing, self.missed = self.chapters[row][0], None
             self.go_to(moved[row], show_start=not self.close_up.shows(moved[row]))
+
+    def _go_to_missed(self, start):
+        """The place where a chapter started that was not found."""
+        if start in (self.gone or {}):
+            self.comparing, self.missed = None, start
+            self.go_to(start, show_start=not self.close_up.shows(start))
 
     def other_start(self):
         row = self._checked_row()
@@ -1202,42 +1281,82 @@ class ChapterEditor(QWidget):
 
     def next_to_check(self):
         """The next one below, or the first one again after the last."""
-        now = self._checked_row() if self._checked_row() >= 0 else self._shown
-        rows = [row for row in self._to_check() if row != now]
-        if rows:
-            self._go_to_chapter(next((row for row in rows if row > now), rows[0]))
+        now = self._checked_place() or ((self.chapters[self._shown][0], self._shown) if self.chapters else (-1, -1))
+        self._go_to_place(now)
+
+    def _go_to_place(self, after=(-1, -1)):
+        """To the next one to check after this (start, row)."""
+        places = [place for place in self._places_to_check() if place != after]
+        if not places:
+            return
+        start, row = next((place for place in places if place > after), places[0])
+        if row < 0:
+            self._go_to_missed(start)
+        else:
+            self._go_to_chapter(row)
 
     def is_right(self):
-        row = self._checked_row()
-        if row < 0:
+        if not (at := self._checked_place()):
             return
-        start = self.chapters[row][0]
-        self.show_chapters(self.chapters, doubtful=self._without(start), step=True, what=f"warning of chapter {row + 1}",
-                           was={other: old for other, old in self.was.items() if other != start})
-        self.next_to_check()
+        start, row = at
+        if row < 0:
+            gone = {other: old for other, old in self.gone.items() if other != start}
+            self.show_chapters(self.chapters, step=True, was=self.was, gone=gone, what="chapter that was not found")
+        else:
+            self.show_chapters(self.chapters, doubtful=self._without(start), step=True, what=f"warning of chapter {row + 1}",
+                               was={other: old for other, old in self.was.items() if other != start}, gone=self.gone)
+        self._go_to_place(at)
 
     def put_back(self):
-        row = self._checked_row()
-        if row in (moved := self._moved_rows()):
-            start, old = self.chapters[row][0], moved[row]
+        if not (at := self._checked_place()):
+            return
+        start, row = at
+        moved = self._moved_rows()
+        if row < 0:
+            name, why = self.gone[start]
+            chapters = sorted([*self.chapters, (start, name)])
+            if problem := chapter_problem(chapters, self.duration):
+                self._draw(f"It cannot go back anymore. {problem}")
+                return
+            self.show_chapters(chapters, what="chapter that was not found", was=self.was,
+                               gone={other: old for other, old in self.gone.items() if other != start},
+                               doubtful=self.doubtful | ({start: why} if why else {}))
+        elif self.was.get(start, Was(0)).start is None:
+            self.remove([row])
+        elif row in moved:
+            old = moved[row]
             if start in self.exact:
                 self.exact[old] = self.exact[start]
             self._with_start(row, old)
+
+    def use_old_name(self):
+        row = self._checked_row()
+        if row >= 0 and (was := self.was.get(self.chapters[row][0])) and was.name is not None:
+            self._rename(row, was.name)
 
     def all_are_right(self):
         self.show_chapters(self.chapters, doubtful={}, was={}, step=True, what="warnings of all chapters")
 
     def put_all_back(self):
         """Also those that moved so little that they have no old flag."""
-        self.exact |= {old: self.exact[start] for start, (old, _) in self.was.items() if start in self.exact}
-        back = {start: old for start, (old, _) in self.was.items()}
-        doubtful = {start: why for start, why in self.doubtful.items() if start not in self.was}
-        chapters = [(back.get(start, start), name) for start, name in self.chapters]
+        back = {start: was.start for start, was in self.was.items() if was.start is not None}
+        self.exact |= {old: self.exact[start] for start, old in back.items() if start in self.exact}
+        doubtful, compared = {start: why for start, why in self.doubtful.items() if start not in self.was}, self.gone is not None
+        chapters = [(start, name) for start, (name, _) in (self.gone or {}).items()]
+        for start, name in self.chapters:
+            was = self.was.get(start, Was(start))
+            if was.start is not None:
+                chapters.append((was.start, name if was.name is None else was.name))
+        chapters.sort()
         if problem := chapter_problem(chapters, self.duration):
             self._draw(f"They cannot go back anymore. {problem}")
             return
-        self.show_chapters(chapters, locked={back.get(start, start) for start in self.locked}, what="snap all to pauses",
-                           doubtful=doubtful | {old: why for old, why in self.was.values() if why}, was={})
+        before = {was.start: was.why for was in self.was.values()} | {start: why for start, (_, why) in (self.gone or {}).items()}
+        self.show_chapters(chapters, locked={back.get(start, start) for start in self.locked},
+                           what="snap all to pauses" if self.gone is None else "all differences",
+                           doubtful=doubtful | {start: why for start, why in before.items() if why}, was={})
+        if compared:
+            self.lost = self.book.lost
 
     # ---- playing
 
@@ -1276,14 +1395,14 @@ class ChapterEditor(QWidget):
 
     def _go_to_chapter(self, row):
         if 0 <= row < len(self.chapters):
-            self.comparing = None
+            self.comparing = self.missed = None
             self.go_to(self.chapters[row][0], show_start=True)
             self._select(row)
 
     def open_chapter(self, row):
         """Its flag or tag was clicked, so what is shown stays where it is if its start is in view."""
         if 0 <= row < len(self.chapters):
-            self.comparing = None
+            self.comparing = self.missed = None
             self.go_to(self.chapters[row][0])
             self._select(row)
 
@@ -1720,17 +1839,16 @@ class ChapterEditor(QWidget):
                         f"{'it' if one else 'them'}.")
             self.show_chapters([(new, name) for new, (_, name) in zip(result.starts, self.chapters)],
                                say=say, locked=now_locked, doubtful=doubtful, what="snap all to pauses",
-                               was=self.moved_from(starts, result.starts))
-            if self._to_check():
-                self._go_to_chapter(self._to_check()[0])
+                               was=self.moved_from(starts, result.starts), gone=self.gone)
+            self._go_to_place()
         self.fit_button.setText("Stop")
         self.stop_playing()
         self._begin(job, then)
 
     def moved_from(self, starts, new):
         """What was is after chapters went from these starts to the new ones. If they moved before, the first start counts."""
-        old = [self.was.get(start, (start, self.doubtful.get(start, ""))) for start in starts]
-        return {start: first for start, first in zip(new, old) if abs(start - first[0]) > 0.001}
+        old = [self.was.get(start, Was(start, self.doubtful.get(start, ""))) for start in starts]
+        return {start: first for start, first in zip(new, old) if self._differs(first, start)}
 
     def find_by_listening(self):
         self.finish()
@@ -1746,21 +1864,20 @@ class ChapterEditor(QWidget):
             transcripts.save(self.book, self.transcript)
         self._show_player()
         if found:
-            result = dialog.result_
-            if len(self.chapters) > 1 and result.chapters != self.chapters:
-                compared = CompareDialog(self.book, self.chapters, result.chapters, result.doubtful, self.tools, self)
-                if not compared.exec():
-                    self._draw("The old chapters were kept.")
-                    return
-                if compared.is_edited:
-                    result = result.with_chapters(compared.chapters(), compared.doubtful())
-            self.lost = result.not_heard, len(result.chapters) + len(result.missing)
+            result, before = dialog.result_, self.chapters
+            if dialog.keeps_names:
+                result = result.with_chapters(with_old_names(before, result.chapters), result.doubtful)
+            was, gone = {}, None
+            if len(before) > 1 and result.chapters != before:
+                was, gone = differences(before, result.chapters, self.doubtful)
             say = result.note
             if result.doubtful:
                 say += " Listen to those with a warning sign."
             if result.right:
                 say += f" The right ones are locked now, so {FIT} leaves them alone."
+            if gone is not None:
+                say += f" Beside the chapters before: {summary(compare(before, result.chapters))}"
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,
-                               what="chapters found by listening", was={})
-            if self.doubtful:
-                self._go_to_chapter(self._to_check()[0])
+                               what="chapters found by listening", was=was, gone=gone)
+            self.lost = (result.not_heard, len(result.chapters) + len(result.missing)) if result.not_heard else ("", 0)
+            self._go_to_place()

@@ -31,7 +31,7 @@ from converter.window.source_dialog import open_sources
 from converter.window.table import clock, natural
 from converter.window.theme import follow
 from converter.window.widgets import (
-    CutTips, MessageBox, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap)
+    AllBox, CutTips, MessageBox, NumberBox, Picture, Ticks, WholeRows, line_up, picture_info, warning_icon, wrap)
 from converter.window.work import Message
 
 RESULT_COLUMNS = ["Title", "Author", "Narrator", "Series", "Length", "Language", "Match", "From"]
@@ -145,43 +145,6 @@ def _cell(text, tooltip=""):
     item = QTableWidgetItem(" ".join(text.split()))
     item.setToolTip(wrap(tooltip))
     return item
-
-
-class _AllBox(QCheckBox):
-    """The checkbox in the header of the first column. It lies on the header, so it never sorts."""
-
-    def __init__(self, table):
-        super().__init__(table.horizontalHeader())
-        self.header = table.horizontalHeader()
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.header.sectionResized.connect(self.place)
-        self.header.geometriesChanged.connect(self.place)
-        follow(self, self._color)
-        self.show_state(0, 0)
-
-    def _color(self):
-        usual, palette = QApplication.palette(), QPalette()
-        text, back = usual.color(QPalette.Text), usual.color(QPalette.Base)
-        if text.lightness() > back.lightness():         # as in Ticks
-            palette.setColor(QPalette.Base, back.lighter(170))
-            palette.setColor(QPalette.Window, QColor("#c0c0c0"))
-        self.setPalette(palette)
-
-    def place(self):
-        size = self.sizeHint()
-        self.move(self.header.sectionViewportPosition(TICK)
-                  + (self.header.sectionSize(TICK) - size.width()) // 2,
-                  (self.header.height() - size.height()) // 2)
-        self.resize(size)
-
-    def show_state(self, ticked, possible):
-        """How many rows are ticked, and how many can be."""
-        self.setEnabled(possible > 0)
-        self.setTristate(0 < ticked < possible)
-        self.setCheckState(Qt.Unchecked if not ticked else
-                           Qt.Checked if ticked >= possible else Qt.PartiallyChecked)
-        self.all_ticked = 0 < possible <= ticked
-        self.setAccessibleName("Deselect all" if self.all_ticked else "Select all")
 
 
 class _Editor(QStyledItemDelegate):
@@ -345,7 +308,7 @@ class LookupDialog(QDialog):
         self.values.setItemDelegateForColumn(
             NEW, _Editor(self.values, self._edit_value, self._kind))
         self.values.setItemDelegateForColumn(TICK, Ticks(self.values))
-        self.all = _AllBox(self.values)
+        self.all = AllBox(self.values, TICK)
         self.all.clicked.connect(self._tick_all)
         self.values.horizontalHeaderItem(NEW).setToolTip(wrap("Double-click a value to change it"))
         self.values.setWordWrap(True)
@@ -386,7 +349,7 @@ class LookupDialog(QDialog):
         for column in (OLD_NAME, NEW_NAME):
             self.names_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
         self.names_table.itemChanged.connect(lambda item: item.column() == TICK and self._names_ticked())
-        self.all_names = _AllBox(self.names_table)
+        self.all_names = AllBox(self.names_table, TICK)
         self.all_names.clicked.connect(lambda: self._tick_names(not self.all_names.all_ticked))
         self.names_note = QLabel(wordWrap=True)
         self.names_from = QComboBox()

@@ -8,13 +8,13 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidg
 
 from converter import journal
 from converter.audio import speech
+from converter.audio.chapter_compare import differences, with_old_names
 from converter.books import settings, transcripts
-from converter.window.compare_dialog import CompareDialog
 from converter.window.likely_dialog import LikelyDialog
-from converter.window.listen_dialog import ListenDialog
+from converter.window.listen_dialog import ABOUT, ListenDialog
 from converter.window.snap_dialog import SnapReview, Snapped
 from converter.window.table import clock
-from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, wrap
+from converter.window.widgets import CutTips, Ticks, TicksAll, WholeRows, line_up, wrap
 
 TICK, BOOK, NOW, FOUND, REMARK = range(5)
 
@@ -34,13 +34,24 @@ class ListenToBooks(ListenDialog):
 
     def __init__(self, books, tools, parent=None):
         self.books, self.results, self.known, self.heard_of = books, {}, {}, {}
+        self.left = {}              # row: the differences that are still to look at, for books that were looked at before
         self.stopped_in = set()     # the row of the book in which it was stopped, which it goes on with
         super().__init__(books[0], tools, parent=parent)
         self.setWindowTitle(f"Find the chapters of {len(books)} books by listening")
         self.listened.connect(self._show_book)
-        self.what.setItemText(0, "Find the chapters of all books")
-        self.what.setItemText(1, "Check the books that have chapters, find those of the others")
-        self.what.setItemText(2, "Listen for the chapter names of books that have chapters")
+        for place, (text, about) in enumerate((
+                ("Find the chapters of all books",
+                 "Searches every book from start to end, and makes new chapters where the reader announces one. Books that have "
+                 "chapters only get the new ones if you tick them."),
+                ("Check the times in books that have chapters, find those of the others",
+                 "Listens whether each name is said at the start of its chapter, and moves those that are a little off. Books without "
+                 "chapters are searched from start to end."),
+                ("Listen for the chapter names of books that have chapters",
+                 "The chapters stay where they are, and only get the names that the reader says. Books without chapters are searched "
+                 "from start to end."))):
+            self.what.setItemText(place, text)
+            self.what.setItemData(place, about, ABOUT)
+        self.about_what.show_choice()
         self.language.insertItem(0, "That of each book", None)
         self.language.setCurrentIndex(0)
         self.table = QTableWidget(len(books), 5)
@@ -57,10 +68,12 @@ class ListenToBooks(ListenDialog):
         self.table.setItemDelegateForColumn(TICK, Ticks(self.table))
         self.table.itemChanged.connect(self._refresh)
         CutTips(self.table)
+        self.all = TicksAll(self.table, TICK)
+        self.all.ticked.connect(self._refresh)
         for row in range(len(books)):
             self._fill(row)
         self.table.itemSelectionChanged.connect(self._refresh)
-        self.table.doubleClicked.connect(lambda index: self._open(index.row()))
+        self.table.doubleClicked.connect(lambda _: self.compare())
         self.places = []            # (row of the book, start, name, why it is not sure)
         self.about_unsure = QLabel("Places to look at. Double-click one to hear it in the chapter editor.", wordWrap=True)
         self.unsure = QTableWidget(0, 4)
@@ -76,7 +89,7 @@ class ListenToBooks(ListenDialog):
         self.unsure.setItemDelegate(WholeRows(self.unsure))
         self.unsure.doubleClicked.connect(lambda index: self.look_at(*self.places[index.row()][:2]))
         CutTips(self.unsure)
-        self.compare_button = self._button("Compare…", self.compare)
+        self.compare_button = self._button("Look at it…", self.compare)
         self.use = self._button("Use the ticked chapters", self.accept)
         layout = self.layout()
         for part, share in ((self.table, 1), (self.about_unsure, 0), (self.unsure, 1)):
@@ -106,21 +119,19 @@ class ListenToBooks(ListenDialog):
         self.about_unsure.setVisible(shown)
 
     def look_at(self, row, start=None):
-        """The chapter editor with what was found, at this start or at the first place that is not sure. With OK it is used."""
+        """The chapter editor with what was found, beside the chapters that the book has now. It begins at this start, or at the
+        first place to look at. With OK it is used."""
         book, result = self.books[row], self.results[row]
-        dialog = SnapReview(book, Snapped(result.chapters, result.doubtful), self.tools, self, "chapters found by listening", start)
+        was, gone = self.left.get(row) or (differences(book.chapters, result.chapters, book.doubts) if _has_chapters(book) else ({}, None))
+        dialog = SnapReview(book, Snapped(result.chapters, result.doubtful), self.tools, self, "chapters found by listening", start,
+                            was, gone)
         if dialog.exec():
-            self.results[row] = result.with_chapters(list(dialog.editor.chapters), dict(dialog.editor.doubtful))
-            self.table.item(row, FOUND).setText(str(len(dialog.editor.chapters)))
-            self.table.item(row, TICK).setCheckState(Qt.Checked)
+            editor = dialog.editor
+            self.results[row] = result.with_chapters(list(editor.chapters), dict(editor.doubtful))
+            self.left[row] = dict(editor.was), editor.gone
+            self.table.item(row, FOUND).setText(str(len(editor.chapters)))
+            self.table.item(row, TICK).setCheckState(Qt.Checked if editor.chapters and editor.chapters != book.chapters else Qt.Unchecked)
             self._refresh()
-
-    def _open(self, row):
-        """A double click on a book."""
-        if row in self.results and self.results[row].chapters and self.results[row].doubtful:
-            self.look_at(row)
-        else:
-            self.compare()
 
     def _fill(self, row, found="", remark="", ticked=None):
         book = self.books[row]
@@ -173,12 +184,13 @@ class ListenToBooks(ListenDialog):
             return
         self.about.setVisible(not self.results)
         self._show_unsure()
+        self.all.look()
         self.use.setVisible(bool(self.results) and not self.work.busy)
         self.use.setEnabled(bool(self.taken()))
         likely = self._likely()
-        self.compare_button.setText("Compare…" if likely is None else "Look at the places…")
+        self.compare_button.setText("Look at it…" if likely is None else "Look at the places…")
         self.compare_button.setVisible(bool(self.results))
-        self.compare_button.setEnabled(likely is not None or self._comparable() is not None)
+        self.compare_button.setEnabled(likely is not None or self._found_row() is not None)
         self.go.setVisible(self.go.isVisibleTo(self) and len(self.results.keys() - self.stopped_in) < len(self.books))
         if self.results and self.go.text() == "Start":
             self.go.setText("Go on with the others")
@@ -265,6 +277,9 @@ class ListenToBooks(ListenDialog):
         if problem:
             self._fill(row, "", str(problem))
             return
+        self.left.pop(row, None)
+        if result.chapters:
+            result = result.with_chapters(with_old_names(self.books[row].chapters, result.chapters), result.doubtful)
         self.results[row] = result
         if result.chapters:
             unsure = [name for start, name in result.chapters if start in result.doubtful]
@@ -291,32 +306,23 @@ class ListenToBooks(ListenDialog):
         dialog = LikelyDialog(book, result.places, self.tools, self)
         if dialog.exec():
             chapters = dialog.list.chapters()
+            self.left.pop(row, None)
             self.results[row] = replace(result, chapters=chapters, doubtful=dialog.list.doubtful(),
                                         note=f"{len(chapters)} chapters were chosen by their pauses.")
             self._fill(row, str(len(chapters)), "Chosen by their pauses, without numbers.", True)
             self._refresh()
 
-    def _comparable(self):
-        """The row of the one selected book that has something to compare, or None."""
+    def _found_row(self):
+        """The row of the one selected book that has new chapters, or None."""
         rows = [index.row() for index in self.table.selectionModel().selectedRows()]
-        good = len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].chapters
-        return rows[0] if good and self.books[rows[0]].chapters else None
+        return rows[0] if len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].chapters else None
 
     def compare(self):
-        """Shows the old and the new chapters of one book. The answer is its tick."""
+        """What was found in the selected book."""
         if (row := self._likely()) is not None:
             self.look_at_places(row)
-            return
-        if (row := self._comparable()) is None:
-            return
-        book, result = self.books[row], self.results[row]
-        dialog = CompareDialog(book, book.chapters, result.chapters, result.doubtful, self.tools, self)
-        dialog.exec()
-        if dialog.answered:
-            if dialog.result() and dialog.is_edited:
-                self.results[row] = result.with_chapters(dialog.chapters(), dialog.doubtful())
-                self.table.item(row, FOUND).setText(str(len(dialog.chapters())))
-            self.table.item(row, TICK).setCheckState(Qt.Checked if dialog.result() else Qt.Unchecked)
+        elif (row := self._found_row()) is not None:
+            self.look_at(row)
 
     def taken(self):
         return [(self.books[row], result) for row, result in sorted(self.results.items())

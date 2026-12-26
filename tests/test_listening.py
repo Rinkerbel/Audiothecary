@@ -20,7 +20,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QLineEdit
 
 from converter.audio import engine, graphics, listening, room, speech, speed
-from converter.audio.chapter_compare import Pair, compare, summary
+from converter.audio.chapter_compare import Pair, Was, compare, differences, same_name, summary, with_old_names
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
@@ -28,9 +28,9 @@ from converter.books import checks, settings
 from converter.books.edits import EditStore
 from converter.window import chapter_editor, listen_dialog, widgets
 from converter.window.chapter_editor import ChapterEditor
-from converter.window.compare_dialog import CompareDialog, difference
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
+from converter.window.snap_dialog import SnapReview
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
 from test_engine import TOOLS, cover, m4b  # noqa: F401
@@ -1007,7 +1007,7 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
     monkeypatch.setattr(listen_dialog.QFileDialog, "getOpenFileName", lambda *_: (str(file), ""))
     listener.names.setCurrentIndex(listener.names.count() - 1)
     listener._chose_names(listener.names.currentIndex())
-    assert listener.names.currentText() == "Match with the 4 names in names.txt"
+    assert listener.names.currentText() == "Use the 4 names in names.txt"
     choose(listener, "groq")
     listener.key.setText("made-up")
     listener.words.setText("Letter")
@@ -1172,34 +1172,123 @@ def test_compare_chapters():
     pairs = compare(old, new)
     assert [(pair.old and pair.old[0], pair.new and pair.new[0]) for pair in pairs] == [
         (0, 0), (100, 100.2), (200, 230), (500, 501), (None, 700), (900, None), (2000, 2300)]
-    assert [difference(pair) for pair in pairs] == [
-        "", "", "30.0 s later.", "1.0 s later. Another name.", "New.", "Goes away.", "5 min later. Another name."]
+    was, gone = differences(old, new, {900: "Quiet."})
+    assert was == {100.2: Was(100), 230: Was(200), 501: Was(500, "", "Three"), 700: Was(None), 2300: Was(2000, "", "Late")}
+    assert gone == {900: ("Extra", "Quiet.")}
     assert summary(pairs) == "2 the same, 3 moved, 2 with another name, 1 new, 1 gone."
     assert compare([], new)[0] == Pair(None, new[0]) and compare(old, [])[0] == Pair(old[0], None)
 
 
-def test_compare_before_replacing(window, tmp_path, monkeypatch):  # noqa: F811
-    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=[(0, "All"), (290, "Four")]), TOOLS)
-    result, shown = result_of(hits(1, 2, 4), 1000), []
+@pytest.mark.parametrize("one, two", [
+    ("Chapter One", "Chapter 1"), ("Epilogue", "Epilog"), ("Prologue: Home", "Prolog - home"), ("Chapter IV", "chapter 4."),
+    ("Chapter Twenty-One: The Pool", "Chapter 21: The Pool"), ("Part Two, Chapter Three", "Part 2, Chapter 3"), ("Hoofdstuk Een", "Hoofdstuk 1"),
+    ("The Queen's Croquet-Ground", "The Queens Croquet Ground"), ("A Mad Tea-Party", "A Mad Teaparty"),
+    ("The Lobster Quadrille", "The Lobster Quadrill"), ("Twenty Years Later", "20 Years Later")])
+def test_names_that_say_the_same(one, two):
+    assert same_name(one, two) and same_name(two, one)
 
-    def answer(button):
-        def run(dialog):
-            shown.append(dialog)
-            dialog.only.setChecked(True)
-            getattr(dialog, button).click()
-            return dialog.result()
-        monkeypatch.setattr(CompareDialog, "exec", run)
-        editor.find_by_listening()
 
-    def found(dialog):
-        dialog.result_ = result
-        return 1
-    monkeypatch.setattr(ListenDialog, "exec", found)
-    answer("keep")
-    assert not editor.is_changed and "were kept" in editor.note.text()
-    assert "Chapter 3 was not heard" in shown[0].table.item(3, 4).text()
-    answer("use")
-    assert editor.chapters == result.chapters
+@pytest.mark.parametrize("one, two", [
+    ("Chapter 1", "Chapter 11"), ("Part One", "Part Two"), ("Chapter Six", "Chapter Sixteen"), ("Chapter 1", "Part 1"),
+    ("Prologue", "Epilogue"), ("Chapter 1", "Chapter 1: The Pool"), ("Chapter 1.5", "Chapter 15"), ("Day 3a", "Day 3b"),
+    ("Daniel", "Danielle"), ("East", "West"), ("Book I", "Book II"), ("The Known World", "The Unknown World"), ("", "Chapter 1")])
+def test_names_that_really_differ(one, two):
+    assert not same_name(one, two) and not same_name(two, one)
+
+
+def test_a_name_that_says_the_same_stays():
+    old, new = [(0, "Chapter One"), (100, "Epilogue")], [(0, "Chapter 1"), (130, "Epilog")]
+    assert with_old_names(old, new) == [(0, "Chapter One"), (130, "Epilogue")]
+    # Two people of the same book are not one that was misheard.
+    old, new = [(0, "Christina"), (100, "Christine")], [(0, "Christine"), (100, "Christine")]
+    assert with_old_names(old, new) == new
+
+
+BEFORE = [(0, "All"), (290, "Four"), (600, "Five")]
+
+
+@pytest.fixture
+def compared(window, tmp_path, monkeypatch):  # noqa: F811
+    """The chapter editor after listening found other chapters than those in BEFORE."""
+    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=list(BEFORE)), TOOLS)
+    result = result_of(hits(1, 2, 4), 1000)
+    monkeypatch.setattr(ListenDialog, "exec", lambda dialog: setattr(dialog, "result_", result) or 1)
+    editor.find_by_listening()
+    editor.result = result
+    yield editor
+    editor.stop()
+
+
+def test_what_was_found_beside_the_chapters_before(compared):
+    editor, review = compared, compared.review
+    assert editor.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4")]
+    assert "Beside the chapters before: 1 moved, 2 with another name, 2 new, 1 gone." in editor.note.text()
+    assert not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)
+    assert [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)] == [
+        "was “All”", "New", "New", "10.0 s later, was “Four”"]
+    assert review.text.text() == "“Opening” was called “All”." and review.next_button.text() == "Next (4)"
+    assert review.back_button.isHidden() and not review.name_button.isHidden()
+    review.right_button.click()
+    assert editor._row() == 1 and review.text.text() == "“Chapter 1” is new." and review.back_button.text() == "Leave it out"
+    review.back_button.click()
+    assert [name for _, name in editor.chapters] == ["Opening", "Chapter 2", "Chapter 4"]
+    review.next_button.click()
+    review.right_button.click()
+    assert "“Chapter 4” was called “Four” and moved 10 seconds later. " in review.text.text() and "not heard" in review.text.text()
+    review.back_button.click()
+    assert editor.chapters[2] == (290, "Chapter 4") and not review.name_button.isHidden()
+    review.name_button.click()
+    assert editor.chapters[2] == (290, "Four")
+    review.next_button.click()
+    assert editor.place == 600 and review.text.text() == "“Five” started here before, but was not found."
+    assert review.other_button.isHidden() and review.name_button.isHidden()
+    review.back_button.click()
+    assert editor.chapters == [(0, "Opening"), (200, "Chapter 2"), (290, "Four"), (600, "Five")] and review.isHidden()
+    editor.go_back()
+    assert editor.gone == {600: ("Five", "")} and len(editor.chapters) == 3
+
+
+def test_everything_back_or_everything_right(compared):
+    editor, found = compared, list(compared.chapters)
+    editor.review.all_back_button.click()
+    assert editor.chapters == BEFORE and not editor.is_changed and editor.review.isHidden()
+    assert editor.table.isColumnHidden(chapter_editor.DIFFERENCE)
+    editor.go_back()
+    assert editor.chapters == found and editor.gone
+    editor.review.all_right_button.click()
+    assert editor.chapters == found and not editor.doubtful and not editor.gone and editor.review.isHidden()
+    for _ in range(2):
+        editor.go_back()
+    assert editor.chapters == BEFORE
+
+
+def test_a_chapter_that_is_gone_in_the_close_up(compared):
+    editor, view = compared, compared.close_up
+    editor.resize(800, 700)
+    editor.show()
+    editor.go_to(600, show_start=True)
+    wait(lambda: not view.glide.moving)
+    [(start, _, place, text)] = view.gone_marks()
+    assert start == 600 and text == "gone: Five" and editor.missed is None
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, place.center().toPoint())
+    assert editor.missed == 600 and editor.review.right_button.text() == "Leave it out"
+    editor.review.right_button.click()
+    assert not editor.gone and not view.gone_marks() and 600 not in dict(editor.chapters)
+
+
+def test_the_same_names_are_no_difference(window, tmp_path, monkeypatch):  # noqa: F811
+    old = [(0, "Opening"), (100, "Chapter One"), (200, "Chapter Two"), (300, "Epilogue")]
+    result = result_of([], 1000)
+    result.chapters = [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Epilog")]
+    editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=list(old)), TOOLS)
+    monkeypatch.setattr(ListenDialog, "exec", lambda dialog: setattr(dialog, "result_", result) or 1)
+    editor.find_by_listening()
+    assert editor.chapters == old and editor.review.isHidden() and not editor.is_changed
+    # Names that the user chose are used as they are.
+    monkeypatch.setattr(ListenDialog, "keeps_names", False)
+    editor.find_by_listening()
+    assert editor.chapters == result.chapters and not editor.review.isHidden()
+    editor.stop()
 
 
 def test_only_books_with_titles_get_them():
@@ -1267,7 +1356,7 @@ def test_the_choices_line_up(listener):
 
 def test_the_choices_are_always_as_long(listener):
     dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (9, "Two")])
-    dialog.names.insertItem(1, "Match with the 24 names in " + "a very long name of a file " * 9, ["One"] * 24)
+    dialog.names.insertItem(1, "Use the 24 names in " + "a very long name of a file " * 9, ["One"] * 24)
     dialog.names.setCurrentIndex(1)
     dialog.show()
     seen = {}
@@ -1537,48 +1626,69 @@ def test_several_books(several):
     assert several.result() == ListenDialog.Accepted
 
 
-def test_compare_one_of_several(several, monkeypatch):
+def test_look_at_one_of_several(several, monkeypatch):
     several.start()
     wait(lambda: not several.work.busy, 20)
-    several.table.selectRow(0)
-    assert not several.compare_button.isEnabled()       # it had no chapters
+    several.table.selectRow(1)
+    assert not several.compare_button.isEnabled()       # nothing was found
     several.table.selectRow(2)
     assert several.compare_button.isEnabled() and len(several.taken()) == 1
-    for button, count in (("use", 2), ("keep", 1), ("use", 2)):
-        monkeypatch.setattr(CompareDialog, "exec", lambda dialog, button=button: getattr(dialog, button).click())
+    book, seen = several.books[2], []
+
+    def look(*buttons, answer="accept"):
+        def run(review):
+            seen.append(review.editor.review.text.text())
+            for button in buttons:
+                getattr(review.editor.review, button).click()
+            getattr(review, answer)()
+            return review.result()
+        monkeypatch.setattr(SnapReview, "exec", run)
         several.compare_button.click()
-        assert len(several.taken()) == count
-    monkeypatch.setattr(CompareDialog, "exec", CompareDialog.reject)
-    several.compare()
-    assert len(several.taken()) == 2                    # only closed
+    look("right_button")
+    assert "was called “One”" in seen[0] and len(several.taken()) == 2
+    look(answer="reject")
+    assert seen[1] and "“One”" not in seen[1]           # what was decided before is not asked again
+    look("all_back_button")
+    assert several.results[2].chapters[1] == book.chapters[1] and book.chapters == [(0, "One"), (30, "Two")]
 
 
-def test_changing_the_found_chapters_while_comparing(window, tmp_path):  # noqa: F811
-    old, new = [(0, "All"), (290, "Four"), (600, "Five")], [(0, "Chapter 1"), (300, "Chapter 4"), (700, "Chapter 6")]
-    dialog = CompareDialog(Book(tmp_path / "a.m4b", duration=1000), old, new, {300: "Quiet.", 700: "Far."}, TOOLS)
-    assert [bool(pair.old and pair.new) for pair in dialog.pairs] == [True, True, False, False]
-    typed = lambda row, column, text: dialog.table.item(row, column).setText(text)
-    typed(0, 3, " The  start ")
-    typed(1, 2, "5:10.5")
-    assert dialog.is_edited and dialog.chapters() == [(0, "The start"), (310.5, "Chapter 4"), (700, "Chapter 6")]
-    assert dialog.doubtful() == {700: "Far."} and dialog.table.item(1, 4).text().startswith("20.5 s later.")
-    for wrong in ("soon", "0:11:40", "2:00:00"):        # no time, that of another one, after the end
-        typed(1, 2, wrong)
-        assert dialog.chapters()[1][0] == 310.5 and dialog.note.text() and dialog.table.item(1, 2).text() == "0:05:10"
-    assert not dialog.table.item(0, 2).flags() & Qt.ItemIsEditable      # the first one stays at the start
-    dialog.table.selectRow(1)
-    assert dialog.swap.text() == "Back to the found one"
-    dialog.swap.click()
-    dialog.swap.click()                                 # the old one
-    assert dialog.chapters()[1] == (290, "Four")
-    dialog.table.selectRow(2)
-    dialog.swap.click()                                 # one that would have gone
-    dialog.table.selectRow(3)
-    dialog.swap.click()                                 # and one that is not wanted
-    assert dialog.chapters() == [(0, "The start"), (290, "Four"), (600, "Five")]
-    assert dialog.table.item(3, 4).text() == "Left out." and dialog.swap.text() == "Back to the found one"
-    result = result_of(hits(1, 2, 4), 1000).with_chapters(dialog.chapters(), {})
-    assert result.chapters == dialog.chapters() and not result.doubtful
+def test_all_ticks_at_once(several):
+    assert not several.all.isEnabled()
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    assert several.all.checkState() == Qt.PartiallyChecked and len(several.taken()) == 1
+    several.all.click()
+    assert len(several.taken()) == 2 and several.all.checkState() == Qt.Checked     # not the one that could not be read
+    several.all.click()
+    assert not several.taken() and several.all.checkState() == Qt.Unchecked and not several.use.isEnabled()
+    several.table.item(0, 0).setCheckState(Qt.Checked)
+    assert several.all.checkState() == Qt.PartiallyChecked and several.use.isEnabled()
+
+
+def test_the_descriptions_keep_their_room(listener):
+    chapters = [(0, "One"), (9, "Two"), (18, "Three")]
+    dialog = ListenDialog(listener.book, TOOLS, chapters=chapters)
+    dialog.shows_more = True
+    dialog._refresh()
+    dialog.show()
+    QTest.qWait(50)
+    places = set()
+    for choices, about in ((dialog.what, dialog.about_what), (dialog.names, dialog.about_names)):
+        texts = set()
+        for row in range(choices.count()):
+            if choices is dialog.names and choices.itemData(row) is None:
+                continue
+            choices.setCurrentIndex(row)
+            QTest.qWait(50)     # the window follows a moment later
+            texts.add(about.text())
+            places.add((dialog.where.y(), dialog.height()) if choices is dialog.names else (dialog.where.y(), 0))
+            assert about.height() >= about.fontMetrics().boundingRect(about.rect(), int(Qt.TextWordWrap), about.text()).height()
+        assert len(texts) > 1 and "" not in texts
+        choices.setCurrentIndex(0)
+    assert len(places) == 2 and len({y for y, _ in places}) == 1
+    assert dialog.keeps_names
+    dialog.names.setCurrentIndex(1)
+    assert not dialog.keeps_names
     dialog.reject()
 
 
@@ -1676,7 +1786,6 @@ def test_ways_to_look_for_missing_chapters(listener):
 
 
 def test_check_in_the_editor(listener, monkeypatch):
-    monkeypatch.setattr(CompareDialog, "exec", lambda dialog: True)
     book = listener.book
     book.chapters = [(0, "Chapter 1"), (24.5, "Chapter 2"), (65, "Chapter 3"), (87, "Chapter 4")]
     editor = ChapterEditor(book, TOOLS)
