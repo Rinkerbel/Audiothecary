@@ -16,8 +16,8 @@ comes without any warranty. The text is in [LICENSE](../LICENSE).
 | [Python](https://www.python.org) | runs the app | [PSF](Python.txt) | [python.org](https://www.python.org/downloads/source/) |
 | [PyInstaller](https://pyinstaller.org) | starts the single file | GPL 2 or later, with an exception for what it builds | [GitHub](https://github.com/pyinstaller/pyinstaller) |
 
-FFmpeg and ffprobe are programs of their own, which the app starts. [BUILDING.md](../BUILDING.md#the-bundled-ffmpeg) says
-how they are built. The Windows files also have parts of [mingw-w64](https://www.mingw-w64.org), and the file for Linux has
+FFmpeg and ffprobe are programs of their own, which the app starts. [CONTRIBUTING.md](../CONTRIBUTING.md#the-bundled-ffmpeg)
+says how they are built. The Windows files also have parts of [mingw-w64](https://www.mingw-w64.org), and the file for Linux has
 libraries of Ubuntu 24.04, whose source and licenses are at [Ubuntu](https://packages.ubuntu.com/noble/).
 
 ## What the app downloads only when you ask for it

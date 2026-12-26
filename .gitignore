@@ -3,7 +3,7 @@
 __pycache__/
 .pytest_cache/
 
-# Builds. The ffmpeg in bin is built or copied, see BUILDING.md.
+# Builds. The ffmpeg in bin is built or copied, see CONTRIBUTING.md.
 /bin/
 /build/
 /dist/
