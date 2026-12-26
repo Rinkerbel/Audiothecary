@@ -1800,3 +1800,13 @@ def test_a_language_that_the_model_does_not_know(listener, monkeypatch):
     listener._unknown = lambda: ["Japanese"]
     listener._refresh()
     assert before and not listener.go.isEnabled() and "does not know Japanese" in listener.told()
+
+
+def test_a_long_stretch_goes_through_a_file(tmp_path, monkeypatch):
+    book = recording(tmp_path / "a.wav", [20, 2, 20])
+    direct = speech.pauses.sound(book, 0, book.duration, TOOLS)
+    monkeypatch.setattr(speech.pauses, "IN_A_PIPE", 1)
+    assert speech.pauses.sound(book, 0, book.duration, TOOLS) == direct and len(direct) > 60000
+    (tmp_path / "a.wav").write_text("no sound")
+    with pytest.raises(speech.ConversionError):
+        speech.pauses.sound(book, 0, book.duration, TOOLS)
