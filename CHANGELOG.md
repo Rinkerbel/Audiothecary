@@ -101,6 +101,7 @@ The text under a version becomes the text of its release on GitHub.
 - **The words of the reader are below the player,** and scroll along while it plays, until you scroll
   away. **Back to the player** then brings you back. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
+  The word that is said is marked, and stays marked during a short pause until the next one begins.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
   With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
   It listens to whole sentences and only replaces the words that you selected. The line at the bottom shows how far it is.
