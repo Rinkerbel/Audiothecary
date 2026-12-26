@@ -15,7 +15,7 @@ from converter.window.dialogs import EncoderDialog, TagEditor
 from converter.window.join_dialog import JoinDialog
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
-from converter.window.metadata_dialog import MetadataDialog
+from converter.window.remembered import RememberedBooks
 from converter.window.models_window import ModelsWindow
 from converter.window.rename_dialog import RenameDialog
 from converter.window.rounded import Rounded
@@ -54,7 +54,7 @@ WINDOWS = {
     "encoder": lambda _: EncoderDialog(OpusSettings()),
     "rename": lambda _: RenameDialog([Item(book(), book().path)], {book().path.parent: [book().path.name]}, ""),
     "join": lambda _: JoinDialog([book(1), replace(book(2), chapters=[])]),
-    "metadata": lambda window: MetadataDialog([book()], [], None, of=window.library),
+    "remembered": lambda window: RememberedBooks([], window.library, []),
     "lookup": lambda _: open_dialog(book()),
     "lookup of two": lambda _: open_dialog(book(1), book(2))}
 

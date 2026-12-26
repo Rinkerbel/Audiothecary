@@ -399,20 +399,12 @@ class Sorter(QSortFilterProxyModel):
         return key(rows[left.row()]) < key(rows[right.row()])
 
 
-class TintedDelegate(QStyledItemDelegate):
-    """Paints covers, sizes and the status, and keeps a failed book visible while its row is selected.
-
-    Columns for numbers get a field for numbers.
-    """
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.dimmed, self.badges, self.lines, self.fonts = {}, {}, {}, {}
-        # The style leaves this much beside a text, and the rest of the padding is added here.
-        self.inset = PADDING - 1 - parent.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, parent)
+class CellFields:
+    """For the delegate of a CellEditing table: the fields in which its cells are edited. Those for a number, see
+    has_number(index), are for numbers."""
 
     def createEditor(self, parent, option, index):
-        if self.parent().books.columns[index.column()].number:
+        if self.has_number(index):
             box = NumberBox(index.data(Qt.EditRole) or "", parent)
             box.selectAll()     # what is typed replaces it, as in the other fields
             return box
@@ -435,9 +427,13 @@ class TintedDelegate(QStyledItemDelegate):
                 return True
         return super().eventFilter(editor, event)
 
+    def room_before(self, index):
+        """What a cell has in front of its text, besides the padding."""
+        return 0
+
     def updateEditorGeometry(self, editor, option, index):
         """Over the whole cell, with its text where the text of the cell is."""
-        side = self._cover_room(index.column())
+        side = self.room_before(index)
         editor.setGeometry(option.rect.adjusted(side, 0, -1, 0))
         if isinstance(editor, NumberBox):
             line = editor.lineEdit()
@@ -454,6 +450,35 @@ class TintedDelegate(QStyledItemDelegate):
             super().setModelData(editor, model, index)
         elif editor.lineEdit().text() != editor.start:
             model.setData(index, editor.lineEdit().text())
+
+    def paint_current(self, painter, option, index, first=False):
+        """A frame around the cell that would be edited, and a mark at the start of a selected row. first is for the first
+        column on the screen."""
+        table = self.parent()
+        if first and option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect.adjusted(0, 0, 3 - option.rect.width(), 0), look.accent())
+        if index == table.currentIndex() and option.state & QStyle.State_Active and table.hasFocus() and (
+                index.flags() & Qt.ItemIsEditable):
+            painter.save()
+            painter.setPen(QPen(look.accent(), 1))
+            painter.drawRect(option.rect.adjusted(4 if first else 1, 1, -3, -3))
+            painter.restore()
+
+
+class TintedDelegate(CellFields, QStyledItemDelegate):
+    """Paints covers, sizes and the status, and keeps a failed book visible while its row is selected."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.dimmed, self.badges, self.lines, self.fonts = {}, {}, {}, {}
+        # The style leaves this much beside a text, and the rest of the padding is added here.
+        self.inset = PADDING - 1 - parent.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, parent)
+
+    def has_number(self, index):
+        return self.parent().books.columns[index.column()].number
+
+    def room_before(self, index):
+        return self._cover_room(index.column())
 
     def _dim(self, palette, strength):
         """The palette with a weaker text. It is made once for every palette."""
@@ -632,14 +657,7 @@ class TintedDelegate(QStyledItemDelegate):
         row_line(painter, option.rect, line, room.height())
         if column == table.books.badge:
             self._paint_cover(painter, option, row)
-        if option.state & QStyle.State_Selected and column == table.first_column():
-            painter.fillRect(option.rect.adjusted(0, 0, 3 - option.rect.width(), 0), look.accent())
-        if index == table.currentIndex() and option.state & QStyle.State_Active and table.hasFocus() and (
-                index.flags() & Qt.ItemIsEditable):
-            painter.save()
-            painter.setPen(QPen(look.accent(), 1))
-            painter.drawRect(option.rect.adjusted(1 if column != table.first_column() else 4, 1, -3, -3))
-            painter.restore()
+        self.paint_current(painter, option, index, column == table.first_column())
         if row.book.files and column == table.books.badge:
             self._paint_badge(painter, option, row, table.books.columns[column].right)
         tint = ROW_BRUSHES.get(row.status)
@@ -695,23 +713,10 @@ EMPTY = ("Drop audiobooks or folders here\n\n"
          "m4b, m4a, mp3, opus, ogg, flac and mka. The parts of a split book become one.")
 
 
-class BookTable(QTableView):
-    customize = Signal()
+class CellEditing:
+    """For a table whose cells are edited in place, with CellFields. A click chooses a cell, and one more edits it."""
 
-    def cover_side(self):
-        return self.verticalHeader().defaultSectionSize() - 11
-
-    def __init__(self, model):
-        super().__init__()
-        self.books = model
-        self.thumbs = look.Thumbs(lambda book: None, self)      # see show_covers
-        self.turning = Turning(self, look.paint_turning)        # for both views
-        self.first = 0
-        self.sorter = Sorter()
-        self.sorter.setSourceModel(model)
-        self.setModel(self.sorter)
-        self.setItemDelegate(TintedDelegate(self))
-        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+    def begin_editing(self):
         # As in the file manager of Windows: a click selects, one more click on the same cell edits it, and a double
         # click opens the book. Typing on a cell edits it as well.
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed
@@ -722,31 +727,6 @@ class BookTable(QTableView):
         self.clicked_cell, self.doubled = QPersistentModelIndex(), False
         self.again, self.click_place = False, None      # whether the click was on the current cell, and where
         self.click_wait = QTimer(self, singleShot=True, timeout=self._edit_clicked)
-        look.soften_selection(self)
-        self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
-        self.setShowGrid(False)
-        self.setWordWrap(False)
-        self.verticalHeader().hide()
-        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
-        header = Header(self)
-        self.setHorizontalHeader(header)
-        header.setSectionsMovable(True)
-        header.setSectionResizeMode(QHeaderView.Interactive)
-        header.setSortIndicatorClearable(True)
-        header.setContextMenuPolicy(Qt.CustomContextMenu)
-        header.customContextMenuRequested.connect(
-            lambda point: widgets.open_menu(self.column_menu(), header.mapToGlobal(point)))
-        self.widths, self.filling = {}, False      # as chosen, without what fills the view
-        header.sectionResized.connect(self._resized)
-        header.sectionMoved.connect(lambda *_: self._fill_view())
-        # The books say how much room the columns need. Many changes at once are only looked at once.
-        self.needs = {}         # see _needed
-        self.soon = QTimer(self, singleShot=True, interval=0, timeout=self._fill_view)
-        for changed in (model.rowsInserted, model.rowsRemoved, model.modelReset):
-            changed.connect(self._books_changed)
-        model.dataChanged.connect(lambda first, last, *_: self._books_changed(
-            columns=range(first.column(), last.column() + 1)))
-        self.reset_columns()
 
     def edit(self, index, *how):
         if not how:
@@ -814,6 +794,51 @@ class BookTable(QTableView):
         now = self.currentIndex()
         there = now.siblingAtRow(now.row() + step)
         return QPersistentModelIndex(there if there.isValid() else now)
+
+
+class BookTable(CellEditing, QTableView):
+    customize = Signal()
+
+    def cover_side(self):
+        return self.verticalHeader().defaultSectionSize() - 11
+
+    def __init__(self, model):
+        super().__init__()
+        self.books = model
+        self.thumbs = look.Thumbs(lambda book: None, self)      # see show_covers
+        self.turning = Turning(self, look.paint_turning)        # for both views
+        self.first = 0
+        self.sorter = Sorter()
+        self.sorter.setSourceModel(model)
+        self.setModel(self.sorter)
+        self.setItemDelegate(TintedDelegate(self))
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.begin_editing()
+        look.soften_selection(self)
+        self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.verticalHeader().hide()
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        header = Header(self)
+        self.setHorizontalHeader(header)
+        header.setSectionsMovable(True)
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setSortIndicatorClearable(True)
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(
+            lambda point: widgets.open_menu(self.column_menu(), header.mapToGlobal(point)))
+        self.widths, self.filling = {}, False      # as chosen, without what fills the view
+        header.sectionResized.connect(self._resized)
+        header.sectionMoved.connect(lambda *_: self._fill_view())
+        # The books say how much room the columns need. Many changes at once are only looked at once.
+        self.needs = {}         # see _needed
+        self.soon = QTimer(self, singleShot=True, interval=0, timeout=self._fill_view)
+        for changed in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            changed.connect(self._books_changed)
+        model.dataChanged.connect(lambda first, last, *_: self._books_changed(
+            columns=range(first.column(), last.column() + 1)))
+        self.reset_columns()
 
     def _resized(self, index, before, now):
         if not self.filling and before and now:     # 0 is a hidden column

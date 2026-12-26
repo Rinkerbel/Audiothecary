@@ -1,209 +1,137 @@
-"""All that is known about one recording, from several entries of the library that each have a part of it. No window code in
-here."""
+"""What a book that was just added gets from all that is known about it, also if several copies each have a part of that. No
+window code in here."""
 
-import hashlib
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from converter.audio import engine
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, EDITED, FIELDS, FILE, KINDS, LISTED, OTHER, SEEN, SERIES, Known, Record
+from converter.books.library import EDITED, KINDS_OF_OFFERS, LISTED, SEEN, VERSION
 from converter.books.suggestions import simple
 
-ORDER = (FILE, EDITED, LISTED, SEEN)        # whose values are proposed first
-OWN = "own"         # a choice: what the book has itself
+ORDER = (EDITED, LISTED, SEEN)          # whose values go first
 MANY_COVERS = 5     # of so many entries the cover is looked for
+# Another recording of the same book has its own, unless it is about as long.
+_OF_ONE_RECORDING = {"ASIN", "ISBN", "PUBLISHER", "DATE", "RELEASETIME", "COPYRIGHT"}
 
 
 @dataclass
-class Choice:
-    """One of the values that something has."""
-    values: dict                # {field: text}, empty for chapters and covers
-    sources: dict               # {field: the Known that it is from}
-    key: object = None          # tells it from the others
+class Found:
+    """What a book would get."""
+    book: object
+    edits: bool                                     # whether it also replaces what the book has
+    before: list                                    # the chapters of the book
+    texts: dict = field(default_factory=dict)       # {tag or field: text}
+    chapters: object = None                         # the Record that they are from
+    cover: bytes | None = None
+    places: dict = field(default_factory=dict)      # {what it is: the file that it is from}
+
+    def __bool__(self):
+        return bool(self.texts or self.chapters or self.cover)
 
     @property
-    def one(self):
-        return next(iter(self.sources.values()))
+    def seconds(self):
+        """How far the length of the recording with these chapters is from that of the book."""
+        return abs(self.chapters.duration - self.book.duration) if self.chapters else 0
+
+    def told(self):
+        """For the log."""
+        by_place = {}
+        for name, place in self.places.items():
+            by_place.setdefault(place, []).append(name)
+        return "; ".join(f"{', '.join(names)} from {place}" for place, names in by_place.items())
 
 
-def _same(text, other):
-    return " ".join(text.split()).casefold() == " ".join(other.split()).casefold()
+def gather(offer, complete, listed, tools, edits=False):
+    """What there is for the book of an Offer: what it does not have, or with edits all that is different in the entry that
+    the user edited.
 
+    complete is Library.complete, and listed has {place: book} of the list, for their covers.
+    """
+    book, found = offer.book, Found(offer.book, edits, list(offer.book.chapters))
+    ones = sorted(map(complete, [offer.known] if edits else offer.ones), key=lambda one: (ORDER.index(one.how), -one.record.when))
 
-def _order(one):
-    return ORDER.index(one.how), -one.record.when
+    def wants(name):
+        return name not in KINDS_OF_OFFERS or name in offer.gets
 
+    def add(one, name, text):
+        now = book.get(name)
+        if text and text != now and (edits or not now) and name not in found.texts:
+            found.texts[name], found.places[name] = text, one.record.place
 
-def _texts(ones, name):
-    found = []
     for one in ones:
-        text = one.record.as_book().get(name)
-        if text and not any(_same(text, other.values[name]) for other in found):
-            found.append(Choice({name: text}, {name: one}, text))
+        known = one.record.as_book()
+        near = offer.how != VERSION or library.apart(one.record, book) <= library.CLOSE
+        for name in ("title", "SUBTITLE", "author", "narrator", *library.others(known)):
+            if wants(name) and (near or name not in _OF_ONE_RECORDING):
+                add(one, name, known.get(name))
+    _series(ones, book, found, wants, add)
+    if wants("chapters"):
+        if best := _best_chapters(ones, book):
+            found.chapters, found.places["chapters"] = best.record, best.record.place
+    if wants("cover") and (edits or not book.has_cover):
+        for one in [one for one in ones if one.cover][:MANY_COVERS]:
+            if cover := _cover(one, listed, tools):
+                if not book.has_cover or len(cover) != book.cover_size:
+                    found.cover, found.places["cover"] = cover, one.record.place
+                break
     return found
 
 
-def _series(ones):
+def _series(ones, book, found, wants, add):
     """A part only goes with its own series."""
-    found = []
-    for one in ones:
-        book = one.record.as_book()
-        if not book.series:
-            continue
-        there = [other for other in found if simple(other.values["series"]) == simple(book.series)]
-        if any(not book.part or _same(book.part, other.values.get("part", "")) for other in there):
-            continue
-        if open_ := next((other for other in there if "part" not in other.values), None):
-            open_.values["part"], open_.sources["part"] = book.part, one
-            continue
-        found.append(Choice({"series": book.series} | ({"part": book.part} if book.part else {}),
-                            {"series": one} | ({"part": one} if book.part else {})))
-    for choice in found:
-        choice.key = tuple(choice.values.values())
-    return found
+    known = [(one, one.record.as_book()) for one in ones]
+    if wants("series") and (found.edits or not book.series):
+        for one, other in known:
+            add(one, "series", other.series)
+    series = found.texts.get("series", book.series)
+    for one, other in known:
+        if series and simple(other.series) == simple(series):
+            add(one, "part", other.part)
 
 
-def _chapters(ones, book):
+def _best_chapters(ones, book):
     """Those with names before those that only count, and more before fewer."""
-    some = [one for one in ones if len(one.record.chapters) > 1]
-    some = [one for one in some if not library.chapters_do_not_fit(one.record, book)] or some
-    found = []
-    for one in sorted(some, key=lambda one: (library.are_automatic(name for _, name in one.record.chapters),
-                                             -len(one.record.chapters))):
-        if all(library._chapters_differ(one.record.chapters, other.one.record.chapters) for other in found):
-            found.append(Choice({}, {CHAPTERS: one}, tuple(map(tuple, one.record.chapters))))
-    return found
+    some = [one for one in ones if len(one.record.chapters) > 1 and not library.chapters_do_not_fit(one.record, book)
+            and library.chapters_differ(one.record.chapters, book.chapters)]
+    return min(some, default=None, key=lambda one: (library.are_automatic(name for _, name in one.record.chapters),
+                                                    -len(one.record.chapters)))
 
 
-def _covers(ones):
-    found = {}
-    for one in ones:
+def _cover(one, listed, tools):
+    """The files can be anything by now, or gone."""
+    try:
         if one.record.cover:
-            key = hashlib.sha256(one.record.cover).hexdigest()
-            found.setdefault(key, Choice({}, {COVER: one}, key))
-    return list(found.values())
+            return one.record.cover
+        if other := listed.get(one.record.place):
+            return engine.read_cover(other, tools)
+    except (engine.ConversionError, OSError):
+        return None
+    for place, size in [(one.record.place, one.size), *one.copies] if one.how == SEEN else ():
+        path = Path(place)
+        try:
+            if path.is_file() and path.stat().st_size == size:
+                if cover := engine.read_cover(engine.read_book(path, tools), tools):
+                    return cover
+        except engine.Cancelled:
+            raise
+        except Exception:
+            pass
+    return None
 
 
-@dataclass(eq=False)
-class Together(Known):
-    """What several Known of the same recording have together, for one book. Where they disagree, the best one is proposed,
-    and pick() takes another one. ones have to be complete, see Library.complete()."""
-    ones: list = field(default_factory=list)
-    book: object = None
-    choices: dict = field(default_factory=dict)     # {field: [Choice]}, with a series and its part as one
-    picks: dict = field(default_factory=dict)       # {field: key of a Choice, or OWN}
-
-    @classmethod
-    def made(cls, ones, book, picks=None):
-        found = cls(None, SEEN, False, ones=sorted(ones, key=_order), book=book, picks=dict(picks or {}))
-        found.refresh()
-        return found
-
-    def refresh(self):
-        """Again, for example because another cover is known now."""
-        ones, book = self.ones, self.book
-        others = dict.fromkeys(name for one in ones for name in library._others(one.record.as_book()))
-        names = [name for kind, names in FIELDS.items() if kind != SERIES for name in names] + list(others)
-        choices = {name: _texts(ones, name) for name in names} | {
-            "series": _series(ones), CHAPTERS: _chapters(ones, book), COVER: _covers(ones)}
-        self.choices = {name: some for name, some in choices.items() if some}
-        record = Record(ones[0].record.place, "", "", book.duration, {}, [], cover=None if self._may_have_cover() else b"")
-        record.sources, record.picked, record.own = {}, set(), set()
-        into = record.as_book()
-        for name, some in self.choices.items():
-            pick = self.picks.get(name)
-            choice = next((one for one in some if one.key == pick), some[0])
-            record.sources |= choice.sources
-            if pick == OWN:
-                record.own |= set(choice.sources)
-            elif choice.key == pick:
-                record.picked |= set(choice.sources)
-            for part, text in choice.values.items():
-                into.set(part, text)
-            if name == CHAPTERS:
-                known = choice.one.record
-                record.chapters, record.unsure, record.lost = known.chapters, known.unsure, known.lost
-                record.duration = known.duration
-            elif name == COVER:
-                record.cover = choice.one.record.cover
-        record.title, record.author = into.title, into.author
-        record.how = self.how = ones[0].how
-        self.record = record
-        self.cover, self.count = bool(record.cover) or self._may_have_cover(), len(record.chapters)
-
-    def _may_have_cover(self):
-        """Whether there is one that nobody looked at yet."""
-        return any(one.cover and one.record.cover is None for one in self.ones)
-
-    def pick(self, name, key):
-        self.picks[name] = key
-        self.refresh()
-
-    def disagreements(self, kind):
-        """{field: [Choice]} of this kind, where there are several."""
-        names = FIELDS.get(kind) or ([kind] if kind in (CHAPTERS, COVER) else
-                                     [name for name in self.choices if kind_of(name) == OTHER])
-        return {name: self.choices[name] for name in names if len(self.choices.get(name, ())) > 1}
-
-    @property
-    def is_useful(self):
-        """Whether it is more than one of them alone, or something else."""
-        def has_all(one):
-            known = one.record.as_book()
-            return (one.cover or not self.cover) and all(
-                not library._chapters_differ(one.record.chapters, self.record.chapters) if name == CHAPTERS
-                else name == COVER or all(map(known.get, some[0].values)) for name, some in self.choices.items())
-        return any(map(self.disagreements, KINDS)) or not any(map(has_all, self.ones))
-
-
-def kind_of(name):
-    if name in (CHAPTERS, COVER):
-        return name
-    return next((kind for kind, names in FIELDS.items() if name in names), OTHER)
-
-
-def gain(one, book):
-    """What a book would get from a complete Known without that the user ticks anything."""
-    changes, good = library.advised(one.record, book)
-    return ({name for kind in good for name, _, _ in changes[kind]}
-            | ({COVER} if one.cover and one.record.cover is None and not book.has_cover else set()))
-
-
-def is_more(one, other, book):
-    """Whether a Together gives the book more than this Known."""
-    mine, its = gain(one, book), gain(other, book) if other else set()
-    return bool(mine - its) or CHAPTERS in mine and one.count > other.count
-
-
-def advised(record, book):
-    """As library.advised(), which calls this, for the record of a Together. What only was read does not replace what the
-    book has, unless the user picked it."""
-    changes, good = library.differences(record, book), set()
-    for kind, some in list(changes.items()):
-        some = [change for change in some if change[0] not in record.own]
-        if not some:
-            del changes[kind]
-            continue
-
-        def is_good(change):
-            name, now, _ = change
-            how = record.sources[name].how
-            if name in record.picked or how in (EDITED, FILE):
-                return True
-            return len(record.chapters) > len(book.chapters) if name == CHAPTERS else how != SEEN or not now
-        fills = list(filter(is_good, some))
-        if kind == SERIES and book.series and simple(book.series) != simple(record.as_book().series) and not any(
-                name == "series" for name, *_ in fills):
-            fills = []              # a part of another series
-        changes[kind] = fills or some
-        good |= {kind} if fills else set()
-    return changes, good
-
-
-def told(record, book, kinds):
-    """For the log: where what the book gets is from."""
-    changes, places = advised(record, book)[0], {}
-    for kind in KINDS:
-        for name, _, _ in changes.get(kind, ()) if kind in kinds else ():
-            one = record.sources[name]
-            places.setdefault(f"{one.record.place} ({one.how})", []).append(name)
-    return "; ".join(f"{', '.join(names)} from {place}" for place, names in places.items())
+def put(found):
+    """Into the book. What it got in the meantime stays, unless these are edits. Gives whether there was anything."""
+    book, done = found.book, False
+    for name, text in found.texts.items():
+        if found.edits or not book.get(name):
+            book.set(name, text)
+            done = True
+    if (record := found.chapters) and book.chapters == found.before:
+        book.set_chapters([tuple(chapter) for chapter in record.chapters])
+        book.unsure, book.lost = {start: why for start, why in record.unsure}, tuple(record.lost)
+        done = True
+    if found.cover and (found.edits or not book.has_cover):
+        book.set_cover(found.cover)
+        done = True
+    return done

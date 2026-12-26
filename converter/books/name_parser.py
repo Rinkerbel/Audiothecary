@@ -166,6 +166,32 @@ def clashes(book, pattern):
     return {PLACES[name]: values for name, values in _read(book, pattern).items() if len(values) > 1}
 
 
+def spans(text, pattern, values):
+    """[(start, end, field)] of where in a name each value was read. text is what shown gives, and values has what was read
+    from it, by field."""
+    if pattern:
+        tail = "/".join(text.split("/")[-depth(pattern):])
+        before = len(text) - len(tail)
+        for alike in (True, False):
+            if match := compile_pattern(pattern, alike).fullmatch(tail):
+                names = [name.casefold() for name in _FIELD.findall(modern(pattern))]
+                return [(before + match.start(number), before + match.end(number), PLACES[name])
+                        for number, name in enumerate(names, 1) if name != "skip"]
+    found = []
+    # The longest one first, or a part 1 could be found in a year.
+    for name, value in sorted(values.items(), key=lambda entry: -len(entry[1])):
+        if name == "part":
+            wanted = rf"(?<![\d.,])0*{re.escape(value)}(?![\d]|[.,]\d)"
+        else:
+            wanted = r"[\W_]*".join(map(re.escape, re.findall(r"[^\W_]+", value)))
+        places = [match.span() for match in re.finditer(wanted, text, re.IGNORECASE)] if wanted else []
+        for start, end in reversed(places):         # the file says more than its folders
+            if all(end <= first or start >= last for first, last, _ in found):
+                found.append((start, end, name))
+                break
+    return sorted(found)
+
+
 def mark(text, pattern, start, end, name):
     """The pattern with one more field: the part of the name from start to end. text is what shown gives.
 

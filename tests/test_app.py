@@ -1261,7 +1261,7 @@ def test_both_buttons_open_the_menu_of_the_cover(window, m4b, monkeypatch):
     QTest.mouseClick(window.cover, Qt.LeftButton)
     QTest.mouseClick(window.cover, Qt.LeftButton)       # the second one of a double click
     assert len(shown) == 1
-    window.cover_menu_closed = 0
+    window.cover_menu.closed = 0
     window.cover.customContextMenuRequested.emit(window.cover.rect().center())
     assert len(shown) == 2 and shown[0] == shown[1] and "Convert or shrink this cover…" in shown[0]
 
@@ -1326,7 +1326,7 @@ def test_the_menu_always_has_everything(window, m4b, tmp_path):
         row.book.set("narrator", "")
     window.table.selectRow(0)
     editing = ["Fill in from files…", "Look up online…", "Convert or shrink cover…", "Find chapters by listening…", "Snap chapters to pauses…",
-               "Copy metadata from…", "Export metadata…",
+               "Export metadata…",
                "Discard all edits"]
     first = ["Convert", "Update files"]
     then = ["Prepare…", "Check…"]

@@ -135,6 +135,10 @@ class JoinStore:
         self.apart += what[1]
         self._save()
 
+    def groups(self):
+        """The files of every book that the user joined."""
+        return [list(entry["files"]) for entry in self.joined]
+
     def move(self, places):
         """{path before: path now} of the same files."""
         now = {os.path.normcase(real(old)): str(real(new)) for old, new in places.items()}

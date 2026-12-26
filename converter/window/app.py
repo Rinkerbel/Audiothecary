@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QSettings, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import (
-    QDesktopServices, QFontDatabase, QIcon, QImage, QKeySequence, QPalette, QShortcut,
+    QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -38,27 +38,28 @@ from converter.books.book_list import ListStore
 from converter.books.edits import EditStore
 from converter.books.history import History
 from converter.books import library, together
-from converter.books.library import Known, Library, Record, offers, still_out, take, was_taken_out, write
+from converter.books.library import Known, Library, Record, offers, still_out, was_taken_out, write
 from converter.books.made import MadeStore, TaggedStore
 from converter.books.pictures import COVERS, Pictures
 from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
-from converter.window import check_window, garbage, listen_dialog, theme, widgets
+from converter.window import check_window, cover_menu, garbage, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, PathValue, Value
 from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
 from converter.window.covers_dialog import CoversDialog
-from converter.window.dialogs import ColumnsDialog, CoverDialog, EncoderDialog, TagEditor
+from converter.window.cover_menu import CoverMenu
+from converter.window.dialogs import ColumnsDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.join_dialog import JoinDialog
 from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
-from converter.window.metadata_dialog import MetadataDialog
 from converter.window.places import PlacesButton
 from converter.window.prepare_dialog import PrepareDialog
 from converter.window.progress import BottomLine
+from converter.window.remembered import RememberedBooks
 from converter.window.rename_dialog import RenameDialog
 from converter.window.rounded import Rounded
 from converter.window.series_view import SeriesView
@@ -80,6 +81,7 @@ UPDATED_TOGETHER = 4        # files at the same time. More is hardly quicker
 UPLOADED = "This folder is in OneDrive, so the books can be uploaded."
 # Whether it is known that a file came from there. If Windows or another program copied it first, nobody can tell.
 PHONE = {True: "phone or media device", False: "phone, media device or another program"}
+FILL, USE_EDITS = "Fill in", "Use those edits"       # what the button of an offer says
 ICON = ROOT / "converter" / "icon.ico"
 
 
@@ -216,7 +218,7 @@ class Window(QMainWindow):
         self.loading_soon = QTimer(self, singleShot=True, interval=500)
         self.loading_soon.timeout.connect(self._say_loading)
         self.loading_said = ""
-        self.exporting = Work(self)
+        self.exporting, self.taking = Work(self), Work(self)
         self.joins, self.list = JoinStore(folder), ListStore(folder)
         self.volumes = suggestions.Volumes(folder)
         self.look_again, self.remark_check = QTimer(self, singleShot=True, interval=700), 0
@@ -360,7 +362,7 @@ class Window(QMainWindow):
         top.addWidget(self.as_table)
         top.addWidget(self.as_series)
 
-        self.known_before = Notice("Copy from…")
+        self.known_before = Notice(FILL)
         self.known_before.clicked.connect(self._take_known)
         self.known_before.close_button.clicked.connect(self._refuse_known)
         self.change_copies = QPushButton("Change folder…")
@@ -396,10 +398,7 @@ class Window(QMainWindow):
         self.info = BookInfo()
         self.info.about_copy = self._about_copy
         self.cover = self.info.cover
-        self.cover_menu_closed = 0
-        self.cover.setContextMenuPolicy(Qt.CustomContextMenu)
-        for asked in (self.cover.clicked, self.cover.customContextMenuRequested):
-            asked.connect(self._open_cover_menu)
+        self.cover_menu = CoverMenu(self.cover, lambda: self.table.selected_rows() and self._cover_menu())
         self.swap = QPushButton("Swap author and narrator")
         self.swap.clicked.connect(self.swap_author_and_narrator)
         self.info.description.edit.connect(lambda: self.edit_tags("DESCRIPTION"))
@@ -549,12 +548,17 @@ class Window(QMainWindow):
         self.debug, self.debugging = QCheckBox("Debug log"), threading.Event()
         self.debug.toggled.connect(self._switch_debugging)
         self.debug.setChecked(self.store.value("Log/detailed", False, bool))
+        self.remembered_books = QPushButton("Remembered books…")
+        self.remembered_books.setToolTip(widgets.wrap("Everything that the app knows of books that you added before, to search in it or to "
+                                              "forget some of it"))
+        self.remembered_books.clicked.connect(self.show_remembered)
         self.log_open = QPushButton("Open log file")
         self.log_open.clicked.connect(self._open_log_file)
         self.log_panel = QWidget()
         below = QHBoxLayout()
         below.addWidget(self.debug)
         below.addStretch()
+        below.addWidget(self.remembered_books)
         below.addWidget(self.log_open)
         panel = QVBoxLayout(self.log_panel)
         panel.addWidget(self.log, 1)
@@ -1716,7 +1720,7 @@ class Window(QMainWindow):
         rows = self._editable_rows()
         if not rows:
             return
-        dialog = FillDialog([row.book for row in rows], self)
+        dialog = FillDialog([row.book for row in rows], self, tools=self.tools, look_up=self._look_up_one_cover)
         if dialog.exec():
             chosen = dialog.chosen()
             failed = fill.apply(chosen)
@@ -1968,6 +1972,14 @@ class Window(QMainWindow):
                 dialog.exec()
             self._remember_lookup()
 
+    def _look_up_one_cover(self, book, parent, then):
+        """For a window that has a book which is not as in the list. then(data) gets the cover."""
+        if can_look_up(self.lookup, parent):
+            dialog = LookupDialog([book], self.fields, self.lookup, parent, True)
+            dialog.taken.connect(lambda _, choice: then(choice.cover))
+            dialog.exec()
+            self._remember_lookup()
+
     def set_fields(self, fields):
         self.fields = fields
         settings.save_fields(self.store, fields)
@@ -2094,7 +2106,13 @@ class Window(QMainWindow):
         self.offered = found
         text = self._about_offers(found, new)
         journal.say(text)
+        self.known_before.action.setText(USE_EDITS if self._are_edits(found) else FILL)
         self.known_before.tell(text)
+
+    @staticmethod
+    def _are_edits(found):
+        """Whether all of them were edited before. Only then does what they get replace what they have."""
+        return all(offer.is_edit for offer in found)
 
     @staticmethod
     def _about_offers(found, new):
@@ -2121,10 +2139,15 @@ class Window(QMainWindow):
             return f"The file of {one.title} had more before: {what(found, one.count)}."
         if count == 1 and one.known.how == library.SEEN:
             return f"The app knows this recording of {one.title} with {what(found, one.count)}."
-        if not all(offer.known.how == library.EDITED for offer in found):
+        if not Window._are_edits(found):
             return (f"{one.title} is known already, with more metadata than the new file has." if count == 1 else
                     f"{count} of the new books are known already, with more metadata than their files have.")
-        return ("You edited this book before in another place." if count == new == 1 else
+        if count == new == 1:
+            other = what(found)
+            return ("You edited this book before in another place. " + (
+                f"Its {other} {'is' if other in ('title', 'cover', 'author', 'narrator') else 'are'} different there."
+                if other else "Some of its tags are different there."))
+        return (f"You edited {one.title} before in another place." if count == 1 else
                 f"You edited {count} of the new books before in another place.")
 
     def _refuse_known(self):
@@ -2133,41 +2156,54 @@ class Window(QMainWindow):
         self.offered = []
 
     def _take_known(self):
-        self.known_before.hide()
-        rows = [row for row in self.rows if any(row.book is offer.book for offer in self.offered)]
-        self._refuse_known()
-        if rows and not self.running:
-            self.take_metadata(rows)
-
-    def take_metadata(self, rows=None):
-        """From books that were edited before, others in the list or a file, into the selected books."""
-        rows = rows or self._editable_rows()
-        if not rows:
+        """The books get what they lack, or what was edited before. The covers can still be in the files, so this is done in
+        the background."""
+        if self.running or self.taking.busy:
             return
-        self.fetching.ask(self.library.known, lambda known, problem: self._choose_metadata(rows, known or [], problem))
+        self.known_before.hide()
+        there = {id(row.book) for row in self.rows}
+        found = [offer for offer in self.offered if id(offer.book) in there]
+        self._refuse_known()
+        if not found:
+            return
+        listed = {str(row.book.originals[0]): copy.copy(row.book) for row in self.rows if row.status != MISSING}
+        edits, complete, all_tools = self._are_edits(found), self.library.complete, self.tools
 
-    def _choose_metadata(self, rows, known, problem):
+        def job(stopped, _):
+            tools = all_tools and all_tools.until(stopped)
+            return [together.gather(offer, complete, listed, tools, edits) for offer in found]
+
+        def then(got, problem):
+            if problem:
+                self._log(f"The library of metadata could not be read: {problem}")
+                self.left.setText(f"Nothing could be filled in. {problem}")
+                return
+            rows = {id(row.book): row for row in self.rows}
+            taken = [one for one in got if id(one.book) in rows and together.put(one)]
+            for one in taken:
+                journal.say(f"Metadata of {one.book.title or one.book.path.stem}: {one.told()}")
+            if taken:
+                self._edited([rows[id(one.book)] for one in taken], "Used edits" if edits else "Filled in what is known")
+            apart = max((one.seconds for one in taken), default=0)
+            self.left.setText(
+                (f"Filled in {journal.books(len(taken))}. You can undo it." if taken else "There was nothing to fill in.")
+                + (" Some chapters are from a recording of another length, so check them with Snap chapters to pauses."
+                   if apart > library.SAME_LENGTH else ""))
+        self.left.setText("Filling in what is known…")
+        self.taking.start(job, then)
+
+    def show_remembered(self):
+        """All books that the app knows, to search in them and to forget some."""
+        self.fetching.ask(self.library.known, self._show_remembered)
+
+    def _show_remembered(self, known, problem):
         if problem:
             self._log(f"The library of metadata could not be read: {problem}")
-        there = set(self.rows)
-        rows = [row for row in rows if row in there]
-        if self.running or not rows:
-            return
+        known = library.without_parts(known or [], [(row.book.originals, row.book.duration) for row in self.rows if row.book.files],
+                                      self.joins.groups())
         known = library.sources([Known.of(Record.of(row.book, row.book.new_cover), library.LISTED, row.book.has_cover)
                                  for row in self.rows], known)
-        # What the library knows of a book of the list may not have its cover.
-        covers = {str(row.book.originals[0]): row.book for row in self.rows
-                  if row.book.has_cover and row.book.new_cover is None and row.status != MISSING}
-        dialog = MetadataDialog([row.book for row in rows], known, self.tools, self, covers, self.library,
-                                [str(row.book.originals[0]) for row in self.rows])
-        if dialog.exec():
-            chosen = dialog.chosen()
-            for book, record, kinds in chosen:
-                if record.sources is not None:
-                    journal.say(f"Metadata of {book.title or book.path.stem}: {together.told(record, book, kinds)}")
-                take(record, book, kinds)
-            self._edited([row for row in rows if any(row.book is book for book, *_ in chosen)],
-                         "Metadata copied")
+        RememberedBooks(known, self.library, [str(row.book.originals[0]) for row in self.rows], self).exec()
 
     def export_metadata(self):
         books = [copy.copy(row.book) for row in self._editable_rows()]
@@ -2202,38 +2238,15 @@ class Window(QMainWindow):
         self._edited(rows, "Discarded all edits")
 
     def choose_cover(self):
-        if not self._editable_rows():
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Choose a cover", str(self._editable_rows()[0].book.path.parent),
-            "Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.gif)")
-        if path:
-            self._fetch_cover(Path(path).read_bytes, "Chosen")
+        if rows := self._editable_rows():
+            cover_menu.choose_cover(self, self.fetching, rows[0].book.path.parent, lambda data: self.set_cover(data, "Chosen", rows))
 
     def compress_cover(self):
         rows = self._editable_rows()
         if len(rows) == 1:
             book = copy.copy(rows[0].book)
-            self._fetch_cover(lambda: engine.read_cover(book, self.tools), "Shrunk or converted")
-
-    def _fetch_cover(self, read, why):
-        """The picture can be on a slow drive, and it is for the books that are selected now."""
-        rows = self._editable_rows()
-
-        def then(data, problem):
-            if problem:
-                MessageBox.warning(self, NAME, f"This picture could not be read.\n\n{problem}")
-            elif data:
-                self._offer_cover(data, why, rows)
-        self.fetching.ask(read, then)
-
-    def _offer_cover(self, data, why="Chosen", rows=None):
-        if QImage.fromData(data).isNull():
-            MessageBox.warning(self, NAME, "This picture could not be read.")
-            return
-        dialog = CoverDialog(data, self)
-        if dialog.exec():
-            self.set_cover(dialog.data, why, rows)
+            cover_menu.convert_cover(self, self.fetching, lambda: engine.read_cover(book, self.tools),
+                                     lambda data: self.set_cover(data, "Shrunk or converted", rows))
 
     def set_cover(self, data, why="", rows=None):
         there = set(self.rows)
@@ -2244,44 +2257,18 @@ class Window(QMainWindow):
 
     def save_cover(self):
         book = self.table.selected_rows()[0].book
-
-        def then(data, problem):
-            if problem or not data:
-                MessageBox.warning(self, NAME, f"The cover could not be read.\n\n{problem or ''}")
-                return
-            ending = ".png" if data.startswith(b"\x89PNG") else ".jpg"
-            path, _ = QFileDialog.getSaveFileName(self, "Save the cover", book.path.stem + ending)
-            if path:
-                self.fetching.ask(lambda: Path(path).write_bytes(data), lambda _, wrong: journal.say(
-                    f"The cover could not be saved: {wrong}" if wrong else
-                    f"Saved the cover of {book.title or book.path.stem} as {path}"))
-        self.fetching.ask(lambda: engine.read_cover(book, self.tools), then)
+        cover_menu.save_cover(self, self.fetching, lambda: engine.read_cover(book, self.tools), book)
 
     # ---- menus
 
-    def _open_cover_menu(self, point):
-        # The second click of a double click only closes the menu.
-        soon = time.monotonic() - self.cover_menu_closed < QApplication.doubleClickInterval() / 1000
-        if self.table.selected_rows() and not soon:
-            widgets.open_menu(self._cover_menu(), self.cover.mapToGlobal(point))
-            self.cover_menu_closed = time.monotonic()
-
     def _cover_menu(self):
-        rows, menu = self.table.selected_rows(), QMenu(self)
-        free = bool(self._editable_rows())
-        one = len(rows) == 1 and rows[0].book.has_cover and (
-            rows[0].status != MISSING or bool(rows[0].book.new_cover))
-        menu.addAction("Choose another cover…", self.choose_cover).setEnabled(free)
-        menu.addAction("Look up cover online…", self.look_up_cover).setEnabled(free)
-        if len(rows) > 1:
-            menu.addAction("Convert or shrink these covers…", self.shrink_covers).setEnabled(
-                free and bool(self.tools) and any(row.book.has_cover for row in rows))
-        else:
-            menu.addAction("Convert or shrink this cover…", self.compress_cover).setEnabled(free and one)
-        menu.addAction("Save this cover as…", self.save_cover).setEnabled(one)
-        menu.addAction("Remove cover", lambda: self.set_cover(b"")).setEnabled(
-            free and any(row.book.has_cover for row in rows))
-        return menu
+        rows = self.table.selected_rows()
+        one, several = len(rows) == 1 and rows[0].book.has_cover and (
+            rows[0].status != MISSING or bool(rows[0].book.new_cover)), len(rows) > 1
+        return cover_menu.cover_menu(
+            self, self.choose_cover, self.look_up_cover, (self.shrink_covers if several else self.compress_cover) if self.tools
+            or not several else None, self.save_cover, lambda: self.set_cover(b""), bool(self._editable_rows()),
+            any(row.book.has_cover for row in rows), one, several)
 
     def _book_menu(self):
         """Every entry is always there, at the same place. Those that do not apply or have to wait are grey."""
@@ -2308,7 +2295,6 @@ class Window(QMainWindow):
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
         add("Snap chapters to pauses…", self.snap_chapters, any(len(row.book.chapters) > 1 for row in there),
             free and bool(self.tools))
-        add("Copy metadata from…", self.take_metadata, there, free and bool(self.tools))
         add("Export metadata…", self.export_metadata, there, free and bool(self.tools))
         add("Swap author and narrator", self.swap_author_and_narrator, any(row.book.can_swap() for row in there))
         add("Discard all edits", self.discard_edits, any(row.book.is_edited() for row in there))

@@ -29,22 +29,23 @@ def _same(one, other):
     return " ".join(one.split()).casefold() == " ".join(other.split()).casefold()
 
 
-def offers(books, pattern="", beside=None):
+def offers(books, pattern="", beside=None, by_name=()):
     """Everything that differs from what the books have. Without a pattern, the names are guessed.
 
-    beside has what side_files.read gave before, by the id of the book. Raises ValueError for a pattern
-    that cannot be used.
+    beside has what side_files.read gave before, by the id of the book. For the fields in by_name, the name of the file counts
+    more than a file next to it. Raises ValueError for a pattern that cannot be used.
     """
     if pattern:
         name_parser.check(pattern, books)
     people = {name for book in books for name in (book.author,) if name}
-    found = []
+    found, before = [], {}
     for book in books:
-        side = beside[id(book)] if beside else side_files.read(book)
+        side = beside[id(book)] if beside else side_files.read(book, before)
         values = dict(side.values)
         from_name = name_parser.with_pattern(book, pattern) if pattern else name_parser.guess(book, people)
         for name, text in from_name.items():
-            values.setdefault(name, (text, FILE_NAME))
+            if name in by_name or name not in values:
+                values[name] = text, FILE_NAME
         for name in sorted(values, key=ORDER.index):
             text, source = values[name]
             if not _same(book.get(name), text):

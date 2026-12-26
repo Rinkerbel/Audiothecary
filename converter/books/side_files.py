@@ -1,4 +1,5 @@
-"""Reads what other programs keep next to a book: metadata.json, OPF, desc.txt, reader.txt and a cover.
+"""Reads what other programs keep next to a book: metadata.json, OPF, desc.txt, reader.txt and a cover. And what this app
+exported.
 
 No window code in here.
 """
@@ -6,10 +7,11 @@ No window code in here.
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree
 
 from converter.audio import engine
+from converter.books import library
 from converter.online.lookup import one_line, plain
 
 MOST_BYTES = 5_000_000
@@ -18,10 +20,25 @@ TEXTS = {"desc.txt": "DESCRIPTION", "description.txt": "DESCRIPTION", "reader.tx
 PICTURES = [name + ending for name in ("cover", "folder", "front") for ending in (".jpg", ".jpeg", ".png")]
 
 
+# What an exported file can say, besides a cover and chapters.
+FIELDS = ("title", "SUBTITLE", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE", "ASIN", "ISBN",
+          "DESCRIPTION")
+
+
+@dataclass
+class CoverInside:
+    """A cover that is in an exported file, to be used like a Path."""
+    name: str
+    data: bytes
+
+    def read_bytes(self):
+        return self.data
+
+
 @dataclass
 class Beside:
     values: dict = field(default_factory=dict)      # field: (text, name of the file)
-    cover: Path | None = None
+    cover: Path | CoverInside | None = None
     chapters: list = field(default_factory=list)    # (start, name)
     chapters_from: str = ""
     problems: list = field(default_factory=list)
@@ -136,8 +153,49 @@ def _names(folder):
         return {}
 
 
-def read(book):
-    """Everything that is next to this book. Files without its name only count if it is alone there."""
+def _exported(folder, book, before):
+    """(name, Record) of the exported files in the folder of a book and in the one around it that are about this book."""
+    for place in (folder, folder.parent):
+        if place not in before:
+            before[place] = []
+            for path in _names(place).values():
+                try:
+                    if path.suffix.lower() == ".json" and library.is_exported(path):
+                        before[place].append((path.name, library.read(path), ""))
+                except library.CannotRead as error:
+                    before[place].append((path.name, [], str(error)))
+                except OSError:
+                    pass
+        for name, records, problem in before[place]:
+            if problem:
+                yield name, None, problem
+            named = [record for record in records if PureWindowsPath(record.place).name.casefold() == book.originals[0].name.casefold()
+                     and library.apart(record, book) <= library.CLOSE]
+            for record in (named or [record for record in records if record.fits(book)])[:1]:
+                yield name, record, ""
+
+
+def _take_exported(found, book, before):
+    for name, record, problem in _exported(book.originals[0].parent, book, before):
+        if problem:
+            if problem not in found.problems:
+                found.problems.append(problem)
+            continue
+        known = record.as_book()
+        for field_name in FIELDS:
+            if text := known.get(field_name).strip():
+                found.values.setdefault(field_name, (text, name))
+        if len(record.chapters) > 1 and not found.chapters and not library.chapters_do_not_fit(record, book):
+            found.chapters, found.chapters_from = [tuple(chapter) for chapter in record.chapters], name
+        if record.cover and not found.cover:
+            found.cover = CoverInside(name, record.cover)
+
+
+def read(book, before=None):
+    """Everything that is next to this book. Files without its name only count if it is alone there.
+
+    before is a dict for several books in a row, so that a file about all of them is read once.
+    """
     folder = book.originals[0].parent
     files, own = _names(folder), {path.name.casefold() for path in book.originals}
     others = [name for name, path in files.items() if path.suffix.lower() in engine.EXTENSIONS and name not in own
@@ -153,9 +211,12 @@ def read(book):
         if len(opf) == 1:
             wanted.append((opf[0], None))
     found = Beside()
+    before = {} if before is None else before
+    _take_exported(found, book, before)
+    exported = {name for name, *_ in before.get(folder, ())}
     for name, tag in dict.fromkeys(wanted):
         path = files.get(name)
-        if not path:
+        if not path or path.name in exported:
             continue
         try:
             text, chapters = _text(path), []
@@ -174,5 +235,5 @@ def read(book):
             found.chapters, found.chapters_from = chapters, path.name
     pictures = [stem + ending for ending in (".jpg", ".jpeg", ".png")] if stem else []
     pictures += PICTURES if not others else []
-    found.cover = next((files[name] for name in pictures if name in files), None)
+    found.cover = found.cover or next((files[name] for name in pictures if name in files), None)
     return found

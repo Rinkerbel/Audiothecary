@@ -12,12 +12,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.audio import engine
 from converter.audio.engine import read_book, save_tags
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, Known, Library, Record, offers
-from converter.window import app, metadata_dialog
-from converter.window.metadata_dialog import OTHERS, MetadataDialog
+from converter.books.library import Known, Library, Record, offers
+from converter.window import app
 from converter.window.remembered import RememberedBooks
 from converter.window.widgets import MessageBox
 from test_app import change_originals, drop, wait, window  # noqa: F401  (fixture)
@@ -77,13 +75,10 @@ def notice(window):  # noqa: F811
     return "" if window.known_before.isHidden() else window.known_before.text.text()
 
 
-def takes_chapters(window, copy, monkeypatch):  # noqa: F811
-    def exec_(dialog):
-        wait(lambda: not dialog.looking.busy)
-        return True
-    monkeypatch.setattr(MetadataDialog, "exec", exec_)
+def takes_chapters(window, copy):  # noqa: F811
     assert notice(window), "nothing was offered"
     window.known_before.action.click()
+    wait(lambda: not window.taking.busy)
     [row] = [row for row in window.rows if row.book.path == copy]
     assert row.book.chapters == NEW
 
@@ -96,7 +91,7 @@ def test_a_book_that_was_only_added(window, files, monkeypatch):  # noqa: F811
     window._clear()
     drop(window, copy)
     assert "The app knows this recording of" in notice(window) and "with 3 chapters." in notice(window)
-    takes_chapters(window, copy, monkeypatch)
+    takes_chapters(window, copy)
 
 
 def test_from_the_conversion_on(window, m4b, tmp_path, restart, monkeypatch):  # noqa: F811
@@ -122,7 +117,7 @@ def test_from_the_conversion_on(window, m4b, tmp_path, restart, monkeypatch):  #
     wait(lambda: not window.running)
     window = restart()
     drop(window, copy)
-    takes_chapters(window, copy, monkeypatch)
+    takes_chapters(window, copy)
 
 
 @pytest.mark.parametrize("written, removed, again, undone", list(product((True, False), repeat=4)))
@@ -143,7 +138,7 @@ def test_every_way(window, files, restart, monkeypatch, written, removed, again,
     if again:
         window = restart()
     drop(window, copy)
-    takes_chapters(window, copy, monkeypatch)
+    takes_chapters(window, copy)
 
 
 def test_the_same_path(window, files):  # noqa: F811
@@ -195,7 +190,7 @@ def test_after_a_restart(known, tmp_path):
     [offer] = offers([copy], [copy], Library(tmp_path / "data"))
     assert offer.how == library.SAME and offer.known.how == library.SEEN and offer.known.count == 45
     whole = Library(tmp_path / "data").complete(offer.known)
-    assert len(whole.record.chapters) == 45 and whole.record.how == library.SEEN and not offer.known.record.chapters
+    assert len(whole.record.chapters) == 45 and whole.how == library.SEEN and not offer.known.record.chapters
 
 
 def test_a_poorer_file_does_not_replace_what_was_edited(known, tmp_path):
@@ -262,51 +257,6 @@ def test_thousands(known, tmp_path):
 
 
 # ---------------------------------------------------------------- the window
-
-def test_the_cover_of_a_book_that_was_only_read(window, m4b, tmp_path):  # noqa: F811
-    book = read_book(m4b, TOOLS)
-    assert book.has_cover
-    window.library.see([seen(book)])
-    target = make(tmp_path, "x", length=book.duration, title=book.title)
-
-    def ticked():
-        dialog = MetadataDialog([target], window.library.known(), TOOLS, of=window.library)
-        wait(lambda: not dialog.looking.busy)
-        kinds, tip = [kind for *_, kinds in dialog.chosen() for kind in kinds], dialog.table.item(0, 6).toolTip()
-        dialog.reject()
-        return kinds, tip
-    assert {COVER, CHAPTERS} <= set(ticked()[0])
-    m4b.write_bytes(b"another file")
-    kinds, tip = ticked()
-    assert COVER not in kinds and CHAPTERS in kinds and "The cover is not known" in tip
-
-
-def offered(dialog, row=0):
-    source = dialog.sources[row]
-    return [source.itemText(n) for n in range(source.count()) if source.itemText(n)]
-
-
-def test_only_likely_books_in_the_list_of_a_row(window, tmp_path):  # noqa: F811
-    """The same recording once, other versions, and a few volumes of the series."""
-    def one(folder, stem, how=library.SEEN, **more):
-        return Known.of(Record.of(make(tmp_path / folder, stem, **more)), how)
-    series = {"series": "Sword of Truth", "author": "Terry Goodkind"}
-    known = [one("a", "x", chapters=9, **FULL), one("b", "x", chapters=9, **FULL), one("c", "x", title=RULE, author="Terry Goodkind"),
-             one("d", "other", length=39000, chapters=30, **FULL),
-             *(one("e", f"v{n}", length=20000 + n, title=f"Volume {n}", part=str(n), **series) for n in range(2, 9)),
-             *(one("f", f"{n}", length=36000 + n, title=f"Tale {n}") for n in range(300))]
-    dialog = MetadataDialog([make(tmp_path / "new", "x", title=RULE)], known, TOOLS)
-    names = [text.split(" · ")[0] for text in offered(dialog)]
-    assert names == ["Nothing", RULE, RULE, "Volume 2", "Volume 3", "Volume 4", OTHERS]
-    source = dialog.sources[0]
-    tip = source.itemData(1, Qt.ToolTipRole)
-    assert tip.count("x.m4b") == 3
-    assert source.currentData() in known[:2]
-    dialog.reject()
-    dialog = MetadataDialog([make(tmp_path, "new", title="Else")], known[-9:], TOOLS)
-    assert offered(dialog) == ["Nothing", OTHERS]       # about the same length alone says nothing
-    dialog.reject()
-
 
 @pytest.fixture
 def remembered(known, tmp_path):
@@ -375,33 +325,43 @@ def test_forgetting(window, remembered, monkeypatch):  # noqa: F811
     assert left == {f"Tale {n}" for n in range(12)} - {"Tale 1", "Tale 3"} and len(dialog.forgotten) == 2
 
 
-def test_another_book(window, remembered, tmp_path, monkeypatch):  # noqa: F811
-    known, every, place = remembered
-    dialog = MetadataDialog([make(tmp_path, "new", title="Else")], every, TOOLS, of=known, listed=[place])
-    source, wanted = dialog.sources[0], next(one for one in every if one.record.title == "Tale 7")
+def test_files_that_were_joined(known, tmp_path):
+    """They are left out, but only if the whole book is known, and forgetting it forgets them."""
+    parts = [make(tmp_path, f"{n}", length=1000 + n, title=f"Tale, part {n}", author="Ann") for n in (1, 2, 3)]
+    whole = make(tmp_path, "1", length=3006, title="Tale", author="Ann")
+    known.see([seen(book) for book in [*parts, make(tmp_path, "4", length=50, title="Else")]])
+    known.flush()
+    files = [str(book.path) for book in parts]
 
-    def choose(picker):
-        picker.search.setText("tale 7")
-        picker.table.selectRow(0)
-        return True
-    monkeypatch.setattr(RememberedBooks, "exec", choose)
-    source.setCurrentIndex(source.findData(OTHERS))
-    dialog._activated(0)
-    assert source.currentData() is wanted and len(dialog.chosen()) == 1
-    monkeypatch.setattr(RememberedBooks, "exec", lambda _: False)
-    source.setCurrentIndex(source.findData(OTHERS))
-    dialog._activated(0)
-    assert source.currentData() is wanted
+    def titles(listed=(), joined=()):
+        return {one.record.title for one in library.without_parts(known.known(), listed, joined)}
+    every = {"Tale, part 1", "Tale, part 2", "Tale, part 3", "Else"}
+    assert titles() == every and titles(joined=[files]) == every
+    assert titles(listed=[(files, 3006)]) == {"Else"}
+    known.put([Record.of(whole)])
+    assert titles(joined=[files]) == titles(listed=[(files, 3006)], joined=[files]) == {"Tale", "Else"}
+    assert titles() == every | {"Tale"}         # after separating them again
+    [one] = [one for one in library.without_parts(known.known(), (), [files]) if one.record.title == "Tale"]
+    known.drop([one])
+    assert titles() == {"Else"}
 
-    def forget(picker):
-        choose(picker)
-        picker.forget.click()
-        picker.reject()
-        return False
-    monkeypatch.setattr(RememberedBooks, "exec", forget)
-    dialog.remembered.click()
-    assert source.currentData() is None and wanted not in dialog.known and not dialog.chosen()
-    dialog.reject()
+
+def test_joined_in_the_list(window, m4b, tmp_path, monkeypatch):  # noqa: F811
+    folder = tmp_path / "tale"
+    folder.mkdir()
+    paths = [folder / f"{n}.m4b" for n in (1, 2)]
+    for path in paths:
+        shutil.copy(m4b, path)
+    drop(window, *paths)
+    window.table.select_rows(window.rows)
+    monkeypatch.setattr(app.JoinDialog, "exec", lambda self: self.accept() or True)
+    window.join_books()
+    wait(lambda: len(window.rows) == 1)
+    shown = []
+    monkeypatch.setattr(RememberedBooks, "exec", lambda self: shown.extend(self.model.known))
+    window.remembered_books.click()
+    wait(lambda: shown)
+    assert [one.how for one in shown] == [library.LISTED]
 
 
 # ---------------------------------------------------------------- what is stored
@@ -486,14 +446,10 @@ def test_many_known_books_share_one_notice(window, tmp_path, monkeypatch):  # no
     QApplication.processEvents()
     line = notice.fontMetrics().height()
     assert notice.height() + window.only_copies.height() < 2 * 2.6 * line
-    asked = []
-    monkeypatch.setattr(MetadataDialog, "exec", lambda dialog: asked.append(dialog) or False)
     notice.action.click()
-    wait(lambda: asked)
-    [dialog] = asked
-    chosen = dialog.chosen()
-    assert len(dialog.books) == len(chosen) == 40 and notice.isHidden()
-    assert all({*kinds} >= {library.CHAPTERS, library.PEOPLE, library.SERIES} for _, _, kinds in chosen)
+    wait(lambda: not window.taking.busy)
+    filled = [row.book for row in window.rows if row.book.author]
+    assert len(filled) == 40 and notice.isHidden() and all(len(book.chapters) == 9 and book.series == "Tales" for book in filled)
 
 
 # ---------------------------------------------------------------- the covers of edited books
@@ -643,8 +599,3 @@ def test_the_folder_only_tells_books_apart(known, tmp_path):
     assert all(str(tmp_path) in window.model.data(window.model.index(row, 0), Qt.ToolTipRole) for row in range(3))
     assert window.space.text().startswith("Space: ") and "chapters and tags" in window.space.text()
     window.close()
-    one, two, three = known.known()
-    names = metadata_dialog._names([one, two, three])
-    assert not any(folder in name for name in names for folder in ("one", "two", "three"))       # their lengths differ
-    two.record.duration = one.record.duration
-    assert [name.split(" · ")[-1] for name in metadata_dialog._names([one, two])] == ["one", "two"]

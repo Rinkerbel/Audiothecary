@@ -198,8 +198,7 @@ def test_how_the_names_are_read_can_be_changed(window, three, monkeypatch):  # n
     def mark(self):
         assert self.only_pattern and not self.chosen() and self.box.button(self.box.StandardButton.Ok).isEnabled()
         for text, place in (("A Writer", "narrator"), ("Tales 1", "title")):
-            name = self.names[0]
-            name.setSelection(name.text().rindex(text), len(text))
+            self.path.setSelection(self.path.text().rindex(text), len(text))
             self.put(place)
             self.refresh()
         self.accept()

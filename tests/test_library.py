@@ -7,14 +7,11 @@ import time
 
 import pytest
 from mutagen.mp4 import MP4
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog
 
 from converter.audio.engine import Book, read_book, read_cover
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Known, Library, Record
-from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
-from converter.window.widgets import wrap
+from converter.books.library import Library, Record
 from test_app import change_originals, drop, wait, window  # noqa: F401  (fixture)
 from test_engine import TOOLS, cover, m4b  # noqa: F401  (fixture)
 
@@ -36,16 +33,10 @@ def edited(tmp_path):
     return found
 
 
-def test_only_the_chosen_kinds(edited, tmp_path):
+def test_what_is_different(edited, tmp_path):
     record, other = Record.of(edited, JPEG), book(tmp_path / "b.m4b", narrator="Somebody", PUBLISHER="Own")
-    changes = library.differences(record, other)
-    assert list(changes) == [PEOPLE, SERIES, OTHER, CHAPTERS, COVER] and changes[PEOPLE] == [("narrator", "Somebody", "C D")]
-    library.take(record, other, [CHAPTERS, SERIES])
-    assert other.chapters == edited.chapters and (other.series, other.part) == ("Set", "2")
-    assert other.narrator == "Somebody" and not other.genre and not other.has_cover
-    library.take(record, other, library.KINDS)
-    assert other.narrator == "C D" and other.genre == "Fantasy" and other.new_cover == JPEG
-    assert other.get("PUBLISHER") == "Own" and not library.differences(record, other)
+    assert library.differences(record, other) == {"narrator", "series", "part", "GENRE", "chapters", "cover"}
+    assert not library.differences(Record.of(other), other)
 
 
 def test_the_same_recording(edited, tmp_path):
@@ -93,39 +84,13 @@ def test_the_library_remembers(edited, tmp_path):
     assert like(known, copy) and found.cover == JPEG and found.as_book().chapters == edited.chapters
     edited.has_cover = True
     assert not like(known, edited)           # that is the book itself
-    library.take(found, copy, library.KINDS)
+    for name in ("series", "part", "GENRE", "narrator"):
+        copy.set(name, edited.get(name))
+    copy.set_chapters(edited.chapters)
+    copy.set_cover(JPEG)
     assert not like(known, copy)             # nothing would change
     known.forget([str(edited.path)])
     assert not known.all()
-
-
-def ticks(dialog, row=0):
-    return [kind for column, kind in enumerate(KINDS, FIRST) if dialog.table.item(row, column).checkState() == Qt.Checked]
-
-
-def test_window_ticks(window, edited, tmp_path):  # noqa: F811
-    books = [book(tmp_path / f"{n}.m4b", duration=length) for n, length in ((1, 1000), (2, 1000), (3, 1200))]
-    dialog = MetadataDialog(books, [Known.of(Record.of(edited), library.EDITED)], TOOLS)
-    assert ticks(dialog) == ticks(dialog, 1) == [PEOPLE, SERIES, CHAPTERS, OTHER]
-    assert ticks(dialog, 2) == [SERIES, OTHER]      # another recording has other times, and maybe another narrator
-    dialog.table.horizontalHeader().sectionClicked.emit(FIRST + KINDS.index(SERIES))
-    assert ticks(dialog) == [PEOPLE, CHAPTERS, OTHER]
-    dialog.table.selectRow(0)
-    dialog.table.item(1, FIRST + KINDS.index(OTHER)).setCheckState(Qt.Unchecked)
-    assert OTHER in ticks(dialog) and OTHER not in ticks(dialog, 1)
-    dialog.table.selectAll()
-    dialog.table.item(0, FIRST + KINDS.index(PEOPLE)).setCheckState(Qt.Unchecked)
-    assert [kinds for _, _, kinds in dialog.chosen()] == [[CHAPTERS, OTHER], [CHAPTERS], [OTHER]]
-
-
-def test_from_another_audiobook(window, m4b, tmp_path):  # noqa: F811
-    target = book(tmp_path / "x.m4b", "Something", duration=read_book(m4b, TOOLS).duration)
-    dialog = MetadataDialog([target], [], TOOLS)
-    assert not dialog.chosen()
-    dialog.read_file(m4b)
-    wait(lambda: not dialog.work.busy)
-    [(_, record, kinds)] = dialog.chosen()
-    assert {TITLE, COVER, CHAPTERS} <= set(kinds) and record.cover
 
 
 def test_offer_for_a_copy(window, m4b, tmp_path, monkeypatch):  # noqa: F811
@@ -140,8 +105,10 @@ def test_offer_for_a_copy(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     window._clear()
     drop(window, copy)
     assert not window.known_before.isHidden() and "this book" in window.known_before.text.text()
-    monkeypatch.setattr(MetadataDialog, "exec", lambda dialog: True)
+    assert "Its chapters are different there." in window.known_before.text.text()
+    assert window.known_before.action.text() == "Use those edits"
     window.known_before.action.click()
+    wait(lambda: not window.taking.busy)
     assert window.rows[0].book.chapter_names == ["New", "Chapters"] and window.known_before.isHidden()
     change_originals(window)
     window.update_tags()
@@ -259,16 +226,10 @@ def test_the_notice(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     [full] = [row for row in window.rows if row.book.path.stem == "one"]
     notice = window.known_before
     assert not notice.isHidden() and "is known already, with more metadata" in notice.text.text()
-    seen = []
-
-    def exec_(dialog):
-        wait(lambda: not dialog.looking.busy)
-        seen.append([kind for _, _, kinds in dialog.chosen() for kind in kinds])
-        return True
-    monkeypatch.setattr(MetadataDialog, "exec", exec_)
     notice.action.click()
+    wait(lambda: not window.taking.busy)
     [row] = [row for row in window.rows if row is not full]
-    assert row.book.author == full.book.author and COVER in seen[0]
+    assert row.book.author == full.book.author
     assert read_cover(row.book, TOOLS) == read_cover(full.book, TOOLS) and not full.book.is_edited()
     # Closed means that it is not asked again.
     window.undo()
@@ -281,19 +242,6 @@ def test_the_notice(window, m4b, tmp_path, monkeypatch):  # noqa: F811
     window.undo()
     drop(window, bare)
     assert notice.isHidden()
-
-
-def test_why_there_is_nothing_to_tick(window, tmp_path):  # noqa: F811
-    source = named(tmp_path / "a.m4b", title="Tale", author="Ann")
-    target = named(tmp_path / "b.m4b", title="Tale")
-    dialog = MetadataDialog([target], [Known.of(Record.of(source, b""))], TOOLS)
-    tips = [dialog.table.item(0, FIRST + n).toolTip() for n in range(len(KINDS))]
-    assert dialog.windowTitle() == "Copy metadata" and wrap("Already the same") == tips[KINDS.index(TITLE)]
-    assert tips[KINDS.index(SERIES)] == wrap("The source has no series")
-    assert tips[KINDS.index(CHAPTERS)] == wrap("The source has no chapters")
-    assert tips[KINDS.index(COVER)] == wrap("The source has no cover")
-    assert tips[KINDS.index(OTHER)] == wrap("The source has no other tags")
-    dialog.reject()
 
 
 def test_two_threads_begin_a_new_library(tmp_path):

@@ -1,4 +1,4 @@
-"""The window with every book that the app remembers: to choose one of them, to search, and to forget some."""
+"""The window with every book that the app remembers, to search in it and to forget some."""
 
 import time
 from collections import Counter
@@ -14,11 +14,11 @@ from converter import journal
 from converter.books import library, settings
 from converter.books.sizes import size_text
 from converter.window.table import clock
-from converter.window.widgets import MessageBox, OkCancel, WholeRows, quiet, wrap
+from converter.window.widgets import MessageBox, WholeRows, quiet, wrap
 
 COLUMNS = {"Title": 240, "Author": 150, "Series": 170, "Length": 75, "Chapters": 75, "From": 170, "When": 125}
 RIGHT = ("Length", "Chapters")
-FROM = {library.EDITED: "Edited", library.LISTED: "In the list", library.SEEN: "Only added", library.FILE: "From a file"}
+FROM = {library.EDITED: "Edited", library.LISTED: "In the list", library.SEEN: "Only added"}
 VALUE = Qt.UserRole
 
 
@@ -94,14 +94,14 @@ class _Shown(QSortFilterProxyModel):
 
 
 class RememberedBooks(QDialog):
-    """With a book, one can be chosen for it. forgotten has those that were removed from the library in the end.
+    """forgotten has those that were removed from the library in the end.
 
     listed has the places of the books in the list, which cannot be forgotten.
     """
 
-    def __init__(self, known, of, listed, parent=None, book=None):
+    def __init__(self, known, of, listed, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Another book" if book else "Remembered books")
+        self.setWindowTitle("Remembered books")
         self.of, self.listed, self.forgotten, self.steps = of, set(listed), [], []
         self.model = _Model(known, self.listed)
         self.shown = _Shown(self.model, self)
@@ -124,14 +124,9 @@ class RememberedBooks(QDialog):
         self.space.setText(self._about_space())
         if not self.space.text():
             self.space.hide()
-        if book:
-            self.box = OkCancel(self)
-            self.table.doubleClicked.connect(lambda _: self.accept())
-        else:
-            self.box = QDialogButtonBox(QDialogButtonBox.Close)
-            self.box.rejected.connect(self.reject)
-            quiet(self.box)
-        self.book = book
+        self.box = QDialogButtonBox(QDialogButtonBox.Close)
+        self.box.rejected.connect(self.reject)
+        quiet(self.box)
         self.forget.clicked.connect(self.forget_selected)
         self.forget_all.clicked.connect(self.forget_everything)
         self.back.clicked.connect(self.undo)
@@ -178,7 +173,7 @@ class RememberedBooks(QDialog):
 
     def _can_forget(self, rows):
         """Not those in the list, but an older state of their files."""
-        return [row for row in rows if row not in self.shown.gone and self.model.known[row].how != library.FILE and (
+        return [row for row in rows if row not in self.shown.gone and (
             self.model.known[row].how == library.SEEN or self.model.known[row].record.place not in self.listed)]
 
     def _refresh(self):
@@ -192,8 +187,6 @@ class RememberedBooks(QDialog):
         self.note.setText(f"{journal.books(gone)} will be forgotten when you close this window. The files stay as they are."
                           if gone else "")
         self.note.setVisible(bool(gone))
-        if self.book:
-            self.box.button(QDialogButtonBox.Ok).setEnabled(len(rows) == 1)
 
     def _forget(self, rows):
         if rows:
@@ -218,10 +211,6 @@ class RememberedBooks(QDialog):
         if self.steps:
             self.shown.gone -= self.steps.pop()
             self._filter()
-
-    def chosen(self):
-        rows = self._selected()
-        return self.model.known[rows[0]] if len(rows) == 1 else None
 
     def done(self, result):
         if self.shown.gone and not self.forgotten:

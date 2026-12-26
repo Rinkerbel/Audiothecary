@@ -1,19 +1,16 @@
-"""Finding another version of a book that has more metadata, and what is copied from it."""
+"""Finding another version of a book that has more metadata, and what is offered from it."""
 
 import time
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import Qt
 
 from converter.audio.engine import Book
 from converter.books import library
-from converter.books.library import CHAPTERS, COVER, OTHER, PEOPLE, SERIES, TITLE, Known, Library, Record
+from converter.books.library import Library, Record
 from converter.books.same_book import Facts, difference
-from converter.window.metadata_dialog import FIRST, KINDS, MetadataDialog
 from converter.window.table import Row
 from test_app import window  # noqa: F401  (fixture)
-from test_engine import TOOLS
 
 RULE = "Wizard's First Rule"
 FULL = {"title": RULE, "author": "Terry Goodkind", "series": "Sword of Truth", "part": "1", "narrator": "Sam T Reader"}
@@ -84,7 +81,7 @@ def test_the_offer(tmp_path, nothing):
     full.has_cover = True
     new = make(tmp_path, "Sword of Truth 01 - Wizard's First Rule (Unabridged)", length=36400, chapters=1)
     [offer] = library.offers([new], [new, full], nothing)
-    assert (offer.title, offer.how, offer.gets) == (RULE, library.VERSION, ["chapters", "cover", "title", "series", "author"])
+    assert (offer.title, offer.how, offer.gets) == (RULE, library.VERSION, ["cover", "title", "series", "author"])
     # The same recording goes before another version, and then the closest length.
     close = replace(make(tmp_path, "close", length=36300, chapters=5, **FULL | {"title": "Wizards First Rule"}))
     assert library.offers([new], [new, full, close], nothing)[0].title == "Wizards First Rule"
@@ -137,41 +134,6 @@ def test_five_hundred(tmp_path, nothing):
     assert time.monotonic() - began < 8         # usually much less, but other tests run at the same time
 
 
-def ticked(dialog, row=0):
-    items = [(kind, dialog.table.item(row, column)) for column, kind in enumerate(KINDS, FIRST)]
-    return {kind for kind, item in items if item.checkState() == Qt.Checked}
-
-
-@pytest.mark.parametrize("length, narrator, chapters", [(36001, True, True), (36014, True, True), (39000, False, False),
-                                                        (25000, False, False)])
-def test_what_is_ticked(window, tmp_path, length, narrator, chapters):  # noqa: F811
-    full = make(tmp_path, "full", chapters=30, **FULL, SUBTITLE="A tale", GENRE="Fantasy", PUBLISHER="House")
-    new = make(tmp_path, "new", length=length, title="Wizards First Rule", PUBLISHER="Mine")
-    dialog = MetadataDialog([new], [Known.of(Record.of(make(tmp_path, "b", title="Else"))), Known.of(Record.of(full, b"\xff\xd8\xff"))], TOOLS)
-    assert dialog.sources[0].currentData().record.title == RULE
-    assert ticked(dialog) == {TITLE, PEOPLE, SERIES, COVER, OTHER} | ({CHAPTERS} if chapters else set())
-    warning, item = dialog.warning.text(), dialog.table.item(0, FIRST + KINDS.index(CHAPTERS))
-    if length == 36001:
-        assert not warning
-    elif length == 36014:
-        assert warning == ("The lengths differ by 14 s, so check the chapters with Snap all to pauses "
-                           "afterwards.")
-        item.setCheckState(Qt.Unchecked)
-        assert dialog.warning.isHidden()
-    elif length == 39000:
-        assert warning == "The lengths differ by 50 min, so the chapters are not ticked."
-    else:
-        assert not item.flags() & Qt.ItemIsUserCheckable
-        assert "5 of the 30 chapters would be after the end of this book" in item.toolTip() + warning
-    [(book, record, kinds)] = dialog.chosen()
-    library.take(record, book, kinds)
-    same = length == 36001
-    assert (book.title, book.get("SUBTITLE")) == (RULE if same else "Wizards First Rule", "A tale")
-    assert (book.author, bool(book.narrator), book.genre) == ("Terry Goodkind", narrator, "Fantasy")
-    assert book.get("PUBLISHER") == ("House" if same else "Mine")
-    dialog.reject()
-
-
 def test_the_notice(window, tmp_path):  # noqa: F811
     full = make(tmp_path, "full", chapters=30, **FULL)
     full.has_cover = True
@@ -186,9 +148,9 @@ def test_the_notice(window, tmp_path):  # noqa: F811
         return window.known_before.text.text() if not window.known_before.isHidden() else ""
     for book in (full, new, second):
         window.model.add(Row(book))
-    assert say(new) == "You have another version of Wizard's First Rule with chapters and cover."
+    assert say(new) == "You have another version of Wizard's First Rule with cover."
     text = say(new, second)
-    assert text == ("You have other versions of 2 of the new books, with chapters, cover, title, series and author.")
+    assert text == ("You have other versions of 2 of the new books, with cover, title, series and author.")
     window._refuse_known()
     assert not say(new, second)
 

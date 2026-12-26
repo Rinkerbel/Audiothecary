@@ -4,6 +4,10 @@
 
 ### ⭐ Highlights
 
+- **Fill in from files** has a new window. The folders and the file name are at the top, with below each part what it was read
+  as, and you can select any part of them. Each book has a line with its values: what is new is bold, with the old value small
+  below it. You can edit every cell as in the list of books, and leave out a book or a field with one click. The cover,
+  the description and what else is in files next to a book are below the list, and can be changed there too.
 - Adding many books is several times as fast, and the window no longer stands still while it happens.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
@@ -15,18 +19,28 @@
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
+  ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
+  ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 
 ### 🔧 Smaller changes
 
 - A long description gets more room in the details below the table: it is as wide as the other details allow. In the
   library, the cover beside the list is as large as there is room for. Drag the line beside or above the description for
   another size, and double-click that line to go back.
+  ([`d675952`](https://github.com/Rinkerbel/Audiothecary/commit/d675952))
 - A description gets all the room in the table that the other columns do not need, and always enough for a few words.
   Columns that you made wider or narrower yourself keep their width. In the library it goes on over two or three lines.
+  ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
   shrink cover…**, for one book or for all that are selected.
+  ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
+- When you add a book that the app knows already, one click on **Fill in** gives it what it lacks: the title, series, names,
+  chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
+  both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.
+- **Fill in from files** also reads the files that **Export metadata…** makes, next to a book or in the folder around it.
+- Chapters of another version of a book are only offered if it is about as long, because their times are wrong otherwise.
 - Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
   away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
   ([`cb89e98`](https://github.com/Rinkerbel/Audiothecary/commit/cb89e98))
@@ -56,12 +70,16 @@
 - The window for finding chapters by listening says below **What to do** and **Chapter names** what each choice does.
   **Check the chapters that the book has** is now **Check the times of the chapters**, and **Match with the names that
   the book has now** is **Use the names that the book has now**.
+  ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 - After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
   "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
+  ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 
 ### 🐛 Fixes
 
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
+  ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
+- **Remembered books** no longer shows the single files of a book that was joined from them.
 - When chapters are found by listening, the first word of the story no longer ends up in the title of the chapter, as in
   The Pool of Tears "'Curiouser. A title with a quote in it, such as The Man Called "Fox", keeps both quotation marks.
   ([`11c8e6e`](https://github.com/Rinkerbel/Audiothecary/commit/11c8e6e))

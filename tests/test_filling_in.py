@@ -9,11 +9,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
 from converter.audio.engine import Book
-from converter.books import checks, fill, name_parser, naming, settings, side_files, suggestions
-from converter.window import app, look
+from converter.books import checks, fill, library, name_parser, naming, settings, side_files, suggestions
+from converter.window import app, fill_dialog, look
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
-from converter.window.fill_dialog import LABELS, FillDialog
+from converter.window.fill_dialog import FIELDS, LABELS, FillDialog
 from converter.window.table import Row
 from converter.window.widgets import wrap
 from test_app import drop, wait, window     # noqa: F401  (a fixture)
@@ -97,18 +97,20 @@ def test_patterns_that_fit():
 def test_a_pattern_from_a_file_name(window):
     books = [*lanterns(), named("Other Tale", "Some Writer")]
     dialog = FillDialog(books, window)
-    assert dialog.names[1].text().endswith("Some Writer/Lantern_ Nights, Vol. 2 [ABC]")
+    dialog.table.selectRow(1)
+    assert dialog.path.text().endswith("Some Writer/Lantern_ Nights, Vol. 2 [ABC]")
     for text, name in (("Some Writer", "author"), ("Lantern_ Nights", "series"), ("2 ", "part"), ("ABC", "skip")):
-        dialog.names[1].setSelection(dialog.names[1].text().index(text), len(text))
+        dialog.path.setSelection(dialog.path.text().index(text), len(text))
         dialog.put(name)
         dialog.refresh()
     assert dialog.pattern.text() == "{author}/{series}, Vol. {part} [{skip}]"
     dialog.refresh()
     assert "fits 4 of 5" in dialog.about.text() and len(dialog.chosen()) == 12
-    assert [dialog.table.horizontalHeaderItem(n).text() for n in range(4)] == ["File", "Author", "Series", "Part"]
-    dialog.tick_column(2)
+    assert [dialog.table.horizontalHeaderItem(n).text() for n in range(dialog.table.columnCount())] == [
+        "File name", "Title", "Author", "Narrator", "Series", "Part", "Genre", "Release date", "Publisher", "ASIN", "ISBN"]
+    dialog.headings.sectionClicked.emit(4)
     assert {offer.name for offer in dialog.chosen()} == {"author", "part"}
-    dialog.tick_column(2)
+    dialog.headings.sectionClicked.emit(4)
     dialog.accept()
     fill.apply(dialog.chosen())
     assert [book.part for book in books] == ["1", "2", "3", "4", ""] and books[3].series == "Lantern: Nights"
@@ -162,7 +164,7 @@ def test_values_that_clash_are_shown(window):
     books = [named("Tales/Tales 1"), named("Tales/Tells 2")]
     dialog = FillDialog(books, window, pattern="{series}/{series} {part}")
     assert "fits 1 of 2" in dialog.about.text() and "two values" in dialog.about.text()
-    assert dialog.table.item(1, 1).text() == "“Tales” or “Tells”" and {offer.book for offer in dialog.chosen()} == {books[0]}
+    assert cell(dialog, 1, "series").text() == "“Tales” or “Tells”" and {offer.book for offer in dialog.chosen()} == {books[0]}
     dialog.reject()
 
 
@@ -171,7 +173,7 @@ def test_a_name_in_curly_brackets_can_be_selected(window, selected):
     books = [named("Tales 1 {Cliff Kirk}"), named("Tales 2 {Ann Lee}")]
     dialog = FillDialog(books, window)
     for text, name in (("Tales", "series"), ("1", "part"), (selected, "narrator")):
-        dialog.names[0].setSelection(dialog.names[0].text().rindex(text), len(text))
+        dialog.path.setSelection(dialog.path.text().rindex(text), len(text))
         dialog.put(name)
         dialog.refresh()
     fill.apply(dialog.chosen())
@@ -179,48 +181,119 @@ def test_a_name_in_curly_brackets_can_be_selected(window, selected):
         ("Tales", "1", "Cliff Kirk"), ("Tales", "2", "Ann Lee")]
 
 
-def test_only_one_part_is_selected(window):
+def cell(dialog, row, name):
+    return dialog.table.item(row, fill_dialog.FIRST + fill_dialog.FIELDS.index(name))
+
+
+def test_selecting_with_the_mouse_and_the_keyboard(window):
     dialog = FillDialog(lanterns(), window)
     dialog.show()
-    first, second = dialog.names[:2]
-    QTest.mouseDClick(first, Qt.LeftButton, pos=first.cursorRect().center() - QPoint(12, 0))
-    assert first.selectedText()                 # the mouse reaches the text, and does not select the row
-    second.setSelection(0, 4)
-    assert not first.hasSelectedText() and second.hasSelectedText()
+    path = dialog.path
+
+    def middle(text):
+        start = path.text().index(text)
+        return path.rects(start, start + len(text))[0].center().toPoint()
+    QTest.mouseDClick(path, Qt.LeftButton, pos=middle("Some Writer"))       # a folder, as one part
+    assert path.selectedText() == "Some Writer"
+    first, last = path.rects(*(path.text().index("Nights") + n for n in (0, 6)))[0], middle("Vol")
+    QTest.mousePress(path, Qt.LeftButton, pos=first.topLeft().toPoint() + QPoint(1, 5))
+    QTest.mouseMove(path, first.center().toPoint())
+    QTest.mouseMove(path, QPoint(round(first.right()) - 1, last.y()))
+    QTest.mouseRelease(path, Qt.LeftButton, pos=QPoint(round(first.right()) - 1, last.y()))
+    assert path.selectedText() == "Nights"
+    QTest.keyClick(path, Qt.Key_Home)
+    QTest.keyClick(path, Qt.Key_Right, Qt.ShiftModifier)
+    assert path.selectedText() == path.text()[0]
+    dialog.table.selectRow(2)
+    assert "Vol. 3" in path.text() and not path.hasSelectedText()
     dialog.reject()
 
 
-def test_the_selected_part_can_be_seen(window):
-    """The cell under it stays as it was, because a selected one has the same colour."""
-    dialog = FillDialog(lanterns(), window)
+def test_a_long_path_fits_in_a_small_window(window):
+    """All of it can be reached, on several lines."""
+    books = [named("The Harbour Lanterns 01 - Low Water (Unabridged) {Josef Lind}", "Books from the old computer/Maren Holt/Lanterns")]
+    dialog = FillDialog(books, window)
+    dialog.resize(760, 640)
     dialog.show()
-    dialog.activateWindow()
-    assert QTest.qWaitForWindowActive(dialog)
-    name = dialog.names[0]
-    QTest.mouseClick(name, Qt.LeftButton, pos=name.cursorRect().center())
-    name.setSelection(0, 4)
-    assert name.selectedText() and not dialog.table.selectedIndexes()
-    dialog.table.setFocus()
-    dialog.table.setCurrentCell(0, 1)
-    QTest.keyClick(dialog.table, Qt.Key_Down)
-    before = dialog.table.item(1, 1).checkState()
-    QTest.keyClick(dialog.table, Qt.Key_Space)
-    assert dialog.table.currentRow() == 1 and dialog.table.item(1, 1).checkState() != before
+    path, text = dialog.path, dialog.path.text()
+    path.resize(300, path.heightForWidth(300))
+    rects = path.rects(0, len(text))
+    assert len(rects) > 1 and all(rect.right() <= 301 and rect.bottom() <= path.height() for rect in rects)
     dialog.reject()
 
 
-def test_what_is_there_already_is_shown(window):
-    books = lanterns(2)
+@pytest.mark.parametrize("name, folders, pattern, wanted", [
+    ("02 - The Tale {Cliff Kirk}", "Ann Lee/Tales", "",
+     {"author": "Ann Lee", "series": "Tales", "part": "02", "title": "The Tale", "narrator": "Cliff Kirk"}),
+    ("Tales 1 (2011)", "", "", {"title": "Tales 1", "DATE": "2011"}),
+    ("Tales/TALES 02 - The Tale", "", "{series}/{series} {part} - {title}", {"series": "TALES", "part": "02", "title": "The Tale"}),
+    ("The Tale", "", "{author} - {title}", {})])
+def test_where_a_value_was_read(name, folders, pattern, wanted):
+    book = named(name, folders)
+    text = name_parser.shown(book, pattern, 3)
+    values = name_parser.with_pattern(book, pattern) if pattern else name_parser.guess(book)
+    spans = name_parser.spans(text, pattern, values)
+    found = {field: text[start:end] for start, end, field in spans}
+    assert {field: found.get(field) for field in wanted} == wanted and bool(found) == bool(wanted)
+    assert all(one[1] <= other[0] for one, other in zip(spans, spans[1:]))
+
+
+def test_choosing_a_part_replaces_what_is_there(window):
+    books = lanterns(1)
+    for book in books:
+        book.set("author", "Old")
+        book.set("series", "Old")
+    dialog = FillDialog(books, window)
+    text = "Lantern_ Nights"
+    dialog.path.setSelection(dialog.path.text().index(text), len(text))
+    dialog.put("series")
+    dialog.refresh()
+    assert [offer.new for offer in dialog.chosen() if offer.name == "series"] == ["Lantern: Nights"]
+    dialog.pattern.clear()
+    dialog.refresh()
+    assert not {"series", "author"} & {offer.name for offer in dialog.chosen()}
+    dialog.reject()
+
+
+def test_old_and_new_values(window):
+    books = lanterns(3)
     books[0].set("series", "Lanterns")
     books[1].set("part", "2")
     dialog = FillDialog(books, window)
-    names = [dialog.table.horizontalHeaderItem(n).text() for n in range(dialog.table.columnCount())]
-    series, part = dialog.table.item(0, names.index("Series")), dialog.table.item(1, names.index("Part"))
-    assert series.text() == "Lantern: Nights  (now Lanterns)" and series.checkState() == Qt.Unchecked
-    assert part.text() == "2" and not part.flags() & Qt.ItemIsUserCheckable
-    dialog.tick(lambda offer: True)
-    assert "1 replaces what is there now" in dialog.note.text()
+    series, part = cell(dialog, 0, "series"), cell(dialog, 1, "part")
+    assert series.text() == "Lanterns" and not series.font().bold()         # it has one, so it stays
+    assert part.text() == "2" and not part.font().bold()
+    assert cell(dialog, 0, "part").font().bold() and cell(dialog, 0, "ASIN").text() == "–"
+    dialog.replace.setChecked(True)
+    series = cell(dialog, 0, "series")
+    assert series.text() == "Lantern: Nights" and series.font().bold() and series.data(fill_dialog.OLD) == "Lanterns"
+    dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
+    assert cell(dialog, 0, "series").text() == "Lanterns" and cell(dialog, 0, "part").text() == "–"
+    assert "2 of 3 books change" in dialog.note.text() and dialog.headings.some
+    dialog.headings.sectionClicked.emit(0)
+    assert len({id(offer.book) for offer in dialog.chosen()}) == 3
+    dialog.headings.sectionClicked.emit(0)
+    assert not dialog.chosen() and not dialog.box.button(QDialogButtonBox.Ok).isEnabled()
     dialog.reject()
+
+
+def test_the_columns_can_be_dragged(window):
+    dialog = FillDialog(lanterns(), window)
+    dialog.show()
+    headings = dialog.headings
+    edge, before = headings.sectionViewportPosition(1) + headings.sectionSize(1) - 1, headings.sectionSize(1)
+    QTest.mousePress(headings.viewport(), Qt.LeftButton, pos=QPoint(edge, 8))
+    QTest.mouseMove(headings.viewport(), QPoint(edge + 40, 8))
+    QTest.mouseRelease(headings.viewport(), Qt.LeftButton, pos=QPoint(edge + 40, 8))
+    assert headings.sectionSize(1) == before + 40 and not dialog.off
+    dialog.reject()
+
+
+def test_names_that_begin_the_same():
+    start = FillDialog._same_start
+    names = [f"Maren Holt - The Harbour Lanterns 0{n} - Tale {n}.m4b" for n in (1, 2)]
+    assert names[0][start(names):] == "01 - Tale 1.m4b"
+    assert start(names[:1]) == start(["Tale 1", "Tale 2"]) == start(["One", "Two"]) == 0
 
 
 # ---------------------------------------------------------------- side files
@@ -261,6 +334,27 @@ def test_metadata_json(book):
     file.write_text(json.dumps({"metadata": {"title": "Old", "authors": [{"name": "A"}],
                                              "series": [{"name": "S", "sequence": "3"}]}}), encoding="utf-8")
     assert found(book) == {"title": "Old", "author": "A", "series": "S", "part": "3"}
+
+
+def test_what_was_exported(book, tmp_path):
+    """Next to the book, or in the folder around it for several books. Only what is about this one."""
+    book.duration = 1000
+    whole = Book(Path("D:/old/tale.m4b"), duration=1001, chapters=[(0, "One"), (400, "Two"), (800, "Three")])
+    for name, text in {"title": "The Tale", "author": "Ann", "series": "Tales", "part": "2", "GENRE": "Fantasy", "MOOD": "x"}.items():
+        whole.set(name, text)
+    other = Book(Path("D:/old/other.m4b"), duration=1000, tags={"ALBUM": ["Other"]})
+    folder = book.path.parent
+    for place in (folder / "The Tale.json", folder.parent / "2 books.json"):
+        library.write(place, [library.Record.of(other), library.Record.of(whole, b"\xff\xd8picture")])
+        assert found(book) == {"title": "The Tale", "author": "Ann", "series": "Tales", "part": "2", "GENRE": "Fantasy"}
+        offers = {offer.name: offer for offer in fill.offers([book])}
+        assert offers["title"].source == place.name and len(offers[fill.CHAPTERS].value) == 3
+        place.unlink()
+    assert not fill.apply(list(offers.values())) and book.new_cover == b"\xff\xd8picture" and book.chapters == whole.chapters
+    library.write(folder / "x.json", [library.Record.of(other)])
+    assert not found(book) and not side_files.read(book).problems
+    (folder / "x.json").write_text('{"kind": "audiobook metadata", "version": 1, "books": [5]}')
+    assert "x.json could not be read" in side_files.read(book).problems[0]
 
 
 def test_opf_and_texts(book):
@@ -312,11 +406,141 @@ def test_the_window_for_filling_in(window, book):
     book.set("author", "Someone Else")
     dialog = FillDialog([book], window)
     assert "author" not in {offer.name for offer in dialog.chosen()} and len(dialog.chosen()) > 5
-    dialog.tick(lambda offer: False)
+    # What has no column is below the list, with the names of the files.
+    details = dialog.details
+    assert details.text.toPlainText() == "Once & then" and details.box.text() == "Also from metadata.json"
+    assert details.chapters.text() == "3" and "series" in details.about.text()
+    details.box.click()
+    assert not {"DESCRIPTION", fill.CHAPTERS} & {offer.name for offer in dialog.chosen()} and dialog.chosen()
+    assert not details.text.toPlainText()
+    dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
     assert not dialog.chosen() and not dialog.box.button(QDialogButtonBox.Ok).isEnabled()
     dialog.pattern.setText("{nothing}")
     dialog.refresh()
     assert not dialog.offers and "{nothing} is not known" in dialog.about.text()
+    dialog.reject()
+
+
+def test_a_cell_is_edited(window, book):
+    """What somebody types counts more than the names of the files, and stays when those are read in another way."""
+    (book.path.parent / "metadata.json").write_text(json.dumps({"title": "Other", "part": "2", "genres": ["One", "Two"]}))
+    book.set("title", "Mine")
+    book.set("author", "Ann")
+    dialog = FillDialog([book], window)
+    dialog.show()
+    dialog.replace.setChecked(True)
+
+    def edit(name, text):
+        dialog.table.setCurrentItem(cell(dialog, 0, name))
+        dialog.table.editItem(cell(dialog, 0, name))
+        field = dialog.table.indexWidget(dialog.table.currentIndex())
+        before = field.text()
+        field.selectAll()
+        QTest.keyClicks(field, text) if text else QTest.keyClick(field, Qt.Key_Delete)
+        QTest.keyClick(field, Qt.Key_Return)
+        return before
+
+    def chosen():
+        return {offer.name: offer.new for offer in dialog.chosen()}
+    assert chosen()["title"] == "Other" and edit("title", "Mine") == "Other"
+    assert "title" not in chosen() and cell(dialog, 0, "title").text() == "Mine" and not cell(dialog, 0, "title").font().bold()
+    assert edit("narrator", "Bob") == "" and chosen()["narrator"] == "Bob" and cell(dialog, 0, "narrator").font().bold()
+    assert edit("author", "") == "Ann" and chosen()["author"] == "" and cell(dialog, 0, "author").text() == "–"
+    assert edit("GENRE", "Three") == r"One\\Two" and chosen()["GENRE"] == "Three"
+    dialog.pattern.setText("{title}")
+    dialog.refresh()
+    assert "title" not in chosen() and chosen()["narrator"] == "Bob"
+    dialog.switch(1 + FIELDS.index("narrator"))
+    assert "narrator" not in chosen() and not cell(dialog, 0, "narrator").flags() & Qt.ItemIsEditable
+    fill.apply(dialog.chosen())
+    assert (book.title, book.author, book.narrator, book.genre) == ("Mine", "", "", "Three")
+    dialog.reject()
+
+
+def test_what_is_below_the_list_is_edited(window, book):
+    """The language, subtitle and description, also of a book with nothing next to it. Typing is one step to undo."""
+    dialog = FillDialog([book], window)
+    dialog.show()
+    details = dialog.details
+    assert details.isVisible() and details.cover.isVisible()
+    dialog.switch(1 + FIELDS.index("title"))         # its name is one
+    assert not dialog.chosen()
+    QTest.keyClicks(details.fields["LANGUAGE"], "Old Dutch ")
+    details.text.setPlainText("A tale.\n\nOf two parts.")
+    chosen = {offer.name: offer.new for offer in dialog.chosen()}
+    assert chosen == {"LANGUAGE": "Old Dutch", "DESCRIPTION": "A tale.\n\nOf two parts."}
+    assert details.fields["LANGUAGE"].text() == "Old Dutch " and details.fields["LANGUAGE"].font().bold()
+    dialog.undo()
+    assert [offer.name for offer in dialog.chosen()] == ["LANGUAGE"] and not details.text.toPlainText()
+    dialog.undo()
+    assert not dialog.chosen() and not details.fields["LANGUAGE"].text()
+    dialog.undo(redo=True)
+    details.box.click()
+    assert not dialog.chosen() and details.fields["LANGUAGE"].isReadOnly()
+    details.box.click()
+    fill.apply(dialog.chosen())
+    assert book.get("LANGUAGE") == "Old Dutch"
+    dialog.reject()
+
+
+def test_the_cover_can_be_changed(window, m4b, monkeypatch):
+    """With the menu of the list. Nothing changes before OK."""
+    drop(window, m4b)
+    book, asked = window.rows[0].book, []
+
+    def look_up(as_filled, parent, then):
+        asked.append(as_filled.title)
+        then(b"\x89PNGnew")
+    dialog = FillDialog([book], window, tools=window.tools, look_up=look_up)
+    dialog.show()
+    picture = dialog.details.cover
+    wait(lambda: not picture.picture.isNull())
+    dialog._type(0, "title", "Typed")
+
+    def menu():
+        return {action.text(): action for action in dialog._cover_menu().actions()}
+    assert list(menu()) == [action.text() for action in window._cover_menu().actions()]
+    assert all(action.isEnabled() for action in menu().values())
+    menu()["Remove cover"].trigger()
+    assert picture.picture.isNull() and not menu()["Remove cover"].isEnabled() and book.has_cover
+    menu()["Look up cover online…"].trigger()
+    assert asked == ["Typed"] and book.new_cover is None and book.title != "Typed"
+    [offer] = [offer for offer in dialog.chosen() if offer.name == fill.COVER]
+    dialog.undo()
+    fill.apply(dialog.chosen())
+    assert not book.has_cover and offer.value.read_bytes() == b"\x89PNGnew"
+    dialog.reject()
+
+
+def test_a_click_chooses_a_cell_and_the_next_one_edits_it(window, book):
+    dialog = FillDialog([book], window)
+    dialog.show()
+    dialog.activateWindow()
+    table = dialog.table
+
+    def click(name, how=QTest.mouseClick):
+        how(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualItemRect(cell(dialog, 0, name)).center())
+
+    def edited():
+        return table.state() == table.State.EditingState
+    click("author")
+    assert not edited() and not table.click_wait.isActive() and table.currentColumn() == 1 + FIELDS.index("author")
+    click("author")
+    wait(edited)
+    QTest.keyClick(table.indexWidget(table.currentIndex()), Qt.Key_Escape)
+    click("narrator", QTest.mouseDClick)
+    assert edited()
+    dialog.reject()
+
+
+def test_the_chosen_part_counts_more_than_a_file(window, book):
+    (book.path.parent / "metadata.json").write_text(json.dumps({"title": "Other"}))
+    dialog = FillDialog([book], window)
+    assert cell(dialog, 0, "title").text() == "Other"
+    dialog.path.setSelection(dialog.path.text().rindex("tale"), 4)
+    dialog.put("title")
+    dialog.refresh()
+    assert [(offer.new, offer.source) for offer in dialog.chosen() if offer.name == "title"] == [("tale", fill.FILE_NAME)]
     dialog.reject()
 
 
