@@ -404,6 +404,46 @@ def test_another_book(window, remembered, tmp_path, monkeypatch):  # noqa: F811
     dialog.reject()
 
 
+def test_files_that_were_joined(known, tmp_path):
+    """They are left out, but only if the whole book is known, and forgetting it forgets them."""
+    parts = [make(tmp_path, f"{n}", length=1000 + n, title=f"Tale, part {n}", author="Ann") for n in (1, 2, 3)]
+    whole = make(tmp_path, "1", length=3006, title="Tale", author="Ann")
+    known.see([seen(book) for book in [*parts, make(tmp_path, "4", length=50, title="Else")]])
+    known.flush()
+    files = [str(book.path) for book in parts]
+
+    def titles(listed=(), joined=()):
+        return {one.record.title for one in library.without_parts(known.known(), listed, joined)}
+    every = {"Tale, part 1", "Tale, part 2", "Tale, part 3", "Else"}
+    assert titles() == every and titles(joined=[files]) == every
+    assert titles(listed=[(files, 3006)]) == {"Else"}
+    known.put([Record.of(whole)])
+    assert titles(joined=[files]) == titles(listed=[(files, 3006)], joined=[files]) == {"Tale", "Else"}
+    assert titles() == every | {"Tale"}         # after separating them again
+    [one] = [one for one in library.without_parts(known.known(), (), [files]) if one.record.title == "Tale"]
+    known.drop([one])
+    assert titles() == {"Else"}
+
+
+def test_joined_in_the_list(window, m4b, tmp_path, monkeypatch):  # noqa: F811
+    folder = tmp_path / "tale"
+    folder.mkdir()
+    paths = [folder / f"{n}.m4b" for n in (1, 2)]
+    for path in paths:
+        shutil.copy(m4b, path)
+    drop(window, *paths)
+    window.table.select_rows(window.rows)
+    monkeypatch.setattr(app.JoinDialog, "exec", lambda self: self.accept() or True)
+    window.join_books()
+    wait(lambda: len(window.rows) == 1)
+    shown = []
+    monkeypatch.setattr(MetadataDialog, "exec", lambda self: shown.extend(self.known) and False)
+    window.table.select_rows(window.rows)
+    window.take_metadata()
+    wait(lambda: shown)
+    assert [one.how for one in shown] == [library.LISTED]
+
+
 # ---------------------------------------------------------------- what is stored
 
 def count(known, table="seen"):

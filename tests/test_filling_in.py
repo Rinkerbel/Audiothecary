@@ -209,6 +209,23 @@ def test_the_selected_part_can_be_seen(window):
     dialog.reject()
 
 
+def test_choosing_a_part_replaces_what_is_there(window):
+    books = lanterns(1)
+    for book in books:
+        book.set("author", "Old")
+        book.set("series", "Old")
+    dialog = FillDialog(books, window)
+    text = "Lantern_ Nights"
+    dialog.names[0].setSelection(dialog.names[0].text().index(text), len(text))
+    dialog.put("series")
+    dialog.refresh()
+    assert [offer.new for offer in dialog.chosen() if offer.name == "series"] == ["Lantern: Nights"]
+    dialog.pattern.clear()
+    dialog.refresh()
+    assert not {"series", "author"} & {offer.name for offer in dialog.chosen()}
+    dialog.reject()
+
+
 def test_what_is_there_already_is_shown(window):
     books = lanterns(2)
     books[0].set("series", "Lanterns")

@@ -8,7 +8,7 @@ import time
 import pytest
 from mutagen.mp4 import MP4
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QPushButton
 
 from converter.audio.engine import Book, read_book, read_cover
 from converter.books import library
@@ -116,6 +116,13 @@ def test_window_ticks(window, edited, tmp_path):  # noqa: F811
     dialog.table.selectAll()
     dialog.table.item(0, FIRST + KINDS.index(PEOPLE)).setCheckState(Qt.Unchecked)
     assert [kinds for _, _, kinds in dialog.chosen()] == [[CHAPTERS, OTHER], [CHAPTERS], [OTHER]]
+    buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
+    buttons["All"].click()
+    assert ticks(dialog) == [PEOPLE, SERIES, CHAPTERS, OTHER] and ticks(dialog, 2) == [PEOPLE, SERIES, CHAPTERS, OTHER]
+    buttons["None"].click()
+    assert not dialog.chosen()
+    buttons["Suggested"].click()
+    assert ticks(dialog, 1) == [PEOPLE, SERIES, CHAPTERS, OTHER] and ticks(dialog, 2) == [SERIES, OTHER]
 
 
 def test_from_another_audiobook(window, m4b, tmp_path):  # noqa: F811

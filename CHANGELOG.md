@@ -36,6 +36,8 @@
 - Every length of time from 60 minutes on is in hours and minutes, such as "1 h 6 min", in the whole app. Some places wrote
   "66 min" or "1.5 h".
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
+- **Copy metadata** has buttons to tick what is suggested, everything or nothing, and its drop-down lists are no longer as
+  wide as the window.
 - Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 
@@ -47,6 +49,9 @@
 - **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
   "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
   ([`e9a565d`](https://github.com/Rinkerbel/Audiothecary/commit/e9a565d))
+- **Copy metadata** and **Remembered books** no longer show the single files of a book that was joined from them.
+- **Fill in from files** ticks a field when you select a part of a file name for it, also if the book has something there
+  already. It looked as if nothing happened.
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
   ([`3559a9c`](https://github.com/Rinkerbel/Audiothecary/commit/3559a9c))
 - **Fill in from files** shows which part of a file name is selected. The cell around it got the same colour, which hid

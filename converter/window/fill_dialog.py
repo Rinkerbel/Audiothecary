@@ -128,6 +128,7 @@ class FillDialog(QDialog):
         self.only_pattern, self.read_as = only_pattern, pattern
         self.setWindowTitle("How to read the file names" if only_pattern else "Fill in from files")
         self.books, self.offers, self.cells = books, [], {}
+        self.wanted = set()     # the fields that the user chose a part of a name for
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.beside = {id(book): side_files.read(book) for book in books}
@@ -225,6 +226,7 @@ class FillDialog(QDialog):
             start = chosen.selectionStart()
             pattern = name_parser.mark(chosen.text(), self._pattern(), start, start + len(chosen.selectedText()), name)
             chosen.deselect()
+            self.wanted.add(name_parser.PLACES.get(name, name))
             self.pattern.setText(pattern)
             return
         start, chosen = self.pattern.selectionStart(), self.pattern.selectedText()
@@ -251,6 +253,8 @@ class FillDialog(QDialog):
         except ValueError as error:
             self.offers, problem = [], str(error)
         self.readable = not problem
+        if not pattern:
+            self.wanted.clear()
         fits = len(self.books) - len(unread)
         self.about.setText(problem or (
             f"The pattern fits {fits} of {len(self.books)} file names. The other names are grey."
@@ -296,7 +300,8 @@ class FillDialog(QDialog):
             cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if not self.only_pattern:
                 cell.setFlags(cell.flags() | Qt.ItemIsUserCheckable)
-                cell.setCheckState(Qt.Checked if offer.fills else Qt.Unchecked)
+                chosen = name in self.wanted and offer.source == fill.FILE_NAME
+                cell.setCheckState(Qt.Checked if offer.fills or chosen else Qt.Unchecked)
                 self.cells[row, column] = offer
             return cell
         now = (("There already" if book.has_cover else "") if name == fill.COVER else

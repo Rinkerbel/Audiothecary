@@ -2148,6 +2148,8 @@ class Window(QMainWindow):
         rows = [row for row in rows if row in there]
         if self.running or not rows:
             return
+        known = library.without_parts(known, [(row.book.originals, row.book.duration) for row in self.rows if row.book.files],
+                                      self.joins.groups())
         known = library.sources([Known.of(Record.of(row.book, row.book.new_cover), library.LISTED, row.book.has_cover)
                                  for row in self.rows], known)
         # What the library knows of a book of the list may not have its cover.

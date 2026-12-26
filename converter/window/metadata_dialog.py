@@ -124,6 +124,7 @@ class MetadataDialog(QDialog):
         self.books, self.known, self.tools, self.of = books, list(known), tools, of
         self.listed = set(listed)
         self.whole, self.looked, self.before, self.filling = {}, set(), {}, True
+        self.good = {}          # {row: the kinds that make sense}
         self.together = {}      # {row: (Together, the entries as they are in known)}
         self._sort()
         self.work, self.sources = Work(self), []
@@ -136,8 +137,8 @@ class MetadataDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["Book", "Copy from", *library.KINDS.values()])
         line_up(self.table)
         header = self.table.horizontalHeader()
-        self.table.setColumnWidth(BOOK, 220)
-        header.setSectionResizeMode(SOURCE, QHeaderView.Stretch)
+        header.setSectionResizeMode(BOOK, QHeaderView.Stretch)
+        self.table.setColumnWidth(SOURCE, 400)      # the drop-down list is as wide as this
         for column in range(FIRST, FIRST + len(KINDS)):
             self.table.setColumnWidth(column, header.fontMetrics().horizontalAdvance(
                 self.table.horizontalHeaderItem(column).text()) + 30)
@@ -164,6 +165,14 @@ class MetadataDialog(QDialog):
         self.warning.hide()
         self.box = OkCancel(self)
         bottom = QHBoxLayout()
+        for text, tip, which in (("Suggested", "Tick what makes sense for each book", lambda row, kind: kind in self.good[row]),
+                                 ("All", "Tick everything that a book can get", lambda row, kind: True),
+                                 ("None", "Clear every tick", lambda row, kind: False)):
+            button = QPushButton(text)
+            button.setAutoDefault(False)
+            button.setToolTip(wrap(tip))
+            button.clicked.connect(lambda _=False, which=which: self.tick(which))
+            bottom.addWidget(button)
         bottom.addWidget(self.add)
         bottom.addWidget(self.remembered)
         bottom.addWidget(self.note, 1)
@@ -369,6 +378,7 @@ class MetadataDialog(QDialog):
         book, record = self.books[row], self._record(row)
         self.before[row] = self.sources[row].currentData() if record else None
         changes, good = library.advised(record, book) if record else ({}, ())
+        self.good[row] = good
         if looking := self._can_look(row):
             self._look_for_covers()
         self.table.blockSignals(True)
@@ -447,6 +457,16 @@ class MetadataDialog(QDialog):
             item = self.table.item(row, column)
             if item.flags() & Qt.ItemIsUserCheckable:
                 item.setCheckState(state)
+        self.table.blockSignals(False)
+        self._count()
+
+    def tick(self, which):
+        """which(row, kind) says whether it is ticked."""
+        self.table.blockSignals(True)
+        for row in range(len(self.books)):
+            for column in self._ticks(row):
+                on = which(row, KINDS[column - FIRST])
+                self.table.item(row, column).setCheckState(Qt.Checked if on else Qt.Unchecked)
         self.table.blockSignals(False)
         self._count()
 

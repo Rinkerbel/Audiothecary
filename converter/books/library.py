@@ -183,6 +183,7 @@ class Known:
     mark: str = ""          # which chapters
     has: tuple = ()         # what it has, in the order in which it is told to the user
     copies: list = field(default_factory=list)      # (place, size) of other files with nothing more than this one
+    parts: list = field(default_factory=list)       # Known of its single files, see without_parts()
 
     @classmethod
     def of(cls, record, how=LISTED, cover=None, size=0, digest=""):
@@ -510,6 +511,35 @@ def sources(listed, known):
         if not any(other.count >= one.count and set(other.has) >= set(one.has) for other in there):
             there.append(one)
     return [one for some in best.values() for one in some]
+
+
+def without_parts(known, listed, joined):
+    """These Known without the single files of books that were joined from them, which only say something about a part.
+
+    listed has (files, seconds) of the joined books in the list, and joined the files of others that were joined once. For
+    those, the files are left out if the whole book is known too.
+    """
+    def key(place):
+        return os.path.normcase(str(place))
+    by_place, gone = defaultdict(list), set()
+    for one in known:
+        one.parts = []
+        by_place[key(one.record.place)].append(one)
+    groups = [({key(file) for file in files}, seconds) for files, seconds in listed]
+    there = set().union(*(files for files, _ in groups))
+    groups += [(files, None) for files in ({key(file) for file in some} for some in joined) if not files & there]
+    for files, seconds in groups:
+        ones = [one for file in files for one in by_place.get(file, ())]
+        if seconds is None:
+            seconds = sum(min(one.record.duration for one in by_place[file]) for file in files if file in by_place)
+        whole = [one for one in ones if one.record.duration >= seconds - SAME_LENGTH]
+        if len(ones) == len(whole) or not whole and files.isdisjoint(there):
+            continue
+        parts = [one for one in ones if one not in whole]
+        gone |= set(map(id, parts))
+        for one in whole:
+            one.parts = parts
+    return [one for one in known if id(one) not in gone]
 
 
 def _says_anything(record, cover):
@@ -872,7 +902,9 @@ class Library:
             return [*found.values(), *{**self.loaded, **seen}.values()]
 
     def drop(self, ones, listed=()):
-        """Forgets these Known. Of a file in listed, the places of the books in the list, only this state of it."""
+        """Forgets these Known, and their single files if they were joined. Of a file in listed, the places of the books in
+        the list, only this state of it."""
+        ones = [*ones, *(part for one in ones for part in one.parts)]
         whole = {one.record.place for one in ones} - set(listed)
         states = {(one.record.place, one.digest) for one in ones if one.record.place not in whole and one.how == SEEN}
         with self.writing:
