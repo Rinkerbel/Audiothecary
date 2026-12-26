@@ -12,7 +12,7 @@ from converter.audio.pauses import Pause
 from converter.books.transcripts import file_name
 
 DAYS = 90           # without use, and then they are removed
-VERSION = 1         # for when pauses are found in another way
+VERSION = 2         # for when pauses are found in another way
 folder = None       # the app says where. Without one, nothing is kept
 
 

@@ -113,6 +113,7 @@ The text under a version becomes the text of its release on GitHub.
   The close-up shows the old start of a chapter that moved, with an arrow to the new one. Click it to listen there. A bar below
   it goes through the chapters that moved or have a warning sign: **It is right**, **Put it back**, or the same for all of them.
   No chapter goes to the silence at the very end of the file.
+  Where music slowly fades in or out, the pause now ends where the music begins. The pauses of each book are found once more for that.
 - **Change names…** finds and replaces, removes characters, changes upper and lower case and numbers many chapters at once,
   all together and with a preview. The numbers can begin and end at any chapter and skip some. It has counters as in PowerRename and `$1` for groups.
 - **Chapters from a site or a file are compared with your recording,** and those that do not start at a pause get a warning
