@@ -27,6 +27,8 @@
 
 ### 🐛 Fixes
 
+- When chapters are found by listening, the first word of the story no longer ends up in the title of the chapter, as in
+  The Pool of Tears "'Curiouser. A title with a quote in it, such as The Man Called "Fox", keeps both quotation marks.
 - **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
   "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
   ([`e9a565d`](https://github.com/Rinkerbel/Audiothecary/commit/e9a565d))
