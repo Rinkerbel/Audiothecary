@@ -1,5 +1,6 @@
 @echo off
-rem Measures how quick speech recognition is on this computer, for the time estimates of Audiothecary.
+rem Measures how quick speech recognition is on this computer. Audiothecary is a free app that prepares audiobooks, and it
+rem finds the chapters by listening. This helps it to say beforehand how long that takes on all kinds of computers.
 rem It downloads up to 2 GB into a folder of its own, and removes that at the end. Nothing is installed, and nothing is sent.
 rem The result is a small file next to this one. It only has the hardware and the speeds in it.
 setlocal
@@ -8,8 +9,12 @@ set "MEASURE_ME=%~f0"
 set "MEASURE_HERE=%~dp0"
 if /i "%PROCESSOR_ARCHITECTURE%"=="x86" if not defined PROCESSOR_ARCHITEW6432 goto old
 powershell -NoProfile -Command "exit [int]($PSVersionTable.PSVersion.Major -lt 5)" >nul 2>nul || goto old
-echo This measures how quick speech recognition is on this computer.
-echo It downloads up to 2 GB and takes 10 to 60 minutes. Both are less on a slow computer without a graphics card for it.
+echo This measures how quick speech recognition is on this computer. It is for Audiothecary, a free app that prepares
+echo audiobooks and finds their chapters by listening. It helps the app to say beforehand how long that takes.
+echo.
+echo It downloads up to 2 GB, takes 10 to 60 minutes, and removes the downloads at the end. Nothing is sent. The result
+echo is a small file with the hardware and the speeds, without names or folders.
+echo.
 echo Please plug in the charger. You can stop with Ctrl+C and start this again, and it keeps what was downloaded.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:MEASURE_ME); $p = Join-Path $env:TEMP 'audiothecary-speed-test.ps1'; [IO.File]::WriteAllText($p, $t.Substring($t.IndexOf('# ----' + ' the measurement') )); try { & $p } catch { Write-Host ''; Write-Host ('It stopped: ' + $_.Exception.Message); Write-Host $_.InvocationInfo.PositionMessage } finally { Remove-Item $p }"
@@ -35,8 +40,13 @@ $limit = 30 * 60        # seconds, without the downloads
 $paused = 0.0
 $result = [ordered]@{ version = 1; steps = @(); notes = @() }
 
+$done = 0; $planned = 0
+$needs = @{ tiny = 185; base = 255; small = 525; parakeet = 700; turbo = 1250 }      # MB of memory
+
 function Say($text) { Write-Host $text }
-function Note($text) { $script:result.notes += "$text"; Say "  $text" }
+# Without the folders of this computer, which can have a name in them.
+function Clean($text) { ("$text" -replace '[A-Za-z]:[\\/][^''"\r\n]*[\\/]', '').Trim() }
+function Note($text) { $text = Clean $text; $script:result.notes += $text; Say "  $text" }
 function Spent { $script:clock.Elapsed.TotalSeconds - $script:paused }
 function Ask($what) { try { & $what } catch { $null } }
 
@@ -51,6 +61,9 @@ $sticks = @(Ask { Get-CimInstance Win32_PhysicalMemory })
 $result.memory = [ordered]@{ gb = [math]::Round((Ask { (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory }) / 1GB, 1); sticks = @($sticks | Where-Object { $_ }).Count; mhz = @($sticks | Where-Object { $_ } | ForEach-Object { $_.ConfiguredClockSpeed }) }
 $result.windows = "$(Ask { (Get-CimInstance Win32_OperatingSystem).Version })"
 $result.cards = @(Ask { Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name)" } })
+# The memory of the cards, also where no program of the maker is there.
+$result.card_memory = @(Ask { Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.'HardwareInformation.qwMemorySize' } | ForEach-Object { "$($_.DriverDesc): $([math]::Round($_.'HardwareInformation.qwMemorySize' / 1MB)) MB" } })
 $result.winsat = Ask { $w = Get-CimInstance Win32_WinSAT; [ordered]@{ cpu = $w.CPUScore; memory = $w.MemoryScore; graphics = $w.GraphicsScore; d3d = $w.D3DScore } }
 $battery = @(Ask { Get-CimInstance Win32_Battery } | Where-Object { $_ })
 $result.battery = if ($battery.Count) { if ($battery[0].BatteryStatus -eq 1) { 'on battery' } else { 'plugged in' } } else { 'none' }
@@ -106,6 +119,8 @@ if ($result.battery -eq 'on battery') {
 }
 $name = ("$($result.processor.name)" -replace '\(R\)|\(TM\)|CPU|Processor|with .*', '' -replace '@.*', '' -replace '[^A-Za-z0-9]+', '-').Trim('-')
 if (-not $name) { $name = 'computer' }
+# The last part keeps two results of the same processor apart.
+$name = '{0}-{1:x4}' -f $name, (Get-Random -Maximum 65536)
 $target = Join-Path $here "speed-$name.json"
 function Save {
     $text = $script:result | ConvertTo-Json -Depth 8 -Compress
@@ -122,14 +137,31 @@ Save
 function Get-File($address, $name, $kind, $check, $mb) {
     $file = Join-Path $work $name
     if (Test-Path $file) { return $file }
-    Say "  Downloading $name, $mb MB..."
     $began = $clock.Elapsed.TotalSeconds
     try {
-        (New-Object Net.WebClient).DownloadFile($address, "$file.part")
+        $request = [Net.WebRequest]::Create($address)
+        $request.UserAgent = 'Mozilla/5.0'
+        $answer = $request.GetResponse()
+        $from = $answer.GetResponseStream()
+        $to = [IO.File]::Create("$file.part")
+        try {
+            $block = New-Object byte[] 1048576
+            $got = 0; $shown = -1.0
+            while (($count = $from.Read($block, 0, $block.Length)) -gt 0) {
+                $to.Write($block, 0, $count)
+                $got += $count
+                if ($clock.Elapsed.TotalSeconds - $shown -gt 0.5) {
+                    $shown = $clock.Elapsed.TotalSeconds
+                    Write-Host -NoNewline ("`r  Downloading {0}: {1} %, {2} of {3} MB " -f $name, [math]::Min(99, [math]::Floor($got / 1MB * 100 / $mb)), [math]::Floor($got / 1MB), $mb)
+                }
+            }
+        } finally { $to.Close(); $from.Close(); $answer.Close() }
+        Write-Host ("`r  Downloaded {0}, {1} MB{2}" -f $name, $mb, (' ' * 24))
         if ((Get-FileHash "$file.part" -Algorithm $kind).Hash -ne $check) { throw 'It is not the right file.' }
         Move-Item -Force "$file.part" $file
         return $file
     } catch {
+        Say ''
         Note "$name could not be downloaded: $($_.Exception.GetBaseException().Message)"
         return $null
     } finally { $script:paused += $clock.Elapsed.TotalSeconds - $began }
@@ -186,37 +218,88 @@ for ($n = 0; $n -lt 12; $n++) {
 
 # ---- one step
 
-function Run($exe, $given, $wait, $variables = @{}) {
-    $out = Join-Path $work 'out.txt'; $err = Join-Path $work 'err.txt'
+$null = Ask { Add-Type -AssemblyName Microsoft.VisualBasic }
+$computer = Ask { New-Object Microsoft.VisualBasic.Devices.ComputerInfo }
+function Free { if ($computer) { [math]::Round($computer.AvailablePhysicalMemory / 1MB) } else { 0 } }
+function Pages-Out { $one = Ask { Get-CimInstance Win32_PerfRawData_PerfOS_Memory }; if ($one) { [double]$one.PagesOutputPersec } else { 0 } }
+# The clock in MHz. Windows gives it as a part of the usual one.
+function Clock-Now { $one = Ask { Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" }; if ($one) { [math]::Round($one.PercentProcessorPerformance * $one.ProcessorFrequency / 100) } else { 0 } }
+# Memory that is used and in all, clock, temperature and power.
+$smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+function Card-Now { if ($nvidia -and (Test-Path $smi)) { "$(Ask { & $smi '--query-gpu=memory.used,memory.total,clocks.sm,temperature.gpu,power.draw' '--format=csv,noheader,nounits' })" } else { '' } }
+
+function Run($exe, $given, $wait, $variables, $text) {
     $start = New-Object Diagnostics.ProcessStartInfo
-    $start.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $start.Arguments = "/d /s /c `"`"$exe`" $given > `"$out`" 2> `"$err`"`""
+    $start.FileName = $exe
+    $start.Arguments = $given
+    $start.WorkingDirectory = Split-Path $exe
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
     foreach ($key in $variables.Keys) { $start.EnvironmentVariables[$key] = $variables[$key] }
+    $free = Free; $least = $free; $most = 0; $clocks = @(); $card = ''; $looked = 0.0
+    $swapped = Pages-Out
     $began = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($start)
-    $ended = $process.WaitForExit([int]($wait * 1000))
-    if (-not $ended) {
-        try { $null = & taskkill.exe /T /F /PID $process.Id } catch {}
-        $null = $process.WaitForExit(20000)
+    $null = Ask { $process.PriorityClass = 'BelowNormal' }       # as in the app
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    try {
+        while (-not $process.WaitForExit(200) -and $began.Elapsed.TotalSeconds -lt $wait) {
+            $null = Ask { $process.Refresh(); $script:peak = $process.PeakWorkingSet64 / 1MB }
+            $most = [math]::Max($most, [math]::Round($peak))
+            $least = [math]::Min($least, (Free))
+            Write-Host -NoNewline ("`r{0} {1:0} s" -f $text, $began.Elapsed.TotalSeconds)
+            if ($began.Elapsed.TotalSeconds - $looked -gt 2) {
+                $looked = $began.Elapsed.TotalSeconds
+                $clocks += Clock-Now
+                $now = Card-Now
+                if ($now -gt $card) { $card = $now }
+            }
+        }
+        $ended = $process.HasExited
+    } finally { if (-not $process.HasExited) { $null = Ask { $process.Kill(); $process.WaitForExit(20000) } } }
+    $took = ($process.ExitTime - $process.StartTime).TotalSeconds
+    $third = [math]::Max(1, [math]::Floor($clocks.Count / 3))
+    @{
+        seconds = [math]::Round($took, 2); code = $process.ExitCode; ended = $ended; said = "$($err.Result)`n$($out.Result)"
+        watch = [ordered]@{
+            free_before = $free; free_least = $least; used_most = $most; swapped_out = [math]::Round(((Pages-Out) - $swapped) * 4 / 1024)
+            mhz_first = [math]::Round(($clocks | Select-Object -First $third | Measure-Object -Average).Average)
+            mhz_last = [math]::Round(($clocks | Select-Object -Last $third | Measure-Object -Average).Average); card = $card
+        }
     }
-    $took = $began.Elapsed.TotalSeconds
-    Start-Sleep -Milliseconds 200
-    $said = "$(Get-Content -Raw $err -ErrorAction SilentlyContinue)`n$(Get-Content -Raw $out -ErrorAction SilentlyContinue)"
-    @{ seconds = [math]::Round($took, 2); code = $process.ExitCode; ended = $ended; said = $said }
 }
-# Lines that say what does the work, and what it took. Nothing of the paths on this computer goes into the result.
+$peak = 0
+# Lines that say what does the work, and what it took.
 function Facts-In($said) {
     $found = [ordered]@{}
     foreach ($line in $said -split "`r?`n") {
         if ($line -notmatch 'time =|system_info|ggml_vulkan: \d|ggml_cuda|using \w+ backend|using device|Device \d|CUDA|backend from|ASSERT|error|failed') { continue }
-        $line = ($line -replace '[A-Za-z]:[\\/].*[\\/]', '').Trim()
+        $line = Clean $line
         # Parakeet says its times after every piece, and only the last ones are for all of them.
         $key = if ($line -match '^(.*?time) =') { $Matches[1] -replace '\s+', ' ' } else { $line }
         $found[$key] = $line
     }
     @($found.Values | Select-Object -First 40)
+}
+function Spoken($name) {
+    switch -Wildcard ($name) {
+        'processor' { 'the processor' }
+        'vulkan all' { 'the graphics card' }
+        'vulkan *' { "graphics card $($name.Substring(7)) with Vulkan" }
+        'cuda' { 'the NVIDIA card with CUDA' }
+        default { $name.Substring(0, 1).ToUpper() + $name.Substring(1) }
+    }
+}
+function Leave-Out($model, $where, $steps, $why) {
+    $script:planned -= $steps
+    Note "$(Spoken $model) was left out on $(Spoken $where), because $why."
+}
+function Does-Not-Fit($model) {
+    $free = Free
+    if ($free -and $free -lt $needs[$model]) { "it needs about $($needs[$model]) MB of memory and only $free MB are free" } else { '' }
 }
 function Step($exe, $where, $model, $threads, $length, $places, $wait, $variables = @{}) {
     $m = $models[$model]
@@ -237,21 +320,27 @@ function Step($exe, $where, $model, $threads, $length, $places, $wait, $variable
         if ($model -ne 'parakeet') { $given += " -of `"$work\$length-$n`"" }
     }
     if ($model -ne 'parakeet') { $given += " -ojf -dtw $($m[5]) -nfa" }
-    $got = Run $exe $given $wait $variables
-    $step = [ordered]@{ where = $where; model = $model; threads = $threads; length = $length; places = $places; seconds = $got.seconds; code = ('0x{0:X8}' -f $got.code); ended = $got.ended; facts = @(Facts-In $got.said) }
+    $script:done++
+    $text = '  [{0} of about {1}] {2} on {3}, {4} thread{5}, {6} x {7} s of speech:' -f $done, [math]::Max($done, $planned), (Spoken $model), (Spoken $where), $threads, $(if ($threads -ne 1) { 's' }), $places, $length
+    $got = Run $exe $given $wait $variables $text
+    $worked = $got.ended -and $got.code -eq 0
+    $memory = if (-not $worked -and $got.said -match '(?i)out ?of ?(device|host)? ?memory|failed to allocate|bad_alloc|unable to allocate|not enough memory') { 'ran out of memory' }
+        elseif ($got.watch.swapped_out -gt 50 -and $got.watch.free_least -lt 500) { 'short of memory' } else { '' }
+    $step = [ordered]@{ where = $where; model = $model; threads = $threads; length = $length; places = $places; seconds = $got.seconds; code = ('0x{0:X8}' -f $got.code); ended = $got.ended; memory = $memory; watch = $got.watch; facts = @(Facts-In $got.said) }
     $script:result.steps += $step
     Save
-    $worked = $got.ended -and $got.code -eq 0
-    Say ('  [{6:0} min] {0}, {1}, {2} at once, {3} x {4} s: {5}' -f $where, $model, $threads, $places, $length, $(if ($worked) { "$($got.seconds) s" } elseif ($got.ended) { "failed, $($step.code)" } else { 'too slow, stopped' }), $clock.Elapsed.TotalMinutes)
+    $said = if ($worked) { '{0:0.0} s' -f $got.seconds } elseif ($got.ended) { "failed ($($step.code))" } else { 'too slow, stopped' }
+    Write-Host ("`r{0} {1}{2}   " -f $text, $said, $(if ($memory) { ", $memory" }))
     if ($got.code -eq -1073741515) { Say '  It needs the Microsoft Visual C++ Redistributable: https://aka.ms/vs/17/release/vc_redist.x64.exe'; Say '  Please install that and start this file again.' }
     if ($worked) { $got.seconds } else { $null }
 }
-(Get-Process -Id $PID).PriorityClass = 'BelowNormal'      # as in the app, and what it starts gets the same
 
 # ---- the processor
 
 $small = [math]::Min([math]::Max(1, $logical - 1), [math]::Max(8, [math]::Floor($logical / 2)))      # as in the app
 $large = [math]::Max(1, $logical - 1)
+$several = @(1, 2, 4, 6, 8, $cores, 16, $large, $logical | Where-Object { $_ -le $logical } | Sort-Object -Unique)
+$planned = 4 + 3 * (3 + $several.Count) + 1 + 13 + $(if ($nvidia) { 12 } else { 0 })
 $each = 0.0         # seconds for the work 1, as far as it is known
 Say ''
 Say 'Measuring the processor. Please do not use the computer meanwhile.'
@@ -259,9 +348,11 @@ $models.Keys | ForEach-Object { $_ } | ForEach-Object {
     $model = $_
     $effort = $models[$model][4]
     $guess = $each * $effort        # seconds for one place
-    if ($guess * 3 -gt 240) { Note "$model was left out on the processor, because it would take too long."; return }
-    if ((Spent) -gt $limit) { Note "$model was left out, because the time is up."; return }
-    if (-not (Get-Model $model)) { return }
+    $steps = if ($model -in 'tiny', 'base') { 2 } else { 3 + $several.Count }
+    $why = Does-Not-Fit $model
+    if ($guess * 3 -gt 240 -or (Spent) -gt $limit) { $why = 'it would take too long' }
+    if (-not $why -and -not (Get-Model $model)) { $why = 'it could not be downloaded' }
+    if ($why) { Leave-Out $model 'processor' $steps $why; return }
     $places = if (-not $guess) { 12 } else { [math]::Max(3, [math]::Min(12, [math]::Floor(60 / $guess))) }
     $threads = if ($effort -ge 5) { $large } else { $small }
     $one = Step $program 'processor' $model $threads 8 1 400
@@ -273,7 +364,7 @@ $models.Keys | ForEach-Object { $_ } | ForEach-Object {
     if ($model -in 'small', 'parakeet', 'turbo') {
         if ($pace * 8 -lt 200) { $null = Step $program 'processor' $model $threads 28 2 400 }
         $some = [math]::Max(2, [math]::Min(6, [math]::Floor(30 / $pace)))
-        foreach ($count in @(1, 2, 4, 6, 8, $cores, 16, $large, $logical | Where-Object { $_ -le $logical } | Sort-Object -Unique)) {
+        foreach ($count in $several) {
             if ($count -eq 1 -and $pace * $threads -gt 60) { continue }
             if ((Spent) -gt $limit) { break }
             $null = Step $program 'processor' $model $count 8 $some 300
@@ -284,8 +375,8 @@ $models.Keys | ForEach-Object { $_ } | ForEach-Object {
 if ($each -and $each * 3 * 12 -lt 200) { $null = Step $program 'processor' 'small' $small 8 12 400 }
 $bench = Join-Path (Split-Path $program) 'whisper-bench.exe'
 if (Test-Path $bench) {
-    Say '  A short calculation without a model...'
-    $got = Run $bench "-w 2 -t $cores" 90
+    $got = Run $bench "-w 2 -t $cores" 90 @{} '  A short calculation without a model:'
+    Say ''
     $result.calculation = [ordered]@{ threads = $cores; seconds = $got.seconds; ended = $got.ended; code = ('0x{0:X8}' -f $got.code); lines = @($got.said -split "`r?`n" | Where-Object { $_ -match 'GFLOPS' } | ForEach-Object { $_.Trim() }) }
     Save
 }
@@ -297,8 +388,10 @@ function Card-Steps($exe, $where, $variables) {
     $null = Step $exe $where 'base' 4 8 1 180 $variables       # the first start prepares the card, which takes longer
     $quick = $true
     foreach ($model in 'base', 'small', 'parakeet', 'turbo') {
-        if (-not $quick -or (Spent) -gt 1.5 * $limit) { Note "$model was left out on $where."; continue }
-        if (-not (Get-Model $model)) { continue }
+        $why = Does-Not-Fit $model
+        if (-not $quick -or (Spent) -gt 1.5 * $limit) { $why = 'it would take too long' }
+        if (-not $why -and -not (Get-Model $model)) { $why = 'it could not be downloaded' }
+        if ($why) { Leave-Out $model $where $(if ($model -eq 'base') { 2 } else { 3 }) $why; continue }
         $one = Step $exe $where $model 4 8 1 180 $variables
         if ($null -eq $one) { continue }
         $all = Step $exe $where $model 4 8 12 400 $variables
@@ -326,9 +419,10 @@ if (Test-Path "$env:SystemRoot\System32\vulkan-1.dll") {
         $count = 0
         foreach ($line in $result.steps[-1].facts) { if ($line -match 'ggml_vulkan: (\d+) = ') { $count = [math]::Max($count, 1 + [int]$Matches[1]) } }
         if (-not $count) { Note 'No graphics card that works with Vulkan was found.' }
+        $planned = $done + 12 * $count + $(if ($nvidia) { 12 } else { 0 })
         for ($place = 0; $place -lt $count; $place++) { Card-Steps $exe "vulkan $place" @{ GGML_VK_VISIBLE_DEVICES = "$place" } }
     }
-} else { Note 'There is no Vulkan here.' }
+} else { $planned -= 13; Note 'There is no Vulkan here.' }
 if ($nvidia) {
     Say ''
     Say 'Measuring the NVIDIA card with CUDA.'

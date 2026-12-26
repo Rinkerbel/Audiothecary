@@ -105,8 +105,8 @@ def main(folder, result, *paths):
         for book in books:
             known = listen_dialog.measured(model, card)
             task = listen_dialog._Task(shelf, model, None, card, None, [], "same", listen_dialog.pace_name(model, card))
-            most = listen_dialog.listening.expected(book.duration)[1]
-            task.forecast = speed.Forecast([speed.Plan(book, book.duration, most, speed.shares_of("", "search"), "search")],
+            usual = speed.usual_work(book.duration)
+            task.forecast = speed.Forecast([speed.Plan(book, book.duration, usual, speed.shares_of("", "search"), "search")],
                                            speed.Pace(known.seconds(40) / 40 if known else 1, 20 if known else 2), 5)
             began, foreseen = time.monotonic(), []
 
@@ -117,8 +117,8 @@ def main(folder, result, *paths):
             pauses, answer, problem = task.listen(book, None, {}, tools, tell)
             took = time.monotonic() - began
             work = task.forecast.used.get(None, (0, 0, 0))
-            told("books", hours=round(book.duration / 3600, 2), model=model.key, most=most, work=round(work[0], 1),
-                 share=round(work[0] / most, 3), seconds=round(took, 1), listening=round(work[2], 1),
+            told("books", hours=round(book.duration / 3600, 2), model=model.key, usual=round(usual), work=round(work[0], 1),
+                 share=round(work[0] / usual, 3), seconds=round(took, 1), listening=round(work[2], 1),
                  chapters=len(answer.chapters) if answer else 0, missing=len(answer.missing) if answer else 0,
                  problem=str(problem or "")[:200], foreseen=foreseen)
             task.keep_pace()
