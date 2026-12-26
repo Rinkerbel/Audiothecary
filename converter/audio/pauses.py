@@ -13,7 +13,8 @@ RATE, STEP = 2000, 40       # samples a second, and samples that are looked at t
 SECONDS = STEP / RATE
 PIECE = 600                 # seconds that one ffmpeg reads
 SHORTEST = 0.4              # seconds. Shorter ones are between words
-FADING = 0.7                # seconds. A sound that gets louder for longer than this is music, because speech begins at once
+LONG = 0.7                  # seconds. A pause between chapters is hardly ever shorter
+FADING = 1                  # seconds. A sound that gets louder for longer than this is music. A breath is shorter
 BEFORE_SPEECH = 0.25        # where a chapter starts: so long before the first word
 
 
@@ -116,7 +117,8 @@ def _without_fading(levels, since, end, most, shortest):
     while first < last and smooth[first] > limit:
         first += 1
     first, last = first if first * SECONDS > FADING else 0, last if (len(smooth) - last) * SECONDS > FADING else len(smooth)
-    return (since + first, since + last) if (last - first) * SECONDS >= shortest else (since, end)
+    # What is left has to be long enough for a chapter, because the pause was.
+    return (since + first, since + last) if (last - first) * SECONDS >= max(shortest, LONG) else (since, end)
 
 
 def around(book, place, tools, reach=20):

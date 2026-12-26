@@ -88,6 +88,15 @@ def test_music_that_fades_is_no_pause():
         (pytest.approx(153.5, abs=0.8), pytest.approx(158, abs=0.1))]
 
 
+def test_a_pause_stays_long_enough_for_a_chapter():
+    fades = [12.0] * 25 + [12 + 90 * n / 100 for n in range(100)]           # only half a second of it is really quiet
+    assert pauses._without_fading(fades, 0, 125, 100, 0.4) == (0, 125)
+    breath = [12.0] * 100 + [60.0] * 40
+    assert pauses._without_fading(breath, 0, 140, 100, 0.4) == (0, 140)
+    music = [12.0] * 100 + [60.0] * 80
+    assert pauses._without_fading(music, 0, 180, 100, 0.4)[1] == pytest.approx(100, abs=6)
+
+
 def test_pause_over_the_edge_of_a_piece(tmp_path, monkeypatch):
     monkeypatch.setattr(pauses, "PIECE", 10)
     shares = []
