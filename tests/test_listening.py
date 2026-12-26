@@ -482,6 +482,9 @@ def test_when_each_word_is_said():
     # Without -dtw there are only the ordinary times.
     plain = {"transcription": [{"tokens": [{"text": " One", "offsets": {"from": 500, "to": 900}}]}]}
     assert speech._words_of(json.dumps(plain).encode()) == [(0.5, 0.9, "One")]
+    # The time of a quotation mark is before the pause, and that of its word is after it.
+    quoted = speech._words_of(told((" Tears", 640), (' "', 650), ("'", 655), ("Cur", 900), ("ious", 930), ('"', 935)))
+    assert quoted[1] == (pytest.approx(8.4), 9.0, "\"'Curious\"")
 
 
 def test_where_a_word_begins(tmp_path):

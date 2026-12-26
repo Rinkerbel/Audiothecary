@@ -81,12 +81,19 @@ def _spaceless(letter):
 
 ENOUGH_TEXT = 12        # letters of a piece, to know its language
 FEWEST_AGREE, AGREE = 3, 0.6    # how many pieces must be in the same language, and which part of them
+_ONLY_OPENS = re.compile(r"[\"'“”‘„«(\[¿¡]+")
 _BLANK = "[BLANK_AUDIO]"        # what the model writes for silence
 
 
 def _said(path):
     """The text in a file of whisper-cli."""
     return path.read_text("utf-8", "replace").replace(_BLANK, "") if path.exists() else ""
+
+
+def _and_more(word, start, end, text):
+    """A word, as (start, end of its first part, text), with the next part of it. Nobody says a quotation mark, so the time
+    of one before the word is only where the last word ended. That is before the pause, if there is one."""
+    return (start, end, word[2] + text) if _ONLY_OPENS.fullmatch(word[2]) else (*word[:2], word[2] + text)
 
 
 def _words_of(content):
@@ -120,7 +127,7 @@ def _words_of(content):
         for number, piece in enumerate(re.split(r"\s+", text)):
             goes_on = not number and words and not text[:1].isspace()
             if piece and goes_on and not (_spaceless(piece[0]) and words[-1][2][-1:] not in "「『（“"):
-                words[-1] = *words[-1][:2], words[-1][2] + piece
+                words[-1] = _and_more(words[-1], start, end, piece)
             elif piece:
                 words.append((start, end, piece))
     return [word for word in words if word[-1] != _BLANK]
@@ -887,9 +894,8 @@ def _tokens_of(messages):
             if text.startswith(_BEGINS) or not words:
                 words.append((start, end, text.lstrip(_BEGINS)))
             elif not re.fullmatch("<.*>", text):
-                first, last, word = words[-1]
                 # A sign for the start of a word can come alone, and then the word itself begins here.
-                words[-1] = (first, last, word + text) if word else (start, end, text)
+                words[-1] = _and_more(words[-1], start, end, text) if words[-1][2] else (start, end, text)
     return [[word for word in words if word[2]] for words in found]
 
 
