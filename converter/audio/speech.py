@@ -49,6 +49,7 @@ _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en
 # Its times are a little early, up to QUIET seconds, and those of medium are late. The first word, and one after a pause,
 # begins at the quietest moment in between.
 QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
+BEFORE_WORD = 0.02          # seconds of a pause that count as the word after it, because many begin softly
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
 _VULKAN = "ggml-vulkan.dll"
@@ -166,6 +167,8 @@ def _begun(words, sound, late=0):
             start = max(found[-1][0], start_of(samples, start, start - begins, until, before, word))
         else:
             start = _quietest(samples, start - 0.02, start + QUIET + 0.02, start)
+            # Whisper's time is often where the word before it ends, but the word begins at the end of the pause.
+            start = max([start, *(last - BEFORE_WORD for first, last in quiet if first <= start < last < end - 0.05)])
         found.append((round(start, 3), max(end, start), word))
     # Two words at one moment: the first got the place where it ends, so it begins at a quiet moment before that.
     for number in range(len(found) - 1, 0, -1):
@@ -218,9 +221,19 @@ class Model:
     parameters: int = 0     # millions
     quickness: int = 0      # how many times as quick as large, says OpenAI
     about: str = ""
+    version: str = ""       # behind the size, if there were several
+    since: str = ""         # when this version came out
+    on_card: float = 0      # how long a graphics card needs for a piece, compared to Small
 
     def __str__(self):
-        return f"Whisper {self.name}" if self.name and not self.is_parakeet else self.name or self.key
+        return f"Whisper {self.title}" if self.name and not self.is_parakeet else self.title
+
+    @property
+    def title(self):
+        """The name with its version."""
+        if self.name.startswith("Large turbo"):         # where its makers put it
+            return self.name.replace("Large turbo", f"Large {self.version} turbo", 1)
+        return f"{self.name} {self.version}".strip() or self.key
 
     @property
     def is_parakeet(self):
@@ -268,38 +281,40 @@ def _whisper(key, size, check):
 # quick they are come from https://github.com/openai/whisper. There is no medium for only English, because in OpenAI's test it was not better.
 MODELS = [
     Model("tiny-q5_1", "Tiny", _whisper("tiny-q5_1", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51"),
-          _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.5, "tiny", 39, 10,
-          "The quickest one. It often mishears names and numbers."),
+          _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.7, "tiny", 39, 10,
+          "The quickest one. It often mishears names and numbers.", since="September 2022", on_card=0.5),
     Model("base-q5_1", "Base", _whisper("base-q5_1", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7"),
           _whisper("base.en-q5_1", 57, "d26d7ce5a1b6e57bea5d0431b9c20ae49423c94a"), 255, 815, 1, "base", 74, 7,
-          "For a slow computer. It hears better than Tiny and is still quick."),
+          "For a slow computer. It hears better than Tiny and is still quick.", since="September 2022", on_card=0.6),
     Model("small-q5_1", "Small", _whisper("small-q5_1", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771"),
           _whisper("small.en-q5_1", 181, "20f54878d608f94e4a8ee3ae56016571d47cba34"), 525, 1220, 3, "small", 244, 4,
-          "Hears most chapters, also without a graphics card."),
+          "Hears most chapters, also without a graphics card.", since="September 2022", on_card=1),
     Model("medium-q5_0", "Medium", _whisper("medium-q5_0", 514, "7718d4c1ec62ca96998f058114db98236937490e"),
-          None, 1180, 1900, 9, "medium", 769, 2,
+          None, 1180, 1900, 8, "medium", 769, 2,
           "Hears better than Small, but takes about three times as long. With a graphics card, Large turbo is quicker and "
-          "better."),
+          "better.", since="September 2022", on_card=1.7),
     # Its memory, and how quick it is, were measured with this app.
     Model("parakeet-tdt-0.6b-v3-q4_k", "Parakeet",
           Download("https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_k.bin", 415611879,
-                   "sha256", "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e"), None, 700, 1300, 0.35,
+                   "sha256", "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e"), None, 700, 1300, 0.65,
           "parakeet", 600, 24,
           "Made by NVIDIA, for 25 languages of Europe. It is much quicker than Large turbo, also on other cards and on the "
           "processor. It hears most chapters, but writes a title wrong now and then. Where it hears nothing, a model of "
-          "Whisper listens again, if you have one."),
+          "Whisper listens again, if you have one.", "v3", "August 2025", on_card=0.3),
     Model("large-v3-turbo-q5_0", "Large turbo",
-          _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 14,
+          _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 10.7,
           "large-v3-turbo", 809, 8,
           "Hears almost as well as Large and is much quicker. It is made for graphics cards. Without one, it is slower than "
-          "Medium."),
+          "Medium.", "v3", "September 2024", on_card=0.6),
     Model("large-v3-q5_0", "Large", _whisper("large-v3-q5_0", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de"),
-          None, 2000, 2400, 20, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.")]
+          None, 2000, 2400, 14, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.",
+          "v3", "November 2023", on_card=2.8)]
 # Not offered, because it hardly hears better than the compressed one. Who has it can go on with it.
 FORMER = [
     Model("large-v3-turbo", "Large turbo, not compressed",
-          _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 16,
-          "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.")]
+          _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 12,
+          "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.",
+          "v3", "September 2024", on_card=0.7)]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
 
@@ -693,6 +708,9 @@ def _options(card):
     options = dict(IN_BACKGROUND)
     if card and card.kind == "vulkan":
         options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(card.place)}
+    elif card and card.place:       # the first one is used anyway
+        seen = [one for one in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if one.strip()]
+        options["env"] = {**os.environ, "CUDA_VISIBLE_DEVICES": seen[card.place] if card.place < len(seen) else str(card.place)}
     return options
 
 
@@ -723,18 +741,22 @@ def try_program(shelf, card, tools):
     return "" if not card or _used(card, messages) else "It runs, but it does not use the graphics card."
 
 
-def _threads():
-    return str(max(1, min(8, processors() - 1)))
+def _threads(model):
+    """Measured with 12 cores that do two things each: the large models are twice as quick with all of them as with 8, and the
+    small ones are not quicker with more than one for each core."""
+    most, usual = max(1, processors() - 1), max(8, processors() // 2)
+    return str(most if model and model.effort >= 5 else min(most, usual))
 
 
 class Local:
     """With a Card, that does the work. used_card says afterwards whether it did."""
 
     together = TOGETHER
+    model_of = None         # the Model
     tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
 
     def __init__(self, shelf, model, language="", card=None):
-        self.program, self.model = shelf.program(card, model.program), shelf.model(model, language)
+        self.program, self.model, self.model_of = shelf.program(card, model.program), shelf.model(model, language), model
         self.language = language
         self.card, self.used_card = card, None
         key = self.model.stem.removeprefix("ggml-") if self.model else model.key
@@ -787,6 +809,10 @@ class Local:
                                                  options=options)
             except OSError as error:
                 raise SpeechFailed(f"The speech program could not start: {error}") from None
+            if code and times and self.timed and self.tells_times:
+                tell(sum(path.exists() for path in texts))
+                if rest := spots[len(said):]:
+                    return said + self._without_exact_times(book, rest, tools, lambda done: progress(len(said) + done))
             if code or not texts[0].exists():
                 why = _why(code, messages)
                 hint = " Try it without the graphics card." if self.card else ""
@@ -797,6 +823,16 @@ class Local:
             progress(len(spots))
             return self._all_heard(said, messages)
 
+    def _without_exact_times(self, book, spots, tools, progress):
+        """Whisper breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width). The first of
+        these is such a piece, so it is heard without them, and the others go on as usual."""
+        exact, self.timed = self.timed, None
+        try:
+            said = self._some(book, spots[:1], tools, progress)
+        finally:
+            self.timed = exact
+        return said + (self._some(book, spots[1:], tools, lambda done: progress(1 + done)) if spots[1:] else [])
+
     @staticmethod
     def _text_of(sound):
         """Where the program writes the text of this sound."""
@@ -805,7 +841,7 @@ class Local:
     def _command(self, spots, sounds):
         """The command, and what is added for the times of the words, which older programs do not know."""
         # Not with -nt: without times for its sentences, Whisper sometimes skips the rest of a piece.
-        command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-otxt", "-t", _threads()]
+        command = [self.program, "-m", str(self.model), "-l", self.language or "auto", "-otxt", "-t", _threads(self.model_of)]
         # A graphics card is quick enough to let the model look at all it can, which is a little better.
         if not self.card:
             command += ["-ng"] if any(spot.length > CLIP for spot in spots) else ["-ac", str(SOUND), "-ng"]
@@ -882,7 +918,7 @@ class Parakeet(Local):
         return sound.with_name(sound.name + ".txt")
 
     def _command(self, spots, sounds):
-        command = [self.program, "-m", str(self.model), "-otxt", "-ps", "-t", _threads(), *(() if self.card else ("-ng",))]
+        command = [self.program, "-m", str(self.model), "-otxt", "-ps", "-t", _threads(self.model_of), *(() if self.card else ("-ng",))]
         for path in sounds:
             command += ["-f", str(path)]
         return command, []
@@ -961,6 +997,7 @@ def _google_limit(details):
 class Cloud:
     TRIES, LONGEST_WAIT = 5, 90
     together = 12           # pieces after which what was heard is kept
+    model_of = None         # it is not one of those above
     tell_heard = staticmethod(lambda spot, text: None)      # as that of Local
 
     def __init__(self, service, key, language="", model="", base="", per_minute=0):

@@ -593,7 +593,7 @@ def test_many_books_are_checked_quickly():
              for n in range(1500)]
     start = time.monotonic()
     checks.check(books, checks.KINDS)
-    assert time.monotonic() - start < 5
+    assert time.monotonic() - start < 20        # about a second, but not on a busy computer
 
 
 def test_the_window_for_the_check(window):

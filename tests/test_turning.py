@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.window import frames
+from converter.window import frames, look
 from converter.window.frames import Turning
 from test_app import wait, window     # noqa: F401  (a fixture)
 from test_engine import cover         # noqa: F401  (a fixture)
@@ -37,17 +37,15 @@ def test_it_turns_without_painting_the_rows(busy, monkeypatch):
     wait(lambda: len(turning.places.get(view, ())) == 2)
     assert turning.frames.isActive() and busy.width() == 1700
     monkeypatch.setattr(Turning, "angle", classmethod(lambda _: 0))
-    whole, seen, painted = picture(busy), [], []
-    paint = turning.draw
+    whole, seen = picture(busy), []
+    paint, status = turning.draw, look.paint_status
     turning.draw = lambda *given: (seen.append(given[3]), paint(*given))
-    monkeypatch.setattr("converter.window.look.paint_status", lambda *_: painted.append(1))
+    # The view can still arrange itself, which paints rows. After that, it only counts pictures without any row.
+    monkeypatch.setattr(look, "paint_status", lambda *given: (seen.clear(), status(*given)))
     monkeypatch.setattr(Turning, "angle", classmethod(lambda _: 90))
     seen.clear()
-    QTest.qWait(150)            # the view can still arrange itself
-    painted.clear()
-    seen.clear()
-    wait(lambda: len(seen) >= 6)
-    assert not painted and set(seen) == {90}
+    wait(lambda: len(seen) >= 12)
+    assert set(seen) == {90}
     assert picture(busy) != whole
 
 

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem
 
 from converter import journal
-from converter.audio import listening, speech
+from converter.audio import speech
 from converter.books import settings, transcripts
 from converter.window.compare_dialog import CompareDialog
 from converter.window.likely_dialog import LikelyDialog
@@ -146,8 +146,13 @@ class ListenToBooks(ListenDialog):
     def _length(self):
         return sum(book.duration for book in self.books)
 
-    def _to_read(self):
-        return sum(book.duration for row, book in enumerate(self.books) if self.known.get(row) is None)
+    def _to_do(self):
+        """Without the books that are done, for when it goes on after a stop."""
+        return [(book, self.known.get(row) is not None, bool(self.checks) and _has_chapters(book))
+                for row, book in enumerate(self.books) if row not in self.results]
+
+    def _chapters_of(self, book):
+        return book.chapters
 
     @property
     def can_check(self):
@@ -161,11 +166,6 @@ class ListenToBooks(ListenDialog):
         super()._show_more()
         for part in (self.names, self.about_names):     # every book has its own
             self.form.setRowVisible(part, False)
-
-    def _places(self):
-        few, most = zip(*((len(book.chapters), 5 * len(book.chapters)) if self.checks and _has_chapters(book)
-                          else listening.expected(book.duration) for book in self.books))
-        return sum(few), sum(most)
 
     def _refresh(self):
         super()._refresh()

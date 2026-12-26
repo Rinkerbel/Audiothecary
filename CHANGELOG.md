@@ -4,6 +4,27 @@ The text under a version becomes the text of its release on GitHub.
 
 ## 1.7
 
+The first public version, and the first one called Audiothecary.
+
+**Which file you need**
+
+- **Windows:** `Audiothecary.exe`. There is nothing to install. Windows may warn you, because the file is not signed. Choose
+  **More info** and then **Run anyway**.
+- **Linux:** `audiothecary`, for Ubuntu 24.04 or a system that is as new (glibc 2.38). Make it executable first.
+- **Online lookup:** `lookup-sources.zip`. Unpack it into the folder that **Open sources folder** opens.
+- The other files are licenses and the source of FFmpeg and Opus. You do not need them to use the app.
+
+**The most important in short**
+
+- A library view with your books in groups by series, author, narrator or genre, beside the table.
+- A chapter editor with a player, pauses that chapters snap to, and the words of the reader.
+- Chapters that are found by listening, on your own computer or online, in 24 languages.
+- Checks for a whole library, and one button that prepares a whole series.
+- Tags from file names, more sites for the online lookup, and names for files and folders made from the tags.
+- AAC beside Opus, undo and redo for everything, and a new look.
+
+**The app**
+
 - **The app is now called Audiothecary, the audiobook apothecary,** because it does a lot more by now than converting
   books. It also has a new icon. Put the new app in the folder of the old one, and it goes on with
   the same list, edits and settings. Books that you converted before are still recognized.
@@ -101,6 +122,7 @@ The text under a version becomes the text of its release on GitHub.
 - **The words of the reader are below the player,** and scroll along while it plays, until you scroll
   away. **Back to the player** then brings you back. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
+  The word that is said is marked, and stays marked during a short pause until the next one begins.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
   With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
   It listens to whole sentences and only replaces the words that you selected. The line at the bottom shows how far it is.
@@ -175,18 +197,22 @@ The text under a version becomes the text of its release on GitHub.
 - **If you stop halfway, the chapters that were found until then can be used,** for one book and for several.
 - **After listening to several books, there is a list of the places to look at.** A double click opens that chapter in the chapter
   editor. A title that was left out, or that may be the first sentence of the chapter, is now in it too.
-- The window no longer stands still at the end of a round, or after listening to a long book.
+- The window no longer stands still at the end of a round, after listening to a long book, or at the start of checking the chapters
+  that a book has.
 - **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
-- **Parakeet is one more speech model,** made by NVIDIA. It is about three times as quick as Large turbo and hears nearly as
-  well, also without a graphics card. It knows 25 languages of Europe.
+- **Parakeet is one more speech model,** made by NVIDIA. It hears nearly as well as Large turbo, and without a graphics
+  card it was more than ten times as quick in our test. It knows 25 languages of Europe.
+- Listening no longer fails when Whisper breaks off while it works out the exact time of the words. That one place then gets less exact times.
+- **The large models use the whole processor,** except for one thread that is left for the rest of the computer. With 12 cores, that is almost twice as
+  quick as before. The small ones use every core once, because more did not help them.
 - In dark mode, only the round button that is chosen looks chosen.
 - **A window for the speech models,** behind **Manage…** in the window for listening. You see which ones are
   downloaded, how many words each got wrong in OpenAI's own test in the language of the book, how long this book takes and
   how much memory it needs. A star marks the one that suits your computer. This is where you download and delete them, and
-  also the programs that run them on the graphics card or the processor. The app tests whether your
-  graphics card really works with CUDA or Vulkan, and says what is wrong if not. English books use a version that only knows English,
+  also the programs that run them on the graphics card or the processor. Before the download, it says whether your graphics card
+  and its driver are suitable for CUDA or Vulkan. After it, the app tests whether it really works, and says what is wrong if not. English books use a version that only knows English,
   where that hears better.
 - Windows no longer flash white when they open, and neither do small squares in the middle of the screen.
 - **If chapters are missing, it can search that whole part of the book,** also with a larger model. It also finds chapters
@@ -198,8 +224,13 @@ The text under a version becomes the text of its release on GitHub.
   change a new name or time right there, keep some of the old ones and leave out new ones.
 - **What listening was not sure about stays with the book.** The list and Check books say which chapters, and the warning
   sign beside a chapter says why.
-- The window for listening shows time, memory, cost and privacy at a glance. The app tests the speed of a new model for some
-  seconds, so its times fit your computer, and learns from every book.
+- The window for listening shows time, memory, cost and privacy at a glance. A new model gets a short test of its speed as the
+  last part of its download, so its times fit your computer, and the app learns from every book how much is usually needed.
+  Other times say that they are a rough guess, and **Test speed** makes them exact, for one model or for all that were not measured.
+- **While it listens, you see how long everything still takes** and around what time it is done, also for several books together.
+  It gets more exact with every round.
+- **Runs on** names your graphics cards. With more than one, such as in a laptop, each has a line for CUDA or Vulkan if it can work
+  with that.
 
 **Tags**
 

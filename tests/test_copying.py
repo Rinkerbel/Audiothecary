@@ -83,8 +83,9 @@ def test_later_drops_count_at_once(window, device):  # noqa: F811
     a.go.set()
     wait(lambda: names(window) == ["A"])        # while the others are still copied
     says(window, "Copying 2 of 4: B. Waiting: C, D")
-    for one in (b, c, d):
+    for one, there in ((b, "AB"), (c, "ABC"), (d, "ABCD")):
         one.go.set()
+        wait(lambda: names(window) == list(there))
     wait(lambda: not window.reading)
     assert names(window) == ["A", "B", "C", "D"] and files(device.folder) == ["A.m4b", "B.m4b", "C.m4b", "D.m4b"]
     assert not window.copies.entries and not window.only_copies.isHidden()

@@ -17,28 +17,45 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     now = [100.0]
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
     shown = Live()
-    assert "Measuring" in str(shown.facts()[0]) and lines(shown) == []
+    assert "Not known" in str(shown.facts()[0]) and "Measuring" in str(shown.facts()[1]) and lines(shown) == []
     shown.read(3600, 6)
-    assert [fact.value for fact in shown.facts()][:2] == ["600 times", "60 min"]
+    assert [fact.value for fact in shown.facts()][1:3] == ["600 times", "60 min"]
     now[0] += 50                    # was for something else
     shown.new_step()
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
         now[0] += 0.5
-        shown.said(0, "", mark, text, 8)
+        shown.said(0, "", mark, text, 8, shown.begins_chapter(0, mark, text))
     shown._show()
-    speed, sound, heard, chapters = shown.facts()
-    assert (speed.value, sound.value, sound.more) == ("16 times", "32 s", "in 4 places")
-    assert (heard.value, chapters.value) == ("8", "2")
+    _, speed, sound, chapters = shown.facts()
+    assert (speed.value, sound.value, sound.more) == ("16 times", "32 s", "in 4 places, 8 words")
+    assert chapters.value == "2"
     assert [line.split("  ")[1] for line in lines(shown)] == ["Chapter 1. The Hill", "Then he", "(nothing)", "Chapter 2."]
     shown.end()
     assert not shown.timer.isActive()
+
+
+def test_the_time_for_everything(window):  # noqa: F811
+    class Forecast:
+        books, seconds = 3, 1700
+
+        def left(self):
+            return self.seconds
+    shown, forecast = Live(), Forecast()
+    shown.begin(forecast=forecast)
+    fact = shown.facts()[0]
+    assert (fact.value, fact.more) == ("About 30 min", "for 3 books") and "Done around" in fact.detail
+    forecast.seconds = 10
+    assert shown.facts()[0].value == "About 30 min"         # it does not jump all the time
+    shown.end()
+    assert [live._left(seconds) for seconds in (3, 41, 70, 250, 5700)] == [
+        "About 10 s", "About 50 s", "About 1 min", "About 4 min", "About 1 h 35 min"]
 
 
 def test_every_book_has_its_own_chapters(window):  # noqa: F811
     shown = Live()
     for row, name in enumerate(("One", "Two")):
         for number in (1, 2, 3):
-            shown.said(row, name, number * 100, f"Chapter {number}.", 8)
+            shown.said(row, name, number * 100, f"Chapter {number}.", 8, shown.begins_chapter(row, number * 100, f"Chapter {number}."))
     shown._show()
     assert shown.facts()[3].value == "3" and [lines(shown)[0], lines(shown)[4]] == ["One", "Two"]
     shown.end()
@@ -82,3 +99,17 @@ def test_every_piece_is_told_once(tmp_path, fake):  # noqa: F811
     spots = [listening.Spot(at, at) for at in (0, 10, 22)]
     said = engine.hear(book, spots, TOOLS)
     assert told == [(spot, text.strip()) for spot, text in zip(spots, said)]
+
+
+def test_a_long_list_of_names_does_not_take_long():
+    """While the chapters of a book are checked, every piece is compared with all of its names."""
+    names = [f"Chapter {number}: The Very Long and Winding Road to the Old Harbour Town" for number in range(1, 80)]
+    compared, real = [], listening.SequenceMatcher.ratio
+    try:
+        listening.SequenceMatcher.ratio = lambda self: compared.append(1) or real(self)
+        found = listening.Names(names)
+        assert found.find("The old man went to the river and saw a boat. He went home, and it was late in the day") is None
+        assert found.find("Chapter 7. The very long and winding road to the old harbour town. He").number == 7
+    finally:
+        listening.SequenceMatcher.ratio = real
+    assert len(compared) < 500
