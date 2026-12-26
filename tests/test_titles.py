@@ -235,3 +235,24 @@ def test_an_interlude_with_a_number():
     ("The Chronicles of the Lake", "The Chronicles of the Lake"), ("Part 1, Chapter 2", "Part 1, Chapter 2")])
 def test_names_that_were_heard_get_title_case(said, wanted):
     assert heard_title(said) == wanted
+
+
+@pytest.mark.parametrize("text, wanted", [
+    ("Chapter 2. THE POOL OF TEARS \"'Curiouser ‖ and curiouser!' cried Ann.", "Chapter 2: THE POOL OF TEARS"),
+    ("Chapter 2. The Pool of Tears \"Curiouser and curiouser!\" cried Ann. She", "Chapter 2: The Pool of Tears"),
+    ("Chapter 2 ‖ The Pool of Tears “Oh dear!” ‖ cried Ann", "Chapter 2: The Pool of Tears"),
+    ("Chapter 3 ‖ THE POOL OF TEARS Curiouser ‖ and", "Chapter 3: THE POOL OF TEARS"),
+    ("Chapter 3. \"Oh dear!\" cried Ann. She", "Chapter 3")])
+def test_a_title_stops_where_the_story_begins(text, wanted):
+    assert heading(text).name == wanted
+
+
+@pytest.mark.parametrize("said, wanted", [
+    ("Who Stole the Tarts?", "Who Stole the Tarts?"), ('"Who Stole the Tarts?"', "Who Stole the Tarts?"),
+    ('The Man Called "Fox"', 'The Man Called "Fox"'), ('The Man Called "Fox."', 'The Man Called "Fox"'),
+    ('"Fox" and the Bear', '"Fox" and the Bear'), ('What "Yes" Means', 'What "Yes" Means'),
+    ("The 'Burbs", "The 'Burbs"), ("THE STORY OF McCoy", "THE STORY OF McCoy"), ("NASA and Me", "NASA and Me")])
+def test_a_title_with_a_quote_or_capitals_stays_whole(said, wanted):
+    assert heading(f"Chapter 3 ‖ {said} ‖ He ran").name == f"Chapter 3: {wanted}"
+    ended = said if {".", "?"} & set(said[-2:]) else said + "."
+    assert heading(f"Chapter 3. {ended} He ran away").name == f"Chapter 3: {wanted}"

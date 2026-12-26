@@ -162,6 +162,49 @@ class Result:
 _PRONOUN = re.compile(r"(?:I|he|she|it|they|we|you|there|this|that)\b", re.IGNORECASE)
 
 
+_OPENING = re.compile(r"(?<=\s)[\"“„«]+['‘]*(?=\w)")
+_CLOSING = re.compile(r"[\"“”»](?!\w)")
+
+
+def _before_story(title, after=""):
+    """A title without the first words of the story, for when nobody noticed where it ends. after is the text that follows.
+
+    What somebody says in the story begins with a quotation mark that is not closed yet, or it goes on as in "Oh!" cried Ann.
+    Some models write the title in capitals and the story not. A title with a quote in it, such as The Man Called "Fox", stays.
+    """
+    text = title + after
+    for mark in _OPENING.finditer(title):
+        if not re.search(r"\w", title[:mark.start()]):
+            continue
+        closing = _CLOSING.search(text, mark.end())
+        # The mark can come after the full stop that ended the title.
+        if not closing or re.search(r"\w", text[len(title):closing.start()]) or (
+                text[closing.start() - 1] in ",.!?" and re.match(r"[\s‖]*[a-z]", text[closing.end():])):
+            return title[:mark.start()].rstrip()
+    words = title.split()
+    capitals = next((n for n, word in enumerate(words) if not word.isupper() and re.search(r"[^\W\d_]", word)), len(words))
+    # "THE STORY of Ann" and "THE STORY OF McCoy" are titles too.
+    if sum(len(re.findall(r"[^\W\d_]", word)) > 1 for word in words[:capitals]) > 1 and capitals < len(words) and re.match(
+            r"\W*[A-Z][a-z'’]*\W*$", words[capitals]) and not any(word.isupper() and len(word) > 1 for word in words[capitals:]):
+        return " ".join(words[:capitals])
+    return title
+
+
+def _tidy(title, signs):
+    """Without these signs around it and the quotation marks, unless those belong to a word in it."""
+    marks = "\"“”"
+    bare = title.strip(signs + marks)
+    begin = title.index(bare) if bare else 0
+    before, after = title[:begin].rstrip(signs)[-1:], title[begin + len(bare):].lstrip(signs)[:1]
+    inside = sum(bare.count(mark) for mark in marks)
+    if inside % 2:
+        if after and re.search(r"(?:^|\s)[\"“]['‘]*\w[^\"“”]*$", bare):
+            return bare + after
+        if before and re.match(r"[^\"“”]*\w\W?[\"”]", bare):
+            return before + bare
+    return bare
+
+
 def _title(text, strict=True):
     """The name of a chapter that comes right after its number, or an empty text.
 
@@ -175,7 +218,8 @@ def _title(text, strict=True):
     sentence = re.match(rf"[\s{END}–—{_LINE}-]*([^.!?。！？।]{{2,70}})([.!?。！？।]|$)", text)
     if not sentence or not sentence[2] or not text[sentence.end():].strip():
         return ""       # the clip ends here, so nobody knows whether it goes on
-    title = sentence[1].strip(" ,:;-–—\"“”")
+    said = _before_story(sentence[1], text[sentence.end(1):])
+    title = _tidy(said + (re.match(r"[.!?]?[\"”]?", text[sentence.end(1):])[0] if said == sentence[1] else ""), f" {END};-–—")
     if _ORDINAL.fullmatch(title):
         return ""
     important = [word for word in re.findall(r"[^\W\d_][\w'’]*", title) if word.lower() not in _SMALL]
@@ -196,8 +240,8 @@ def _whole(text):
 def _ended(text):
     """The title that ends in a silence, or an empty text. After a title, readers wait longer than after the number, and
     that is clearer than the capitals and full stops that speech recognition writes or not."""
-    first, silence, _ = text.lstrip(f" {END}–—-{SILENT}{_LINE}").partition(SILENT)
-    first = _whole(first).strip(f" {END};-–—\"“”")
+    first, silence, later = text.lstrip(f" {END}–—-{SILENT}{_LINE}").partition(SILENT)
+    first = _tidy(_before_story(_whole(first), silence + later), f" {END};-–—")
     return first if silence and re.search(r"\w", first) and not _ORDINAL.fullmatch(first) and len(first.split()) <= MOST_WORDS else ""
 
 
@@ -213,7 +257,7 @@ def _led(text, begin, end, part=lambda name: False):
     before = text[:begin].rstrip(f" \"“”{_LINE}")
     if before.endswith(LONGER):
         return ""
-    name = _whole(text[:begin]).strip(f" .,:;-–—\"“”{SILENT}")
+    name = _tidy(_whole(text[:begin]), f" .,:;-–—{SILENT}")
     if not re.search(r"\w", name) or SILENT in name or len(name.split()) > MOST_WORDS or part(name):
         return ""
     if before[-1] == SILENT:
@@ -1269,7 +1313,7 @@ _NO_NAME = re.compile(r"\W*(?:track|chapter|section|part|file|dis[ck]|cd|kapitel
 def _short_sentence(text):
     """The first sentence of what was heard, if it ends and is as short as most titles."""
     found = re.match(rf"([^.!?…。！？।{SILENT}]+)[.!?…。！？।{SILENT}]", _whole(_clean(text)))
-    name = found[1].strip(" ,;:-–—\"“”") if found else ""
+    name = _tidy(found[1], " ,;:-–—") if found else ""
     return name if re.search(r"\w", name) and len(name.split()) <= FIRST_WORDS + 2 else ""
 
 
