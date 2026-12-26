@@ -166,6 +166,8 @@ class FillDialog(QDialog):
         self.table.verticalHeader().hide()
         self.table.setWordWrap(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        # A selected cell has the colour of selected text, which could then not be seen in the name of a file.
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.setItemDelegate(_Cells(self.table))
         self.names = [_Name() for _ in books]
         for row, name in enumerate(self.names):

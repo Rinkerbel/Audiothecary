@@ -190,6 +190,25 @@ def test_only_one_part_is_selected(window):
     dialog.reject()
 
 
+def test_the_selected_part_can_be_seen(window):
+    """The cell under it stays as it was, because a selected one has the same colour."""
+    dialog = FillDialog(lanterns(), window)
+    dialog.show()
+    dialog.activateWindow()
+    assert QTest.qWaitForWindowActive(dialog)
+    name = dialog.names[0]
+    QTest.mouseClick(name, Qt.LeftButton, pos=name.cursorRect().center())
+    name.setSelection(0, 4)
+    assert name.selectedText() and not dialog.table.selectedIndexes()
+    dialog.table.setFocus()
+    dialog.table.setCurrentCell(0, 1)
+    QTest.keyClick(dialog.table, Qt.Key_Down)
+    before = dialog.table.item(1, 1).checkState()
+    QTest.keyClick(dialog.table, Qt.Key_Space)
+    assert dialog.table.currentRow() == 1 and dialog.table.item(1, 1).checkState() != before
+    dialog.reject()
+
+
 def test_what_is_there_already_is_shown(window):
     books = lanterns(2)
     books[0].set("series", "Lanterns")

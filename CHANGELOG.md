@@ -29,6 +29,7 @@
 - The window for finding chapters by listening is calmer: every drop-down list keeps its length, whatever is chosen.
   **Keep the starts, and only listen for the names** is now called **Listen for chapter names**, and your own ears are
   called **BYOE, free**.
+  ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
@@ -48,6 +49,8 @@
   ([`e9a565d`](https://github.com/Rinkerbel/Audiothecary/commit/e9a565d))
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
   ([`3559a9c`](https://github.com/Rinkerbel/Audiothecary/commit/3559a9c))
+- **Fill in from files** shows which part of a file name is selected. The cell around it got the same colour, which hid
+  the selection.
 
 ## 1.7
 
