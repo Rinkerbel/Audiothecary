@@ -16,6 +16,8 @@ from array import array
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QComboBox, QLineEdit
 
 from converter.audio import engine, graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, compare, summary
@@ -925,7 +927,7 @@ def downloaded(dialog, *keys):
 
 def test_window(listener):
     choose(listener, "groq")
-    assert not listener.key_line.isHidden() and not listener.go.isEnabled()
+    assert not listener.key.isHidden() and not listener.go.isEnabled()
     assert "$0.0" in listener.told() and "Sent to Groq" in listener.told()
     listener.key.setText(" made-up ")
     listener.start()
@@ -1021,16 +1023,16 @@ def test_names_of_the_book(listener):
 
 
 @pytest.mark.parametrize("spent, share, text", [
-    (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, ""), (20, 0.5, "About 20 seconds left."), (60, 0.2, "About 4 minutes left."),
-    (60, 1, ""), (75, 0.5, "About 1 minute left."), (58, 0.5, "About 1 minute left."),
-    (54, 0.5, "About 55 seconds left."), (95, 0.5, "About 2 minutes left."), (4500, 0.5, "About 1 h 15 min left.")])
+    (1, 0.5, ""), (10, 0.01, ""), (10, 0.5, ""), (20, 0.5, "About 20 s left."), (60, 0.2, "About 4 min left."),
+    (60, 1, ""), (75, 0.5, "About 1 min left."), (58, 0.5, "About 1 min left."),
+    (54, 0.5, "About 55 s left."), (95, 0.5, "About 2 min left."), (4500, 0.5, "About 1 h 15 min left.")])
 def test_time_left(spent, share, text):
     assert listen_dialog.time_left(spent, share) == text
 
 
 def test_time_left_at_the_end():
     """Once it is there it stays until the last seconds, but it does not appear for those."""
-    assert listen_dialog.time_left(90, 0.9) == "" and listen_dialog.time_left(90, 0.9, True) == "About 10 seconds left."
+    assert listen_dialog.time_left(90, 0.9) == "" and listen_dialog.time_left(90, 0.9, True) == "About 10 s left."
     assert listen_dialog.time_left(96, 0.96, True) == ""
 
 
@@ -1071,8 +1073,8 @@ def test_every_service_has_what_it_needs(listener):
     for service in speech.SERVICES:
         choose(listener, service.key)
         assert listener.model.currentText() == service.model
-        assert listener.model_line.isHidden() == (service.key == "deepseek")
-        assert listener.address_line.isHidden() == (service.key != "other")
+        assert listener.model.isHidden() == (service.key == "deepseek")
+        assert listener.address.isHidden() == (service.key != "other")
     choose(listener, "openrouter")
     assert "does not know the price" in listener.told()
 
@@ -1171,7 +1173,7 @@ def test_compare_chapters():
     assert [(pair.old and pair.old[0], pair.new and pair.new[0]) for pair in pairs] == [
         (0, 0), (100, 100.2), (200, 230), (500, 501), (None, 700), (900, None), (2000, 2300)]
     assert [difference(pair) for pair in pairs] == [
-        "", "", "30.0 s later.", "1.0 s later. Another name.", "New.", "Goes away.", "5:00 min later. Another name."]
+        "", "", "30.0 s later.", "1.0 s later. Another name.", "New.", "Goes away.", "5 min later. Another name."]
     assert summary(pairs) == "2 the same, 3 moved, 2 with another name, 1 new, 1 gone."
     assert compare([], new)[0] == Pair(None, new[0]) and compare(old, [])[0] == Pair(old[0], None)
 
@@ -1263,8 +1265,25 @@ def test_the_choices_line_up(listener):
         dialog.more.click()
 
 
+def test_the_choices_are_always_as_long(listener):
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (9, "Two")])
+    dialog.names.insertItem(1, "Match with the 24 names in " + "a very long name of a file " * 9, ["One"] * 24)
+    dialog.names.setCurrentIndex(1)
+    dialog.show()
+    seen = set()
+    for place in range(dialog.where.count()):
+        dialog.where.setCurrentIndex(place)
+        for _ in range(2):
+            if not dialog.by_ear:
+                dialog.more.click()
+            QTest.qWait(1)
+            seen |= {(field.x(), field.width()) for field in dialog.form.rows
+                     if isinstance(field, (QComboBox, QLineEdit)) and field.isVisible()}
+    assert len(seen) == 1, seen
+
+
 @pytest.mark.parametrize("seconds, most, text", [
-    (20, False, "1 min"), (250, False, "4 min"), (250, True, "5 min"), (5400, True, "1.5 h"), (7200, False, "2 h")])
+    (20, False, "1 min"), (250, False, "4 min"), (250, True, "5 min"), (5400, True, "1 h 30 min"), (3960, True, "1 h 6 min"), (7200, False, "2 h")])
 def test_how_long(seconds, most, text):
     assert speed.how_long(seconds, most) == text
 
@@ -1402,6 +1421,12 @@ def test_the_test_of_the_speed(tmp_path, monkeypatch):
     assert (found.start, found.each) == pytest.approx((1, 10)) and now[0] - began == pytest.approx(31)
     # Parakeet says everything at the end.
     assert speed.test(Engine(1.2, 0.3, False), book, TOOLS).each == pytest.approx(0.4)
+    shares = []
+    speed.test(Engine(2, 0.3), book, TOOLS, shares.append, 5)
+    assert shares == sorted(shares) and len(shares) > 5 and shares[-1] == 1
+    # It goes on, but not to the end, while a slow one says nothing.
+    far = [speed._how_far(passed, 0, 5) for passed in range(0, 40, 2)]
+    assert far == sorted(set(far)) and far[1] == 0.4 and far[-1] < 1
     stop = threading.Event()
     stop.set()
     with pytest.raises(Cancelled):

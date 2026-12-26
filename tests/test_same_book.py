@@ -154,12 +154,12 @@ def test_what_is_ticked(window, tmp_path, length, narrator, chapters):  # noqa: 
     if length == 36001:
         assert not warning
     elif length == 36014:
-        assert warning == ("The lengths differ by 14 seconds, so check the chapters with Snap all to pauses "
+        assert warning == ("The lengths differ by 14 s, so check the chapters with Snap all to pauses "
                            "afterwards.")
         item.setCheckState(Qt.Unchecked)
         assert dialog.warning.isHidden()
     elif length == 39000:
-        assert warning == "The lengths differ by 50 minutes, so the chapters are not ticked."
+        assert warning == "The lengths differ by 50 min, so the chapters are not ticked."
     else:
         assert not item.flags() & Qt.ItemIsUserCheckable
         assert "5 of the 30 chapters would be after the end of this book" in item.toolTip() + warning

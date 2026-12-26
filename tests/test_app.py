@@ -337,7 +337,7 @@ def test_live_line_in_the_log(window, m4b, tmp_path):
     before = window.log.toPlainText()
     window._progress(row, [(40, 40), (20, 80.18)])
     assert row.status == "Converting, 50%, 6x"
-    assert row.detail == "0:01:00 of 0:02:00, 1 of 2 parts finished, 0:00:10 left"
+    assert row.detail == "0:01:00 of 0:02:00, 1 of 2 parts finished, about 10 s left"
     assert len(window.total.parts) == 1 and len(row.parts) == 2
     assert window.total_percent.text() == "50%" and window.total.isVisible()
     assert window.log.toPlainText() == before

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from converter.audio import engine
+from converter.audio import durations, engine
 from converter.books import library, settings
 from converter.books.together import MANY_COVERS, OWN, Together, is_more
 from converter.window import look, widgets
@@ -44,10 +44,8 @@ def _why_not(record, book, kind, looking=False):
 
 
 def _apart(record, book):
-    """Such as "14 seconds" or "3 minutes", for two lengths."""
-    seconds = round(abs(record.duration - book.duration))
-    count, unit = (seconds, "second") if seconds < 100 else (round(seconds / 60), "minute")
-    return f"{count} {unit}{'' if count == 1 else 's'}"
+    """Such as "14 s" or "3 min", for two lengths."""
+    return durations.length(abs(record.duration - book.duration), 100)
 
 
 def _shown(text, most=150):

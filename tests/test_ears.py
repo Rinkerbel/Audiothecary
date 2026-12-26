@@ -82,9 +82,9 @@ def test_going_through_the_pauses(editor, played, tmp_path, monkeypatch):  # noq
 def test_choosing_your_own_ears(editor):  # noqa: F811
     window = ListenDialog(editor.book, editor.tools, parent=editor, chapters=editor.chapters)
     window.where.setCurrentIndex(window.where.findText(OwnEars.name))
-    assert window.by_ear and not window.form.isRowVisible(window.local_line) and window.note.text() == OwnEars.about
+    assert window.by_ear and not window.form.shows(window.local_model) and window.note.text() == OwnEars.about
     window.where.setCurrentIndex(0)
-    assert window.form.isRowVisible(window.local_line) and window.form.isRowVisible(window.more) and window.note.text() != OwnEars.about
+    assert window.form.shows(window.local_model) and window.form.shows(window.more) and window.note.text() != OwnEars.about
     window.where.setCurrentIndex(window.where.findText(OwnEars.name))
     window.go.click()
     assert window.result() == window.DialogCode.Accepted and window.result_ is None

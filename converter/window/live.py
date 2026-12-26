@@ -7,6 +7,7 @@ from PySide6.QtCore import QDateTime, QLocale, QTimer
 from PySide6.QtGui import QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
+from converter.audio import durations
 from converter.audio.listening import SoFar
 from converter.window.look import faint, working
 from converter.window.table import clock
@@ -17,27 +18,21 @@ OFTEN = 200         # milliseconds between two looks at the numbers, so that a q
 MOST = 1000         # lines
 
 
-def _length(seconds):
-    if seconds < 90:
-        return f"{seconds:.0f} s"
-    return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
-
-
 def _times(sound, seconds):
     """How many times as quick as listening oneself, or an empty text as long as that says nothing."""
     if seconds < 1 or not sound:
         return ""
-    times = sound / seconds
-    return f"{times:.0f}" if times >= 10 else f"{times:.1f}"
+    quick = sound / seconds
+    return f"{quick:.0f}" if quick >= 10 else f"{quick:.1f}"
 
 
 def _left(seconds):
     if seconds < 55:
-        return f"About {10 * math.ceil(max(1, seconds) / 10)} s"
+        return f"About {durations.length(10 * math.ceil(max(1, seconds) / 10))}"
     whole = round(seconds / 60)
     if whole >= 10:
         whole = 5 * round(whole / 5)
-    return f"About {whole} min" if whole < 60 else f"About {whole // 60} h {whole % 60:02} min"
+    return f"About {durations.minutes(whole)}"
 
 
 class Live(QWidget):
@@ -106,11 +101,11 @@ class Live(QWidget):
     def facts(self):
         reads = self.sound_read and not self.places
         sound, seconds = (self.sound_read, self.reading) if reads else (self.sound, self.busy)
-        times = _times(sound, seconds)
+        quick = _times(sound, seconds)
         return [
             self._time_fact(),
-            Fact("start", "Speed", f"{times} times" if times else "Measuring…", "as quick as playing it" if times else ""),
-            Fact("waiting", "Sound", _length(sound), "read to find the pauses" if reads else
+            Fact("start", "Speed", f"{quick} times" if quick else "Measuring…", "as quick as playing it" if quick else ""),
+            Fact("waiting", "Sound", durations.length(sound, 60), "read to find the pauses" if reads else
                  f"in {self.places} place{'' if self.places == 1 else 's'}, {self.spoken:,} "
                  f"word{'' if self.spoken == 1 else 's'}"),
             Fact("search", "Chapters", str(self.chapters), "so far")]

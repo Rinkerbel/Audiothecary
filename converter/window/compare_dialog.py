@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout,
 )
 
-from converter.audio import pauses
+from converter.audio import durations, pauses
 from converter.audio.chapter_compare import Pair, compare, summary
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import chapter_problem
@@ -29,7 +29,7 @@ def difference(pair, doubt=""):
         words = ["Goes away."]
     else:
         by = abs(pair.moved)
-        words = [f"{f'{by:.1f} s' if by < 60 else f'{int(by) // 60}:{int(by) % 60:02} min'} "
+        words = [f"{f'{by:.1f} s' if by < 60 else durations.length(by)} "
                  f"{'later' if pair.moved > 0 else 'earlier'}."] if by else []
         words += ["Another name."] if pair.renamed else []
     return " ".join([*words, doubt]).strip()

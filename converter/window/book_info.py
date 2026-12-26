@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QSplitter, QSplitterHandle, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
+from converter.audio import durations
 from converter.books.fields import as_shown
 from converter.books.sizes import size_text
 from converter.window import widgets
@@ -391,8 +392,7 @@ def chapters_text(books):
     limit = sum(all_lengths) / count / 4
     usual = [length for length in all_lengths if length >= limit]
     minutes = round(sum(usual) / len(usual) / 60)
-    text = ("under 1 min" if not minutes else f"about {minutes} min" if minutes < 60 else
-            f"about {minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else ""))
+    text = ("under 1 min" if not minutes else f"about {durations.minutes(minutes)}")
     short = count - len(usual)
     note = f"Without {short} very short {'one' if short == 1 else 'ones'}" if short else ""
     return f"{count}, {text} each", note

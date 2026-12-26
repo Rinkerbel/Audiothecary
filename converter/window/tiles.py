@@ -131,6 +131,21 @@ class Tiles(QWidget):
         for column in (0, 1):
             self.grid.setColumnStretch(column, 1)
 
+    def keep_room(self, many, width):
+        """Every row gets the height that the highest of these lists of facts needs in it, so that nothing below moves when
+        another list is shown."""
+        rows = {}
+        for facts in many:
+            self.show_facts(facts)
+            for place, tile in enumerate(self.tiles[:self.count]):
+                alone = place == self.count - 1 and not place % 2
+                wide = width if alone else (width - self.grid.horizontalSpacing()) // 2
+                tile.ensurePolished()
+                height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
+                rows[place // 2] = max(rows.get(place // 2, 0), height)
+        for row in range(self.grid.rowCount()):
+            self.grid.setRowMinimumHeight(row, rows.get(row, 0))
+
     def show_facts(self, facts):
         while len(self.tiles) < len(facts):
             self.tiles.append(_Tile(self))

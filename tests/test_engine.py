@@ -634,6 +634,6 @@ def test_replacing_an_original(tmp_path):
 
 
 @pytest.mark.parametrize("seconds, text", [
-    (2.34, "2.3 s"), (59.9, "59.9 s"), (59.97, "1 min 00 s"), (125, "2 min 05 s"), (3900, "1 h 05 min")])
+    (2.34, "2.3 s"), (59.9, "59.9 s"), (59.97, "1 min"), (125, "2 min 5 s"), (3900, "1 h 5 min")])
 def test_time_for_the_log(seconds, text):
     assert engine.time_text(seconds) == text

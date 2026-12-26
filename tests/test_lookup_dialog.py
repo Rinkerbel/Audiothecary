@@ -104,7 +104,7 @@ def test_compare_and_use(server, pictures):
     assert "2 books by title and author" in dialog.status.text()
     found = rows(dialog.found)
     assert found[0][4:6] == ["11:04 (same)", "English"] and found[0][6].startswith("Best match")
-    assert found[1][0] == "The Hobbit (abridged)" and found[1][4] == "3:42 (-442 min)"
+    assert found[1][0] == "The Hobbit (abridged)" and found[1][4] == "3:42 (-7 h 22 min)"
     # Only the empty fields are ticked, and equal ones cannot be.
     assert set(dialog.ticked()) == {"narrator", "series", "part", "DATE", "PUBLISHER", "ASIN",
                                     "DESCRIPTION", "ISBN"}

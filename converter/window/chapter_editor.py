@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, ears, pauses, transcript
+from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
 from converter.audio.chapter_compare import SAME
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
@@ -32,7 +32,7 @@ from converter.window.review_bar import ReviewBar
 from converter.window.sound import Sound
 from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
-from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, about, arrange
+from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, arrange
 from converter.window.widgets import CenteredTicks, Handle, OkCancel, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
@@ -792,7 +792,7 @@ class ChapterEditor(QWidget):
             def use(name):
                 widgets.save(USED_AGAIN, name)
                 self.transcribe_again(start, end, engines_by_name[name], name)
-            again = menu.addAction(f"Transcribe {what} again" + ("" if one else f" (about {about(end - start)})"),
+            again = menu.addAction(f"Transcribe {what} again" + ("" if one else f" (about {durations.length(end - start)})"),
                                    lambda: use(usual))
             again.setEnabled(self.tools is not None and bool(engines))
             if not engines:
@@ -1134,7 +1134,7 @@ class ChapterEditor(QWidget):
         self.ears.end()
         self.stop_playing()
         self.setFocus()
-        self._draw(say or "Stopped. Find by listening… goes on from here.")
+        self._draw(say)
 
     # ---- chapters to look at
 

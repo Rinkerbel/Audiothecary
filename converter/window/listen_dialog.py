@@ -10,12 +10,12 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
+    QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from converter import journal
-from converter.audio import chapter_import, graphics, heard_right, listening, pauses, room, speech, speed, transcript
+from converter.audio import chapter_import, durations, graphics, heard_right, listening, pauses, room, speech, speed, transcript
 from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language
 from converter.books import kept_heard, kept_pauses, settings
@@ -160,13 +160,9 @@ def ready_engines(book):
 def minutes(low, high):
     """Two numbers of seconds as a text."""
     low, high = max(1, round(low / 60)), max(1, math.ceil(high / 60))
-    if high >= 90:
-        return f"{low / 60:.1f} to {high / 60:.1f} hours".replace(".0 ", " ")
-    return f"{low} minute{'s' if low > 1 else ''}" if low == high else f"{low} to {high} minutes"
-
-
-def _minutes(count):
-    return f"{count} minute{'' if count == 1 else 's'}"
+    if low >= high:
+        return durations.minutes(high)
+    return f"{low if high < 60 else durations.minutes(low)} to {durations.minutes(high)}"
 
 
 READING = "Reading the book to find its pauses"
@@ -387,9 +383,51 @@ class _Task:
 
 class OwnEars:
     """Stands in the list of what can listen. The tag editor does the rest, see listen_yourself() there."""
-    key, name = "ears", "Your own ears, free (BYOE)"
+    key, name = "ears", "BYOE, free"
     about = ("Bring your own ears: the app finds the pauses and plays what comes after each. You write down the chapter, or "
              "skip it. Chapters that the book already has stay, and it does not stop at those.")
+
+
+class _Form(QGridLayout):
+    """Names, fields and the buttons that belong to some of them. Every column is always as wide as its widest part, also if
+    that is hidden, so all fields begin and end at the same place whatever is chosen."""
+    NAME, FIELD, BUTTON = range(3)
+
+    def __init__(self):
+        super().__init__()
+        self.rows = {}              # {field: all that is shown and hidden with it}
+        self.next = 0               # Not rowCount(), which also counts the second row of a high button
+        self.setColumnStretch(self.FIELD, 1)
+
+    def add(self, name, field, button=None, high=1):
+        """high is for how many rows the button is."""
+        row, label = self.next, QLabel(name, buddy=field)
+        self.next += 1
+        self.addWidget(label, row, self.NAME)
+        self.addWidget(field, row, self.FIELD)
+        if button:
+            self.addWidget(button, row, self.BUTTON, high, 1)
+        self.rows[field] = [part for part in (label, field, button) if part]
+        for column, part in ((self.NAME, label), (self.BUTTON, button)):
+            if part:
+                self.setColumnMinimumWidth(column, max(self.columnMinimumWidth(column), part.sizeHint().width()))
+        if isinstance(field, QComboBox):    # a long entry must not make it wider
+            field.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            field.setMinimumContentsLength(12)
+            field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def add_wide(self, part, first=NAME):
+        """Something without a name, from this column to the right edge."""
+        self.addWidget(part, self.next, first, 1, 3 - first)
+        self.next += 1
+        self.rows[part] = [part]
+
+    def show_row(self, field, on):
+        for part in self.rows[field]:
+            part.setVisible(on)
+
+    def shows(self, field):
+        return not field.isHidden()
 
 
 class ListenDialog(QDialog):
@@ -422,7 +460,8 @@ class ListenDialog(QDialog):
         self.what = QComboBox()
         self.what.addItem("Find the chapters", False)
         self.what.addItem(f"Check the {len(chapters)} chapters that the book has", True)
-        self.what.addItem("Keep the starts, and only listen for the names", ONLY_NAMES)
+        self.what.addItem("Listen for chapter names", ONLY_NAMES)
+        self.what.setItemData(2, "The chapters stay where they are, and only get the names that the reader says", Qt.ToolTipRole)
         self.where = QComboBox()
         self.where.addItem("This computer, free", None)
         for service in speech.SERVICES:
@@ -446,36 +485,29 @@ class ListenDialog(QDialog):
         for short, name in sorted(languages_by_name().items(), key=lambda item: item[1]):
             self.language.addItem(name, short)
         self.language.setCurrentIndex(max(0, self.language.findData(speech.language_of(audio_language(book)))))
-        self.form = QFormLayout(fieldGrowthPolicy=QFormLayout.AllNonFixedFieldsGrow)
-        self.form.addRow("What to do:", self.what)
-        self.form.addRow("Listen with:", self.where)
-        self.address_line = self._line("Address:", self.address)
-        self.model_line = self._line("Model:", self.model, self.get_list)
-        self.key_line = self._line("Your key:", self.key, self.get_key)
+        self.form = _Form()
+        self.form.add("What to do:", self.what)
+        self.form.add("Listen with:", self.where)
+        self.form.add("Address:", self.address)
+        self.form.add("Model:", self.model, self.get_list)
+        self.form.add("Your key:", self.key, self.get_key)
         self.runs_on = QComboBox()
         # The button is as high as both lines, because it is about both.
-        self.local_line = QWidget()
-        self.local_grid = QGridLayout(self.local_line)
-        self.local_grid.setContentsMargins(0, 0, 0, 0)
-        for row, (name, choice) in enumerate((("Model:", self.local_model), ("Runs on:", self.runs_on))):
-            self.local_grid.addWidget(QLabel(name, buddy=choice), row, 0)
-            self.local_grid.addWidget(choice, row, 1)
-        self.local_grid.addWidget(self.manage, 0, 2, 2, 1)
-        self.local_grid.setColumnStretch(1, 1)
+        self.form.add("Model:", self.local_model, self.manage, 2)
+        self.form.add("Runs on:", self.runs_on)
         self.manage.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        self.form.addRow(self.local_line)
         self.show_cards(graphics.cards())
         self.more = QToolButton(autoRaise=True, toolButtonStyle=Qt.ToolButtonTextBesideIcon)
         self.shows_more = _saved("more") == "yes"
         self.more.clicked.connect(self._switch_more)
-        self.form.addRow(self.more)
+        self.form.add_wide(self.more)
         self.edit_words = self._button("Words…", self.change_words, "The words and numbers that announce a chapter in every "
                                        "language. You can change them, and add a language.")
-        self.language_line = self._line("Language of the book:", self.language, self.edit_words)
+        self.form.add("Language of the book:", self.language, self.edit_words)
         self.words = QLineEdit(_saved("words"), placeholderText="Such as: Letter, Canto, Author's note")
         self.words.setToolTip(wrap("Words that announce a chapter in this book, with commas between them. The app knows "
                                    "chapter, part, prologue, epilogue, afterword and many others already."))
-        self.form.addRow("Also listen for:", self.words)
+        self.form.add("Also listen for:", self.words)
         self.openings = {}          # {the names of an e-book: the first words of its chapters}
         self.names = QComboBox()
         self.names.addItem("As the reader says them", [])
@@ -484,13 +516,13 @@ class ListenDialog(QDialog):
         self.names.addItem("Match with a file… (e-book, list, CSV)", None)
         self.names.activated.connect(self._chose_names)
         self.names.currentIndexChanged.connect(self._show_about_names)
-        self.form.addRow("Chapter names:", self.names)
+        self.form.add("Chapter names:", self.names)
         self.about_names = QLabel(wordWrap=True)
         self.about_names.setForegroundRole(QPalette.PlaceholderText)
-        self.form.addRow("", self.about_names)
+        self.form.add_wide(self.about_names, _Form.FIELD)
         self._show_about_names()
         self.missing = QComboBox()
-        self.form.addRow("If some are missing:", self.missing)
+        self.form.add("If some are missing:", self.missing)
         self.jingle = QComboBox()
         for name, key in (("Where the reader is heard", ""), ("Always before it", "before"), ("Always after it", "after")):
             self.jingle.addItem(name, key)
@@ -498,16 +530,17 @@ class ListenDialog(QDialog):
         self.jingle.setToolTip(wrap("For books with music between the chapters. Before it, a chapter begins with its music. After "
                                     "it, it begins when somebody speaks. It is the same for the whole book."))
         self.jingle.currentIndexChanged.connect(self._refresh)
-        self.form.addRow("If there is a jingle, start:", self.jingle)
-        self.form.addRow("Requests a minute:", self.per_minute)
+        self.form.add("If there is a jingle, start:", self.jingle)
+        self.form.add("Requests a minute:", self.per_minute)
         self.a_day, self.price = QLineEdit(), QLineEdit()
         self.a_day.setToolTip(wrap("Leave it empty for what the app knows. 0 is no limit."))
         self.price.setToolTip(wrap("Dollars. Leave it empty for what the app knows."))
-        self.form.addRow("Requests a day:", self.a_day)
-        self.form.addRow("Price for an hour of sound:", self.price)
+        self.form.add("Requests a day:", self.a_day)
+        self.form.add("Price for an hour of sound:", self.price)
         for edit, kind in ((self.a_day, "own_a_day"), (self.price, "own_price")):
             edit.textEdited.connect(lambda text, kind=kind: self._changed_rate(kind, text))
         self.about = Tiles()
+        self.about.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # a long remark must not widen the window
         inside = QVBoxLayout(self.settings)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.addLayout(self.form)
@@ -535,7 +568,7 @@ class ListenDialog(QDialog):
         layout.addWidget(self.live, 1)
         layout.addStretch()
         layout.addLayout(buttons)
-        self.settings.setMinimumWidth(580)
+        self.settings.setMinimumWidth(640)
         self._fill_local(_saved("model"))
         self.where.setCurrentIndex(max(0, next((n for n in range(1, self.where.count())
                                                 if self.where.itemData(n).key == _saved("with")), 0)))
@@ -557,16 +590,6 @@ class ListenDialog(QDialog):
         button.setToolTip(wrap(tip))
         button.clicked.connect(lambda: action())
         return button
-
-    def _line(self, caption, *parts):
-        """A row of the form that can be hidden."""
-        line = QWidget()
-        layout = QHBoxLayout(line)
-        layout.setContentsMargins(0, 0, 0, 0)
-        for number, part in enumerate(parts):
-            layout.addWidget(part, not number)
-        self.form.addRow(caption, line)
-        return line
 
     def recommended(self):
         there = self.rooms.get(self.card)
@@ -825,7 +848,7 @@ class ListenDialog(QDialog):
             return speed.Speed(start, guess * slower), speed.Speed(start * 2, 2 * guess * slower), False
         return speed.Speed(2 if self.card else 1, guess), speed.Speed(5 if self.card else 3, 2.5 * guess), False
 
-    STOPPED = "Stopped. What was heard so far is kept, so the next time it goes on from there."
+    STOPPED = "Stopped."
     ROOM = QSize(720, 640)      # while it listens, so that the window does not grow along with what it shows
 
     def _length(self):
@@ -998,7 +1021,7 @@ class ListenDialog(QDialog):
         if service.base or _number(_name(service, "own_price", model)) is not None:
             yield self._cost_fact(service, model, usual, most)
         sound, length = most * listening.CLIP, self._length()
-        yield Fact("sent", "Privacy", f"{_minutes(math.ceil(sound / 60))} of sound", "at most",
+        yield Fact("sent", "Privacy", f"{durations.minutes(math.ceil(sound / 60))} of sound", "at most",
                    f"Sent to {service.name if service.base else 'that address'}, without the title",
                    ((FULL, 0, sound / max(1, length)),),
                    "The key is kept as plain text in settings.ini, and given to nobody else.")
@@ -1085,17 +1108,16 @@ class ListenDialog(QDialog):
         self.shows_more = not self.shows_more
         _save("more", "yes" if self.shows_more else "")
         self._show_more()
-        self._line_up()             # other names are the longest now
 
     def _show_more(self):
         """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
         shown = self.shows_more
         local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
-        for part, wanted in ((self.language_line, local or not deepseek), (self.words, True), (self.names, self.finds),
+        for part, wanted in ((self.language, local or not deepseek), (self.words, True), (self.names, self.finds),
                              (self.about_names, self.finds),
                              (self.missing, self.finds), (self.jingle, self.finds), (self.per_minute, not local), (self.a_day, not local),
                              (self.price, not local)):
-            self.form.setRowVisible(part, shown and wanted)
+            self.form.show_row(part, shown and wanted)
         changed = [self.language.currentText()] if self.language.currentData() else []
         if words := self.words.text().strip():
             changed.append(f"also {words}")
@@ -1106,7 +1128,9 @@ class ListenDialog(QDialog):
         if self.better:
             changed.append(f"missing ones with {self.better}")
         self.more.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
-        self.more.setText("More options" + (f"  ({', '.join(changed)})" if changed and not shown else ""))
+        text = "More options" + (f"  ({', '.join(changed)})" if changed and not shown else "")
+        self.more.setText(self.more.fontMetrics().elidedText(text, Qt.ElideRight, self.settings.minimumWidth() - 80))
+        self.more.setToolTip(wrap(", ".join(changed)))
 
     def _show_about_names(self):
         if not self.names.currentData():
@@ -1132,18 +1156,10 @@ class ListenDialog(QDialog):
         else:
             layout.setSizeConstraint(QLayout.SetFixedSize)
 
-    def _line_up(self):
-        """Gives the names of the two lines beside the button the width of the others."""
-        names = [self.form.itemAt(row, QFormLayout.LabelRole) for row in range(self.form.rowCount()) if self.form.isRowVisible(row)]
-        self.local_grid.setColumnMinimumWidth(0, max(name.widget().sizeHint().width() for name in names if name))
-        self.local_grid.setHorizontalSpacing(self.form.horizontalSpacing())
-        self.local_grid.setVerticalSpacing(self.form.verticalSpacing())
-
     def _refresh_own_ears(self):
         """There is nothing to choose for them."""
-        for row in range(self.form.rowCount()):
-            self.form.setRowVisible(row, False)
-        self.form.setRowVisible(self.where, True)
+        for field in self.form.rows:
+            self.form.show_row(field, field is self.where)
         for part in (self.about, self.bar, self.live, self.use_likely):
             part.hide()
         self.note.setText(OwnEars.about)
@@ -1159,19 +1175,21 @@ class ListenDialog(QDialog):
             self._refresh_own_ears()
             return
         self.about.show()
-        self.form.setRowVisible(self.more, True)
+        self.form.show_row(self.where, True)
+        self.form.show_row(self.more, True)
         busy, service, local = self.work.busy, self.service, self.is_local
         listening_now = busy and not self.asking
         if not self.on_disk and self.local_model.currentData() != self.recommended():
             self._fill_local()
         self._fill_missing()
-        self.form.setRowVisible(self.what, self.what.count() > 1 and self.can_check)
+        self.form.show_row(self.what, self.what.count() > 1 and self.can_check)
         self.settings.setVisible(not listening_now and not self.likely)
         self.settings.setEnabled(not busy)
-        self.form.setRowVisible(self.local_line, local)
-        self.form.setRowVisible(self.model_line, not local and service.kind != "deepseek")
-        self.form.setRowVisible(self.address_line, not local and not service.base)
-        self.form.setRowVisible(self.key_line, not local)
+        for field in (self.local_model, self.runs_on):
+            self.form.show_row(field, local)
+        self.form.show_row(self.model, not local and service.kind != "deepseek")
+        self.form.show_row(self.address, not local and not service.base)
+        self.form.show_row(self.key, not local)
         stopped = self.half_way is not None and self.result_ is not None and bool(self.result_.chapters)
         self.use_likely.setVisible((bool(self.likely) or stopped) and not busy)
         self.use_likely.setEnabled(True)
@@ -1179,7 +1197,6 @@ class ListenDialog(QDialog):
             self.use_likely.setEnabled(not self.likely.problem)
         self._show_more()
         self._show_rates()
-        self._line_up()
         self._show_facts()
         self.bar.setVisible(listening_now)
         self.live.setVisible(listening_now)

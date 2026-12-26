@@ -544,7 +544,7 @@ def test_rules_for_all_books(window, no_pictures, cover):  # noqa: F811
     said = {dialog.changes.item(row, 0).text(): [dialog.changes.item(row, column) for column in (4, 5)]
             for row in range(dialog.changes.rowCount())}
     assert [item.text() for item in said["Publisher"]] == ["One House", "Two House"]
-    assert [item.font().bold() for item in said["Publisher"]] == [False, True] and "10 h 00 min" in said["Match"][0].text()
+    assert [item.font().bold() for item in said["Publisher"]] == [False, True] and "10 h" in said["Match"][0].text()
     assert ["Publisher", "Mine", "Two House", "Two"] in lines and ["Cover", "", "New cover", "One"] in lines
     # A tick that the user took away stays away.
     dialog.table.item(0, 0).setCheckState(Qt.Unchecked)

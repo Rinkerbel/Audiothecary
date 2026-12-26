@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
-from converter.audio import chapter_words, engine, joining
+from converter.audio import chapter_words, durations, engine, joining
 from converter.audio.joining import JoinStore
 from converter.books import (
     book_list, checks, clean_up, copying, data_folder, fill, kept_heard, kept_pauses, naming, phone, renaming, settings,
@@ -3199,7 +3199,7 @@ class Window(QMainWindow):
             row.status += f", {speed:.0f}x"
             finished = sum(part >= total for part, total in parts)
             row.detail = (f"{clock(row.seconds)} of {clock(work)}, {finished} of {len(parts)} parts "
-                          f"finished, {clock((work - row.seconds) / speed)} left")
+                          f"finished, about {durations.length((work - row.seconds) / speed)} left")
         self.model.refresh(row)
         if self.table.selected_rows() == [row]:
             self.info.show_status(row)
@@ -3211,8 +3211,8 @@ class Window(QMainWindow):
             speed = done / elapsed
             finished = sum(r.status in ("Done", "Failed") for r, _, _ in self.job)
             self.left.setText(f"{finished} of {len(self.job)} books finished. {clock(done)} of "
-                              f"{clock(everything)} converted in {clock(elapsed)}, about "
-                              f"{clock((everything - done) / speed)} left, {speed:.0f}x speed")
+                              f"{clock(everything)} converted in {durations.length(elapsed)}, about "
+                              f"{durations.length((everything - done) / speed)} left, {speed:.0f}x speed")
 
     def _replaced(self, row, book):
         """The original is gone. From now on, this row is about the converted book."""
@@ -3405,7 +3405,7 @@ class Window(QMainWindow):
         seconds = time.monotonic() - self.started
         audio = sum(r.seconds for r, _, tags in self.job if not tags)
         if audio and good:
-            text = text[:-1] + f" in {clock(seconds)}, {audio / max(seconds, 0.1):.0f}x speed."
+            text = text[:-1] + f" in {durations.length(seconds)}, {audio / max(seconds, 0.1):.0f}x speed."
         if bad:
             text += f" {bad} failed. Select one to see why."
         self.was_stopped = self.stop.is_set()

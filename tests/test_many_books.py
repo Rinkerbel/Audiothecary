@@ -111,7 +111,7 @@ def test_what_snapping_says():
     marks = pauses_at(1002, 2102, 4602, 6002) + pauses_at(3308, length=15)
     far = sorted(short + marks, key=lambda pause: pause.start)
     result, moved, farthest, remark, good = snapped(book_with(starts), far)
-    assert remark.startswith("“Chapter 4” moved 8 seconds.") and not good
+    assert remark.startswith("“Chapter 4” moved 8 s.") and not good
 
 
 def test_chapters_of_many_books(window, four, monkeypatch):  # noqa: F811

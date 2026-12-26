@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
+from converter.audio import durations
 from converter.audio.engine import SEPARATOR
 from converter.books.fields import as_shown
 from converter.books import settings
@@ -428,7 +429,7 @@ class BatchDialog(QDialog):
     @staticmethod
     def _about(found, book):
         """How well the result of one site fits, its length and which edition it is."""
-        hours = f"{found.minutes // 60} h {found.minutes % 60:02} min" if found.minutes else ""
+        hours = durations.minutes(found.minutes) if found.minutes else ""
         return ", ".join(filter(None, [f"{lookup.score(found, book):.0%}", hours, found.edition]))
 
     def _finished(self):

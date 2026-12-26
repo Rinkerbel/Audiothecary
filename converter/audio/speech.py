@@ -229,7 +229,6 @@ class Model:
     quickness: int = 0      # how many times as quick as large, says OpenAI
     about: str = ""
     version: str = ""       # behind the size, if there were several
-    since: str = ""         # when this version came out
     on_card: float = 0      # how long a graphics card needs for a piece, compared to Small
 
     def __str__(self):
@@ -289,17 +288,17 @@ def _whisper(key, size, check):
 MODELS = [
     Model("tiny-q5_1", "Tiny", _whisper("tiny-q5_1", 31, "2827a03e495b1ed3048ef28a6a4620537db4ee51"),
           _whisper("tiny.en-q5_1", 31, "3fb92ec865cbbc769f08137f22470d6b66e071b6"), 185, 750, 0.7, "tiny", 39, 10,
-          "The quickest one. It often mishears names and numbers.", since="September 2022", on_card=0.5),
+          "The quickest one. It often mishears names and numbers.", on_card=0.5),
     Model("base-q5_1", "Base", _whisper("base-q5_1", 57, "a3733eda680ef76256db5fc5dd9de8629e62c5e7"),
           _whisper("base.en-q5_1", 57, "d26d7ce5a1b6e57bea5d0431b9c20ae49423c94a"), 255, 815, 1, "base", 74, 7,
-          "For a slow computer. It hears better than Tiny and is still quick.", since="September 2022", on_card=0.6),
+          "For a slow computer. It hears better than Tiny and is still quick.", on_card=0.6),
     Model("small-q5_1", "Small", _whisper("small-q5_1", 181, "6fe57ddcfdd1c6b07cdcc73aaf620810ce5fc771"),
           _whisper("small.en-q5_1", 181, "20f54878d608f94e4a8ee3ae56016571d47cba34"), 525, 1220, 3, "small", 244, 4,
-          "Hears most chapters, also without a graphics card.", since="September 2022", on_card=1),
+          "Hears most chapters, also without a graphics card.", on_card=1),
     Model("medium-q5_0", "Medium", _whisper("medium-q5_0", 514, "7718d4c1ec62ca96998f058114db98236937490e"),
           None, 1180, 1900, 8, "medium", 769, 2,
           "Hears better than Small, but takes about three times as long. With a graphics card, Large turbo is quicker and "
-          "better.", since="September 2022", on_card=1.7),
+          "better.", on_card=1.7),
     # Its memory, and how quick it is, were measured with this app.
     Model("parakeet-tdt-0.6b-v3-q4_k", "Parakeet",
           Download("https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_k.bin", 415611879,
@@ -307,21 +306,21 @@ MODELS = [
           "parakeet", 600, 24,
           "Made by NVIDIA, for 25 languages of Europe. It is much quicker than Large turbo, also on other cards and on the "
           "processor. It hears most chapters, but writes a title wrong now and then. Where it hears nothing, a model of "
-          "Whisper listens again, if you have one.", "v3", "August 2025", on_card=0.3),
+          "Whisper listens again, if you have one.", "v3", on_card=0.3),
     Model("large-v3-turbo-q5_0", "Large turbo",
           _whisper("large-v3-turbo-q5_0", 547, "e050f7970618a659205450ad97eb95a18d69c9ee"), None, 1250, 1570, 10.7,
           "large-v3-turbo", 809, 8,
           "Hears almost as well as Large and is much quicker. It is made for graphics cards. Without one, it is slower than "
-          "Medium.", "v3", "September 2024", on_card=0.6),
+          "Medium.", "v3", on_card=0.6),
     Model("large-v3-q5_0", "Large", _whisper("large-v3-q5_0", 1126, "e6e2ed78495d403bef4b7cff42ef4aaadcfea8de"),
           None, 2000, 2400, 14, "large-v3", 1550, 1, "Makes the fewest mistakes, and is the slowest by far.",
-          "v3", "November 2023", on_card=2.8)]
+          "v3", on_card=2.8)]
 # Not offered, because it hardly hears better than the compressed one. Who has it can go on with it.
 FORMER = [
     Model("large-v3-turbo", "Large turbo, not compressed",
           _whisper("large-v3-turbo", 1536, "4af2b29d7ec73d781377bfd1758ca957a807e941"), None, 2300, 2700, 12,
           "large-v3-turbo", 809, 8, "The same as Large turbo, but it needs more memory and hardly hears better.",
-          "v3", "September 2024", on_card=0.7)]
+          "v3", on_card=0.7)]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
 

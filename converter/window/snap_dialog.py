@@ -8,7 +8,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout
 
 from converter import journal
-from converter.audio import chapter_fit
+from converter.audio import chapter_fit, durations
 from converter.audio.chapter_compare import SAME
 from converter.audio.engine import ConversionError
 from converter.books import kept_pauses, settings
@@ -42,8 +42,8 @@ def snapped(book, found):
     if result.far:
         first = result.far[0]
         remarks.append(f"{len(result.far)} moved a lot, such as “{book.chapters[first][1] or first + 1}” by "
-                       f"{abs(moves[first]):.0f} seconds." if len(result.far) > 1 else
-                       f"“{book.chapters[first][1] or first + 1}” moved {abs(moves[first]):.0f} seconds.")
+                       f"{durations.length(abs(moves[first]))}." if len(result.far) > 1 else
+                       f"“{book.chapters[first][1] or first + 1}” moved {durations.length(abs(moves[first]))}.")
     if not result.fits and len(starts) >= chapter_fit.FEWEST:
         remarks.append("The chapters do not match this recording as a whole.")
     if unclear := sum(result.doubtful):

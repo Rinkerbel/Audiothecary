@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QItemSelectionModel, QPointF, QRect, QRectF, 
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
-from converter.audio import engine
+from converter.audio import durations, engine
 from converter.books.fields import as_shown
 from converter.window import look
 from converter.window.look import faint, halves, paint_icon, paint_text
@@ -95,8 +95,7 @@ def in_lines(groups, width):
 
 
 def hours(seconds):
-    minutes = round(seconds / 60)
-    return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
+    return durations.minutes(round(seconds / 60))
 
 
 def small_font(font):

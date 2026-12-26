@@ -445,7 +445,7 @@ def test_a_short_chapter_is_no_sliver(window):  # noqa: F811
     assert all(block[1] == pytest.approx(8) for block in blocks if lengths[block[2]] < 60)
     scale = (600 - 4 * 8) / (3600 + 3000 + 3300 + 9000)        # the others stay in proportion
     assert all(block[1] == pytest.approx(lengths[block[2]] * scale) for block in blocks if lengths[block[2]] > 60)
-    assert about(0, 2) == "1. Intro, 10 s\n2. One, 1 h 00 min"
+    assert about(0, 2) == "1. Intro, 10 s\n2. One, 1 h"
     assert about(7, 8) == "8. Chapter without a name, 20 s"
     assert about(0, 7) == "1. Intro\n…\n7. Four\n\n7 chapters, 5 h 15 min"
     assert strip.note.text() == ""

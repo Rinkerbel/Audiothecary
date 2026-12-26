@@ -36,7 +36,6 @@ _PARAKEET = {"bg": 12.6, "hr": 12.5, "cs": 11.0, "da": 18.4, "nl": 7.5, "en": 4.
              "sk": 8.8, "sl": 24.0, "es": 3.5, "sv": 15.1, "uk": 6.8}
 _PLACES = {"tiny": 0, "base": 1, "small": 2, "medium": 3, "large-v3-turbo": 4, "large-v3": 5}
 SIGNS = ("ja", "th", "zh")          # counted in letters or signs, because there are no spaces between the words
-WELL_KNOWN = ("en", "es", "fr", "de", "it", "pt", "ru", "pl")
 
 
 def wrong(size, language, only_english=False):
@@ -50,6 +49,12 @@ def wrong(size, language, only_english=False):
         return None
     known = _WRONG[language]
     return known[4] if known[_PLACES[size]] is None else known[_PLACES[size]]
+
+
+def known(size, only_english=False):
+    """{language: how many of 100 words were wrong} for all languages with a number."""
+    return {language: share for language in dict.fromkeys((*_WRONG, *_PARAKEET))
+            if (share := wrong(size, language, only_english)) is not None}
 
 
 def knows(model, language):
