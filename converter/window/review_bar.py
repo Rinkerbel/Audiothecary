@@ -1,4 +1,7 @@
-"""The bar below the close-up for chapters that somebody should look at: those with a warning sign, and those that moved."""
+"""The bar below the close-up for chapters that somebody should look at: those with a warning sign, and those that are different
+from before."""
+
+from typing import NamedTuple
 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QPainter
@@ -8,9 +11,18 @@ from converter.window.look import tone
 from converter.window.widgets import wrap
 
 
+class Choices(NamedTuple):
+    """What there is to choose for one chapter."""
+    right: str = ""             # what the button for it says as it is now. Empty if the text is not about one chapter
+    back: str = ""              # and that for how it was before, if that was something else
+    name: str = ""              # the same for its old name
+    start: bool = False         # whether it had another start
+
+
 class ReviewBar(QWidget):
     right = Signal()            # this chapter is right as it is now
-    put_back = Signal()         # it goes back to where it started
+    put_back = Signal()         # it goes back to where it started, or one that is new goes away, or one that is gone comes back
+    old_name = Signal()
     other_start = Signal()      # to its old start, or from there to the new one
     next_one = Signal()
     all_right = Signal()
@@ -20,15 +32,16 @@ class ReviewBar(QWidget):
         super().__init__()
         self.said = None
         self.text = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.right_button = self._button("It is right", self.right, "Takes the warning sign and the old start away")
-        self.back_button = self._button("Put it back", self.put_back, "It starts where it did before")
+        self.right_button = self._button("It is right", self.right, "Nothing about it changes, and it is done")
+        self.back_button = self._button("Put it back", self.put_back, "As it was before")
+        self.name_button = self._button("Use the old name", self.old_name, "What it was called before")
         self.other_button = self._button("Go to the old start", self.other_start)
         self.next_button = self._button("Next", self.next_one)
         self.all_right_button = self._button("All are right", self.all_right, "For every chapter that is left")
-        self.all_back_button = self._button("Put all back", self.all_back, "Every chapter starts where it did before")
+        self.all_back_button = self._button("Put all back", self.all_back, "Every chapter that is left goes back to how it was before")
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        for button in (self.right_button, self.back_button, self.other_button):
+        for button in (self.right_button, self.back_button, self.name_button, self.other_button):
             buttons.addWidget(button)
         buttons.addStretch()
         for button in (self.next_button, self.all_right_button, self.all_back_button):
@@ -49,21 +62,21 @@ class ReviewBar(QWidget):
         button.clicked.connect(lambda: signal.emit())
         return button
 
-    def show_chapter(self, text, this, moved, at_old, others, any_moved, ready):
-        """this is whether the text is about one chapter, and moved whether that has an old start. others is how many more
-        there are."""
-        said = text, this, moved, at_old, others, any_moved, ready
+    def show_chapter(self, text, choices, at_old=False, others=0, all_back=False, ready=False):
+        """others is how many more there are to look at, and all_back whether any of them was different before."""
+        said = text, choices, at_old, others, all_back, ready
         if said == self.said:
             return
         self.said = said
         self.text.setText(text)
-        self.right_button.setVisible(this)
-        self.back_button.setVisible(moved)
-        self.other_button.setVisible(moved)
+        for button, label in ((self.right_button, choices.right), (self.back_button, choices.back), (self.name_button, choices.name)):
+            button.setText(label or button.text())
+            button.setVisible(bool(label))
+        self.other_button.setVisible(choices.start)
         self.other_button.setText("Go to the new start" if at_old else "Go to the old start")
         self.next_button.setText(f"Next ({others})")
         self.next_button.setVisible(others > 0)
-        self.all_back_button.setVisible(any_moved)
+        self.all_back_button.setVisible(all_back)
         for button in self.findChildren(QPushButton):
             button.setEnabled(ready)
         self.setVisible(bool(text))

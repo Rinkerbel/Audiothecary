@@ -10,6 +10,14 @@
   copy of the cover fills the empty space around it.
   ([`c556176`](https://github.com/Rinkerbel/Audiothecary/commit/c556176))
 
+### ✨ New features
+
+- When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
+  player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
+  found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
+- After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
+  chapters or shrink covers of many books have it too.
+
 ### 🔧 Smaller changes
 
 - A description gets all the room in the table that the other columns do not need, and always enough for a few words.
@@ -42,6 +50,11 @@
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 - Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
+- The window for finding chapters by listening says below **What to do** and **Chapter names** what each choice does.
+  **Check the chapters that the book has** is now **Check the times of the chapters**, and **Match with the names that
+  the book has now** is **Use the names that the book has now**.
+- After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
+  "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
 
 ### 🐛 Fixes
 
@@ -55,6 +68,7 @@
   ([`3559a9c`](https://github.com/Rinkerbel/Audiothecary/commit/3559a9c))
 - **Fill in from files** shows which part of a file name is selected. The cell around it got the same colour, which hid
   the selection.
+  ([`3cb4eda`](https://github.com/Rinkerbel/Audiothecary/commit/3cb4eda))
 
 ## 1.7
 

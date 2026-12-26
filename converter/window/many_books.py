@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.window.progress import ProgressBar
-from converter.window.widgets import BothEnds, CutTips, OkCancel, Ticks, WholeRows, line_up, wrap
+from converter.window.widgets import BothEnds, CutTips, OkCancel, Ticks, TicksAll, WholeRows, line_up, wrap
 from converter.window.work import Work
 
 TICK, BOOK = 0, 1
@@ -44,6 +44,8 @@ class ManyBooks(QDialog):
         self.table.setItemDelegateForColumn(TICK, Ticks(self.table))
         self.table.setItemDelegateForColumn(BOOK, BothEnds(self.table))
         CutTips(self.table)
+        self.all = TicksAll(self.table, TICK)
+        self.all.ticked.connect(lambda: self.ticked())
         for row in range(len(self.books)):
             self.show_row(row)
         self.table.itemChanged.connect(lambda item: self.ticked() if item.column() == TICK else None)
@@ -132,6 +134,7 @@ class ManyBooks(QDialog):
                 if self.table.item(row, TICK).checkState() == Qt.Checked}
 
     def ticked(self):
+        self.all.look()
         self.box.button(OkCancel.Ok).setEnabled(bool(self.taken()) and not self.work.busy)
 
     def selected(self):

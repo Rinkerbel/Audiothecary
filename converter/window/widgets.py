@@ -11,7 +11,7 @@ from PySide6.QtGui import (
     QPixmap, QTextCharFormat, QValidator,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QCheckBox, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
@@ -297,6 +297,73 @@ class Ticks(QStyledItemDelegate):
         if index.flags() & Qt.ItemIsUserCheckable and text.lightness() > back.lightness():
             option.palette.setColor(QPalette.Base, back.lighter(170))
             option.palette.setColor(QPalette.Window, QColor("#c0c0c0"))    # makes the frame
+
+
+class AllBox(QCheckBox):
+    """The checkbox in the header of a column with ticks. It lies on the header, so it never sorts."""
+
+    def __init__(self, table, column=0):
+        super().__init__(table.horizontalHeader())
+        self.header, self.column = table.horizontalHeader(), column
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.header.sectionResized.connect(self.place)
+        self.header.geometriesChanged.connect(self.place)
+        follow(self, self._color)
+        self.show_state(0, 0)
+
+    def _color(self):
+        usual, palette = QApplication.palette(), QPalette()
+        text, back = usual.color(QPalette.Text), usual.color(QPalette.Base)
+        if text.lightness() > back.lightness():         # as in Ticks
+            palette.setColor(QPalette.Base, back.lighter(170))
+            palette.setColor(QPalette.Window, QColor("#c0c0c0"))
+        self.setPalette(palette)
+
+    def place(self):
+        size = self.sizeHint()
+        self.move(self.header.sectionViewportPosition(self.column)
+                  + (self.header.sectionSize(self.column) - size.width()) // 2,
+                  (self.header.height() - size.height()) // 2)
+        self.resize(size)
+
+    def show_state(self, ticked, possible):
+        """How many rows are ticked, and how many can be."""
+        self.setEnabled(possible > 0)
+        self.setTristate(0 < ticked < possible)
+        self.setCheckState(Qt.Unchecked if not ticked else
+                           Qt.Checked if ticked >= possible else Qt.PartiallyChecked)
+        self.all_ticked = 0 < possible <= ticked
+        self.setAccessibleName("Deselect all" if self.all_ticked else "Select all")
+
+
+class TicksAll(AllBox):
+    """The same for a table with only that column of ticks: it does all of the work itself. ticked is sent once after a click."""
+    ticked = Signal()
+
+    def __init__(self, table, column=0):
+        super().__init__(table, column)
+        self.table = table
+        self.clicked.connect(self._tick)
+
+    def _items(self):
+        """The ticks that can be changed."""
+        items = (self.table.item(row, self.column) for row in range(self.table.rowCount()))
+        return [item for item in items if item and item.flags() & Qt.ItemIsUserCheckable]
+
+    def look(self):
+        """Shows how many there are now."""
+        items = self._items()
+        self.show_state(sum(item.checkState() == Qt.Checked for item in items), len(items))
+
+    def _tick(self):
+        on = Qt.Unchecked if self.all_ticked else Qt.Checked
+        self.table.blockSignals(True)
+        for item in self._items():
+            item.setCheckState(on)
+        self.table.blockSignals(False)
+        self.table.viewport().update()
+        self.look()
+        self.ticked.emit()
 
 
 class CenteredTicks(Ticks):
