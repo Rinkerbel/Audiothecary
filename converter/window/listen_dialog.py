@@ -289,11 +289,13 @@ class _Task:
                 known = work_of(engine, [spot for spot in spots if spot in remembering.memory])
                 self.forecast.coming(known, work_of(engine, spots) - known, other)
                 said = remembering.hear(book, spots, tools, progress)
-                for number, spot in enumerate(spots):
-                    if spot.length > listening.WITH_TITLE:      # in long pieces, a model sometimes leaves out sentences
-                        said[number] = remembering.memory[spot] = transcript.filled(
-                            said[number], spot.listen, spot.listen + spot.length, found,
-                            lambda start, end: engine.hear(book, [listening.Spot(start, start, end - start)], tools)[0])
+                # In long pieces, a model sometimes leaves out sentences.
+                long = [number for number, spot in enumerate(spots) if spot.length > listening.WITH_TITLE]
+                texts = transcript.filled(
+                    [(said[number], spots[number].listen, spots[number].listen + spots[number].length) for number in long], found,
+                    lambda parts: engine.hear(book, [listening.Spot(start, start, end - start) for start, end in parts], tools))
+                for number, text in zip(long, texts):
+                    said[number] = remembering.memory[spots[number]] = text
                 return said
             return hear
 

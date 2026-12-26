@@ -678,11 +678,12 @@ class Library:
                        for place, data in base.execute("select place, data from books").fetchall()]
         return sorted(records, key=lambda record: -record.when)
 
-    def knows(self, place):
+    def places(self):
+        """Of the edited books."""
         if not self.file.exists():
-            return False
+            return set()
         with closing(self._open()) as base:
-            return bool(base.execute("select 1 from books where place = ?", (str(place),)).fetchone())
+            return {place for place, in base.execute("select place from books")}
 
     def forget(self, places):
         with self.lock:

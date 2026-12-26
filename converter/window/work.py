@@ -4,6 +4,8 @@ import inspect
 import threading
 import time
 import weakref
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal
@@ -101,6 +103,22 @@ class Work(QObject):
     def stop(self):
         self.stopped.set()
         self.then = None
+
+
+def ahead(job, things, at_once):
+    """The futures of job(thing), in the order of the things. So many run at the same time, and only a few more wait."""
+    with ThreadPoolExecutor(at_once) as pool:
+        begun = deque()
+        try:
+            for thing in things:
+                begun.append(pool.submit(job, thing))
+                if len(begun) > 2 * at_once:
+                    yield begun.popleft()
+            while begun:
+                yield begun.popleft()
+        finally:
+            for one in begun:
+                one.cancel()
 
 
 class Soon(QObject):

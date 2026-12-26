@@ -3,7 +3,7 @@
 It shows the same rows as the table and selects them there, so everything else only has to know the table.
 """
 
-from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
@@ -402,11 +402,7 @@ class SeriesView(QAbstractScrollArea):
     # ---- selecting
 
     def _select(self, rows, how=QItemSelectionModel.ClearAndSelect):
-        chosen, sorter, books = QItemSelection(), self.table.sorter, self.table.books
-        for row in rows:
-            index = sorter.mapFromSource(books.index(books.rows.index(row), 0))
-            chosen.select(index, index)
-        self.table.selectionModel().select(chosen, how | QItemSelectionModel.Rows)
+        self.table.selectionModel().select(self.table.selection_of(rows), how | QItemSelectionModel.Rows)
 
     def _go_to(self, spot, extend=False):
         """Select this row, or everything from the last one that was chosen up to it."""

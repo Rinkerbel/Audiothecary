@@ -5,6 +5,9 @@ The text under a version becomes the text of its release on GitHub.
 ## 1.7.1
 
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
+- Adding many books is several times as fast, and the window no longer stands still while it happens.
+- Editing hundreds of books at once, and undoing that, no longer makes the window wait for seconds.
+- Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.
 - **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
   "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
 
