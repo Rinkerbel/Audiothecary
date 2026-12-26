@@ -13,6 +13,8 @@ RATE, STEP = 2000, 40       # samples a second, and samples that are looked at t
 SECONDS = STEP / RATE
 PIECE = 600                 # seconds that one ffmpeg reads
 SHORTEST = 0.4              # seconds. Shorter ones are between words
+LONG = 0.7                  # seconds. A pause between chapters is hardly ever shorter
+FADING = 1                  # seconds. A sound that gets louder for longer than this is music. A breath is shorter
 BEFORE_SPEECH = 0.25        # where a chapter starts: so long before the first word
 
 
@@ -91,9 +93,32 @@ def in_levels(levels, begin=0, shortest=SHORTEST, most=None):
             if loud == 3 or number >= len(levels):      # a click on the tape does not end it
                 end = number - loud + 1
                 if (end - since) * SECONDS >= shortest:
+                    since, end = _without_fading(levels, since, end, most, shortest)
                     found.append(Pause(begin + since * SECONDS, begin + end * SECONDS))
                 since, loud = None, 0
     return found
+
+
+def _without_fading(levels, since, end, most, shortest):
+    """Music can fade in or out for seconds, and its quiet part is no pause. So this looks where the sound is really no louder
+    than the quietest part. Speech begins and ends at once, and then nothing changes."""
+    if (end - since) * SECONDS < 2 * FADING:
+        return since, end
+    near, total = 5, [0]            # an average, because a single level says little
+    for level in levels[since:end]:
+        total.append(total[-1] + level)
+    smooth = [(total[min(n + near + 1, end - since)] - total[max(0, n - near)])
+              / (min(n + near + 1, end - since) - max(0, n - near)) for n in range(end - since)]
+    quiet = sorted(smooth)[len(smooth) // 10]
+    limit = quiet + 0.15 * (most - quiet)
+    first, last = 0, len(smooth)
+    while last and smooth[last - 1] > limit:
+        last -= 1
+    while first < last and smooth[first] > limit:
+        first += 1
+    first, last = first if first * SECONDS > FADING else 0, last if (len(smooth) - last) * SECONDS > FADING else len(smooth)
+    # What is left has to be long enough for a chapter, because the pause was.
+    return (since + first, since + last) if (last - first) * SECONDS >= max(shortest, LONG) else (since, end)
 
 
 def around(book, place, tools, reach=20):

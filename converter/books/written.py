@@ -16,6 +16,10 @@ def _chapters(chapters):
     return _sum(json.dumps(chapters).encode())
 
 
+def _times(chapters):
+    return _sum(json.dumps([start for start, _ in chapters]).encode())
+
+
 class WrittenStore:
     """Only has books that were edited. For the others, the file itself says what was written."""
 
@@ -30,7 +34,7 @@ class WrittenStore:
         """What this book has now is in the converted file."""
         key, before = EditStore.key(book), book.original_tags()
         entry = {"size": book.size, "target": str(target), "cover": book.new_cover and _sum(book.new_cover),
-                 "chapters": _chapters(book.chapters),
+                 "chapters": _chapters(book.chapters), "times": _times(book.chapters),
                  "set": {name: values for name, values in book.tags.items() if before.get(name) != values},
                  "removed": [name for name in before if name not in book.tags]} if book.is_edited() else None
         if entry is not None and book.new_cover == b"":
@@ -60,6 +64,17 @@ class WrittenStore:
         temporary = self.file.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.books, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, self.file)
+
+    def same_times(self, book, target):
+        """Whether the converted file surely has the chapters at the same times as the book has them now."""
+        entry = self.books.get(EditStore.key(book))
+        if not entry:           # it was converted without edits
+            return _times(book.chapters) == _times(book.file_chapters)
+        try:
+            return (entry["size"] == book.size and os.path.normcase(entry["target"]) == os.path.normcase(target)
+                    and (entry["chapters"] == _chapters(book.chapters) or entry.get("times") == _times(book.chapters)))
+        except (AttributeError, KeyError, TypeError):
+            return False
 
     def of(self, book, target):
         """The tags, cover and chapters that the converted file has, as in Row.edits(), or None."""

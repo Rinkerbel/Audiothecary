@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from math import log
 from statistics import median
 
-SHORTEST = 0.7          # seconds. A pause between chapters is hardly ever shorter
+from converter.audio.pauses import LONG
+
+SHORTEST = LONG         # seconds, of a pause between chapters
 CANDIDATES = 120        # for one chapter, the longest ones
 CHANGE = 0.35           # what a change of the distance costs, and for every time it is ten times as large
 NOTHING = 0.6           # what a chapter without a pause costs
