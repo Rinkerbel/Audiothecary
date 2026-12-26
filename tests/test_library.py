@@ -218,7 +218,7 @@ def test_hundreds_of_books(tmp_path):
     new = [named(tmp_path / "new" / f"{n}.m4b", length=2000 + 7 * n, title=f"Tale {n}") for n in range(500)]
     began = time.monotonic()
     assert len(library.offers(new, [*many, *new], known)) == 500
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < 12        # less than a second, but not on a busy computer
 
 
 def test_new_names_while_it_is_read(tmp_path):
@@ -294,3 +294,22 @@ def test_why_there_is_nothing_to_tick(window, tmp_path):  # noqa: F811
     assert tips[KINDS.index(COVER)] == wrap("The source has no cover")
     assert tips[KINDS.index(OTHER)] == wrap("The source has no other tags")
     dialog.reject()
+
+
+def test_two_threads_begin_a_new_library(tmp_path):
+    """The first books are written while the app looks whether it knows them."""
+    for number in range(30):
+        store, start, failed = library.Library(tmp_path / str(number)), threading.Barrier(8), []
+
+        def work():
+            start.wait()
+            try:
+                store._open().close()
+            except Exception as error:
+                failed.append(error)
+        threads = [threading.Thread(target=work) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert not failed

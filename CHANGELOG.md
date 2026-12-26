@@ -2,7 +2,28 @@
 
 The text under a version becomes the text of its release on GitHub.
 
-## 1.7
+## 1.7.1
+
+The first public version, and the first one called Audiothecary.
+
+**Which file you need**
+
+- **Windows:** `Audiothecary.exe`. There is nothing to install. Windows may warn you, because the file is not signed. Choose
+  **More info** and then **Run anyway**.
+- **Linux:** `audiothecary`, for Ubuntu 24.04 or a system that is as new (glibc 2.38). Make it executable first.
+- **Online lookup:** `lookup-sources.zip`. Unpack it into the folder that **Open sources folder** opens.
+- The other files are licenses and the source of FFmpeg and Opus. You do not need them to use the app.
+
+**The most important in short**
+
+- A library view with your books in groups by series, author, narrator or genre, beside the table.
+- A chapter editor with a player, pauses that chapters snap to, and the words of the reader.
+- Chapters that are found by listening, on your own computer or online, in 24 languages.
+- Checks for a whole library, and one button that prepares a whole series.
+- Tags from file names, more sites for the online lookup, and names for files and folders made from the tags.
+- AAC beside Opus, undo and redo for everything, and a new look.
+
+**The app**
 
 The first public version, and the first one called Audiothecary.
 

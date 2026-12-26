@@ -548,7 +548,7 @@ class Library:
         self.pictures = pictures or Pictures(folder)
         self.pictures.users.append(self._used)
         self.lock = threading.RLock()       # for what is in memory
-        self.writing = threading.Lock()
+        self.writing, self.preparing = threading.Lock(), threading.Lock()
         self.waiting, self.expected = [], {}
         self.loaded = {}                    # (place, digest): Known, so that thousands are only read once
         self.loading, self.tidy = threading.Lock(), False
@@ -556,21 +556,22 @@ class Library:
     def _open(self, wait=10):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         base = sqlite3.connect(self.file, timeout=wait)
-        base.execute("create table if not exists books (place text primary key, duration real, data text, cover blob)")
-        base.execute("create table if not exists seen (place text, digest text, data text, cover int, count int, size int, "
-                     "seen real, primary key (place, digest))")
-        base.execute("create table if not exists taken_out (size int primary key, names text)")
-        # cover_of says which picture a book has. The pictures are files, see pictures.py, and only older versions put them
-        # into covers, from where _tidy() takes them.
-        base.execute("create table if not exists covers (digest text primary key, data blob)")
-        base.execute("create table if not exists cover_of (place text primary key, digest text)")
-        # Other files with nothing more than what is known from the file "of".
-        base.execute("create table if not exists copies (place text primary key, size int, seen real, of text, digest text)")
-        if not any(name == "duration" for _, name, *_ in base.execute("pragma table_info(seen)")):
-            base.execute("alter table seen add column duration real")
-            base.execute("update seen set duration = json_extract(data, '$.duration')")
-            base.commit()
-        base.execute("create index if not exists seen_duration on seen (duration)")
+        with self.preparing:        # or two threads add the same column to a new file
+            base.execute("create table if not exists books (place text primary key, duration real, data text, cover blob)")
+            base.execute("create table if not exists seen (place text, digest text, data text, cover int, count int, size int, "
+                         "seen real, primary key (place, digest))")
+            base.execute("create table if not exists taken_out (size int primary key, names text)")
+            # cover_of says which picture a book has. The pictures are files, see pictures.py, and only older versions put them
+            # into covers, from where _tidy() takes them.
+            base.execute("create table if not exists covers (digest text primary key, data blob)")
+            base.execute("create table if not exists cover_of (place text primary key, digest text)")
+            # Other files with nothing more than what is known from the file "of".
+            base.execute("create table if not exists copies (place text primary key, size int, seen real, of text, digest text)")
+            if not any(name == "duration" for _, name, *_ in base.execute("pragma table_info(seen)")):
+                base.execute("alter table seen add column duration real")
+                base.execute("update seen set duration = json_extract(data, '$.duration')")
+                base.commit()
+            base.execute("create index if not exists seen_duration on seen (duration)")
         return base
 
     # ---- those that were edited
