@@ -1033,21 +1033,17 @@ def test_a_long_description_gets_more_width_below_the_table(books):
     assert describe(books, row, "Short.") == [facts, short]
 
 
-def test_a_long_description_gets_height_from_the_cover(books):
+def test_the_cover_beside_the_library_stays_large(books):
     info, row = books.info, books.rows[0]
     books.resize(1600, 900)
-    describe(books, row, "Short.")
-    high = info.cover.height()
-    describe(books, row, "A lamp that burns under water. " * 65)
-    assert 120 <= info.cover.height() < high
-    assert info.description.height() >= info.cover.height() - 6 or info.cover.height() == 120
-    describe(books, row, "Short.")
-    assert info.cover.height() == high
-    asked = []
-    info.cover_soon.timeout.connect(lambda: asked.append(1))
-    describe(books, row, "Short.")
-    assert len(asked) < 5       # it comes to rest
-    describe(books, row, "")
-    assert info.description.isHidden() and info.cover.height() >= high
-    describe(books, row, "Short.")
-    assert info.cover.height() == high
+    for text in ("Short.", "A lamp that burns under water. " * 400, ""):
+        describe(books, row, text)
+        assert info.cover.height() == info.cover.highest, text
+    describe(books, row, "A lamp that burns under water. " * 400)
+    assert info.description.height() >= 42
+    info.size_cover(100)
+    QApplication.processEvents()
+    assert info.cover.height() == 100
+    QTest.mouseDClick(info.splitter.handle(1), Qt.LeftButton)
+    QApplication.processEvents()
+    assert info.cover.height() == info.cover.highest

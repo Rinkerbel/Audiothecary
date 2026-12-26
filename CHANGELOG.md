@@ -20,9 +20,9 @@
 
 ### 🔧 Smaller changes
 
-- A long description gets more room in the details of a book. Below the table it is as wide as the other details allow,
-  and beside the library the cover gets smaller for it. Drag the line beside or above the description for another size,
-  and double-click that line to go back.
+- A long description gets more room in the details below the table: it is as wide as the other details allow. In the
+  library, the cover beside the list is as large as there is room for. Drag the line beside or above the description for
+  another size, and double-click that line to go back.
 - A description gets all the room in the table that the other columns do not need, and always enough for a few words.
   Columns that you made wider or narrower yourself keep their width. In the library it goes on over two or three lines.
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
