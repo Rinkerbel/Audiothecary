@@ -203,7 +203,7 @@ class _Task:
         self.pace_names = {None: pace_name}     # and that of the better model
         self.forecast = speed.Forecast()        # which this tells what happens. The window gives a better one
         self.without_card = False   # whether a graphics card was chosen and did not do it
-        self.shares = []            # (kind, how much work a book was as a part of the most), of those that were new
+        self.shares = []            # (kind, how much work a book was compared to what is usual), of those that were new
 
     @property
     def better(self):
@@ -379,7 +379,7 @@ class _Task:
         if self.cloud and self.cloud.pace.a_day:
             _save(_name(self.cloud.service, "a_day", self.cloud.model), str(self.cloud.pace.a_day))
         for kind, share in self.shares:
-            _save(f"shares_{kind}", speed.with_share(_saved(f"shares_{kind}"), share))
+            _save(f"needs_{kind}", speed.with_share(_saved(f"needs_{kind}"), share))
         read = self.forecast.reading
         if read.work >= 600:
             _save("pace_reading", f"{read.seconds / read.work * 3600:.1f}")
@@ -862,11 +862,11 @@ class ListenDialog(QDialog):
         for book, known, check in self._to_do():
             some = len(self._chapters_of(book))
             if check and self.checks == ONLY_NAMES:
-                most, shares, kind = some * self._work_of(listening.WITH_TITLE), [1], ""
+                usual, shares, kind = some * self._work_of(listening.WITH_TITLE), [1], ""
             else:
                 kind = "check" if check else "search" if self.way else "plain"
-                most, shares = (some if check else listening.expected(book.duration)[1]), speed.shares_of(_saved(f"shares_{kind}"), kind)
-            plans.append(speed.Plan(book, 0 if known else book.duration, most, shares, kind))
+                usual, shares = (some if check else speed.usual_work(book.duration)), speed.shares_of(_saved(f"needs_{kind}"), kind)
+            plans.append(speed.Plan(book, 0 if known else book.duration, usual, shares, kind))
         return plans
 
     def _work_of(self, length):
@@ -897,9 +897,9 @@ class ListenDialog(QDialog):
                 "Usually a few minutes" if self.service.base else "Not known for this address"
         (usual, slow, about), (reading, measured), low, high = each, self._reading(), 0, 0
         for plan in self._plans():
-            low += plan.to_read / 3600 * reading + usual.seconds(speed.usually(plan.most, plan.shares), speed.SMALL_STEPS)
+            low += plan.to_read / 3600 * reading + usual.seconds(speed.usually(plan.usual, plan.shares), speed.SMALL_STEPS)
             high += plan.to_read / 3600 * reading * (1.3 if measured else 3) + slow.seconds(
-                speed.seldom_more(plan.most, plan.shares), speed.SMALL_STEPS)
+                speed.seldom_more(plan.usual, plan.shares), speed.SMALL_STEPS)
         return low, high, about
 
     def _forecast(self):
@@ -999,7 +999,7 @@ class ListenDialog(QDialog):
             return
         service, model = self.service, self.model.currentText().strip()
         few, most = self._places()
-        usual = min(most, max(few, round(sum(speed.usually(plan.most, plan.shares) for plan in self._plans()))))
+        usual = min(most, max(few, round(sum(speed.usually(plan.usual, plan.shares) for plan in self._plans()))))
         if service.base or _number(_name(service, "own_price", model)) is not None:
             yield self._cost_fact(service, model, usual, most)
         sound, length = most * listening.CLIP, self._length()

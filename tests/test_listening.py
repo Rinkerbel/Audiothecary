@@ -1405,7 +1405,7 @@ def test_a_run_says_something_about_the_next_ones(listener, monkeypatch):
     listener.start()
     wait(lambda: not listener.work.busy, 20)
     assert listener.result() and speed.Speed.of(listen_dialog._saved("pace_small-q5_1"))
-    assert float(listen_dialog._saved("shares_search")) > 0
+    assert float(listen_dialog._saved("needs_search")) > 0
 
 
 def test_the_button_goes_to_the_models(listener, monkeypatch):
