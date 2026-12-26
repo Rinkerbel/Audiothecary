@@ -16,6 +16,10 @@
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
+- The first guess of how long listening takes is closer, and fits more kinds of computers. It now looks at the number of
+  cores of the processor, at how strong an NVIDIA card is, and at the length of the book. When one model was tested, the
+  guesses for the others follow from it better. Very long books got a guess that was too high.
+  ([`6d4ee7a`](https://github.com/Rinkerbel/Audiothecary/commit/6d4ee7a))
 
 ### 🐛 Fixes
 
