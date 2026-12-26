@@ -72,6 +72,7 @@ def several(processes, *given):
 
 
 def main(folder, result, *paths):
+    sys.setswitchinterval(0.001)       # as in the app
     tools, shelf = find_tools(), speech.Shelf(folder)
     data = Path(tempfile.mkdtemp(prefix="measure-"))
     settings.store = QSettings(str(data / "settings.ini"), QSettings.Format.IniFormat)
