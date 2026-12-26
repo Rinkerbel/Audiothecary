@@ -984,3 +984,13 @@ def test_a_description_has_several_lines(books):
     row.book.set("DESCRIPTION", "A lamp that burns under water. " * 40)
     below = place()
     assert below.left() == view._left() and below.height() == 2 * line and below.bottom() <= view.rect_of(row).bottom()
+
+
+def test_the_other_view_keeps_the_selection(books):
+    chosen = [books.rows[1], books.rows[3]]
+    books.table.select_rows(chosen)
+    for button in (books.as_table, books.as_series, books.as_table):
+        button.click()
+        QApplication.processEvents()
+        assert books.table.selected_rows() == chosen
+        assert books.selected_button.text() == "Convert selected (2)"

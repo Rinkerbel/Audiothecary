@@ -647,6 +647,7 @@ class Window(QMainWindow):
         rows = self.table.selected_rows()
         if rows and not (on and self.series.is_folded(rows[0])):
             self.show_row(rows[0])
+            self.table.select_rows(rows)        # show_row leaves only the first one
 
     def show_row(self, row):
         """Select a book and scroll to it, in the view that is shown."""

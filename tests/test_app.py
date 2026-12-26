@@ -1377,7 +1377,6 @@ def test_the_menu_works_on_the_selected_books(window, m4b, cover, tmp_path, monk
         assert asked == 2 * [[row.book for row in window.rows[:count]]]
         asked.clear()
     window.as_series.click()        # both views have the same menu
-    window.table.select_rows(window.rows[:2])
     entry("Convert").trigger()
     assert finish(window)[2] == "Ready" and {row.status for row in window.rows[:2]} == {"Done"}
 

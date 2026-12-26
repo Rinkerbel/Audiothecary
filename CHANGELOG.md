@@ -58,6 +58,7 @@
 
 ### 🐛 Fixes
 
+- Switching between the table and the library keeps all selected books selected, and no longer only the first one.
 - When chapters are found by listening, the first word of the story no longer ends up in the title of the chapter, as in
   The Pool of Tears "'Curiouser. A title with a quote in it, such as The Man Called "Fox", keeps both quotation marks.
   ([`11c8e6e`](https://github.com/Rinkerbel/Audiothecary/commit/11c8e6e))
