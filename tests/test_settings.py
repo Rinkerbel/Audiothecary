@@ -1,18 +1,20 @@
 """Tests for settings.ini, the sizes of the windows and what the main window shows."""
 
 import json
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from test_app import cell, drop, wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
-from converter.audio.engine import OpusSettings
+from converter.audio.engine import Book, OpusSettings
 from converter.books import settings
 from converter.books.fields import Field, default_columns, default_fields
 from converter.window import app
-from converter.window.table import make_column
+from converter.window.table import Row, make_column
 
 OPUS = {"container": "opus", "mode": "music", "bandwidth": "auto", "bitrate": 48, "vbr": "off",
         "complexity": 5, "frame_length": 2.5, "packet_loss": 3, "dtx": True,
@@ -124,14 +126,23 @@ def test_columns_fill_the_view(window, m4b):  # noqa: F811
 
 def test_sizes_are_remembered(window):  # noqa: F811
     window.resize(1700, 760)
-    window.info.splitter.setSizes([400, 300])
+    row = Row(Book(Path("C:/x/a.m4b"), duration=9, tags={"DESCRIPTION": ["Something long. " * 90]}))
+    window.model.add(row)
+    window.table.select_rows([row])
+    QApplication.processEvents()
+    handle = window.info.splitter.handle(1)
+    QTest.mousePress(handle, Qt.LeftButton)
+    handle.moveSplitter(700)
+    QTest.mouseRelease(handle, Qt.LeftButton)
     dividers = window.info.splitter.sizes()
     window.close()
     again = app.Window(window.store)
     assert (again.width(), again.height()) == (1700, 760)
     again.show()
+    again.model.add(row)
+    again.table.select_rows([row])
     QApplication.processEvents()
-    assert abs(again.info.splitter.sizes()[0] - dividers[0]) < 25
+    assert abs(again.info.splitter.sizes()[0] - dividers[0]) <= 2
     again.close()
     window.store.setValue("Window/main_position", [90000, 90000])   # that screen is gone
     lost = app.Window(window.store)

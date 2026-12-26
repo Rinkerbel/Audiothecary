@@ -3,7 +3,7 @@
 import math
 import re
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy,
@@ -100,6 +100,10 @@ class Value(QLineEdit):
         self.setPalette(palette)
         self.setTextMargins(-2, 0, 0, 0)
 
+    def needed(self):
+        """How wide it has to be to show all of the text."""
+        return self.fontMetrics().horizontalAdvance(self.full) + 6
+
     def show_text(self, text, tooltip=""):
         self.full = " ".join(text.split())
         self.tip = tooltip, text
@@ -190,6 +194,26 @@ class Description(QTextBrowser):
         palette.setColor(QPalette.Base, Qt.transparent)
         self.setPalette(palette)
         self.document().setDocumentMargin(2)
+
+    def height_for(self, width):
+        """How high all of the text is at this width. Room for the scroll bar is left out, because Qt only takes it away
+        once the text fits beside it."""
+        copy = self.document().clone(self)
+        copy.setTextWidth(width - self.verticalScrollBar().sizeHint().width())
+        height = math.ceil(copy.size().height())
+        copy.deleteLater()
+        return height
+
+    def width_for(self, height, least, most):
+        """The least width between these two at which the text needs no scroll bar, or most if there is none."""
+        if self.height_for(least) <= height:
+            return least
+        if self.height_for(most) > height:
+            return most
+        while most - least > 4:
+            middle = (least + most) // 2
+            least, most = (middle, most) if self.height_for(middle) > height else (least, middle)
+        return most
 
     def mouseDoubleClickEvent(self, event):
         self.edit.emit()
@@ -308,7 +332,10 @@ class TwoLines(Lines):
 
 
 class Handle(QSplitterHandle):
-    """Beside the list, it gives the description more room, or the cover. Without room for that, it does nothing."""
+    """Beside the list, it gives the description more room, or the cover. Without room for that, it does nothing.
+
+    A double click gives up what was chosen, and then the text says again how much room it gets.
+    """
 
     def __init__(self, orientation, parent, info):
         super().__init__(orientation, parent)
@@ -344,9 +371,16 @@ class Handle(QSplitterHandle):
             y, high, least, most = self.begin
             self.info.size_cover(round(min(max(high + event.globalPosition().y() - y, least), most)))
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.begin = None
+            self.info.fit_again()
+
     def mouseReleaseEvent(self, event):
         if not self.info.standing:
             super().mouseReleaseEvent(event)
+            if self.info.share:
+                widgets.save("Window/description_share", self.info.share)
         elif self.begin:
             self.begin = None
             self.look()
@@ -358,6 +392,12 @@ class Divided(QSplitter):
     def __init__(self, info):
         self.info = info
         super().__init__(Qt.Horizontal, childrenCollapsible=False)
+
+    def event(self, event):
+        done = super().event(event)
+        if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
+            self.info.fit_description()
+        return done
 
     def createHandle(self):
         return Handle(self.orientation(), self, self.info)
@@ -457,13 +497,13 @@ class BookInfo(QGroupBox):
         self.middle = middle
         middle.addStretch(1)        # all the room that is left goes here
         self.cover_height = 0       # what somebody chose beside the list, or 0
+        self.share = widgets.load("Window/description_share", 0)    # thousandths of the width below the list, in the same way
+        self.fitting, self.cover_soon = False, QTimer(self, singleShot=True, interval=0, timeout=self._fit_cover)
         self.splitter = Divided(self)
         self.splitter.setHandleWidth(25)    # room on both sides, which can be dragged as well
         self.splitter.addWidget(self.facts)
         self.splitter.addWidget(self.description)
-        self.splitter.setSizes([640, 360])
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 1)
+        self.splitter.splitterMoved.connect(self._moved)        # only by hand
         self.facts.setMinimumWidth(320)
         # The title has the whole width, and the description starts next to the details.
         self.right = right = QVBoxLayout()
@@ -523,12 +563,70 @@ class BookInfo(QGroupBox):
         self._show_names()
 
     def size_cover(self, height):
-        """Beside the list, a cover of this height if there is room, and the description gets the rest. 0 is as usual."""
+        """Beside the list, a cover of this height if there is room, and the description gets the rest. With 0, the text says
+        how high the cover is, see _fit_cover."""
         self.cover_height = height
         if self.standing:
             self.cover.setMaximumHeight(min(max(height, Cover.lowest), Cover.highest) if height else Cover.highest)
-        self.across.setStretch(0, 1000 if height else int(self.standing))
-        self.across.setStretch(1, 2 if self.standing and not height else 1)
+        self.across.setStretch(0, 1000 if self.standing else 0)
+        self.across.setStretch(1, 1)
+        self.fit_description()
+
+    LEAST_SHARE, MOST_COVER, LEAST_COVER = 1 / 3, 1 / 2, 120
+
+    def _moved(self, *_):
+        if not self.standing:
+            facts, text = self.splitter.sizes()
+            self.share = round(1000 * text / max(1, facts + text))
+
+    def fit_again(self):
+        if self.standing:
+            self.size_cover(0)
+            widgets.save("Window/cover_height", 0)
+        else:
+            self.share = 0
+            widgets.save("Window/description_share", 0)
+            self.fit_description()
+
+    def fit_description(self):
+        """A long description gets more room, unless somebody chose how much it has. Below the list, it can be so wide that
+        the other texts just fit, but for the file and the status, which can be endless. Beside the list, the cover gets
+        smaller for it."""
+        if self.fitting or self.is_collapsed or self.description.isHidden():
+            return
+        self.fitting = True
+        if self.standing:
+            self.cover_soon.start()
+        else:
+            room = sum(self.splitter.sizes())
+            least = round(room * self.share / 1000 if self.share else room * self.LEAST_SHARE)
+            most = least if self.share else max(least, room - self._needed_by_facts())
+            wide = self.description.width_for(self.description.height(), least, most) if most > least else least
+            if room and self.splitter.sizes()[1] != wide:
+                self.splitter.setSizes([room - wide, wide])
+        self.fitting = False
+
+    def _fit_cover(self):
+        """Once everything has its place, because until then one of the two can already have a new height and the other not yet.
+
+        The cover and the description share what the details leave. The text gets what it needs, and at most half of
+        that as long as the cover would get very small otherwise."""
+        if not self.standing or self.cover_height or self.is_collapsed or self.description.isHidden():
+            return
+        both = self.cover.height() + self.description.height()
+        needed = self.description.height_for(self.description.width())
+        high = min(max(both - needed, round(both * self.MOST_COVER), self.LEAST_COVER), Cover.highest)
+        if self.cover.maximumHeight() != high:
+            self.cover.setMaximumHeight(high)
+
+    def _needed_by_facts(self):
+        """How wide the details are when no text in the two columns is cut off."""
+        def wide(names):
+            shown = [name for name in names if self.captions[name].isVisibleTo(self)]
+            return max((self.captions[name].sizeHint().width() + 8 + self.values[name].needed() for name in shown), default=0)
+        # Both columns are as wide as each other.
+        return max(self.facts.minimumWidth(), self.facts.minimumSizeHint().width(),
+                   2 * max(wide(self.TAGS), wide(self.FILE)) + self.groups.spacing())
 
     def cover_room(self):
         """How many pixels lower and higher the cover can be, for the description below the handle."""
@@ -576,6 +674,7 @@ class BookInfo(QGroupBox):
             self.setMaximumHeight(self.minimumSizeHint().height())
         self.cover.fit()
         self.collapsed.emit(on)
+        self.fit_description()
 
     def _show_strip(self, chapters=None):
         """chapters are their lengths and names."""
@@ -666,6 +765,9 @@ class BookInfo(QGroupBox):
         self.description.setPlainText(description)
         self.description.setVisible(bool(description))
         self._size_facts()
+        if self.standing and not self.cover_height and not description:
+            self.size_cover(0)
+        self.fit_description()
 
     def show_cover(self, image, about):
         self.cover.show_picture(image)

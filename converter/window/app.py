@@ -602,7 +602,6 @@ class Window(QMainWindow):
         self.start_maximized = settings.restore_place(self)
         self.info_height = self.store.value("Window/book_height", 250, int)
         self.books.setSizes([max(200, self.height() - self.info_height - 200), self.info_height])
-        self.info.splitter.setSizes(settings.numbers("book_dividers", 2) or [640, 360])
         self.info.collapsed.connect(self._collapsed)
         if self.store.value("Window/book_collapsed", False, bool):
             self.info.collapse(True)
@@ -619,7 +618,7 @@ class Window(QMainWindow):
         self.store.setValue("Window/view", "series" if on else "table")
         if on:
             self.info_height = self.info.open_height if self.info.is_collapsed else self.info.height()
-            self.info_dividers, self.info_closed = self.info.splitter.sizes(), self.info.is_collapsed
+            self.info_closed = self.info.is_collapsed
             if self.info_closed:
                 self.changing_view = True       # it is only open while this view is shown
                 self.info.collapse(False)
@@ -638,10 +637,8 @@ class Window(QMainWindow):
         self.books.setSizes([max(1, whole - info), info])
         if on:
             self.info.splitter.setSizes([700, 300])
-        else:
-            self.info.splitter.setSizes(self.info_dividers)
-            if self.info_closed:
-                self.info.collapse(True)
+        elif self.info_closed:
+            self.info.collapse(True)
         if focused:
             self.lists.currentWidget().setFocus()
         rows = self.table.selected_rows()
@@ -3470,9 +3467,6 @@ class Window(QMainWindow):
         self.store.setValue("Window/book_height", self.info_height if self.info.is_collapsed or standing
                             else self.info.height())
         self.store.setValue("Window/book_width", self.info.width() if standing else self.info_width)
-        if not self.info.is_collapsed:
-            self.store.setValue("Window/book_dividers", self.info_dividers if standing
-                                else self.info.splitter.sizes())
         self.store.setValue("Window/log_height", self.log_panel.height()
                             if self.log_button.isChecked() else self.log_height)
         if self.running:

@@ -994,3 +994,60 @@ def test_the_other_view_keeps_the_selection(books):
         QApplication.processEvents()
         assert books.table.selected_rows() == chosen
         assert books.selected_button.text() == "Convert selected (2)"
+
+
+def describe(window, row, text):
+    row.book.set("DESCRIPTION", text)
+    window.table.select_rows([row])
+    window._show_details()
+    for _ in range(9):
+        QApplication.processEvents()
+    return window.info.splitter.sizes()
+
+
+def test_a_long_description_gets_more_width_below_the_table(books):
+    info, row = books.info, books.rows[0]
+    books.as_table.click()
+    books.resize(1900, 900)
+    facts, short = describe(books, row, "Short.")
+    room = facts + short
+    assert abs(short - room / 3) <= 1
+    wide = describe(books, row, "A lamp that burns under water. " * 65)[1]
+    assert short < wide < describe(books, row, "A lamp that burns under water. " * 400)[1]
+    for value in (*info.TAGS, *info.FILE):      # and no other text is cut off for it
+        assert info.values[value].text() == info.values[value].full != ""
+    describe(books, row, "A lamp that burns under water. " * 65)
+    assert info.description.verticalScrollBar().maximum() == 0
+    handle = info.splitter.handle(1)
+    QTest.mousePress(handle, Qt.LeftButton)
+    handle.moveSplitter(900)
+    QTest.mouseRelease(handle, Qt.LeftButton)
+    chosen = info.splitter.sizes()
+    assert chosen[1] != wide and describe(books, row, "Short.") == chosen
+    books.as_series.click()
+    books.as_table.click()
+    QApplication.processEvents()
+    assert abs(info.splitter.sizes()[1] - chosen[1]) <= 1
+    assert books.store.value("Window/description_share", 0, int) == info.share > 0
+    QTest.mouseDClick(handle, Qt.LeftButton)
+    assert describe(books, row, "Short.") == [facts, short]
+
+
+def test_a_long_description_gets_height_from_the_cover(books):
+    info, row = books.info, books.rows[0]
+    books.resize(1600, 900)
+    describe(books, row, "Short.")
+    high = info.cover.height()
+    describe(books, row, "A lamp that burns under water. " * 65)
+    assert 120 <= info.cover.height() < high
+    assert info.description.height() >= info.cover.height() - 6 or info.cover.height() == 120
+    describe(books, row, "Short.")
+    assert info.cover.height() == high
+    asked = []
+    info.cover_soon.timeout.connect(lambda: asked.append(1))
+    describe(books, row, "Short.")
+    assert len(asked) < 5       # it comes to rest
+    describe(books, row, "")
+    assert info.description.isHidden() and info.cover.height() >= high
+    describe(books, row, "Short.")
+    assert info.cover.height() == high
