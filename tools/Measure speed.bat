@@ -108,7 +108,7 @@ $name = ("$($result.processor.name)" -replace '\(R\)|\(TM\)|CPU|Processor|with .
 if (-not $name) { $name = 'computer' }
 $target = Join-Path $here "speed-$name.json"
 function Save {
-    $text = $script:result | ConvertTo-Json -Depth 8
+    $text = $script:result | ConvertTo-Json -Depth 8 -Compress
     try { [IO.File]::WriteAllText($script:target, $text) }
     catch {
         $script:target = Join-Path ([Environment]::GetFolderPath('Desktop')) "speed-$name.json"
@@ -208,8 +208,15 @@ function Run($exe, $given, $wait, $variables = @{}) {
 }
 # Lines that say what does the work, and what it took. Nothing of the paths on this computer goes into the result.
 function Facts-In($said) {
-    @($said -split "`r?`n" | Where-Object { $_ -match 'timings:|time =|system_info|ggml_vulkan: \d|ggml_cuda|using \w+ backend|using device|Device \d|CUDA|backend from|ASSERT|error|failed' } |
-        ForEach-Object { ($_ -replace '[A-Za-z]:[\\/].*[\\/]', '').Trim() } | Select-Object -Unique -First 40)
+    $found = [ordered]@{}
+    foreach ($line in $said -split "`r?`n") {
+        if ($line -notmatch 'time =|system_info|ggml_vulkan: \d|ggml_cuda|using \w+ backend|using device|Device \d|CUDA|backend from|ASSERT|error|failed') { continue }
+        $line = ($line -replace '[A-Za-z]:[\\/].*[\\/]', '').Trim()
+        # Parakeet says its times after every piece, and only the last ones are for all of them.
+        $key = if ($line -match '^(.*?time) =') { $Matches[1] -replace '\s+', ' ' } else { $line }
+        $found[$key] = $line
+    }
+    @($found.Values | Select-Object -First 40)
 }
 function Step($exe, $where, $model, $threads, $length, $places, $wait, $variables = @{}) {
     $m = $models[$model]
@@ -235,7 +242,7 @@ function Step($exe, $where, $model, $threads, $length, $places, $wait, $variable
     $script:result.steps += $step
     Save
     $worked = $got.ended -and $got.code -eq 0
-    Say ('  {0}, {1}, {2} threads, {3} x {4} s: {5}' -f $where, $model, $threads, $places, $length, $(if ($worked) { "$($got.seconds) s" } elseif ($got.ended) { "failed, $($step.code)" } else { 'too slow, stopped' }))
+    Say ('  [{6:0} min] {0}, {1}, {2} at once, {3} x {4} s: {5}' -f $where, $model, $threads, $places, $length, $(if ($worked) { "$($got.seconds) s" } elseif ($got.ended) { "failed, $($step.code)" } else { 'too slow, stopped' }), $clock.Elapsed.TotalMinutes)
     if ($got.code -eq -1073741515) { Say '  It needs the Microsoft Visual C++ Redistributable: https://aka.ms/vs/17/release/vc_redist.x64.exe'; Say '  Please install that and start this file again.' }
     if ($worked) { $got.seconds } else { $null }
 }
@@ -286,6 +293,7 @@ if (Test-Path $bench) {
 # ---- the graphics cards
 
 function Card-Steps($exe, $where, $variables) {
+    Say '  The first start prepares the card.'
     $null = Step $exe $where 'base' 4 8 1 180 $variables       # the first start prepares the card, which takes longer
     $quick = $true
     foreach ($model in 'base', 'small', 'parakeet', 'turbo') {
@@ -324,7 +332,12 @@ if (Test-Path "$env:SystemRoot\System32\vulkan-1.dll") {
 if ($nvidia) {
     Say ''
     Say 'Measuring the NVIDIA card with CUDA.'
-    $cuda = Get-Program 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip' 'program-gpu' '34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039' 671
+    $cuda = Get-Program 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip' 'program-gpu' '34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039' 702
+    # Not every copy of it has the program for Parakeet. It is the same as in the one for the processor.
+    if ($cuda -and -not (Test-Path (Join-Path (Split-Path $cuda) 'parakeet-cli.exe'))) {
+        $other = Get-Program 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' 'program-parakeet' 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b' 9 'parakeet-cli.exe'
+        if ($other) { foreach ($file in 'parakeet.dll', 'parakeet-cli.exe') { Copy-Item (Join-Path (Split-Path $other) $file) (Split-Path $cuda) } }
+    }
     if ($cuda -and (Get-Model 'base')) { Card-Steps $cuda 'cuda' @{} }
 }
 $result.minutes = [math]::Round($clock.Elapsed.TotalMinutes, 1)
