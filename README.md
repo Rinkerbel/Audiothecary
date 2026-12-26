@@ -4,7 +4,7 @@ Audiothecary converts audiobooks to small files, and puts their tags, covers and
 
 **[Download](../../releases/latest)** · **[Wiki](../../wiki)** · **[What is new](CHANGELOG.md)**
 
-![Short moving pictures of the app: a cover is found, a chapter snaps to a pause, typing errors are fixed and books get smaller](docs/eye-catcher.webp)
+![Short moving pictures of the app: a cover is found, a chapter snaps to a pause, typing errors are fixed and books get smaller](docs/eye-catcher-small.webp)
 
 ## What it does
 
