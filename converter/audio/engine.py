@@ -7,6 +7,7 @@ compared with its original before it gets its final name.
 
 import base64
 import copy
+import ctypes
 import errno
 import itertools
 import json
@@ -1970,6 +1971,27 @@ def processors():
     """How many processors this app may use. That many processes at the same time are the fastest."""
     count = getattr(os, "process_cpu_count", os.cpu_count)      # new in Python 3.13
     return count() or 1
+
+
+@lru_cache(1)
+def cores():
+    """How many cores the processor has. Many can do two things each, which helps less than another core."""
+    found = 0
+    try:
+        if sys.platform == "win32":
+            size = ctypes.c_uint32()
+            tell = ctypes.windll.kernel32.GetLogicalProcessorInformation
+            tell(None, ctypes.byref(size))
+            said = (ctypes.c_uint64 * (size.value // 8))()
+            if tell(said, ctypes.byref(size)):
+                # Four numbers for each thing that it knows: which processors, what kind, and more about it. 0 is a core.
+                found = sum(kind & 0xFFFFFFFF == 0 for kind in said[1::4])
+        else:
+            found = len({(path.read_text(), path.with_name("physical_package_id").read_text())
+                         for path in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/topology/core_id")})
+    except (OSError, AttributeError):
+        pass
+    return min(found, processors()) or processors()
 
 
 def count_parts(seconds, processes):
