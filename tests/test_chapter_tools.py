@@ -89,8 +89,8 @@ def test_music_that_fades_is_no_pause():
 
 
 def test_a_pause_stays_long_enough_for_a_chapter():
-    fades = [12.0] * 25 + [12 + 90 * n / 100 for n in range(100)]           # only half a second of it is really quiet
-    assert pauses._without_fading(fades, 0, 125, 100, 0.4) == (0, 125)
+    fades = [12.0] * 15 + [12 + 2 * n for n in range(100)]                 # only a third of a second of it is really quiet
+    assert pauses._without_fading(fades, 0, 115, 100, 0.4) == (0, 115)
     breath = [12.0] * 100 + [60.0] * 40
     assert pauses._without_fading(breath, 0, 140, 100, 0.4) == (0, 140)
     music = [12.0] * 100 + [60.0] * 80
