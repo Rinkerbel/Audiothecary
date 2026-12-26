@@ -24,7 +24,7 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     shown.new_step()
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
         now[0] += 0.5
-        shown.said(0, "", mark, text, 8)
+        shown.said(0, "", mark, text, 8, shown.begins_chapter(0, mark, text))
     shown._show()
     _, speed, sound, chapters = shown.facts()
     assert (speed.value, sound.value, sound.more) == ("16 times", "32 s", "in 4 places, 8 words")
@@ -55,7 +55,7 @@ def test_every_book_has_its_own_chapters(window):  # noqa: F811
     shown = Live()
     for row, name in enumerate(("One", "Two")):
         for number in (1, 2, 3):
-            shown.said(row, name, number * 100, f"Chapter {number}.", 8)
+            shown.said(row, name, number * 100, f"Chapter {number}.", 8, shown.begins_chapter(row, number * 100, f"Chapter {number}."))
     shown._show()
     assert shown.facts()[3].value == "3" and [lines(shown)[0], lines(shown)[4]] == ["One", "Two"]
     shown.end()
@@ -99,3 +99,17 @@ def test_every_piece_is_told_once(tmp_path, fake):  # noqa: F811
     spots = [listening.Spot(at, at) for at in (0, 10, 22)]
     said = engine.hear(book, spots, TOOLS)
     assert told == [(spot, text.strip()) for spot, text in zip(spots, said)]
+
+
+def test_a_long_list_of_names_does_not_take_long():
+    """While the chapters of a book are checked, every piece is compared with all of its names."""
+    names = [f"Chapter {number}: The Very Long and Winding Road to the Old Harbour Town" for number in range(1, 80)]
+    compared, real = [], listening.SequenceMatcher.ratio
+    try:
+        listening.SequenceMatcher.ratio = lambda self: compared.append(1) or real(self)
+        found = listening.Names(names)
+        assert found.find("The old man went to the river and saw a boat. He went home, and it was late in the day") is None
+        assert found.find("Chapter 7. The very long and winding road to the old harbour town. He").number == 7
+    finally:
+        listening.SequenceMatcher.ratio = real
+    assert len(compared) < 500

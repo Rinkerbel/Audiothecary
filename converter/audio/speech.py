@@ -49,6 +49,7 @@ _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en
 # Its times are a little early, up to QUIET seconds, and those of medium are late. The first word, and one after a pause,
 # begins at the quietest moment in between.
 QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
+BEFORE_WORD = 0.02          # seconds of a pause that count as the word after it, because many begin softly
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
 _VULKAN = "ggml-vulkan.dll"
@@ -166,6 +167,8 @@ def _begun(words, sound, late=0):
             start = max(found[-1][0], start_of(samples, start, start - begins, until, before, word))
         else:
             start = _quietest(samples, start - 0.02, start + QUIET + 0.02, start)
+            # Whisper's time is often where the word before it ends, but the word begins at the end of the pause.
+            start = max([start, *(last - BEFORE_WORD for first, last in quiet if first <= start < last < end - 0.05)])
         found.append((round(start, 3), max(end, start), word))
     # Two words at one moment: the first got the place where it ends, so it begins at a quiet moment before that.
     for number in range(len(found) - 1, 0, -1):

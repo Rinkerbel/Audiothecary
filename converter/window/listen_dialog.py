@@ -390,7 +390,7 @@ class ListenDialog(QDialog):
     heard in this book before, for the next time that this window opens. chapters are those that the book has now."""
 
     stage = Signal(str, float)
-    one_heard = Signal(int, float, str, float)       # which book, where, what was heard, seconds of sound
+    one_heard = Signal(int, float, str, float, bool)     # which book, where, what was heard, seconds of sound, begins a chapter
     FOR_ONE = True              # whether it is about one book, that somebody can listen to
     HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
@@ -1348,12 +1348,12 @@ class ListenDialog(QDialog):
     def _hearer(self, stopped, row=0):
         def heard(spot, text):
             if not stopped.is_set():
-                self.one_heard.emit(row, spot.mark, text, spot.length)
+                self.one_heard.emit(row, spot.mark, text, spot.length, self.live.begins_chapter(row, spot.mark, text))
         return heard
 
-    def _show_said(self, row, mark, text, length):
+    def _show_said(self, row, mark, text, length, is_chapter):
         if self.work.busy:
-            self.live.said(row, self._name_of(row), mark, text, length)
+            self.live.said(row, self._name_of(row), mark, text, length, is_chapter)
 
     @staticmethod
     def _name_of(row):

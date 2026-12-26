@@ -521,6 +521,18 @@ def test_a_word_after_a_pause(tmp_path, monkeypatch):
     assert speech._quiet(hum) == [(0.8, 1.1)] and not speech._quiet([]) and 1.07 <= found[1][0] <= 1.1
 
 
+@pytest.mark.parametrize("told_at", [0.75, 0.8, 0.95])
+def test_a_word_waits_for_the_end_of_a_short_pause(tmp_path, told_at):
+    """Whisper often says that a word begins where the one before it ends. Until it is said, the other one stays marked."""
+    hum = [0 if 0.8 <= n / 16000 < 1.1 else round(9000 * math.sin(n / 9)) for n in range(32000)]
+    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
+    found = speech._begun([(0.5, told_at, "one"), (told_at, 1.4, "two"), (1.4, 1.6, "three")], tmp_path / "a.wav")
+    assert found[1][0] == pytest.approx(1.08, abs=0.021) and found[2][0] == pytest.approx(1.4, abs=0.1)
+    # But not if the word itself is over by then, because then the silence is in it or after it.
+    found = speech._begun([(0.5, 0.7, "one"), (0.7, 1, "two"), (1.1, 1.6, "three")], tmp_path / "a.wav")
+    assert found[1][0] < 0.85
+
+
 def test_words_without_spaces():
     assert [word for *_, word in speech._words_of(told(("狼", 50), ("と", 80), ("香辛料", 150), ("。", 160)))] == [
         "狼", "と", "香辛料。"]

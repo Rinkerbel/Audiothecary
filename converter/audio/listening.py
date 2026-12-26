@@ -394,8 +394,13 @@ def _bare(text):
     return re.findall(r"\w+", text.lower().replace("'", "").replace("’", ""))
 
 
-def _likeness(one, other):
-    return SequenceMatcher(None, " ".join(one), " ".join(other), autojunk=False).ratio()
+def _likeness(matcher, title, least):
+    """How much this title is like the text of the matcher, or 0 if that is less than least. Most titles are nothing like it, and
+    that shows from the letters alone. A real comparison takes much longer."""
+    matcher.set_seq1(title)
+    if matcher.real_quick_ratio() < least or matcher.quick_ratio() < least:
+        return 0
+    return matcher.ratio()
 
 
 class Names:
@@ -424,16 +429,21 @@ class Names:
         sentences = [part for part in sentences if part][:5]
         spoken = _bare(text)
         head = self.words.heading(text)
-        best, place = 0, None
+        best, place, matchers = 0, None, {}
+
+        def matcher(words):
+            if (part := " ".join(words)) not in matchers:
+                matchers[part] = SequenceMatcher(None, "", part, autojunk=False)
+            return matchers[part]
         for number, title in enumerate(self.titles):
             if not title:
                 continue
             # A short title must be a sentence of its own, because its words can also begin an ordinary one.
             tries = sentences if len(title) < 3 else [*sentences, *(
                 spoken[first:first + len(title)] for first in range(min(8, len(spoken))))]
-            alike = max((_likeness(title, part) for part in tries), default=0)
-            if head and head.number and self.numbers.get(head.number) == number:
-                alike += 0.2
+            more = 0.2 if head and head.number and self.numbers.get(head.number) == number else 0
+            least = max(ALIKE, best) - more - 0.001
+            alike = max((_likeness(matcher(part), " ".join(title), least) for part in tries), default=0) + more
             if alike > best:
                 best, place = alike, number
         if place is not None and best >= ALIKE:

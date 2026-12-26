@@ -101,6 +101,7 @@ The text under a version becomes the text of its release on GitHub.
 - **The words of the reader are below the player,** and scroll along while it plays, until you scroll
   away. **Back to the player** then brings you back. Select some of them to use them as the
   name of the chapter. The chapters stand between the words, where you can drag them too.
+  The word that is said is marked, and stays marked during a short pause until the next one begins.
 - **+ 30s more** and **+ 30s before** listen to more of the words, from any place in the book.
   With the right mouse button on the words, you can transcribe a part again, also with another model, or clear the transcript.
   It listens to whole sentences and only replaces the words that you selected. The line at the bottom shows how far it is.
@@ -175,7 +176,8 @@ The text under a version becomes the text of its release on GitHub.
 - **If you stop halfway, the chapters that were found until then can be used,** for one book and for several.
 - **After listening to several books, there is a list of the places to look at.** A double click opens that chapter in the chapter
   editor. A title that was left out, or that may be the first sentence of the chapter, is now in it too.
-- The window no longer stands still at the end of a round, or after listening to a long book.
+- The window no longer stands still at the end of a round, after listening to a long book, or at the start of checking the chapters
+  that a book has.
 - **Start** stays grey if the chosen model does not know the language of the book.
 - **While it listens, you see what the model hears,** piece by piece, with the chapters in colour. Above it are how many times
   quicker than playing it goes, how much sound and how many words were heard, and how many chapters it has so far.
