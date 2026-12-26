@@ -235,7 +235,7 @@ class Watch:
 
     def __init__(self):
         self.free, self.most, self.clocks, self.heat, self.card = [free_memory()], 0, [], 0, []
-        self.swapped, self.card_said = number(r"pswpout (\d+)", read("/proc/vmstat")), 0
+        self.swapped, self.card_said = number(r"pswpout (\d+)", read("/proc/vmstat")), -9
 
     def look(self, pid):
         self.free.append(free_memory())
@@ -260,7 +260,7 @@ class Watch:
         swapped = (number(r"pswpout (\d+)", read("/proc/vmstat")) - self.swapped) * 4 >> 10
         return {"free_before": self.free[0], "free_least": min(self.free), "used_most": self.most, "swapped_out": swapped,
                 "mhz_first": round(sum(first) / third) if first else 0, "mhz_last": round(sum(last) / third) if last else 0,
-                "hottest": self.heat, "card": max(filter(None, self.card), default="")}
+                "hottest": self.heat, "card": max(self.card, key=lambda said: number(r"^(\d+)", said), default="")}
 
 
 def card_state():
@@ -328,7 +328,7 @@ def step(program, where, model, threads, length, places, wait, variables={}):
         command += ["-f", str(sound) + ".wav", *([] if parakeet else ["-of", sound])]
     if not parakeet:
         command += ["-ojf", "-dtw", MODELS[model][5], "-nfa"]
-    text = "  [{} of about {}] {} on {}, {} thread{}, {} x {} s of speech:".format(
+    text = "  [{} of about {}] {} on {}, {} thread{}, {} x {} s:".format(
         steps_done, max(steps_done, steps_planned), model.capitalize(), spoken(where),
         threads, "" if threads == 1 else "s", places, length)
     seconds, code, said, watch = run(command, wait, variables, text)
@@ -455,8 +455,7 @@ def main():
     look()
     about = result["processor"]
     short = re.sub(r"[^A-Za-z0-9]+", "-", re.sub(r"\(R\)|\(TM\)|CPU|Processor|with .*|@.*", "", about["name"])).strip("-")
-    # The last part keeps two results of the same processor apart.
-    target = HERE / "speed-{}-{:04x}.json".format(short or "computer", random.randrange(1 << 16))
+    target = HERE / "unfinished-{}.json".format(short or "computer")       # until everything is measured
     save()
     print("  {}, {} cores, {} threads, {} GB of memory".format(about["name"], about["cores"], about["threads"], result["memory"]["gb"]))
     print("  {}, glibc {}".format(result["system"], result["glibc"]))
@@ -491,6 +490,7 @@ def main():
     several = len({some for some in (1, 2, 4, 6, 8, about["cores"], 16, threads - 1, threads) if 0 < some <= threads})
     steps_planned = 4 + 3 * (3 + several) + 1 + (13 if result["cards"] else 1)
     print("\nMeasuring the processor. Please do not use the computer meanwhile.")
+    print("  12 x 8 s means that it listens to 12 pieces of 8 seconds.")
     on_processor(program)
     on_cards(program)
     result["complete"] = True
@@ -509,4 +509,9 @@ if __name__ == "__main__":
     result["minutes"] = round((time.monotonic() - began) / 60, 1)
     if target:
         save()
+        if result.get("complete"):
+            # The last part keeps two results of the same processor apart.
+            final = target.with_name("{}-{:04x}.json".format(target.stem.replace("unfinished", "speed", 1), random.randrange(1 << 16)))
+            os.replace(str(target), str(final))
+            target = final
         print("\n{} Please send this file back:\n  {}".format("Done." if result.get("complete") else "It did not get to the end.", target))

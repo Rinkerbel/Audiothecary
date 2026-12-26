@@ -119,14 +119,12 @@ if ($result.battery -eq 'on battery') {
 }
 $name = ("$($result.processor.name)" -replace '\(R\)|\(TM\)|CPU|Processor|with .*', '' -replace '@.*', '' -replace '[^A-Za-z0-9]+', '-').Trim('-')
 if (-not $name) { $name = 'computer' }
-# The last part keeps two results of the same processor apart.
-$name = '{0}-{1:x4}' -f $name, (Get-Random -Maximum 65536)
-$target = Join-Path $here "speed-$name.json"
+$target = Join-Path $here "unfinished-$name.json"        # until everything is measured
 function Save {
     $text = $script:result | ConvertTo-Json -Depth 8 -Compress
     try { [IO.File]::WriteAllText($script:target, $text) }
     catch {
-        $script:target = Join-Path ([Environment]::GetFolderPath('Desktop')) "speed-$name.json"
+        $script:target = Join-Path ([Environment]::GetFolderPath('Desktop')) (Split-Path -Leaf $script:target)
         [IO.File]::WriteAllText($script:target, $text)
     }
 }
@@ -238,7 +236,7 @@ function Run($exe, $given, $wait, $variables, $text) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     foreach ($key in $variables.Keys) { $start.EnvironmentVariables[$key] = $variables[$key] }
-    $free = Free; $least = $free; $most = 0; $clocks = @(); $card = ''; $looked = 0.0
+    $free = Free; $least = $free; $most = 0; $clocks = @(); $card = ''; $looked = -3.0
     $swapped = Pages-Out
     $began = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($start)
@@ -255,7 +253,7 @@ function Run($exe, $given, $wait, $variables, $text) {
                 $looked = $began.Elapsed.TotalSeconds
                 $clocks += Clock-Now
                 $now = Card-Now
-                if ($now -gt $card) { $card = $now }
+                if ([double]('0' + ($now -split ',')[0]) -gt [double]('0' + ($card -split ',')[0])) { $card = $now }
             }
         }
         $ended = $process.HasExited
@@ -287,7 +285,7 @@ function Facts-In($said) {
 function Spoken($name) {
     switch -Wildcard ($name) {
         'processor' { 'the processor' }
-        'vulkan all' { 'the graphics card' }
+        'vulkan all' { 'the graphics card'; break }
         'vulkan *' { "graphics card $($name.Substring(7)) with Vulkan" }
         'cuda' { 'the NVIDIA card with CUDA' }
         default { $name.Substring(0, 1).ToUpper() + $name.Substring(1) }
@@ -321,7 +319,7 @@ function Step($exe, $where, $model, $threads, $length, $places, $wait, $variable
     }
     if ($model -ne 'parakeet') { $given += " -ojf -dtw $($m[5]) -nfa" }
     $script:done++
-    $text = '  [{0} of about {1}] {2} on {3}, {4} thread{5}, {6} x {7} s of speech:' -f $done, [math]::Max($done, $planned), (Spoken $model), (Spoken $where), $threads, $(if ($threads -ne 1) { 's' }), $places, $length
+    $text = '  [{0} of about {1}] {2} on {3}, {4} thread{5}, {6} x {7} s:' -f $done, [math]::Max($done, $planned), (Spoken $model), (Spoken $where), $threads, $(if ($threads -ne 1) { 's' }), $places, $length
     $got = Run $exe $given $wait $variables $text
     $worked = $got.ended -and $got.code -eq 0
     $memory = if (-not $worked -and $got.said -match '(?i)out ?of ?(device|host)? ?memory|failed to allocate|bad_alloc|unable to allocate|not enough memory') { 'ran out of memory' }
@@ -344,6 +342,7 @@ $planned = 4 + 3 * (3 + $several.Count) + 1 + 13 + $(if ($nvidia) { 12 } else { 
 $each = 0.0         # seconds for the work 1, as far as it is known
 Say ''
 Say 'Measuring the processor. Please do not use the computer meanwhile.'
+Say '  12 x 8 s means that it listens to 12 pieces of 8 seconds.'
 $models.Keys | ForEach-Object { $_ } | ForEach-Object {
     $model = $_
     $effort = $models[$model][4]
@@ -437,6 +436,10 @@ if ($nvidia) {
 $result.minutes = [math]::Round($clock.Elapsed.TotalMinutes, 1)
 $result.complete = $true
 Save
+# The last part keeps two results of the same processor apart.
+$final = Join-Path (Split-Path $target) ('speed-{0}-{1:x4}.json' -f $name, (Get-Random -Maximum 65536))
+Move-Item $target $final
+$target = $final
 try { Remove-Item $work -Recurse -Force } catch { Say "You can delete the folder $work." }
 Say ''
 Say 'Done. Please send this file back:'
