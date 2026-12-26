@@ -1,6 +1,7 @@
 """Finds the pauses in the sound of a book, and gives short clips of it. No window code in here."""
 
 import io
+import threading
 import wave
 from array import array
 from concurrent.futures import ThreadPoolExecutor
@@ -131,10 +132,13 @@ def around(book, place, tools, reach=20):
 def everywhere(book, tools, progress=lambda share: None):
     """All pauses of the book, by reading it once in several pieces at the same time."""
     starts = list(range(0, max(1, int(book.duration)), PIECE))
-    done = []
+    # Only one thread of Python can compute at a time anyway. With a dozen that want to, the window hardly gets a turn.
+    done, one_at_a_time = [], threading.Lock()
 
     def piece(start):
-        levels = loudness(sound(book, start, start + PIECE, tools))
+        samples = sound(book, start, start + PIECE, tools)
+        with one_at_a_time:
+            levels = loudness(samples)
         done.append(start)
         progress(len(done) / len(starts))
         return start, levels
