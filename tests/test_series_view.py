@@ -955,3 +955,32 @@ def test_the_names_of_the_steps_are_not_cut_off(books):
     wide = QFontMetrics(font).horizontalAdvance(longest)
     assert look.fitting(font, longest, wide).pointSizeF() == font.pointSizeF()
     assert QFontMetrics(look.fitting(font, longest, wide * 0.86)).horizontalAdvance(longest) <= wide * 0.86
+
+
+def test_a_description_has_several_lines(books):
+    view, row = books.series, books.rows[0]
+    row.book.set("DESCRIPTION", "A lamp that burns under water. " * 40)
+    books.resize(1900, 900)
+    QApplication.processEvents()
+
+    def place():
+        view.arrange()
+        return next(place for column, _, place in view._spots_of_details(view.rect_of(row)) if column.key == "description")
+    line = view.fontMetrics().height() + 1
+    view.extra = ["description"]
+    alone = place()
+    assert view.lines == 2 and alone.height() == 2 * line and view.taller == 0
+    assert alone.width() > 0.55 * (view._columns(view.viewport().width())[0] - view._left())       # the names are short
+    row.book.set("PUBLISHER", "Example House")
+    view.extra = ["description", "publisher"]
+    assert place().height() == 3 * line     # the row is that high anyway
+    before = view.grab().toImage()
+    row.book.set("DESCRIPTION", "A lamp that burns under water. " * 4)
+    assert place() and view.grab().toImage() != before
+    row.book.set("DESCRIPTION", "Short.")
+    assert place().height() == line and view.lines == 1
+    books.resize(700, 900)
+    QApplication.processEvents()
+    row.book.set("DESCRIPTION", "A lamp that burns under water. " * 40)
+    below = place()
+    assert below.left() == view._left() and below.height() == 2 * line and below.bottom() <= view.rect_of(row).bottom()

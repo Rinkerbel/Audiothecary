@@ -12,6 +12,10 @@
 
 ### 🔧 Smaller changes
 
+- A description gets all the room in the table that the other columns do not need, and always enough for a few words.
+  Columns that you made wider or narrower yourself keep their width. In the library it goes on over two or three lines.
+- The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
+  shrink cover…**, for one book or for all that are selected.
 - Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
   away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
   ([`cb89e98`](https://github.com/Rinkerbel/Audiothecary/commit/cb89e98))

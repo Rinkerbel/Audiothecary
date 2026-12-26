@@ -263,3 +263,87 @@ def test_the_lines_meet_on_every_screen(scale):
                           capture_output=True, text=True,
                           env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": scale})
     assert done.stdout.strip() == f"fine {float(scale)}", done.stderr
+
+
+def widths(window):
+    table = window.table
+    return {column.key: table.columnWidth(n) for n, column in enumerate(window.model.columns) if not table.isColumnHidden(n)}
+
+
+def with_descriptions(window, width=1900, **tags):
+    for number in range(3):
+        book = Book(Path(f"C:/x/{number}.m4b"), duration=3600, size=10_000_000)
+        for name, value in {"title": "Salt", "author": "Ann", "DESCRIPTION": "A lamp that burns under water. " * 40, **tags}.items():
+            book.set(name, value)
+        window.model.add(Row(book))
+    window._refresh()
+    for key in ("description", "file name"):
+        window.table._show_column([column.key for column in window.model.columns].index(key), True)
+    window.resize(width, 900)
+    QApplication.processEvents()
+    return {column.key: column.width for column in window.model.columns}
+
+
+def test_a_description_gets_the_room_that_others_do_not_need(window):
+    usual, table = with_descriptions(window), window.table
+    now = widths(window)
+    assert sum(now.values()) == table.viewport().width() and not table.horizontalScrollBar().isVisible()
+    assert now["description"] > 2 * usual["description"]
+    assert now["title"] < usual["title"] and now["narrator"] < usual["narrator"]
+    assert all(now[key] == usual[key] for key in ("file name", "size", "status"))
+    for number, column in enumerate(window.model.columns):
+        if column.key in now and column.key not in ("description", "file name"):
+            assert now[column.key] >= table.sizeHintForColumn(number), column.key       # nothing is cut off
+    # A longer title gets its room back, but one that is far too long does not take everything.
+    window.rows[0].book.set("title", "The Paper Lighthouse and Other Stories of the Coast")
+    window._edited(window.rows[:1])
+    QApplication.processEvents()
+    longer = widths(window)
+    assert longer["title"] >= table.sizeHintForColumn(0) > now["title"] and longer["description"] < now["description"]
+    window.rows[0].book.set("title", "Endless " * 60)
+    window._edited(window.rows[:1])
+    QApplication.processEvents()
+    assert widths(window)["title"] <= 2 * usual["title"]
+    window.resize(900, 900)
+    QApplication.processEvents()
+    small = widths(window)
+    assert small["description"] == usual["description"] and small["title"] == usual["title"]
+    assert table.horizontalScrollBar().isVisible()
+
+
+def test_a_short_description_takes_no_more_than_it_needs(window):
+    usual = with_descriptions(window, 2600, DESCRIPTION="Short.")
+    now = widths(window)
+    assert now["description"] == usual["description"] and now["title"] == usual["title"]
+
+
+def test_chosen_widths_stay(window):
+    with_descriptions(window)
+    table, keys = window.table, [column.key for column in window.model.columns]
+    table.setColumnWidth(keys.index("author"), 333)
+    assert widths(window)["author"] == 333 and sum(widths(window).values()) == table.viewport().width()
+    table.setColumnWidth(keys.index("description"), 444)
+    assert (widths(window)["author"], widths(window)["description"]) == (333, 444)
+    window._save_columns()
+    again = BookTable(BookModel())
+    again.restore_layout(settings.load_layout(window.store))
+    assert (again.widths["author"], again.widths["description"]) == (333, 444)
+    window.resize(1000, 900)
+    QApplication.processEvents()
+    assert (widths(window)["author"], widths(window)["description"]) == (333, 444)
+
+
+def test_the_narrow_description_from_before(window):
+    window.table.restore_layout({"layout": 3, "sort": ["", False], "columns": [["description", 120 + WIDER, True], ["size", 70, True]]})
+    usual = {column.key: column.width for column in window.model.columns}
+    assert window.table.widths["description"] == usual["description"] and window.table.widths["size"] == 70
+
+
+def test_books_in_work_do_not_move_the_columns(window):
+    with_descriptions(window)
+    asked, delegate = [], window.table.itemDelegate()
+    delegate.width_for = lambda *_: asked.append(1) or 50
+    window.rows[0].status = "Converting, 7%"
+    window.model.refresh(window.rows[0])
+    QApplication.processEvents()
+    assert not asked

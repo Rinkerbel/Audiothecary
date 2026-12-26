@@ -11,7 +11,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap, QTextLayout,
+    QTextOption,
+)
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from converter.audio import durations, engine
@@ -435,6 +438,27 @@ def paint_text(painter, rect, text, color, font, align=Qt.AlignLeft):
     painter.setPen(color)
     painter.drawText(rect, int(align | Qt.AlignVCenter | Qt.TextSingleLine),
                      painter.fontMetrics().elidedText(text, Qt.ElideRight, int(rect.width()) + 1))
+
+
+def paint_lines(painter, rect, text, color, font, count):
+    """The same over several lines, and only the last one of them is cut off."""
+    painter.setFont(font)
+    painter.setPen(color)
+    metrics, high, layout = painter.fontMetrics(), rect.height() / count, QTextLayout(text, font)
+    how = QTextOption()
+    how.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)       # an address of a site can be longer than a line
+    layout.setTextOption(how)
+    layout.beginLayout()
+    for number in range(count):
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(rect.width())
+        start, end = line.textStart(), line.textStart() + line.textLength()
+        shown = text[start:end] if number < count - 1 else metrics.elidedText(text[start:], Qt.ElideRight, int(rect.width()) + 1)
+        painter.drawText(QRectF(rect.left(), rect.top() + number * high, rect.width(), high),
+                         int(Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine), shown)
+    layout.endLayout()
 
 
 def fitting(font, text, width):

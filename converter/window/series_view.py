@@ -3,6 +3,8 @@
 It shows the same rows as the table and selects them there, so everything else only has to know the table.
 """
 
+import math
+
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
@@ -10,7 +12,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 from converter.audio import durations, engine
 from converter.books.fields import as_shown
 from converter.window import look
-from converter.window.look import faint, halves, paint_icon, paint_text
+from converter.window.look import faint, halves, paint_icon, paint_lines, paint_text
 from converter.window.table import EMPTY, RED, ROW_BRUSHES, ROW_COLORS, by_date, by_number, natural, sizes
 from converter.window.widgets import PADDING, wrap
 
@@ -75,6 +77,8 @@ TOGETHER = (("genre", "language"),
             ("isbn", "asin"), ("",), ("file name", "folder"), ("description",))
 AMOUNTS = {"bitrate", "sample rate"}        # these end on one line, so that they can be compared
 ICON, GAP = 18, 16                          # pixels for the icon of a detail, and between two of them
+LONG = "description"        # gets more than one line, and all the room that the names do not need
+LINES = 2                   # that it can always have. It gets more if the row is that high anyway
 LEAST, MOST = 34, 0.55      # letters that the names keep beside the other details, and how much of the room those get at most
 
 
@@ -144,7 +148,8 @@ class SeriesView(QAbstractScrollArea):
         self.extra, self.closed = list(ABOUT), set()
         self.wide = {}          # see _measure
         self.details = []       # (column, icon, top, left, width) in a row, see _place_details
-        self.names_width = self.taller = 0
+        self.names_width = self.names_need = self.taller = 0
+        self.lines = 1          # of a description
         self.setFocusPolicy(Qt.StrongFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.viewport().setBackgroundRole(QPalette.Base)
@@ -276,10 +281,28 @@ class SeriesView(QAbstractScrollArea):
         self.wide = {}
         for column in self._offered():
             if column.key in self.extra:
-                texts = {self.detail(column, row)[:100] for row in self.table.books.rows}
+                texts = {self.detail(column, row)[:600 if column.key == LONG else 100] for row in self.table.books.rows}
                 if longest := max(map(metrics.horizontalAdvance, texts), default=0):
-                    most = DETAILS.get(column.key, DETAILS[""])[1] * letter
+                    most = longest + 2 if column.key == LONG else DETAILS.get(column.key, DETAILS[""])[1] * letter
                     self.wide[column.key] = column, ICON + min(longest + 2, most)
+
+        self.names_need = max(map(self._need_of_names, self.table.books.rows), default=0) if LONG in self.wide else 0
+
+    def _need_of_names(self, row):
+        """How wide the title and the names of a book are, about as _paint_title and _paint_people do it."""
+        bold, book = QFont(self.font()), row.book
+        bold.setBold(True)
+        part = book.part + "  " if book.part and self.by == "Series" else ""
+        title = QFontMetrics(bold).horizontalAdvance(part + _title(row)) + (90 if book.files else 0)
+        small = QFontMetrics(small_font(self.font()))
+        return max(title, sum(small.horizontalAdvance(name) + 35 for _, name in self._people(book))) + 4
+
+    def _people(self, book):
+        """(icon, name) for the line below the title. What the heading says is left out. Without a heading for the series,
+        that is there too."""
+        series = f"{book.series} {book.part}".strip() if book.series else ""
+        return [(kind, name) for kind, name in (("author", book.author), ("narrator", book.narrator), ("series", series))
+                if name and kind != self.by.casefold()]
 
     def _place_details(self):
         """Where each detail is in a row: the same place in every one, also if a book does not have it.
@@ -298,6 +321,9 @@ class SeriesView(QAbstractScrollArea):
         self.names_width = room
         apart = 24      # besides the 12 above, or the second column would look like one with the length
         widest = min(room * MOST, room - LEAST * letter - 2 * GAP - apart)
+        if LONG in others:
+            names = max(LEAST * letter, self.names_need, sum(self.wide[key][1] + GAP for key in about))
+            widest = max(widest, room - names - 2 * GAP - apart)
         if others and widest >= min(26 * letter, max(sum(needed, []))):
             beside = in_lines(needed, widest)
             self.names_width = room - max(left + wide for _, left, wide in beside) - 2 * GAP - apart
@@ -309,7 +335,14 @@ class SeriesView(QAbstractScrollArea):
         places += [(key, top + number * line, start + left, wide)
                    for key, (number, left, wide) in zip(others, beside or in_lines(needed, room))]
         self.details = [(self.wide[key][0], DETAILS[kinds[key]][0], *place) for key, *place in places]
-        bottom = max((top + line for _, _, top, *_ in self.details), default=0)
+        bottom, self.lines = max((top + line for _, top, *_ in places), default=0), 1
+        for key, top, _, wide in places:
+            if key == LONG:         # the last one, so there is nothing below it
+                free = int((max(bottom, first + line * bool(about)) - top) / line)
+                # Lines end between words, so they hold a bit less than their width.
+                needed = math.ceil(1.1 * (self.wide[key][1] - ICON) / max(1, wide - ICON)) if self.wide[key][1] > wide else 1
+                self.lines = min(max(LINES, free), needed)
+                bottom = max(bottom, top + self.lines * line)
         self.taller = max(0, round(bottom + 8 - self.height_of_cover - 15))
 
     def _left(self):
@@ -596,14 +629,19 @@ class SeriesView(QAbstractScrollArea):
         """(column, icon, its place) in the row that is there."""
         line = self.fontMetrics().height() + 1
         for column, icon, top, left, wide in self.details:
-            yield column, icon, QRectF(rect.left() + self._left() + left, rect.top() + top, wide, line)
+            high = line * self.lines if column.key == LONG else line
+            yield column, icon, QRectF(rect.left() + self._left() + left, rect.top() + top, wide, high)
 
     def _paint_details(self, painter, rect, row, strong, weak, small):
         for column, icon, place in self._spots_of_details(rect):
             if text := self.detail(column, row):
-                paint_icon(painter, icon, QRectF(place.left(), place.center().y() - 6.5, 13, 13), weak)
-                paint_text(painter, place.adjusted(ICON, 0, 0, 0), text, strong, small,
-                           Qt.AlignRight if column.key in AMOUNTS else Qt.AlignLeft)
+                lines = self.lines if column.key == LONG else 1
+                paint_icon(painter, icon, QRectF(place.left(), place.top() + place.height() / lines / 2 - 6.5, 13, 13), weak)
+                room = place.adjusted(ICON, 0, 0, 0)
+                if lines > 1:
+                    paint_lines(painter, room, text, strong, small, lines)
+                else:
+                    paint_text(painter, room, text, strong, small, Qt.AlignRight if column.key in AMOUNTS else Qt.AlignLeft)
 
     def _paint_title(self, painter, rect, row, strong, weak, small):
         """The part, the title, and the number of files of a joined book."""
@@ -646,10 +684,7 @@ class SeriesView(QAbstractScrollArea):
 
     def _paint_people(self, painter, rect, book, strong, weak, small):
         painter.setFont(small)
-        # What the heading says is left out. Without a heading for the series, that is on this line.
-        series = f"{book.series} {book.part}".strip() if book.series else ""
-        people = [(kind, name) for kind, name in (("author", book.author), ("narrator", book.narrator),
-                                                  ("series", series)) if name and kind != self.by.casefold()]
+        people = self._people(book)
         wanted = [painter.fontMetrics().horizontalAdvance(name) + 1 for _, name in people]
         # Without room for all of them, the first ones matter most.
         while len(wanted) > 1 and self._most(wanted, rect.width()) < min(50, max(wanted)):

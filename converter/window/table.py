@@ -99,11 +99,15 @@ def joined_from(book, most=10):
 
 
 WIDER = 12          # than the numbers below, because cells got more padding later
-LAYOUT = 3          # goes up when the usual widths change
+LAYOUT = 4          # goes up when the usual widths change
 # What was usual before, without WIDER, for columns that are narrower now.
 OLDER_WIDTHS = {"title": 250, "author": 130, "narrator": 130, "series": 140, "part": 45, "status": 165,
                 "size": 70}
 WIDTHS_IN_2 = {"title": 218, "size": 70}        # the same for layout 2
+WIDTHS_IN_3 = {"description": 120}
+LONG = "description"                            # the column that gets the room that the others do not need
+# These never get narrower or wider for it: the size and the status change during the work, and names of files can be endless.
+KEPT = {"file name", "size", "status", LONG}
 
 
 @dataclass
@@ -157,7 +161,7 @@ FILE_COLUMNS = {
 # Amounts end on one line, so that they can be compared. Other numbers are more like a name.
 AMOUNTS = {"length", "new size", "bitrate", "sample rate"}
 INFO_BY_NAME = {info_column(label).name: values for label, values in FILE_COLUMNS.items()}
-WIDTHS = {"title": 250, "author": 113, "narrator": 113, "series": 118, "part": 38, "LANGUAGE": 70}
+WIDTHS = {"title": 250, "author": 113, "narrator": 113, "series": 118, "part": 38, "LANGUAGE": 70, "DESCRIPTION": 240}
 SHOWN = {"title", "author", "narrator", "series", "part",
          *(INFO + name for name in ("chapters", "length", "size", "status"))}
 DEFAULT_NAMES = [column.name for column in default_columns()]
@@ -583,6 +587,24 @@ class TintedDelegate(QStyledItemDelegate):
             size.setWidth(max(size.width() + taken, int(taken / 0.4) + 1 + cover))
         return size
 
+    def width_for(self, column, most):
+        """What the longest text of a column needs, at most this much. sizeHint asks the style for every cell, which would
+        take too long for a whole list each time that something changes."""
+        books, cover = self.parent().books, self._cover_room(column)
+        plain, bold = QFont(self.parent().font()), QFont(self.parent().font())
+        bold.setBold(True)
+        metrics, widest = (QFontMetrics(plain), QFontMetrics(bold)), 0
+        for row in books.rows:
+            cell = books._cells(row)[column]
+            wide = metrics[cell.changed].horizontalAdvance(cell.shown) + 2 * PADDING + 4 + cover
+            if row.book.files and column == books.badge:
+                taken = self._badge(row, 10000)[1]
+                wide = max(wide + taken, int(taken / 0.4) + 1 + cover)
+            widest = max(widest, wide)
+            if widest >= most:
+                return most
+        return widest
+
     def _line(self, palette):
         key = palette.cacheKey()
         if key not in self.lines:
@@ -717,6 +739,13 @@ class BookTable(QTableView):
         self.widths, self.filling = {}, False      # as chosen, without what fills the view
         header.sectionResized.connect(self._resized)
         header.sectionMoved.connect(lambda *_: self._fill_view())
+        # The books say how much room the columns need. Many changes at once are only looked at once.
+        self.needs = {}         # see _needed
+        self.soon = QTimer(self, singleShot=True, interval=0, timeout=self._fill_view)
+        for changed in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            changed.connect(self._books_changed)
+        model.dataChanged.connect(lambda first, last, *_: self._books_changed(
+            columns=range(first.column(), last.column() + 1)))
         self.reset_columns()
 
     def edit(self, index, *how):
@@ -791,6 +820,47 @@ class BookTable(QTableView):
             self.widths[self.books.columns[index].key] = now
         self._fill_view()
 
+    def _books_changed(self, *_, columns=None):
+        """While books are converted, their status changes many times a second, and that needs no other widths."""
+        keys = [column.key for column in self.books.columns]
+        if columns is None or any(keys[column] not in KEPT - {LONG} for column in columns):
+            self.needs.clear()
+            if LONG in keys and not self.isColumnHidden(keys.index(LONG)):
+                self.soon.start()
+
+    def _needed(self, index, most):
+        """How wide a column has to be for its heading and all of its texts, at most this much."""
+        key = index, most, index == self.books.badge
+        if key not in self.needs:
+            heading = self.horizontalHeader().sectionSizeFromContents(index).width()
+            self.needs[key] = min(most, max(heading, self.itemDelegate().width_for(index, most)))
+        return self.needs[key]
+
+    def _wanted_widths(self, shown, room):
+        """{column: width}. A description is never short enough for its column. So unless somebody chose its width, it gets
+        all the room that the texts of the other columns do not need. Columns with a chosen width keep that."""
+        columns = self.books.columns
+        widths = {i: self.widths.get(columns[i].key, columns[i].width) for i in shown}
+        long = next((i for i in shown if columns[i].key == LONG), None)
+        if long is None:
+            return widths
+        others = [i for i in shown if columns[i].key not in KEPT and widths[i] == columns[i].width]
+        needed = {i: self._needed(i, 2 * widths[i]) for i in others}    # one very long title should not take everything
+        least = {i: min(needed[i], widths[i]) for i in others}
+        most = {i: max(needed[i], widths[i]) for i in others}
+        room -= sum(widths[i] for i in shown if i != long and i not in others)
+        if widths[long] == columns[long].width:
+            free = max(widths[long], room - sum(needed.values()))
+            widths[long] = max(widths[long], self._needed(long, free))
+        room -= widths[long]
+        for low, high in ((least, needed), (needed, most)):
+            before, more = sum(low.values()), sum(high.values()) - sum(low.values())
+            share = min(1, max(0, room - before) / more) if more else 0
+            widths |= {i: low[i] + int((high[i] - low[i]) * share) for i in others}
+            if share < 1 and more:
+                break
+        return widths
+
     def _fill_view(self):
         """The last column also gets the space that is left."""
         if self.filling:
@@ -804,12 +874,12 @@ class BookTable(QTableView):
             self.books.badge = badge
             self.viewport().update()
         self.first = shown[0] if shown else 0
-        left = self.viewport().width()
+        room = self.viewport().width()
+        widths = self._wanted_widths(shown, room)
         for index in shown:
-            width = self.widths.get(columns[index].key, columns[index].width)
-            left -= width
+            width = widths[index]
             if index == shown[-1]:
-                width += max(0, left)
+                width += max(0, room - sum(widths.values()))
             if self.columnWidth(index) != width:
                 self.setColumnWidth(index, width)
         self.filling = False
@@ -822,6 +892,8 @@ class BookTable(QTableView):
         super().changeEvent(event)
         if event.type() == QEvent.PaletteChange:
             look.soften_selection(self)
+        elif event.type() == QEvent.FontChange and hasattr(self, "needs"):
+            self._books_changed()
 
     def show_covers(self, thumbs):
         self.thumbs = thumbs
@@ -914,10 +986,11 @@ class BookTable(QTableView):
             usual = self.books.columns[index].width
             layout = state.get("layout", 0)
             older = [OLDER_WIDTHS.get(key, usual - WIDER)] if layout < 2 else []
-            older += [WIDTHS_IN_2[key]] if key in WIDTHS_IN_2 else []
+            older += [WIDTHS_IN_2[key]] if layout < 3 and key in WIDTHS_IN_2 else []
+            older += [WIDTHS_IN_3[key]] if key in WIDTHS_IN_3 else []
             if layout < LAYOUT and int(width) in [w + more for w in older for more in (0, WIDER)]:
                 width = usual       # nobody chose it
-            if layout < LAYOUT and key == "new size":
+            if layout < 3 and key == "new size":
                 shown = False       # it is in the column of the size now
             self.widths[key] = max(20, int(width))
             self.setColumnWidth(index, self.widths[key])

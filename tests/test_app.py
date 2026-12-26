@@ -5,6 +5,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1316,32 +1317,69 @@ def test_the_menu_always_has_everything(window, m4b, tmp_path):
 
     def on():
         actions = window._book_menu().actions()
-        seen.append([a.text().replace("Edit books", "Edit book") for a in actions])
-        return [a.text() for a in actions if a.isEnabled() and a.text()]
+        seen.append([a.text().replace("Edit books", "Edit book").replace("covers", "cover") for a in actions])
+        return [a.text().replace("covers", "cover") for a in actions if a.isEnabled() and a.text()]
     show = "Show in Explorer" if app.sys.platform == "win32" else "Show in folder"
     remove = "Remove from list\tDel"
     for row in window.rows:
         row.book.set("author", "")
         row.book.set("narrator", "")
     window.table.selectRow(0)
-    editing = ["Fill in from files…", "Look up online…", "Find chapters by listening…", "Snap chapters to pauses…",
+    editing = ["Fill in from files…", "Look up online…", "Convert or shrink cover…", "Find chapters by listening…", "Snap chapters to pauses…",
                "Copy metadata from…", "Export metadata…",
                "Discard all edits"]
-    assert on() == ["Edit book…", *editing, show, remove]
+    first = ["Convert", "Update files"]
+    then = ["Prepare…", "Check…"]
+    assert on() == [*first, "Edit book…", *then, *editing, show, remove]
     window.table.selectAll()
-    assert on() == ["Edit books…", *editing, "Join into one book…", remove]
+    assert on() == [*first, "Edit books…", *then, *editing, "Join into one book…", remove]
     window.running = True
     assert on() == []
     window.running = False
     window._edited(window.rows)
     next(a for a in window._book_menu().actions() if a.text() == "Discard all edits").trigger()
     assert not any(row.book.is_edited() for row in window.rows)
-    assert on() == ["Edit books…", *editing[:-1], "Swap author and narrator", "Join into one book…", remove]
+    assert on() == ["Convert", "Edit books…", *then, *editing[:-1], "Swap author and narrator", "Join into one book…", remove]
     # Several books can get one cover with a click on it.
     assert next(a for a in window._cover_menu().actions() if a.text() == "Choose another cover…").isEnabled()
     window.table.clearSelection()
     assert on() == []
     assert all(entries == seen[0] for entries in seen) and not any("Undo" in text for text in seen[0])
+
+
+def test_the_menu_works_on_the_selected_books(window, m4b, cover, tmp_path, monkeypatch):
+    for name in ("a.m4b", "b.m4b", "c.m4b"):
+        shutil.copyfile(m4b, tmp_path / name)
+    drop(window, *(tmp_path / name for name in ("a.m4b", "b.m4b", "c.m4b")))
+
+    def entry(text):
+        return next(a for a in window._book_menu().actions() if a.text() == text)
+    for row in window.rows:
+        row.book.set_cover(b"")
+    window.table.select_rows(window.rows[:1])
+    assert not entry("Convert or shrink cover…").isEnabled()
+    window.rows[0].book.set_cover(cover)
+    done = []
+    monkeypatch.setattr(window, "compress_cover", lambda: done.append("one"))
+    monkeypatch.setattr(window, "shrink_covers", lambda: done.append("several"))
+    entry("Convert or shrink cover…").trigger()
+    window.table.select_rows(window.rows[:2])
+    entry("Convert or shrink covers…").trigger()
+    assert done == ["one", "several"]
+
+    asked = []
+    monkeypatch.setattr(app, "PrepareDialog", lambda books, *_: asked.append(books) or SimpleNamespace(exec=lambda: 0))
+    monkeypatch.setattr(window, "check_books", asked.append)
+    for count in (1, 2):
+        window.table.select_rows(window.rows[:count])
+        entry("Prepare…").trigger()
+        entry("Check…").trigger()
+        assert asked == 2 * [[row.book for row in window.rows[:count]]]
+        asked.clear()
+    window.as_series.click()        # both views have the same menu
+    window.table.select_rows(window.rows[:2])
+    entry("Convert").trigger()
+    assert finish(window)[2] == "Ready" and {row.status for row in window.rows[:2]} == {"Done"}
 
 
 def test_show_converted_file_only_with_one(window, m4b, monkeypatch):

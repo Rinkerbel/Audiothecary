@@ -326,7 +326,7 @@ class Window(QMainWindow):
         self.prepare_button = QPushButton("Prepare…")
         self.prepare_button.setToolTip(widgets.wrap("File names, online lookup, covers and chapters in one go, for the selected "
                                                     "books or for all of them"))
-        self.prepare_button.clicked.connect(self.prepare)
+        self.prepare_button.clicked.connect(lambda: self.prepare())
         self.many = QPushButton()
         self.many.setMenu(QMenu(self.many))
         self.many.menu().aboutToShow.connect(self._fill_many_menu)
@@ -1693,9 +1693,16 @@ class Window(QMainWindow):
         self.table.select_rows(self.many_rows())
         action()
 
-    def prepare(self):
+    def prepare_selected(self):
+        """Only the selected books, also if it is one. The button takes the whole list then."""
+        self.prepare(self._editable_rows())
+
+    def check_selected(self):
+        self.check_books([row.book for row in self._editable_rows()])
+
+    def prepare(self, rows=None):
         """All steps for a new series in one go, and then what still needs a look."""
-        rows = [] if self.running else self.many_rows()
+        rows = [] if self.running else self.many_rows() if rows is None else rows
         if not rows:
             return
         self.lookup.sources = self.lookup.sources or self.lookup.load()
@@ -2288,9 +2295,18 @@ class Window(QMainWindow):
         def add(text, action, applies, ready=free):
             menu.addAction(text, action).setEnabled(bool(applies and ready))
 
+        add("Convert", self.convert_selected, there, self._is_ready())
+        add("Update files", self.update_tags, rows and not self._why_no_update(rows))
+        menu.addSeparator()
         add("Edit books…" if len(rows) > 1 else "Edit book…", lambda: self.edit_tags(), there)
+        add("Prepare…", self.prepare_selected, there, free and bool(self.tools))
+        add("Check…", self.check_selected, there)
         add("Fill in from files…", self.fill_in, there)
         add("Look up online…", self.look_up_books, there)
+        # One cover opens in the window where one sees it, and several get the same settings.
+        add("Convert or shrink covers…" if len(rows) > 1 else "Convert or shrink cover…",
+            self.shrink_covers if len(rows) > 1 else self.compress_cover, any(row.book.has_cover for row in there),
+            free and bool(self.tools))
         add("Find chapters by listening…", self.find_chapters, there, free and bool(self.tools))
         add("Snap chapters to pauses…", self.snap_chapters, any(len(row.book.chapters) > 1 for row in there),
             free and bool(self.tools))
