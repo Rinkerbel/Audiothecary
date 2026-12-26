@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, replace
 from statistics import median
 
-from converter.audio import graphics, listening, pauses, speech
+from converter.audio import durations, graphics, listening, pauses, speech
 from converter.audio.engine import Cancelled, cores, processors
 
 MANY, FEWEST = 12, 3        # places that the test listens to, and after which it can end
@@ -90,10 +90,19 @@ def work(spot, model, card):
     return 1 + 0.085 * (spot.length - listening.CLIP) if card else 2.5 if spot.length < 20 else 3
 
 
-def test(engine, book, tools):
-    """Listens to a few places of this book. Nothing of it is kept."""
+def _how_far(passed, count, expected):
+    """The share of a test that is done. Until something is heard, only the time says it: it slows down near the end, because
+    the expected seconds can be too few."""
+    share = passed / expected
+    share = share if share < 0.7 else 1 - 0.3 * math.exp((0.7 - share) / 0.3)
+    return max(share, count / MANY, passed / LONGEST if count >= FEWEST else 0)
+
+
+def test(engine, book, tools, tell=lambda share: None, expected=LONGEST):
+    """Listens to a few places of this book. Nothing of it is kept. tell gets the share that is done, and expected is how many
+    seconds it probably takes."""
     step = max(1, (book.duration - 10) / MANY)
-    spots, told, count = [listening.Spot(at, at) for at in (step * n for n in range(MANY))], [], 0
+    spots, told, count, done = [listening.Spot(at, at) for at in (step * n for n in range(MANY))], [], 0, 0
     began = time.monotonic()
 
     def heard(*_):
@@ -105,6 +114,11 @@ def test(engine, book, tools):
         told.append((time.monotonic(), count))
 
     def enough():
+        nonlocal done
+        share = min(1, _how_far(time.monotonic() - began, count, expected))
+        if share >= done + 0.005:           # this is asked many times a second
+            done = share
+            tell(share)
         return tools.stopped() or count >= FEWEST and len(told) > 1 and time.monotonic() - began > LONGEST
     engine.tell_heard = heard
     try:
@@ -118,6 +132,11 @@ def test(engine, book, tools):
         return Speed(0.0, max(2 * LEAST, (last - began) / after))
     each = max(2 * LEAST, (last - first) / (after - before))
     return Speed(max(0.0, first - began - before * each), each)
+
+
+def test_seconds(speed):
+    """How long a test probably takes for a model of this Speed."""
+    return max(1, min(speed.seconds(MANY), max(LONGEST, speed.seconds(FEWEST + 1))))
 
 
 def test_reading(book, tools):
@@ -155,9 +174,8 @@ def seldom_more(usual, shares):
 
 
 def how_long(seconds, most=False):
-    """Such as "4 min" or "1.5 h". The most is rounded up."""
-    whole = max(1, math.ceil(seconds / 60) if most else round(seconds / 60))
-    return f"{whole} min" if whole < 90 else f"{whole / 60:.1f} h".replace(".0 ", " ")
+    """Such as "4 min" or "1 h 30 min". The most is rounded up."""
+    return durations.minutes(max(1, math.ceil(seconds / 60) if most else round(seconds / 60)))
 
 
 # ---------------------------------------------------------------- while it runs

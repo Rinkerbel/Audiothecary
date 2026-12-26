@@ -6,6 +6,7 @@ from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QWidget
 
+from converter.audio import durations
 from converter.window.widgets import OneLine
 
 GAP = 2
@@ -35,12 +36,7 @@ def time_left(spent, share, shown=False):
     left = spent * (1 - share) / share
     if left < (5 if shown else 15):
         return ""
-    seconds, whole = 5 * round(left / 5), round(left / 60)
-    if seconds < 60:
-        return f"About {seconds} seconds left."
-    if whole < 60:
-        return f"About {whole} minute{'s' if whole > 1 else ''} left."
-    return f"About {whole // 60} h {whole % 60:02} min left."
+    return f"About {durations.length(5 * round(left / 5), 60)} left."
 
 
 class ProgressBar(QWidget):

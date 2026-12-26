@@ -13,7 +13,7 @@ from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
-from converter.audio import chapter_fit, pauses, transcript
+from converter.audio import chapter_fit, durations, pauses, transcript
 from converter.audio.engine import Book
 from converter.audio.listening import Spot
 from converter.audio.pauses import Nearby, Pause
@@ -28,7 +28,7 @@ from converter.window.chapter_player import BookBar, CloseUp
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.transcript_bar import BEFORE, BUSY, HERE, MORE, Gap, Pill, Tag, Word
-from converter.window.transcript_view import AHEAD, BACK, about, arrange
+from converter.window.transcript_view import AHEAD, BACK, arrange
 from test_app import wait, window  # noqa: F401
 from test_chapter_tools import editor, reading, recording  # noqa: F401
 from test_engine import TOOLS
@@ -312,13 +312,13 @@ def test_what_the_transcript_shows():
     # At the start of any other chapter there is.
     assert shown([], book, 500, 2) == ["before 30", "[Two]", "here 30"]
     run = Run(0, 35, [(1, "It"), (30, "was.")])
-    assert shown([run], book, 5) == ["[Opening]", "It", "~ 29s without words", "was.", "more 30"]
+    assert shown([run], book, 5) == ["[Opening]", "It", "~ 29 s without words", "was.", "more 30"]
     # Far away from what is known, and between two pieces that are close to each other.
-    assert shown([run], book, 130, 1) == ["~ 20s without words", "was.", "more 30", "~ 5s not transcribed", "[One]",
-                                          "~ 1 min 30s not transcribed", "before 30", "here 30"]
+    assert shown([run], book, 130, 1) == ["~ 20 s without words", "was.", "more 30", "~ 5 s not transcribed", "[One]",
+                                          "~ 1 min 30 s not transcribed", "before 30", "here 30"]
     two = Run(47, 60, [(47, "Then"), (59, "he")])
-    assert shown([run, two], book, 45, 1) == ["[Opening]", "It", "~ 29s without words", "was.", "more 12", "[One]", "Then",
-                                              "~ 12s without words", "he", "more 30"]
+    assert shown([run, two], book, 45, 1) == ["[Opening]", "It", "~ 29 s without words", "was.", "more 12", "[One]", "Then",
+                                              "~ 12 s without words", "he", "more 30"]
     # Without words, only the current chapter is there, also a little before it and long after its start.
     assert shown([], book, 64, 1) == ["[One]", "before 30", "here 30"]
     assert shown([], book, 400, 1) == ["[One]", "before 30", "here 30"]
@@ -326,13 +326,13 @@ def test_what_the_transcript_shows():
     assert shown([run], book, 400, 1) == ["[One]", "before 30", "here 30"]
     # A chapter that starts right before words has its tag there.
     assert shown([Run(43, 60, [(43, "Then")])], book, 5) == ["[Opening]", "before 5", "here 30", "[One]",
-                                                              "before 30", "Then", "~ 17s without words", "more 30"]
+                                                              "before 30", "Then", "~ 17 s without words", "more 30"]
     # The silent end of a book, with nothing left to transcribe.
     end = Run(990, 1000, [(991, "end.")])
-    assert shown([end], book, 998, 2) == ["before 30", "end.", "~ 9s without words"]
+    assert shown([end], book, 998, 2) == ["before 30", "end.", "~ 9 s without words"]
     assert shown([Run(980, 996, [(995, "end.")])], book, 998, 2)[-2:] == ["end.", "more 4"]
     # A book without chapters has no tag.
-    assert shown([Run(0, 35, [(1, "It")])], [], 5, -1) == ["It", "~ 34s without words", "more 30"]
+    assert shown([Run(0, 35, [(1, "It")])], [], 5, -1) == ["It", "~ 34 s without words", "more 30"]
     assert shown([], book, 0, ready=False)[0] == "[Opening]" and "here 30" not in shown([], book, 0, ready=False)
     # A button that works stays, also when the player is somewhere else by now.
     assert shown([], book, 80, busy=(HERE, 60)).count("here 30") == 2
@@ -806,10 +806,10 @@ def test_going_from_pause_to_pause(editor, played):  # noqa: F811
     assert editor.place == pytest.approx(after[1], abs=0.05)
 
 
-@pytest.mark.parametrize("seconds, said", [(4, "4s"), (59.7, "1 min"), (86, "1 min 26s"), (754, "13 min"), (3590, "1 h"),
+@pytest.mark.parametrize("seconds, said", [(4, "4 s"), (59.7, "1 min"), (86, "1 min 26 s"), (754, "13 min"), (3590, "1 h"),
                                            (3600, "1 h"), (5190, "1 h 26 min")])
 def test_how_long_a_gap_is(seconds, said):
-    assert about(seconds) == said
+    assert durations.length(seconds) == said
 
 
 def test_the_time_at_the_mouse(editor, played):  # noqa: F811
@@ -1548,7 +1548,7 @@ def test_the_old_start_beside_the_new_one(editor, played):  # noqa: F811
     review, view = editor.review, editor.close_up
     assert [row for row, _ in view.olds] == [1, 2, 3, 4, 6, 7]          # nobody hears a fifth of a second
     editor.next_to_check()
-    assert editor._row() == 3 and review.text.text() == "“Name 4” moved 12 seconds later, unlike the chapters around it."
+    assert editor._row() == 3 and review.text.text() == "“Name 4” moved 12 s later, unlike the chapters around it."
     assert review.next_button.isHidden() and not review.back_button.isHidden()
     wait(lambda: not view.glide.moving)
     [place] = [place for row, _, place in view.old_marks() if row == 3]

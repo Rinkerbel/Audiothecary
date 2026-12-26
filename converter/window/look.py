@@ -14,7 +14,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, 
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
-from converter.audio import engine
+from converter.audio import durations, engine
 from converter.window.drawing import draw
 from converter.window.frames import Turning, is_calm
 from converter.window.progress import sections
@@ -788,10 +788,7 @@ class ChapterStrip(QWidget):
 
 
 def _time(seconds):
-    minutes, seconds = divmod(round(seconds), 60)
-    text = (f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else
-            f"{minutes} min {seconds:02} s" if minutes else f"{seconds} s")
-    return text.replace(" ", "\N{NO-BREAK SPACE}")
+    return durations.length(seconds, 3600).replace(" ", "\N{NO-BREAK SPACE}")
 
 
 class _Blocks(QWidget):

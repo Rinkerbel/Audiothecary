@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import graphics, heard_right, room, speech, speed
+from converter.audio import graphics, heard_right, room, speech, speed, word_lists
 from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.theme import follow
@@ -25,6 +25,7 @@ SOURCE = "https://github.com/openai/whisper#available-models-and-languages"
 
 
 DOWNLOAD = 0.9      # of the bar. The rest is for the test after it
+WORKS, READ = 0.05, 0.1     # of the test, when it is known that the program works, and how quickly it finds pauses
 
 
 def _name_of(language):
@@ -56,8 +57,9 @@ class _Meter(QWidget):
 
     def __init__(self, name):
         super().__init__()
-        self.setFixedWidth(142)
         self.value, self.bar = _label(small=True), Bar()
+        # For the longest text that there can be, so that all rows are alike.
+        self.setFixedWidth(max(142, self.value.fontMetrics().horizontalAdvance("This book  maybe 10 h 55 min")))
         self.value.setForegroundRole(QPalette.Text)
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -170,48 +172,54 @@ class _Program(QWidget):
 
 
 class _Languages(QFrame):
-    """How many words a model got wrong in the language of the book and in some that many people speak."""
+    """How many words a model got wrong in the language of the book and in others, the best ones first."""
+    COLUMNS = 3
 
     def __init__(self):
         super().__init__(objectName="languages")
+        rows = 8 if self.screen().availableGeometry().height() >= 780 else 4        # the window has to fit on a laptop
         self.setStyleSheet("#languages { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
         self.grid, self.cells = QGridLayout(self), []
         self.grid.setContentsMargins(12, 8, 12, 10)
-        self.grid.setVerticalSpacing(4)
-        self.grid.setHorizontalSpacing(10)
-        self.grid.setColumnStretch(1, 1)
-        self.grid.setColumnStretch(4, 1)
+        self.grid.setVerticalSpacing(2)
+        self.grid.setHorizontalSpacing(8)
         self.title = _label(small=True)
-        self.grid.addWidget(self.title, 0, 0, 1, 6)
+        self.grid.addWidget(self.title, 0, 0, 1, 3 * self.COLUMNS)
+        for place in range(self.COLUMNS * rows):
+            cell = _label(small=True), Bar(), _label(small=True)
+            for part, label in enumerate(cell):
+                # Down the first column and then the next one, as in a list.
+                self.grid.addWidget(label, 1 + place % rows, part + 3 * (place // rows))
+            for label in (cell[0], cell[2]):
+                label.setForegroundRole(QPalette.Text)
+            cell[0].setContentsMargins(12 if place >= rows else 0, 0, 0, 0)
+            cell[2].setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.cells.append(cell)
+        for column in range(self.COLUMNS):
+            self.grid.setColumnStretch(1 + 3 * column, 1)
 
     def show_model(self, model, language):
-        known = {other: heard_right.wrong(model.size, other, bool(model.english))
-                 for other in dict.fromkeys((language, *heard_right.WELL_KNOWN))}
-        known = sorted(((other, share) for other, share in known.items() if share is not None), key=lambda pair: pair[1])[:10]
-        while len(self.cells) < len(known):
-            place = len(self.cells)
-            cell = QLabel(), Bar(), QLabel()
-            for column, part in enumerate(cell):
-                self.grid.addWidget(part, 1 + place // 2, column + 3 * (place % 2))
-            self.cells.append(cell)
-        most = max(20, *(share for _, share in known)) if known else 20
-        for number, (name, bar, value) in enumerate(self.cells):
-            for part in (name, bar, value):
-                part.setVisible(number < len(known))
-            if number >= len(known):
+        known = heard_right.known(model.size, bool(model.english))
+        # The language of the book, then those in which the app knows the words for chapters, then others.
+        shown = [other for other in dict.fromkeys((language, *word_lists.LISTS, *known)) if other in known][:len(self.cells)]
+        shown.sort(key=known.get)
+        most = max(20, *known.values()) if known else 20
+        for number, cell in enumerate(self.cells):
+            for part in cell:
+                part.setVisible(number < len(shown))
+            if number >= len(shown):
                 continue
-            other, share = known[number]
+            (name, bar, value), other = cell, shown[number]
             name.setText(_name_of(other))
-            value.setText(f"{share:.0f}")
-            bar.show_parts(((FULL if other == language else SOFT, 0, share / most),))
+            value.setText(f"{known[other]:.0f}")
+            bar.show_parts(((FULL if other == language else SOFT, 0, known[other] / most),))
             for part in (name, value):
-                font = self.font()
-                font.setPointSizeF(font.pointSizeF() * 0.92)
+                font = part.font()
                 font.setBold(other == language)
                 part.setFont(font)
-        self.title.setText(f"Words {'or signs ' if language in heard_right.SIGNS else ''}wrong of 100, when people read "
-                           "sentences aloud")
-        self.setVisible(bool(known))
+        signs = any(other in heard_right.SIGNS for other in shown)
+        self.title.setText(f"Words {'or signs ' if signs else ''}wrong of 100, when people read sentences aloud")
+        self.setVisible(bool(shown))
 
 
 class ModelsWindow(QDialog):
@@ -232,7 +240,12 @@ class ModelsWindow(QDialog):
         self.group.idToggled.connect(lambda _, on: on and self.show_model())
         self.list = QVBoxLayout()
         self.list.setSpacing(6)
-        left = QVBoxLayout()
+        left_side, right_side = QWidget(), QWidget()
+        for side in (left_side, right_side):    # what the texts would like must not move the border between them
+            side.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            side.setMinimumWidth(450)
+        left = QVBoxLayout(left_side)
+        left.setContentsMargins(0, 0, 0, 0)
         left.addLayout(self.list)
         hint = QHBoxLayout()
         hint.setSpacing(6)
@@ -263,11 +276,13 @@ class ModelsWindow(QDialog):
             left.addWidget(program)
 
         self.name, self.star, self.about = _label(bold=True), _star(), _label(wraps=True)
+        self.about.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         font = self.name.font()
         font.setPointSizeF(font.pointSizeF() * 1.3)
         self.name.setFont(font)
         self.here, self.stated, self.languages = Tiles(), Tiles(), _Languages()
-        self.source = _label(wraps=True, small=True)
+        self.source, self.remark = _label(small=True), _label(wraps=True, small=True)
+        self.remark.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.source.setTextFormat(Qt.RichText)
         self.source.setOpenExternalLinks(True)
         follow(self.source, self._show_source)
@@ -275,22 +290,34 @@ class ModelsWindow(QDialog):
         title.addWidget(self.name)
         title.addWidget(self.star)
         title.addStretch()
-        right = QVBoxLayout()
+        right = QVBoxLayout(right_side)
+        right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(8)
         right.addLayout(title)
         right.addWidget(self.about)
         right.addWidget(_label("On this computer", bold=True))
         right.addWidget(self.here)
         self.stated_title = _label("What OpenAI says", bold=True)
-        for part in (self.stated_title, self.stated, self.languages, self.source):
+        for part in (self.stated_title, self.stated, self.languages, self.source, self.remark):
             right.addWidget(part)
         right.addStretch()
+        self.total, self.bar, self.note = _label(small=True), QProgressBar(maximum=1000), QLabel(wordWrap=True)
+        self.note.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        # Its place is always free, so that nothing moves when something starts.
+        doing = QWidget()
+        inside = QVBoxLayout(doing)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.setSpacing(4)
+        inside.addWidget(self.bar)
+        inside.addWidget(self.note)
+        inside.addStretch()
+        doing.setMinimumHeight(self.bar.sizeHint().height() + 4 + self.note.fontMetrics().lineSpacing())
+        right.addWidget(doing)
         both = QHBoxLayout()
         both.setSpacing(16)
-        both.addLayout(left, 10)
-        both.addLayout(right, 11)
+        both.addWidget(left_side, 10)
+        both.addWidget(right_side, 11)
 
-        self.total, self.bar, self.note = _label(small=True), QProgressBar(maximum=1000), QLabel(wordWrap=True)
         self.share = Message(self)
         self.share.connect(lambda share: self.bar.setValue(round(share * 1000)))
         self.doing = Message(self)
@@ -314,11 +341,12 @@ class ModelsWindow(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
         layout.addLayout(both, 1)
-        layout.addWidget(self.bar)
-        layout.addWidget(self.note)
         layout.addLayout(bottom)
         listener.refreshed.connect(self.refresh)
         self.refresh()
+        self.resize(980, self.sizeHint().height())
+        layout.activate()           # which says how wide the texts are
+        self._keep_room()
         # The height that a layout wants does not count texts that need more lines, and then the rows would get too little.
         self.resize(980, max(self.sizeHint().height(), layout.totalHeightForWidth(980)))
         if self.shelf.never_complete:
@@ -333,12 +361,15 @@ class ModelsWindow(QDialog):
 
     def _show_source(self):
         colour = look.working(self.palette()).name()
-        turbo = self.rows and self.model.size == "large-v3-turbo"
         parakeet = self.rows and self.model.is_parakeet
         self.source.setText("Clear recordings usually do better. "
-                            + ("OpenAI gives no numbers for turbo. It says that it hears about as well as large-v2, which has "
-                               "these. " if turbo else "")
-                            + f'<a href="{html.escape(PARAKEET_SOURCE if parakeet else SOURCE)}" style="color: {colour}">More about the models</a>')
+                            f'<a href="{html.escape(PARAKEET_SOURCE if parakeet else SOURCE)}" style="color: {colour}">More about the models</a>')
+
+    @staticmethod
+    def _remark(model):
+        """What to know about the numbers for the languages."""
+        return {"large-v3-turbo": "OpenAI gives no numbers for turbo. These are of large-v2, which hears about as well.",
+                "large-v3": "The numbers for Chinese, Japanese, Korean and Thai are those of large-v2."}.get(model.size, "")
 
     @property
     def model(self):
@@ -366,7 +397,26 @@ class ModelsWindow(QDialog):
             measured = about.startswith("Measured")
             row.time.show_value(("" if measured else "maybe ") + speed.how_long(usual) if usual else "Not known",
                                 usual / longest, FULL if measured else SOFT)
+        self._keep_room()
+
+    def _keep_room(self):
+        """Every part gets the height that it needs for the model with the most to say. Otherwise all that is below it would
+        jump up and down from one model to the next."""
+        models, width = [row.model for row in self.rows], self.about.width()
+        for label, text in ((self.about, self._about), (self.remark, self._remark)):
+            height = 0
+            for model in models:
+                label.setText(text(model))
+                height = max(height, label.heightForWidth(width))
+            label.setMinimumHeight(height)
+        self.here.keep_room([self._facts_here(model) for model in models], width)
+        self.stated.keep_room([self._facts_stated(model) for model in models if model.parameters], width)
         self.show_model()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._keep_room()
 
     def _make_rows(self, models):
         for row in self.rows:
@@ -380,6 +430,35 @@ class ModelsWindow(QDialog):
             self.group.addButton(row, number)
             self.list.addWidget(row)
 
+    def _about(self, model):
+        return self._reason(model) if model.key == self.listener.recommended().key else (
+            model.about or "A file that you put in the folder yourself.")
+
+    def _facts_here(self, model):
+        """How long it takes on this computer, and the memory."""
+        listener = self.listener
+        memory = listener._memory_fact(model)
+        if listener.card and memory.detail == listener.card.name:
+            memory = replace(memory, detail="")
+        time = listener._time_fact(model)
+        if time.link:
+            time = replace(time, link=(time.link[0], self._test_selected))
+        return [time, memory]
+
+    @staticmethod
+    def _facts_stated(model):
+        """What is the same on every computer."""
+        large = speech.MODELS[-1]
+        return [
+            Fact("start", "Speed", "3 times as quick", "as Large turbo", "Measured with this app on an RTX 4090")
+            if model.is_parakeet else
+            Fact("start", "Speed", "The slowest" if model.quickness == 1 else f"{model.quickness} times as quick",
+                 "" if model.quickness == 1 else "as Large", "In English, on a graphics card for servers",
+                 ((FULL, 0, model.quickness / 10),)),
+            Fact("about", "Size of the model", f"{model.parameters} million", "parameters",
+                 f"Whisper Large has {large.parameters} million" if model.is_parakeet else f"Large has {large.parameters} million",
+                 ((FULL, 0, model.parameters / large.parameters),))]
+
     def show_model(self):
         """What there is to know about the selected one, and what can be done with it."""
         if self.keys is None:
@@ -388,30 +467,15 @@ class ModelsWindow(QDialog):
         there, best = self.shelf.model(model), model.key == listener.recommended().key
         self.name.setText(str(model))
         self.star.setVisible(best)
-        self.about.setText(self._reason() if best else model.about or "A file that you put in the folder yourself.")
-        memory = listener._memory_fact(model)
-        if listener.card and memory.detail == listener.card.name:
-            memory = replace(memory, detail="")
-        time = listener._time_fact(model)
-        if time.link:
-            time = replace(time, link=(time.link[0], self._test_selected))
-        self.here.show_facts([time, memory])
-        large = speech.MODELS[-1]
+        self.about.setText(self._about(model))
+        self.here.show_facts(self._facts_here(model))
         self.stated_title.setText("In general" if model.is_parakeet else "What OpenAI says")
         if model.parameters:
-            self.stated.show_facts([
-                Fact("start", "Speed", "3 times as quick", "as Large turbo", "Measured with this app on an RTX 4090")
-                if model.is_parakeet else
-                Fact("start", "Speed", "The slowest" if model.quickness == 1 else f"{model.quickness} times as quick",
-                     "" if model.quickness == 1 else "as Large", "In English, on a graphics card for servers",
-                     ((FULL, 0, model.quickness / 10),)),
-                Fact("about", "Size of the model", f"{model.parameters} million", "parameters",
-                     f"Whisper Large has {large.parameters} million" if model.is_parakeet else f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),)),
-                Fact("download", "Version", model.version.removeprefix("v") or "1", f"from {model.since}",
-                     "A newer one comes with a new version of the app, and yours stays until you delete it.")])
-        for part in (self.stated_title, self.stated, self.source):
+            self.stated.show_facts(self._facts_stated(model))
+        for part in (self.stated_title, self.stated, self.source, self.remark):
             part.setVisible(bool(model.parameters))
         self._show_source()
+        self.remark.setText(self._remark(model))
         self.languages.show_model(model, self.language)
 
         ours = [other for other in self.shelf.models() if self.shelf.model(other)]
@@ -450,6 +514,7 @@ class ModelsWindow(QDialog):
         if self.work.busy:
             self.problem = text
             self.note.setText(text)
+            self.note.show()
 
     def _chosen_program(self):
         return next(program for program in self.programs if program.card == self.listener.card)
@@ -508,8 +573,8 @@ class ModelsWindow(QDialog):
         if wrong:
             journal.say(f"The speech program for {card.name if card else 'the processor'} does not work: {wrong}")
 
-    def _reason(self):
-        if self.listener.card and self.model.key == speech.BETTER:
+    def _reason(self, model):
+        if self.listener.card and model.key == speech.BETTER:
             return ("Recommended, because your graphics card is quick enough for it. Only Large makes fewer mistakes, and "
                     "that takes much longer.")
         return "Recommended, because it hears most chapters and does not take too long on this computer."
@@ -569,6 +634,7 @@ class ModelsWindow(QDialog):
         once, so what was measured stays if somebody stops the rest."""
         listener, reads = self.listener, not self.listener._reading()[1]
         where = card.name if card else "the processor"
+        expected = [speed.test_seconds(listener.speed(model)[0]) for model in models]
 
         def measure(stopped, tell):
             self.measuring = True
@@ -581,16 +647,20 @@ class ModelsWindow(QDialog):
             problem = speech.try_program(self.shelf, card, tools)
             if problem:
                 return problem, None, wrong
+            tell(DOWNLOAD + (1 - DOWNLOAD) * WORKS)
             reading = speed.test_reading(listener.book, tools) if reads else None
             for number, model in enumerate(models):
                 if not self.shelf.model(model) or not self.shelf.program(card, model.program):
                     continue
-                tell(DOWNLOAD + (1 - DOWNLOAD) * number / len(models))
+
+                def tell_one(share, number=number):
+                    tell(DOWNLOAD + (1 - DOWNLOAD) * (READ + (1 - READ) * (number + share) / len(models)))
+                tell_one(0)
                 say(f"Testing how quick {model} is on {where}" + (f", {number + 1} of {len(models)}" if len(models) > 1 else ""))
                 engine = speech.on_this_computer(self.shelf, model, "en", card)
                 engine.helper = None        # what another model hears again is not its speed
                 try:
-                    found = speed.test(engine, listener.book, tools)
+                    found = speed.test(engine, listener.book, tools, tell_one, expected[number])
                 except speech.Cancelled:
                     raise
                 except (speech.ConversionError, OSError) as error:
@@ -642,7 +712,6 @@ class ModelsWindow(QDialog):
             if not self.problem:
                 done()
         self.trying.stop()
-        self.bar.setRange(0, 1000 if len(models) > 1 else 0)     # nobody knows how long one takes
         self.bar.setValue(0)
         tell_share = lambda stopped: lambda share: self._teller(stopped)((share - DOWNLOAD) / (1 - DOWNLOAD))
         self.work.start(lambda stopped, _: measure(stopped, tell_share(stopped)), then)
@@ -657,7 +726,6 @@ class ModelsWindow(QDialog):
     def _changed(self, model=None):
         """Lets the other window see it, which then refreshes this one."""
         self.measuring = False
-        self.bar.setRange(0, 1000)
         self.listener.choose_model(model or self.listener.local_model.currentData())
 
     def _remove(self):

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from math import log
 from statistics import median
 
+from converter.audio import durations
 from converter.audio.pauses import LONG
 
 SHORTEST = LONG         # seconds, of a pause between chapters
@@ -177,9 +178,7 @@ def moved_far(before, after):
 
 def about_move(by):
     """What is said about a chapter of moved_far()."""
-    far = abs(by)
-    length = f"{far:.0f} seconds" if far < 100 else f"{far / 60:.0f} minutes"
-    return f"This moved {length} {'later' if by > 0 else 'earlier'}, unlike the chapters around it."
+    return f"This moved {durations.length(abs(by), 100)} {'later' if by > 0 else 'earlier'}, unlike the chapters around it."
 
 
 # ---------------------------------------------------------------- chapters from a site or a file

@@ -23,6 +23,7 @@ from pathlib import Path
 from statistics import median
 
 from converter import journal
+from converter.audio import durations
 from converter.audio.engine import chapter_problem
 
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
@@ -603,13 +604,6 @@ def _clock(seconds):
     return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}"
 
 
-def _in_words(seconds):
-    """Such as 3 min 12 s."""
-    minutes, seconds = divmod(round(seconds), 60)
-    parts = (minutes // 60, "h"), (minutes % 60, "min"), (seconds, "s")
-    return " ".join(f"{number} {unit}" for number, unit in parts if number)
-
-
 def _with_times(theirs, book, sure, name):
     """All their chapters instead of those of the book. If it is not as long as theirs, the times are
     estimates, and nothing is offered if it is probably another edition."""
@@ -638,7 +632,7 @@ def _with_times(theirs, book, sure, name):
     if not theirs.accurate:
         note += " They may be inaccurate."
     if not exact:
-        note += (f" Your book is {_in_words(abs(more))} {'shorter' if more > 0 else 'longer'} than the one of "
+        note += (f" Your book is {durations.length(abs(more), 3600)} {'shorter' if more > 0 else 'longer'} than the one of "
                  f"{name}, so these times are estimates. Snap all to pauses in the Chapters tab of the tag "
                  "editor moves them to the pauses.")
     return Chapters([" ".join(title.split()) or f"Chapter {number}"
@@ -933,7 +927,7 @@ def recording_names(source, title, author, book, region="", stopped=None):
         names = [" ".join(name.split()) or f"Chapter {number}" for number, name in enumerate(theirs.names, 1)]
         if any(one.names == names for one in good):
             continue
-        reader, length = found.values.get("narrator"), _in_words(found.minutes * 60)
+        reader, length = found.values.get("narrator"), durations.length(found.minutes * 60)
         about = ", ".join(filter(None, [found.values.get("title"), reader and f"read by {reader}", length]))
         # Times are only of use for the same recording, and then without the intro that the file may not have.
         timed = _with_times(theirs, book, True, source.name)

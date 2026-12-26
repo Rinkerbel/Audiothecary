@@ -39,6 +39,7 @@ from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 
 from converter import ROOT, told
+from converter.audio import durations
 from converter.audio.chapter_file import chapter_file
 from converter.books.languages import language_code
 
@@ -1735,8 +1736,7 @@ def time_text(seconds):
     """How long something took, for the log."""
     if seconds < 59.95:
         return f"{seconds:.1f} s"
-    minutes, seconds = divmod(round(seconds), 60)
-    return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min {seconds:02} s"
+    return durations.length(seconds, 3600)
 
 
 def _clock(seconds):

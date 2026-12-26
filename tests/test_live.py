@@ -19,7 +19,7 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     shown = Live()
     assert "Not known" in str(shown.facts()[0]) and "Measuring" in str(shown.facts()[1]) and lines(shown) == []
     shown.read(3600, 6)
-    assert [fact.value for fact in shown.facts()][1:3] == ["600 times", "60 min"]
+    assert [fact.value for fact in shown.facts()][1:3] == ["600 times", "1 h"]
     now[0] += 50                    # was for something else
     shown.new_step()
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):

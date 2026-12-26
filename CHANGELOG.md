@@ -24,6 +24,14 @@
   cores of the processor, at how strong an NVIDIA card is, and at the length of the book. When one model was tested, the
   guesses for the others follow from it better. Very long books got a guess that was too high.
   ([`6d4ee7a`](https://github.com/Rinkerbel/Audiothecary/commit/6d4ee7a))
+- The window for finding chapters by listening is calmer: all of its drop-down lists are always as wide as each other,
+  whatever is chosen. **Keep the starts, and only listen for the names** is now called **Listen for chapter names**, and
+  your own ears are called **BYOE, free**.
+- **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
+  more when you go from one model to the next, and the card about the version is gone.
+- Every length of time from 60 minutes on is in hours and minutes, such as "1 h 6 min", in the whole app. Some places wrote
+  "66 min" or "1.5 h".
+- Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
 
 ### 🐛 Fixes
 

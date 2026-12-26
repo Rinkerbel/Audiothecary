@@ -40,7 +40,7 @@ class ListenToBooks(ListenDialog):
         self.listened.connect(self._show_book)
         self.what.setItemText(0, "Find the chapters of all books")
         self.what.setItemText(1, "Check the books that have chapters, find those of the others")
-        self.what.setItemText(2, "Keep the starts of the books that have chapters, and only listen for the names")
+        self.what.setItemText(2, "Listen for the chapter names of books that have chapters")
         self.language.insertItem(0, "That of each book", None)
         self.language.setCurrentIndex(0)
         self.table = QTableWidget(len(books), 5)
@@ -165,7 +165,7 @@ class ListenToBooks(ListenDialog):
     def _show_more(self):
         super()._show_more()
         for part in (self.names, self.about_names):     # every book has its own
-            self.form.setRowVisible(part, False)
+            self.form.show_row(part, False)
 
     def _refresh(self):
         super()._refresh()

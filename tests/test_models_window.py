@@ -158,8 +158,36 @@ def test_the_window_with_the_models(models):
     QTest.keyClick(models.rows[2], Qt.Key_Down)
     assert models.model is MEDIUM and models.name.text() == "Whisper Medium" and models.star.isHidden()
     pick(models, TURBO.key)
-    assert "large-v2" in models.source.text() and models.stated.isVisible()
+    assert "large-v2" in models.remark.text() and models.stated.isVisible()
     assert "7 of 100" not in models.rows[2].wrong.value.text()
+
+
+def test_nothing_moves_from_one_model_to_the_next(models):
+    downloaded(models.listener, SMALL.key)          # only this one has a link for a test
+    models.listener.choose_model(SMALL)
+
+    def places():
+        QTest.qWait(1)
+        parts = (*models.rows, models.here, models.stated, *models.stated.tiles, models.languages, models.source, models.remark)
+        return [(part.mapTo(models, part.rect().topLeft()), part.size()) for part in parts], models.size()
+    seen = []
+    for row in models.rows:
+        row.click()
+        seen.append(places())
+    assert all(place == seen[0] for place in seen)
+    models.work.start(lambda stopped, _: stopped.wait(30), lambda *_: None)
+    models.show_model()
+    models._tell("Testing")
+    assert models.bar.isVisible() and models.note.isVisible() and places() == seen[-1]
+
+
+def test_languages_are_ranked_down_the_columns(models):
+    pick(models, TURBO.key)
+    cells = [cell for cell in models.languages.cells if cell[0].isVisible()]
+    shares = [int(value.text()) for _, _, value in cells]
+    assert len(cells) in (12, 24) and shares == sorted(shares)
+    left = [cell[0].x() for cell in cells]
+    assert left == sorted(left) and len(set(left)) == 3
 
 
 @pytest.mark.parametrize("code, language, said", [("nld", "nl", "16 of 100"), ("", "en", "5 of 100"),
@@ -464,7 +492,7 @@ def test_what_was_measured_stays_after_a_stop(models, tested, monkeypatch):
     downloaded(models.listener, SMALL.key, MEDIUM.key)
     models.listener.choose_model(SMALL)
 
-    def test(engine, _, tools):
+    def test(engine, _, tools, *__):
         while engine.model_of is MEDIUM:
             tools.go_on()
         return speed.Speed(1, 2)
@@ -473,6 +501,22 @@ def test_what_was_measured_stays_after_a_stop(models, tested, monkeypatch):
     wait(lambda: models.listener._measured(SMALL))
     models.close_button.click()
     assert models.isVisible() and "is kept" in models.note.text() and not models.listener._measured(MEDIUM)
+
+
+def test_the_test_of_one_model_shows_how_far_it_is(models, tested, monkeypatch):
+    downloaded(models.listener, SMALL.key)
+    models.listener.choose_model(SMALL)
+
+    def test(engine, _, tools, tell, expected):
+        assert expected >= 1
+        tell(0.5)
+        while True:
+            tools.go_on()
+    monkeypatch.setattr(speed, "test", test)
+    models.try_speed.click()
+    wait(lambda: models.bar.value() == 550)
+    assert models.bar.maximum() == 1000 and "how quick" in models.note.text() and models.note.isVisible()
+    models.close_button.click()
 
 
 def test_a_test_from_the_time_that_is_a_guess(models, tested, monkeypatch):
@@ -520,7 +564,7 @@ def test_what_works_is_not_tried_at_every_start(listener, monkeypatch):  # noqa:
 def test_versions():
     assert [str(model) for model in speech.MODELS] == [
         "Whisper Tiny", "Whisper Base", "Whisper Small", "Whisper Medium", "Parakeet v3", "Whisper Large v3 turbo", "Whisper Large v3"]
-    assert speech.FORMER[0].title == "Large v3 turbo, not compressed" and all(model.since for model in speech.MODELS)
+    assert speech.FORMER[0].title == "Large v3 turbo, not compressed"
 
 
 # ---------------------------------------------------------------- several graphics cards

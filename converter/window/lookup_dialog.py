@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import chapter_fit
+from converter.audio import chapter_fit, durations
 from converter.audio.engine import SEPARATOR
 from converter.books import settings
 from converter.books.fields import Field
@@ -1002,7 +1002,7 @@ class LookupDialog(QDialog):
         length = _hours(result.minutes) if result.minutes else ""
         if length and self.book.duration:
             more = result.minutes - round(self.book.duration / 60)
-            length += f" ({more:+} min)" if more else " (same)"
+            length += f" ({'+' if more > 0 else '-'}{durations.minutes(abs(more))})" if more else " (same)"
         texts = [value("title") + (" (abridged)" if result.abridged else "")
                  + (f" [{result.edition}]" if result.edition else ""), value("author"),
                  value("narrator"), f"{value('series')} {value('part')}", length,

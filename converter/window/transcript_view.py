@@ -2,23 +2,13 @@
 
 from bisect import bisect_left
 
+from converter.audio import durations
 from converter.window.transcript_bar import BEFORE, HERE, MORE, Gap, Pill, Tag, Word
 
 AT_ONCE = 30                # seconds that a small button adds
 BACK, AHEAD = 300, 600      # seconds of sound around the player whose words are shown
 QUIET = 8                   # seconds without a word that are pointed out
 EARLY = 0.1                 # seconds that a word can seem to be before the start of its chapter
-
-
-def about(seconds):
-    """45s, 1 min 26s, 12 min or 1 h 26 min"""
-    seconds = round(seconds)
-    if seconds < 60:
-        return f"{seconds}s"
-    if seconds < 600:
-        return f"{seconds // 60} min" + (f" {seconds % 60}s" if seconds % 60 else "")
-    minutes = round(seconds / 60)
-    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else "")
 
 
 def arrange(runs, chapters, row, place, duration, first, last, busy=None, ready=True):
@@ -56,7 +46,7 @@ def _run(items, run, tags, first, last, begin, end, final):
             # The chapters are at the end of a silence more often than at its start.
             early = [tag for tag in here if tag.time - since < 1]
             items += early
-            items.append(Gap(since, f"~ {about(now - since)} without words"))
+            items.append(Gap(since, f"~ {durations.length(now - since)} without words"))
             here = [tag for tag in here if tag not in early]
         items += here
         if word:
@@ -103,9 +93,9 @@ def _gap(items, before, after, tags, place, duration, first, last, busy, ready):
         away = at - since
         if away >= 1 and not told and not (isinstance(item, Tag) and not before) and not (isinstance(item, Pill) and item.kind == BEFORE and item.seconds >= round(away)):
             if since >= first or before is None and start == 0 and first <= 0:
-                items.append(Gap(since, f"~ {about(away)} not transcribed"))
+                items.append(Gap(since, f"~ {durations.length(away)} not transcribed"))
         items.append(item)
         since = at
     # Such as after the start of a chapter from which on nothing is known.
     if after and found and not told and end - since >= 1 and first <= end <= last and since > start:
-        items.append(Gap(since, f"~ {about(end - since)} not transcribed"))
+        items.append(Gap(since, f"~ {durations.length(end - since)} not transcribed"))

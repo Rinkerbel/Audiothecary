@@ -236,7 +236,7 @@ def test_a_warning_for_a_chapter_that_moved_a_lot(window, tmp_path, monkeypatch)
     ready(editor)
     assert not editor.reading.isVisibleTo(editor) and [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
     assert "Look at chapter 3, which moved a lot" in editor.note.text()
-    assert list(editor.doubtful) == [editor.chapters[2][0]] and "9 seconds earlier" in editor.doubtful[editor.chapters[2][0]]
+    assert list(editor.doubtful) == [editor.chapters[2][0]] and "9 s earlier" in editor.doubtful[editor.chapters[2][0]]
     editor.stop()
     # The pauses are there already for the next time.
     monkeypatch.setattr(pauses, "everywhere", None)

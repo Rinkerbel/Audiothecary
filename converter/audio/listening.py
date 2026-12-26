@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from statistics import median
 
-from converter.audio import chapter_words
+from converter.audio import chapter_words, durations
 from converter.audio.chapter_words import END, SOUNDS_LIKE, Counted
 from converter.audio.pauses import BEFORE_SPEECH
 
@@ -1166,8 +1166,7 @@ class _Search:
             windows += self._windows(begin + 2, end - 2)
         if not windows:
             return
-        what = f"{(MOST_THROUGH - left) / 3600:.1f} hours" if MOST_THROUGH - left > 5400 else \
-            f"{(MOST_THROUGH - left) / 60:.0f} minutes"
+        what = durations.length(MOST_THROUGH - left, 60)
         found, only_sure = {}, any(head.sure for _, head in self.links)
         for spot, text in self.ask(windows, f"Searching {what} of the book for the missing chapters", hear):
             text = _clean(text)
