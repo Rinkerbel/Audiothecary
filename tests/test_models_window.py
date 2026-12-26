@@ -7,12 +7,13 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
-from converter.audio import graphics, heard_right, room, speech
+from converter.audio import graphics, heard_right, room, speech, speed
 from converter.audio.engine import Book, Cancelled
 from converter.books.languages import LANGUAGES
 from converter.window import listen_dialog, models_window
 from converter.window.models_window import ModelsWindow
 from test_app import wait, window  # noqa: F401
+from test_engine import TOOLS
 from test_listening import downloaded, listener  # noqa: F401
 
 MODELS = {model.key: model for model in speech.MODELS}
@@ -235,7 +236,7 @@ def test_files_that_change_while_it_is_open(models):
 def test_a_card_with_little_memory(listener, monkeypatch):  # noqa: F811
     monkeypatch.setattr(room, "card_memory", lambda card: room.Room(1 << 30, 1 << 30))
     listener.show_cards([graphics.CUDA])
-    assert "Large turbo" in listener.local_model.currentText()
+    assert "Large v3 turbo" in listener.local_model.currentText()
     wait(lambda: listener.rooms.get(graphics.CUDA))
     assert "Small" in listener.local_model.currentText()
 
@@ -254,7 +255,7 @@ def test_a_guess_follows_what_was_measured(listener):  # noqa: F811
     before = listener.speed(MEDIUM)[0].each
     listen_dialog._save("pace_small-q5_1", "1 0.5")
     usual, slow, measured = listener.speed(MEDIUM)
-    assert usual.each == pytest.approx(1.5) != before and slow.each == pytest.approx(3) and not measured
+    assert usual.each == pytest.approx(4 / 3) != before and slow.each == pytest.approx(8 / 3) and not measured
     listener.show_cards([graphics.CUDA])
     assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each
 
@@ -280,8 +281,8 @@ def test_the_programs(models, monkeypatch):
     dialog = ModelsWindow(listener)
     dialog.show()
     card, processor = dialog.programs
-    assert card.choice.text() == "CUDA" and "NVIDIA" in card.about.text() and processor.choice.text() == "Processor"
-    assert card.choice.isChecked() and card.state.text() == "671 MB" and card.button.text() == "Download"
+    assert card.choice.text() == "CUDA" and card.about.text() == "NVIDIA graphics card and its driver are suitable" and processor.choice.text() == "Processor"
+    assert card.choice.isChecked() and card.state.text() == "✓ Suitable, 671 MB" and card.button.text() == "Download"
     processor.button.click()
     wait(lambda: not dialog.work.busy)
     assert got == [(None, None)] and processor.state.text().startswith("✓ Downloaded") and processor.button.text() == "Delete"
@@ -290,6 +291,18 @@ def test_the_programs(models, monkeypatch):
     assert listener.card is None and dialog.model.key == TURBO.key
     processor.button.click()
     assert processor.button.text() == "Download" and not dialog.shelf.program()
+    dialog.done(0)
+
+
+def test_what_cannot_work_is_no_download(models, monkeypatch):
+    listener = models.listener  # noqa: F811
+    monkeypatch.setattr(speech.sys, "platform", "win32")
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "")
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "No card for that.")
+    dialog = ModelsWindow(listener)
+    vulkan = next(program for program in dialog.programs if program.card and program.card.kind == "vulkan")
+    assert vulkan.state.text() == "Cannot work here" and vulkan.about.text() == "No card for that."
+    assert vulkan.button.isHidden() and not vulkan.choice.isEnabled()
     dialog.done(0)
 
 
@@ -349,9 +362,9 @@ def test_what_the_driver_says(monkeypatch):
     monkeypatch.setattr(graphics, "has_nvidia", lambda: True)
     for generation, version, said in (((8, 9), 12000, ""), ((8, 9), 11080, "528.33"), ((5, 0), 12040, ""), ((12, 0), 13000, ""),
                                       ((6, 1), 12020, "551.61"), ((3, 5), 11040, "The Card is too old")):
-        monkeypatch.setattr(graphics, "nvidia", lambda: ("Card", generation, version))
+        monkeypatch.setattr(graphics, "nvidia_cards", lambda: [("Card", generation, version)])
         assert said in graphics.cuda_problem() and bool(said) == bool(graphics.cuda_problem())
-    monkeypatch.setattr(graphics, "nvidia", lambda: None)
+    monkeypatch.setattr(graphics, "nvidia_cards", list)
     monkeypatch.setattr(graphics, "vulkan_cards", list)
     assert graphics.cuda_problem() and graphics.cards() == []
     monkeypatch.setattr(graphics, "has_nvidia", lambda: False)
@@ -396,3 +409,132 @@ def test_the_window_says_what_works(listener, monkeypatch):  # noqa: F811
     again = ModelsWindow(listener)
     assert not again.trying.busy and len(tried) == 2
     again.done(0)
+
+
+# ---------------------------------------------------------------- the test after a download
+
+@pytest.fixture
+def tested(models, monkeypatch):
+    """The window with downloads that work at once. Gives what was tested, and what answers for the program."""
+    asked, answers = [], {}
+
+    def get(shelf, model, stopped, progress, card):
+        shelf.folder.mkdir(exist_ok=True)
+        if model:
+            put(shelf, *(name for _, name in model.downloads))
+        progress(1)
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    monkeypatch.setattr(speech, "try_program", lambda _, card, __: answers.get("problem", ""))
+    monkeypatch.setattr(speed, "test", lambda engine, *_: (asked.append(engine.model_of), speed.Speed(1, 2))[1])
+    models.listener.tools = TOOLS
+    models.answers = answers
+    return asked
+
+
+def test_a_download_ends_with_a_test(models, tested, monkeypatch):
+    pick(models, SMALL.key)
+    models.use.click()
+    wait(lambda: not models.work.busy)
+    assert tested == [SMALL] and models.listener._measured(SMALL) == speed.Speed(1, 2)
+    assert "Measured" in models.listener._time_fact(SMALL).detail and listen_dialog._number("pace_reading")
+    assert models.note.isHidden() and models.try_speed.text() == "Test speed again"
+    models.listener.choose_model(SMALL)      # another choice tests nothing
+    assert tested == [SMALL]
+    models.try_speed.click()
+    wait(lambda: not models.work.busy)
+    assert tested == [SMALL] * 2 and models.bar.maximum() == 1000
+
+
+def test_a_program_is_tested_with_one_model(models, tested):
+    downloaded(models.listener, SMALL.key, MEDIUM.key, TURBO.key)
+    models.listener.choose_model(MEDIUM)
+    models._download(None, models.programs[-1])
+    wait(lambda: not models.work.busy)
+    assert tested == [MEDIUM] and models.try_speed.text() == "Test speed of 2 models"
+    models.try_speed.click()            # the others only if somebody asks for it
+    wait(lambda: not models.work.busy)
+    assert tested[1:] == [SMALL, TURBO] and models.try_speed.text() == "Test speed again"
+
+
+def test_what_was_measured_stays_after_a_stop(models, tested, monkeypatch):
+    downloaded(models.listener, SMALL.key, MEDIUM.key)
+    models.listener.choose_model(SMALL)
+
+    def test(engine, _, tools):
+        while engine.model_of is MEDIUM:
+            tools.go_on()
+        return speed.Speed(1, 2)
+    monkeypatch.setattr(speed, "test", test)
+    models.try_speed.click()
+    wait(lambda: models.listener._measured(SMALL))
+    models.close_button.click()
+    assert models.isVisible() and "is kept" in models.note.text() and not models.listener._measured(MEDIUM)
+
+
+def test_a_test_from_the_time_that_is_a_guess(models, tested, monkeypatch):
+    listener = models.listener  # noqa: F811
+    downloaded(listener, SMALL.key, MEDIUM.key)
+    listener.choose_model(SMALL)
+    monkeypatch.setattr(ModelsWindow, "exec", lambda dialog: wait(lambda: not dialog.work.busy))
+    fact = listener._time_fact()
+    assert fact.detail == "A rough guess" and fact.link[0] == "Test speed"
+    listener.about.tiles[0].link.linkActivated.emit("#")
+    assert tested == [SMALL] and not listener._time_fact().link
+
+
+def test_a_program_that_does_not_work(models, tested):
+    models.answers["problem"] = "It stopped."
+    pick(models, SMALL.key)
+    models.use.click()
+    wait(lambda: not models.work.busy)
+    assert not tested and "does not work on this computer" in models.note.text() and not models.listener._measured(SMALL)
+    assert models.shelf.model(SMALL)        # it can be used with something else
+
+
+def test_what_works_is_not_tried_at_every_start(listener, monkeypatch):  # noqa: F811
+    tried, program = [], listener.shelf.folder / "whisper-cli"
+    downloaded(listener, SMALL.key)
+    listener.look_again()
+    program.write_text("program")
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: str(program))
+    monkeypatch.setattr(speech, "try_program", lambda _, card, __: (tried.append(card), "")[1])
+    for _ in range(2):
+        listener.tried.clear()          # as after a new start of the app
+        dialog = ModelsWindow(listener)
+        wait(lambda: not dialog.trying.busy)
+        assert dialog.programs[-1].state.text() == "✓ Works"
+        dialog.done(0)
+    assert tried == [None]
+    program.write_text("a newer program")
+    listener.tried.clear()
+    dialog = ModelsWindow(listener)
+    wait(lambda: not dialog.trying.busy)
+    assert len(tried) == 2
+    dialog.done(0)
+
+
+def test_versions():
+    assert [str(model) for model in speech.MODELS] == [
+        "Whisper Tiny", "Whisper Base", "Whisper Small", "Whisper Medium", "Parakeet v3", "Whisper Large v3 turbo", "Whisper Large v3"]
+    assert speech.FORMER[0].title == "Large v3 turbo, not compressed" and all(model.since for model in speech.MODELS)
+
+
+# ---------------------------------------------------------------- several graphics cards
+
+def test_two_cards_with_what_each_can_do(listener, monkeypatch):  # noqa: F811
+    dedicated, built_in = "NVIDIA GeForce RTX 4060 Laptop GPU", "Intel(R) Iris(R) Xe Graphics"
+    monkeypatch.undo()
+    monkeypatch.setattr(graphics.sys, "platform", "win32")
+    monkeypatch.setattr(graphics, "has_nvidia", lambda: True)
+    monkeypatch.setattr(graphics, "nvidia_cards", lambda: [(dedicated, (8, 9), 13000), ("GeForce GT 710", (3, 5), 13000)])
+    monkeypatch.setattr(graphics, "vulkan_cards", lambda: [
+        graphics.Card("vulkan", dedicated, 1), graphics.Card("vulkan", built_in, 0, True)])
+    cards = graphics.cards()
+    assert [listen_dialog.card_name(card) for card in cards] == [
+        f"{dedicated} (CUDA)", f"{dedicated} (Vulkan)", f"{built_in} (Vulkan)"]
+    assert len({listen_dialog.pace_name(SMALL, card) for card in [*cards, None]}) == 4
+    monkeypatch.setattr(graphics, "nvidia_cards", lambda: [(dedicated, (8, 9), 13000)] * 2)
+    assert [(card.name, card.place) for card in graphics.cuda_cards()] == [(dedicated, 0), (dedicated, 1)]
+    assert [card.name for card in graphics.cards()][:2] == [dedicated, dedicated + " #2"]
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    assert speech._options(graphics.cards()[1])["env"]["CUDA_VISIBLE_DEVICES"] == "1"

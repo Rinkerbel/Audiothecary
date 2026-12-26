@@ -24,6 +24,9 @@ PARAKEET_SOURCE = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
 SOURCE = "https://github.com/openai/whisper#available-models-and-languages"
 
 
+DOWNLOAD = 0.9      # of the bar. The rest is for the test after it
+
+
 def _name_of(language):
     return next(next(word for word in names.split() if len(word) > 3).capitalize()
                 for code, names in LANGUAGES.items() if speech.language_of(code) == language)
@@ -76,11 +79,11 @@ class _Row(QAbstractButton):
         self.model = model
         self.setFocusPolicy(Qt.StrongFocus)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        self.setAccessibleName(model.name or model.key)
+        self.setAccessibleName(model.title)
         self.star, self.state = _star(), _label(small=True)
         self.wrong, self.time = _Meter(wrong), _Meter("This book")
         first = QHBoxLayout()
-        first.addWidget(_label(model.name or model.key, bold=True))
+        first.addWidget(_label(model.title, bold=True))
         first.addWidget(self.star)
         first.addStretch()
         text = QVBoxLayout()
@@ -157,6 +160,14 @@ class _Program(QWidget):
         layout.addWidget(self.state)
         layout.addWidget(self.button)
 
+    def keep_room(self):
+        """What is found out later must not move anything."""
+        self.state.setMinimumWidth(self.state.fontMetrics().horizontalAdvance("✓ Downloaded, 999 MB"))
+        self.state.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        policy = self.button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.button.setSizePolicy(policy)
+
 
 class _Languages(QFrame):
     """How many words a model got wrong in the language of the book and in some that many people speak."""
@@ -211,6 +222,8 @@ class ModelsWindow(QDialog):
         super().__init__(listener)
         self.setWindowTitle("Speech models")
         self.listener, self.shelf, self.work = listener, listener.shelf, Work(self)
+        from converter.window import listen_dialog     # which needs this module itself
+        self.listening = listen_dialog
         self.trying, self.tried = Work(self), listener.tried        # {card: what is wrong with its program, or empty}
         spoken = next(iter(listener.languages()), "")
         self.language = spoken if heard_right.wrong("small", spoken) is not None else "en"
@@ -242,6 +255,8 @@ class ModelsWindow(QDialog):
             program.choice.setChecked(place == listener.runs_on.currentIndex())
             program.choice.toggled.connect(lambda on, place=place: on and listener.runs_on.setCurrentIndex(place))
             self.programs.append(program)
+        for program in self.programs:
+            program.keep_room()
         self.programs.sort(key=lambda program: ["cuda", "vulkan", None].index(program.card and program.card.kind))
         for program in self.programs:
             program.button.clicked.connect(lambda _, program=program: self._get_or_remove(program))
@@ -278,6 +293,14 @@ class ModelsWindow(QDialog):
         self.total, self.bar, self.note = _label(small=True), QProgressBar(maximum=1000), QLabel(wordWrap=True)
         self.share = Message(self)
         self.share.connect(lambda share: self.bar.setValue(round(share * 1000)))
+        self.doing = Message(self)
+        self.doing.connect(self._tell)
+        self.measuring = False      # whether what is downloaded is being tested
+        self.one_tested = Message(self)
+        self.one_tested.connect(self._keep_speed)
+        self.try_speed = self._button("Test speed", self._test_unknown)
+        self.try_speed.setToolTip(wrap("Listens to a few places of this book with every downloaded model that was not measured yet "
+                                       "on what is chosen under Runs on. If all were, it tests the selected one again."))
         self.open = self._button("Open folder", self._open_folder)
         self.remove = self._button("Delete download", self._remove)
         self.use, self.close_button = self._button("", self._use), self._button("Close", self.reject)
@@ -286,7 +309,7 @@ class ModelsWindow(QDialog):
         bottom.addWidget(self.total)
         bottom.addWidget(self.open)
         bottom.addStretch()
-        for button in (self.remove, self.rest, self.use, self.close_button):
+        for button in (self.try_speed, self.remove, self.rest, self.use, self.close_button):
             bottom.addWidget(button)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -369,7 +392,10 @@ class ModelsWindow(QDialog):
         memory = listener._memory_fact(model)
         if listener.card and memory.detail == listener.card.name:
             memory = replace(memory, detail="")
-        self.here.show_facts([listener._time_fact(model), memory])
+        time = listener._time_fact(model)
+        if time.link:
+            time = replace(time, link=(time.link[0], self._test_selected))
+        self.here.show_facts([time, memory])
         large = speech.MODELS[-1]
         self.stated_title.setText("In general" if model.is_parakeet else "What OpenAI says")
         if model.parameters:
@@ -380,7 +406,9 @@ class ModelsWindow(QDialog):
                      "" if model.quickness == 1 else "as Large", "In English, on a graphics card for servers",
                      ((FULL, 0, model.quickness / 10),)),
                 Fact("about", "Size of the model", f"{model.parameters} million", "parameters",
-                     f"Whisper Large has {large.parameters} million" if model.is_parakeet else f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),))])
+                     f"Whisper Large has {large.parameters} million" if model.is_parakeet else f"Large has {large.parameters} million", ((FULL, 0, model.parameters / large.parameters),)),
+                Fact("download", "Version", model.version.removeprefix("v") or "1", f"from {model.since}",
+                     "A newer one comes with a new version of the app, and yours stays until you delete it.")])
         for part in (self.stated_title, self.stated, self.source):
             part.setVisible(bool(model.parameters))
         self._show_source()
@@ -401,6 +429,10 @@ class ModelsWindow(QDialog):
         self.rest.setToolTip(wrap("It hears English books better."))
         self.use.setVisible(not busy)
         self.use.setText("Use this model" if there else f"Download {size}")
+        unknown = self._unknown()
+        self.try_speed.setVisible(bool(unknown or listener.can_test(model)) and not busy)
+        self.try_speed.setText(f"Test speed of {len(unknown)} models" if len(unknown) > 1 else "Test speed" if unknown else
+                               "Test speed again")
         self.use.setEnabled(bool(there) or not must_install)
         self.use.setToolTip(wrap("" if there else "Install whisper.cpp first." if must_install else
                                  f"With the program for: {self._chosen_program().choice.text()}"
@@ -412,6 +444,12 @@ class ModelsWindow(QDialog):
         self.note.setVisible(bool(self.problem))
         for part in (*self.rows, *self.programs):
             part.setEnabled(not busy)
+
+    def _tell(self, text):
+        """What it is doing now."""
+        if self.work.busy:
+            self.problem = text
+            self.note.setText(text)
 
     def _chosen_program(self):
         return next(program for program in self.programs if program.card == self.listener.card)
@@ -429,8 +467,12 @@ class ModelsWindow(QDialog):
             how = ("Testing…" if testing else "Does not work" if problem or program.problem else "✓ Works" if problem == "" else
                    "✓ Downloaded" if size else "✓ Installed")
             program.state.setText(f"{how}{f', {room.text(size)}' if size and not testing else ''}" if there else
-                                  "" if program.problem else room.text(size) if can_get else "Install whisper.cpp first")
-            program.about.setText(problem or program.usual)
+                                  "Cannot work here" if program.problem else
+                                  f"{'✓ Suitable, ' if program.card else ''}{room.text(size)}" if can_get else
+                                  "Install whisper.cpp first")
+            # Before the download, the driver tells whether it can work. Only a try tells whether it does.
+            program.about.setText(problem or (f"{program.card.name} and its driver are suitable" if program.card and not there
+                                              and can_get and not program.problem else program.usual))
             program.button.setText("Delete" if there else "Download")
             program.button.setAccessibleName(f"{program.button.text()} the program for {program.choice.text()}")
             program.button.setVisible(bool(size) and not testing and (there or not program.problem))
@@ -439,6 +481,9 @@ class ModelsWindow(QDialog):
         """Every program that is there works for a second, because only that shows whether the card really does it."""
         if self.trying.busy or self.work.busy or not self.listener.tools or not self.listener.on_disk:
             return
+        for program in self.programs:
+            if program.card not in self.tried and not program.problem and self.listening.surely_works(self.shelf, program.card):
+                self.tried[program.card] = ""
         cards = [program.card for program in self.programs
                  if not program.problem and program.card not in self.tried and self.shelf.program(program.card)]
         if not cards:
@@ -449,11 +494,19 @@ class ModelsWindow(QDialog):
 
         def then(found, problem):
             self.tried.update(dict.fromkeys(cards, str(problem)) if problem else found)
-            for card, wrong in self.tried.items():
-                if wrong and card in cards:
-                    journal.say(f"The speech program for {card.name if card else 'the processor'} does not work: {wrong}")
+            for card in cards:
+                self._tried(card, self.tried.get(card))
             self._show_programs()
         self.trying.start(job, then)
+
+    def _tried(self, card, wrong):
+        """Keeps what came of a test of the program."""
+        if wrong is None:           # there was nothing to try it with
+            return
+        self.tried[card] = wrong
+        self.listening.keep_works(self.shelf, card, not wrong)
+        if wrong:
+            journal.say(f"The speech program for {card.name if card else 'the processor'} does not work: {wrong}")
 
     def _reason(self):
         if self.listener.card and self.model.key == speech.BETTER:
@@ -476,23 +529,123 @@ class ModelsWindow(QDialog):
         card = program.card if program else self.listener.card
         what = f"the program for: {program.choice.text()}" if program else str(model or "what finds speech after music")
         none_before = not self.listener.on_disk
+        # Only one model, because all of them can take minutes on a processor. The button tests the others.
+        chosen = self.listener.local_model.currentData()
+        others = [] if self.listening.measured(chosen, card) else [chosen]
         journal.say(f"Downloading {what}")
 
         def job(stopped, progress):
             if model or program:
-                self.shelf.get(model, stopped.is_set, self._teller(stopped), card)
-            else:
-                self.shelf.complete(stopped.is_set, self._teller(stopped))
+                tell = self._teller(stopped)
+                self.shelf.get(model, stopped.is_set, lambda share: tell(share * DOWNLOAD), card)
+                return measure(stopped, tell) if can_test else None
+            self.shelf.complete(stopped.is_set, self._teller(stopped))
+            return None
 
-        def then(_, problem):
+        def then(answer, problem):
             journal.say(f"The download failed: {problem}" if problem else "The download is complete")
             self.problem = str(problem or "") if model or program else ""
+            if answer:
+                self._keep_test(card, answer)
             self._changed(model if none_before else None)
+        measure = self._measurer(card, [model] if model else others)
+        can_test = self._can_test
         self.trying.stop()
         self.tried.clear()
         self.problem = f"Downloading {what}"
         self.bar.setValue(0)
         self.work.start(job, then)
+        self.show_model()
+
+    # ---- the test after a download
+
+    @property
+    def _can_test(self):
+        return bool(self.listener.tools) and self.listener.book.duration > 30
+
+    def _measurer(self, card, models):
+        """measure(stopped, tell) for a thread: whether the program works, and how quick these models are with it. It gives
+        (what is wrong with the program or None, the time to find pauses or None, what else went wrong). Every speed is kept at
+        once, so what was measured stays if somebody stops the rest."""
+        listener, reads = self.listener, not self.listener._reading()[1]
+        where = card.name if card else "the processor"
+
+        def measure(stopped, tell):
+            self.measuring = True
+            tools, wrong = listener.tools.until(stopped), ""
+
+            def say(text):
+                if not stopped.is_set():
+                    self.doing.emit(text)
+            say(f"Testing whether it works on {where}")
+            problem = speech.try_program(self.shelf, card, tools)
+            if problem:
+                return problem, None, wrong
+            reading = speed.test_reading(listener.book, tools) if reads else None
+            for number, model in enumerate(models):
+                if not self.shelf.model(model) or not self.shelf.program(card, model.program):
+                    continue
+                tell(DOWNLOAD + (1 - DOWNLOAD) * number / len(models))
+                say(f"Testing how quick {model} is on {where}" + (f", {number + 1} of {len(models)}" if len(models) > 1 else ""))
+                engine = speech.on_this_computer(self.shelf, model, "en", card)
+                engine.helper = None        # what another model hears again is not its speed
+                try:
+                    found = speed.test(engine, listener.book, tools)
+                except speech.Cancelled:
+                    raise
+                except (speech.ConversionError, OSError) as error:
+                    wrong = f"{model} could not be tested on {where}. {error}"
+                    continue
+                if card and engine.used_card is False:
+                    wrong = f"{model} did not use {where}."
+                else:
+                    self.one_tested.emit(card, model, found)
+            return problem, reading, wrong
+        return measure
+
+    def _keep_speed(self, card, model, one):
+        self.listening._save(self.listening.pace_name(model, card), str(one))
+        journal.say(f"{model} on {card.name if card else 'the processor'}: {one.start:.1f} s to start, {one.each:.2f} s for a place")
+
+    def _keep_test(self, card, answer):
+        problem, reading, wrong = answer
+        self._tried(card, problem)
+        if reading:
+            self.listening._save("pace_reading", f"{reading:.1f}")
+        self.problem = (f"The program does not work on this computer, so choose something else under Runs on. {problem}" if problem
+                        else wrong)
+
+    def _unknown(self):
+        """The models that are there and were not measured on what is chosen."""
+        return [model for model in self.shelf.models() if not self.listener._measured(model) and self.listener.can_test(model)]
+
+    def _test_unknown(self):
+        self._test(self._unknown() or [self.model])
+
+    def _test_selected(self):
+        self._test([self.model])
+
+    def test_and_close(self):
+        """Only the chosen model, for who comes from the other window."""
+        if not self.work.busy:
+            self._test([self.model], self.accept)
+
+    def _test(self, models, done=lambda: None):
+        card = self.listener.card
+        measure = self._measurer(card, models)
+
+        def then(answer, problem):
+            self.problem = str(problem or "")
+            if answer:
+                self._keep_test(card, answer)
+            self._changed()
+            if not self.problem:
+                done()
+        self.trying.stop()
+        self.bar.setRange(0, 1000 if len(models) > 1 else 0)     # nobody knows how long one takes
+        self.bar.setValue(0)
+        tell_share = lambda stopped: lambda share: self._teller(stopped)((share - DOWNLOAD) / (1 - DOWNLOAD))
+        self.work.start(lambda stopped, _: measure(stopped, tell_share(stopped)), then)
         self.show_model()
 
     def _teller(self, stopped):
@@ -503,6 +656,8 @@ class ModelsWindow(QDialog):
 
     def _changed(self, model=None):
         """Lets the other window see it, which then refreshes this one."""
+        self.measuring = False
+        self.bar.setRange(0, 1000)
         self.listener.choose_model(model or self.listener.local_model.currentData())
 
     def _remove(self):
@@ -551,8 +706,8 @@ class ModelsWindow(QDialog):
             super().reject()
             return
         self.work.stop()
-        journal.say("Stopped the download")
-        self.problem = "Stopped."
+        journal.say("Stopped the test of the speed" if self.measuring else "Stopped the download")
+        self.problem = "The test was stopped. What was measured is kept." if self.measuring else "Stopped."
         self._changed()
 
     def done(self, result):

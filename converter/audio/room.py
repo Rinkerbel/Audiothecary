@@ -56,7 +56,8 @@ def card_memory(card):
                                   **IN_BACKGROUND).stdout
         except (OSError, subprocess.SubprocessError):
             said = ""
-        if found := nvidia(said, card.name if card.kind != "cuda" else ""):
+        # Some drivers leave out a part of the name.
+        if found := nvidia(said, card.name) or (nvidia(said) if card.kind == "cuda" and not card.place else None):
             return found
     total = graphics.vulkan_memory(card.place) if card.kind == "vulkan" else 0
     return Room(total) if total else None

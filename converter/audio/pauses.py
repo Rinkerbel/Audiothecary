@@ -1,17 +1,20 @@
 """Finds the pauses in the sound of a book, and gives short clips of it. No window code in here."""
 
 import io
+import tempfile
 import wave
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
-from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, processors
+from converter.audio.engine import IN_BACKGROUND, ConversionError, _execute, _last_lines, jump, levels_of, processors
 
 # Speech is still clear in this, and it is quick to go through. The hiss of old tapes is mostly gone.
 RATE, STEP = 2000, 40       # samples a second, and samples that are looked at together
 SECONDS = STEP / RATE
 PIECE = 600                 # seconds that one ffmpeg reads
+IN_A_PIPE = 60              # seconds of sound at most that come straight from ffmpeg. More goes through a file
 SHORTEST = 0.4              # seconds. Shorter ones are between words
 LONG = 0.7                  # seconds. A pause between chapters is hardly ever shorter
 FADING = 1                  # seconds. A sound that gets louder for longer than this is music. A breath is shorter
@@ -47,9 +50,17 @@ def sound(book, start, end, tools, rate=RATE):
             before_it, after_it = jump(first + file.offset if first else 0)
             last = min(last, file.duration) if file.duration else last
             command = [tools.ffmpeg, "-nostdin", "-v", "error", *before_it, "-i", str(file.path), "-map", "0:a:0", *after_it,
-                       "-t", f"{last - first:.6f}", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
-            code, output, messages = _execute(command, tools, f"Listening to {file.path}",
-                                              options=IN_BACKGROUND)
+                       "-t", f"{last - first:.6f}", "-ac", "1", "-ar", str(rate), "-f", "s16le"]
+            what = f"Listening to {file.path}"
+            if end - start <= IN_A_PIPE:
+                code, output, messages = _execute([*command, "-"], tools, what, options=IN_BACKGROUND)
+            else:
+                # A pipe gives it in thousands of little pieces. If a dozen of these run at once, the window waits for seconds
+                # until all of them are taken in.
+                with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+                    target = Path(folder) / "sound"
+                    code, _, messages = _execute([*command, str(target)], tools, what, options=IN_BACKGROUND)
+                    output = target.read_bytes() if target.exists() else b""
             if code:
                 raise ConversionError(_last_lines(messages) or "The sound could not be read.")
             samples.frombytes(output[:len(output) // 2 * 2])
@@ -69,7 +80,7 @@ def clip(book, start, end, tools):
 
 
 def loudness(samples):
-    return [sum(map(abs, samples[i:i + STEP])) / STEP for i in range(0, len(samples) - STEP + 1, STEP)]
+    return [level / STEP for level in levels_of(samples, STEP)]
 
 
 def quiet_below(levels):
