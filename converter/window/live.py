@@ -30,7 +30,7 @@ def _times(sound, seconds):
 
 
 class Live(QWidget):
-    """begin(), then said() for every piece and read() while the pauses are looked for. All numbers are measured."""
+    """begin(), then begins_chapter() and said() for every piece and read() while the pauses are looked for. All numbers are measured."""
 
     def __init__(self):
         super().__init__()
@@ -48,6 +48,7 @@ class Live(QWidget):
     def begin(self, words=(), names=(), language=""):
         self.so_far_of = lambda: SoFar(words, names, language)
         self.book, self.so_far, self.waiting = None, self.so_far_of(), []
+        self.heard_in = None
         self.places = self.spoken = self.chapters = 0
         self.sound = self.busy = 0          # seconds of what was heard, and how long that took
         self.sound_read, self.reading = 0, 0
@@ -68,19 +69,26 @@ class Live(QWidget):
         """Seconds of the book of which the pauses are known, and how long that took."""
         self.sound_read, self.reading = sound, seconds
 
-    def said(self, book, name, mark, text, length):
+    def begins_chapter(self, book, mark, text):
+        """Whether a piece begins like a chapter. For the thread that listens, because comparing it with a list of names takes
+        too long for the window."""
+        if book != self.heard_in:
+            if self.heard_in is not None:       # every book has its own chapters
+                self.so_far = self.so_far_of()
+            self.heard_in = book
+        return self.so_far.add(mark, text)
+
+    def said(self, book, name, mark, text, length, is_chapter):
         now = time.monotonic()
         self.busy, self.last = self.busy + now - self.last, now
         self.sound += length
         self.places += 1
         self.spoken += len(text.split())
         if book != self.book:
-            if self.book is not None:       # every book has its own chapters
-                self.so_far = self.so_far_of()
             self.book = book
             if name:
                 self.waiting.append((name, "", True))
-        self.waiting.append((clock(mark), " ".join(text.split()), self.so_far.add(mark, text)))
+        self.waiting.append((clock(mark), " ".join(text.split()), is_chapter))
 
     def facts(self):
         reads = self.sound_read and not self.places
