@@ -669,7 +669,7 @@ def voiceless(book, shelf, tools, progress=lambda share: None, parts=None):
 
     def some(part):
         start, end = part
-        with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
             sound = Path(folder) / "sound.wav"
             sound.write_bytes(_wav(pauses.sound(book, start, end, tools, RATE)))
             try:
@@ -727,7 +727,7 @@ def try_program(shelf, card, tools):
     if not there:
         return None
     _, parakeet, model, program = min(there)
-    with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
         sound = Path(folder) / "silence.wav"
         sound.write_bytes(_wav(array("h")))
         command = [program, "-m", model, *(() if parakeet else ("-l", "en", "-nt", "-ac", str(SOUND))),
@@ -775,7 +775,7 @@ class Local:
         return said
 
     def _some(self, book, spots, tools, progress):
-        with tempfile.TemporaryDirectory(prefix="listen-", ignore_cleanup_errors=True) as folder:
+        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
             texts = [self._text_of(path) for path in sounds]
