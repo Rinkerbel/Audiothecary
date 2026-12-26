@@ -12,6 +12,10 @@
 
 ### 🔧 Smaller changes
 
+- Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
+  away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
+- Editing a cell of the table with a click or F2 no longer selects the whole text, so what you type is added to it. The
+  cursor is where you clicked, or at the end after F2.
 - Editing hundreds of books at once, and undoing that, no longer makes the window wait for seconds.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.
@@ -25,6 +29,7 @@
 
 - When chapters are found by listening, the first word of the story no longer ends up in the title of the chapter, as in
   The Pool of Tears "'Curiouser. A title with a quote in it, such as The Man Called "Fox", keeps both quotation marks.
+  ([`11c8e6e`](https://github.com/Rinkerbel/Audiothecary/commit/11c8e6e))
 - **With your own ears**, the suggested name counts on from any chapter before it, also from one with a title. After
   "Chapter 2: The Pool of Tears" it is "Chapter 3", and no longer "Chapter 1".
   ([`e9a565d`](https://github.com/Rinkerbel/Audiothecary/commit/e9a565d))
