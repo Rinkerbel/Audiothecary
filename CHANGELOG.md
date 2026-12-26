@@ -2,7 +2,7 @@
 
 The text under a version becomes the text of its release on GitHub.
 
-## 1.7.1
+## 1.7
 
 The first public version, and the first one called Audiothecary.
 
