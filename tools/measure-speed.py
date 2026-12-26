@@ -505,7 +505,8 @@ if __name__ == "__main__":
     except Stop as stop:
         note(str(stop))
     except KeyboardInterrupt:
-        note("It was stopped.")
+        print("\nIt was stopped. Start it again to go on, and it keeps what was downloaded.")
+        sys.exit(1)
     result["minutes"] = round((time.monotonic() - began) / 60, 1)
     if target:
         save()

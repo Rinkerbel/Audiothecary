@@ -5,8 +5,8 @@ import time
 from dataclasses import dataclass, replace
 from statistics import median
 
-from converter.audio import listening, pauses, speech
-from converter.audio.engine import Cancelled, processors
+from converter.audio import graphics, listening, pauses, speech
+from converter.audio.engine import Cancelled, cores, processors
 
 MANY, FEWEST = 12, 3        # places that the test listens to, and after which it can end
 LONGEST = 20                # seconds after which it ends, as soon as it has heard enough
@@ -51,6 +51,26 @@ class Speed:
         """The speed that goes with a run that took this long. The more it listened to, the less counts what was known."""
         each = max(2 * LEAST, (seconds - starts * self.start) / places)
         return Speed(self.start, (CERTAIN * self.each + places * each) / (CERTAIN + places))
+
+
+def guess(model, card):
+    """Seconds for a place without a test, from what was measured with 12 cores and with an RTX 4090. Other computers are
+    not measured yet, so what it says about models compared to each other is better than the number itself."""
+    if card:
+        # A part of it is not for the card. A weak card is not slower by as much as it is weaker, because a strong one is
+        # never busy all the time.
+        power = graphics.power(card)
+        weaker = (85 / power) ** 0.6 if power else 6 if card.built_in else 2.5
+        return 0.1 + 0.12 * (model.on_card or 1) * weaker
+    count = cores()
+    # Only the large models are quicker when every core does two things.
+    twice = 1.4 if model.effort >= speech.LARGE and processors() > count else 1
+    return 2.6 * model.effort / count ** 0.7 / twice
+
+
+def guess_reading():
+    """Seconds for an hour of sound without a test. It took 12 for one core, and most computers are slower than that one."""
+    return 20 / max(1, processors() // 2)
 
 
 def usual_work(duration):

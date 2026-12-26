@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from converter import journal
 from converter.audio import chapter_import, graphics, heard_right, listening, pauses, room, speech, speed, transcript
 from converter.audio.chapter_names import heard_title
-from converter.audio.engine import audio_language, processors
+from converter.audio.engine import audio_language
 from converter.books import kept_heard, kept_pauses, settings
 from converter.books.languages import LANGUAGES
 from converter.window import look
@@ -816,19 +816,14 @@ class ListenDialog(QDialog):
         """(usual Speed, the slowest one that is likely, whether that was measured on this computer)"""
         if known := self._measured(model):
             return known, speed.Speed(known.start * 1.2, known.each * 1.2), True
-        # Another model that was tested here makes the guess better.
-        def work(model):
-            return model.on_card or 1 if self.card else model.effort
-        for other in speech.MODELS if model.effort else ():
-            if other.key != model.key and (known := self._measured(other)):
-                each = known.each * work(model) / work(other)
-                return speed.Speed(known.start, each), speed.Speed(known.start * 2, each * 2), False
-        if self.card:
-            slow = 8 if self.card.built_in else 1.5 if self.card.kind == "cuda" else 3
-            than_small = work(model)
-            return speed.Speed(2, math.sqrt(0.1 * slow) * than_small), speed.Speed(5, slow * than_small), False
-        usual = model.effort * 4 / min(8, processors())
-        return speed.Speed(1, usual * 1.4), speed.Speed(3, usual * 3), False
+        guess = speed.guess(model, self.card) if model.effort else 1
+        # Another model that was tested here makes the guess better, above all one that is about as quick.
+        others = [(abs(math.log(speed.guess(other, self.card) / guess)), known.start, known.each / speed.guess(other, self.card))
+                  for other in speech.MODELS if model.effort and other.key != model.key and (known := self._measured(other))]
+        if others:
+            _, start, slower = min(others)
+            return speed.Speed(start, guess * slower), speed.Speed(start * 2, 2 * guess * slower), False
+        return speed.Speed(2 if self.card else 1, guess), speed.Speed(5 if self.card else 3, 2.5 * guess), False
 
     STOPPED = "Stopped. What was heard so far is kept, so the next time it goes on from there."
     ROOM = QSize(720, 640)      # while it listens, so that the window does not grow along with what it shows
@@ -887,7 +882,7 @@ class ListenDialog(QDialog):
     def _reading(self):
         """(seconds to find the pauses in an hour of sound, whether that was measured)"""
         known = _number("pace_reading")
-        return known or 20, bool(known)
+        return known or speed.guess_reading(), bool(known)
 
     def _time(self, model=None):
         """(usual seconds, seconds that few runs go beyond, where that comes from), with 0 for what nobody knows. With a

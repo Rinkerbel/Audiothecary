@@ -2,6 +2,12 @@
 
 The text under a version becomes the text of its release on GitHub.
 
+## Next version
+
+- **The first guess of the time fits more kinds of computers.** It looks at the number of cores of the processor, at how strong an
+  NVIDIA card is, and at how long the book is. A model that was tested says much more about the others now. Very long books
+  got a guess that was too high.
+
 ## 1.7.1
 
 - Temporary folders with sound that a crash left behind are removed when the app starts, after three days.
