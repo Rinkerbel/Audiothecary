@@ -12,6 +12,10 @@
 
 ### 🔧 Smaller changes
 
+- Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
+  away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
+- Editing a cell of the table with a click or F2 no longer selects the whole text, so what you type is added to it. The
+  cursor is where you clicked, or at the end after F2.
 - Editing hundreds of books at once, and undoing that, no longer makes the window wait for seconds.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.

@@ -690,13 +690,15 @@ class BookTable(QTableView):
         self.setModel(self.sorter)
         self.setItemDelegate(TintedDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
-        # One click on a selected row edits the cell, and so does typing. A double click is for the tag editor.
+        # As in the file manager of Windows: a click selects, one more click on the same cell edits it, and a double
+        # click opens the book. Typing on a cell edits it as well.
         self.setEditTriggers(QAbstractItemView.SelectedClicked | QAbstractItemView.EditKeyPressed
                              | QAbstractItemView.AnyKeyPressed)
         self.typing = False     # whether the cell is edited because somebody typed on it
         # A click can become a double click, so its cell is edited a little later. Qt would do that too, but it loses
         # what is typed until then.
         self.clicked_cell, self.doubled = QPersistentModelIndex(), False
+        self.again, self.click_place = False, None      # whether the click was on the current cell, and where
         self.click_wait = QTimer(self, singleShot=True, timeout=self._edit_clicked)
         look.soften_selection(self)
         self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
@@ -722,7 +724,7 @@ class BookTable(QTableView):
             return super().edit(index)
         trigger, event = how
         if trigger == QAbstractItemView.SelectedClicked:
-            if self.doubled or self.state() == QAbstractItemView.EditingState or not index.flags() & Qt.ItemIsEditable:
+            if self.doubled or not self.again or self.state() == QAbstractItemView.EditingState or not index.flags() & Qt.ItemIsEditable:
                 return False
             self.clicked_cell = QPersistentModelIndex(index)
             self.click_wait.start(QApplication.doubleClickInterval())
@@ -731,9 +733,18 @@ class BookTable(QTableView):
         # Backspace and Escape come here as well, and a space selects.
         if typed and event.type() == QEvent.KeyPress and (not event.text().isprintable() or event.text().isspace()):
             return False
+        if typed and self.click_wait.isActive() and self.clicked_cell == index:
+            # Somebody who clicked to change the text should not lose it by typing before the field is there.
+            self.click_wait.stop()
+            self._edit_clicked()
+            if editor := self.indexWidget(index):
+                QApplication.sendEvent(editor, event)
+                return True
         before, self.typing = self.typing, typed or self.typing and trigger == QAbstractItemView.NoEditTriggers
         if done := super().edit(index, trigger, event):
             self.click_wait.stop()
+            if not self.typing:
+                self._place_cursor(index)
             return done
         self.typing = before
         return False
@@ -742,10 +753,23 @@ class BookTable(QTableView):
         if self.clicked_cell == self.currentIndex() and self.state() != QAbstractItemView.EditingState:
             self.typing = False
             super().edit(self.currentIndex())
+            self._place_cursor(self.currentIndex(), self.click_place)
+
+    def _place_cursor(self, index, place=None):
+        """Qt selects the whole text, and then the first key would wipe it. The cursor goes to the place in the
+        view, or to the end."""
+        editor = self.indexWidget(index)
+        line = editor.lineEdit() if isinstance(editor, NumberBox) else editor
+        if isinstance(line, QLineEdit):
+            line.setCursorPosition(len(line.text()) if place is None else
+                                   line.cursorPositionAt(line.mapFrom(self.viewport(), place)))
 
     def mousePressEvent(self, event):
         self.click_wait.stop()
         self.doubled = False
+        self.click_place = event.position().toPoint()
+        index = self.indexAt(self.click_place)
+        self.again = index == self.currentIndex() and len(self.selectionModel().selectedRows()) == 1
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):

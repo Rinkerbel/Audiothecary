@@ -1,7 +1,7 @@
 """Typing in the list of books, one value below the other."""
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QAbstractItemView, QLineEdit
 
@@ -106,12 +106,13 @@ def click(table, name, row=0, how=QTest.mouseClick):
 
 
 def test_typing_right_after_a_click(table):
-    """The book is selected already, so the click also edits the cell, but only once it cannot become a double click."""
+    """The cell is the current one, so the click also edits it, but only once it cannot become a double click."""
     table.resize(1500, 400)
-    table.selectRow(0)
+    go(table, "Release date")
     click(table, "Release date")
     write(table, "1984")
     press(Qt.Key_Down)
+    go(table, "Release date", 1)
     click(table, "Release date", 1)
     write(table, "1985")
     press(Qt.Key_Return)
@@ -122,7 +123,7 @@ def test_typing_right_after_a_click(table):
 def test_a_click_edits_and_a_double_click_does_not(table):
     table.resize(1500, 400)
     table.doubleClicked.disconnect()        # opens the tag editor
-    table.selectRow(0)
+    go(table, "Release date")
     click(table, "Release date", how=QTest.mouseDClick)
     QTest.qWait(QApplication.doubleClickInterval() + 100)
     assert table.state() == QAbstractItemView.NoState
@@ -132,7 +133,63 @@ def test_a_click_edits_and_a_double_click_does_not(table):
     assert table.state() == QAbstractItemView.EditingState
     write(table, "1984")
     press(Qt.Key_Return)
+    go(table, "Release date", 1)
     click(table, "Release date", 1)         # and going away before that edits nothing
     press(Qt.Key_Up)
     QTest.qWait(QApplication.doubleClickInterval() + 100)
     assert table.state() == QAbstractItemView.NoState and dates(table) == ["1984", "", ""]
+
+
+def wait_for_a_click():
+    QTest.qWait(QApplication.doubleClickInterval() + 100)
+
+
+def test_a_click_on_another_cell_only_goes_there(table):
+    table.resize(1500, 400)
+    go(table, "Title")
+    click(table, "Release date")            # the book is selected already
+    wait_for_a_click()
+    assert table.state() == QAbstractItemView.NoState and table.currentIndex() == cell(table.window(), "Release date")
+    click(table, "Release date")
+    wait_for_a_click()
+    assert table.state() == QAbstractItemView.EditingState
+
+
+def test_a_click_on_one_of_several_books_only_selects_it(table):
+    table.resize(1500, 400)
+    table.selectAll()
+    table.selectionModel().setCurrentIndex(cell(table.window(), "Title"), QItemSelectionModel.NoUpdate)
+    click(table, "Title")
+    wait_for_a_click()
+    assert table.state() == QAbstractItemView.NoState and len(table.selected_rows()) == 1
+
+
+@pytest.mark.parametrize("name, key, title, part", [("Title", "x", "Ceex", "1"), ("Part", "2", "Cee", "12")])
+@pytest.mark.parametrize("how", ["F2", "click", "typing right after the click"])
+def test_the_text_that_was_there_stays(table, name, key, title, part, how):
+    table.resize(1500, 400)
+    go(table, name)
+    if how == "F2":
+        press(Qt.Key_F2)
+    else:
+        click(table, name)                  # to the right of the text
+        if how == "click":
+            wait_for_a_click()
+    write(table, key)
+    press(Qt.Key_Return)
+    book = table.books.rows[0].book
+    assert (book.title, book.part) == (title, part)
+
+
+def test_the_cursor_is_where_the_click_was(table):
+    table.resize(1500, 400)
+    long = "A very long title" * 20
+    go(table, "Title")
+    table.model().setData(table.currentIndex(), long)
+    area = table.visualRect(table.currentIndex())
+    for x, low, high in ((table.cover_side() + 12, 0, 2), (area.width() // 2, 3, 100)):
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, area.topLeft() + QPoint(x, area.height() // 2))
+        wait_for_a_click()
+        line = QApplication.focusWidget()
+        assert line.text() == long and not line.hasSelectedText() and low <= line.cursorPosition() <= high
+        press(Qt.Key_Escape)
