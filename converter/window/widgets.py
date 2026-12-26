@@ -647,6 +647,10 @@ class Header(QHeaderView):
     def padding(self):
         return PADDING
 
+    def room_after(self, index):
+        """What a heading has behind its text, besides the padding."""
+        return 0
+
     def line(self):
         return line_color(self.palette())
 
@@ -671,7 +675,8 @@ class Header(QHeaderView):
             option.rect = wider
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
         heading(painter, rect, self.line(), draw_it, self.viewport().width())
-        right, inside = self._is_right(index), rect.adjusted(self.padding(), 0, -self.padding(), 0)
+        right, inside = self._is_right(index), rect.adjusted(
+            self.padding(), 0, -self.padding() - self.room_after(index), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
             painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
@@ -689,7 +694,8 @@ class Header(QHeaderView):
 
     def sectionSizeFromContents(self, index):
         size = super().sectionSizeFromContents(index)
-        size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * self.padding() + 2)
+        size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * self.padding() + 2
+                      + self.room_after(index))
         return size
 
 

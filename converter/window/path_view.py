@@ -146,12 +146,15 @@ class PathView(QWidget):
     def rects(self, start, end):
         """Of the letters from start to end, one for every line."""
         layout, high, found = self._laid_out(self._text, self.width()), self._heights()[0], []
+        name = self._text.rfind("/")
         for number in range(layout.lineCount()):
             line = layout.lineAt(number)
             first, last = max(start, line.textStart()), min(end, line.textStart() + line.textLength())
             if first < last:
                 left, right = line.cursorToX(first)[0], line.cursorToX(last)[0]
-                if self._text[last:last + 1] == "/":
+                if first <= name < last:        # the line ends with that sign, for which Qt has no room
+                    right = line.cursorToX(name)[0] + QFontMetricsF(self._font()).horizontalAdvance(os.sep)
+                elif "/" in self._text[last - 1:last + 1]:
                     right -= APART
                 found.append(QRectF(left, line.y(), right - left, high))
         return found
@@ -215,16 +218,20 @@ class PathView(QWidget):
             piece = QTextLayout.FormatRange()
             piece.start, piece.length = self.selectionStart(), len(self.selectedText())
             piece.format.setForeground(palette.color(QPalette.Active, QPalette.HighlightedText))
-            piece.format.setBackground(palette.color(QPalette.Active, QPalette.Highlight))
             chosen.append(piece)
+            # Qt would also color the space beside the sign between two folders, which is not in the text.
+            for rect in self.rects(piece.start, piece.start + piece.length):
+                painter.fillRect(rect.translated(0, 1), palette.color(QPalette.Active, QPalette.Highlight))
         layout.draw(painter, QPointF(0, 1), chosen)
         if (name := self._text.rfind("/")) >= 0:        # the line ends there, so Qt does not draw this one
             line = layout.lineForTextPosition(name)
             painter.setFont(self._font())
-            painter.setPen(muted)
+            inside = self.selectionStart() <= name < self.selectionStart() + len(self.selectedText())
+            painter.setPen(palette.color(QPalette.Active, QPalette.HighlightedText) if inside else muted)
             painter.drawText(QPointF(line.cursorToX(name)[0], line.y() + 1 + line.ascent()), os.sep)
         if self.hasFocus():
-            layout.drawCursor(painter, QPointF(0, 1), self.cursor_at)
+            before_sign = self._text[self.cursor_at:self.cursor_at + 1] == "/"
+            layout.drawCursor(painter, QPointF(-APART if before_sign else 0, 1), self.cursor_at)
         small = QFontMetricsF(self._small())
         painter.setFont(self._small())
         taken = {}      # how far the labels of a line are, so that they never cover each other

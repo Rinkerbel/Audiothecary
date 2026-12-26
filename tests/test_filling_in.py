@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
@@ -15,7 +16,7 @@ from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.fill_dialog import FIELDS, LABELS, FillDialog
 from converter.window.table import Row
-from converter.window.widgets import wrap
+from converter.window.widgets import PADDING, wrap
 from test_app import drop, wait, window     # noqa: F401  (a fixture)
 from test_engine import TOOLS, cover, m4b      # noqa: F401  (fixtures)
 from test_lookup_dialog import make_book
@@ -201,6 +202,14 @@ def test_selecting_with_the_mouse_and_the_keyboard(window):
     QTest.mouseMove(path, QPoint(round(first.right()) - 1, last.y()))
     QTest.mouseRelease(path, Qt.LeftButton, pos=QPoint(round(first.right()) - 1, last.y()))
     assert path.selectedText() == "Nights"
+    # The space beside the sign between two folders is no part of the text, so it has no color either.
+    end = path.text().index("Some Writer") + len("Some Writer")
+    for place in (end, end + 1):
+        path.setSelection(end - 4, place - end + 4)
+        right, y = path.rects(end - 4, place)[0].right(), middle("Some Writer").y()
+        shot, chosen = path.grab().toImage(), path.palette().color(QPalette.Active, QPalette.Highlight)
+        near = [shot.pixelColor(round(right) + more, y - 8) for more in (-2, 2)]
+        assert near[0] == chosen and near[1] != chosen
     QTest.keyClick(path, Qt.Key_Home)
     QTest.keyClick(path, Qt.Key_Right, Qt.ShiftModifier)
     assert path.selectedText() == path.text()[0]
@@ -286,6 +295,23 @@ def test_the_columns_can_be_dragged(window):
     QTest.mouseMove(headings.viewport(), QPoint(edge + 40, 8))
     QTest.mouseRelease(headings.viewport(), Qt.LeftButton, pos=QPoint(edge + 40, 8))
     assert headings.sectionSize(1) == before + 40 and not dialog.off
+    for column in (0, 1):
+        dialog.table.setColumnWidth(column, 5)
+        rect = QRect(0, 0, headings.sectionSize(column), headings.height())
+        assert rect.contains(headings.box(rect, column))        # the box is always there
+    dialog.reject()
+
+
+def test_a_column_gets_as_wide_as_the_old_value(window):
+    books = lanterns(1)
+    books[0].set("series", "A much longer name of a series than the one in the name of the file")
+    dialog = FillDialog(books, window)
+    dialog.replace.setChecked(True)
+    column = fill_dialog.FIRST + fill_dialog.FIELDS.index("series")
+    dialog.table.resizeColumnToContents(column)
+    old = dialog.table.item(0, column).data(fill_dialog.OLD)
+    small = dialog.table.itemDelegate()._small(dialog.table.font())
+    assert dialog.table.columnWidth(column) >= QFontMetrics(small).horizontalAdvance(old) + 2 * PADDING
     dialog.reject()
 
 
@@ -475,9 +501,18 @@ def test_what_is_below_the_list_is_edited(window, book):
     dialog.undo()
     assert not dialog.chosen() and not details.fields["LANGUAGE"].text()
     dialog.undo(redo=True)
-    details.box.click()
-    assert not dialog.chosen() and details.fields["LANGUAGE"].isReadOnly()
-    details.box.click()
+    details.box.click()         # that box is only about the files next to the book
+    assert len(dialog.chosen()) == 1 and not details.fields["LANGUAGE"].isReadOnly()
+    dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
+    assert not dialog.chosen()
+    details.text.setPlainText("Another.")       # which ticks the book again
+    assert len(dialog.chosen()) == 2 and dialog.table.item(0, 0).checkState() == Qt.Checked
+    dialog.undo()
+    assert not dialog.chosen() and dialog.table.item(0, 0).checkState() == Qt.Unchecked
+    dialog.undo(redo=True)
+    assert len(dialog.chosen()) == 2 and dialog.table.item(0, 0).checkState() == Qt.Checked
+    dialog.undo()
+    dialog.table.item(0, 0).setCheckState(Qt.Checked)
     fill.apply(dialog.chosen())
     assert book.get("LANGUAGE") == "Old Dutch"
     dialog.reject()
@@ -500,6 +535,9 @@ def test_the_cover_can_be_changed(window, m4b, monkeypatch):
     def menu():
         return {action.text(): action for action in dialog._cover_menu().actions()}
     assert list(menu()) == [action.text() for action in window._cover_menu().actions()]
+    assert all(action.isEnabled() for action in menu().values())
+    dialog.details.box.click()
+    dialog.table.item(0, 0).setCheckState(Qt.Unchecked)
     assert all(action.isEnabled() for action in menu().values())
     menu()["Remove cover"].trigger()
     assert picture.picture.isNull() and not menu()["Remove cover"].isEnabled() and book.has_cover

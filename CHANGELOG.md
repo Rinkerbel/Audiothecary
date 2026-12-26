@@ -8,6 +8,7 @@
   as, and you can select any part of them. Each book has a line with its values: what is new is bold, with the old value small
   below it. You can edit every cell as in the list of books, and leave out a book or a field with one click. The cover,
   the description and what else is in files next to a book are below the list, and can be changed there too.
+  ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - Adding many books is several times as fast, and the window no longer stands still while it happens.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
@@ -39,8 +40,11 @@
 - When you add a book that the app knows already, one click on **Fill in** gives it what it lacks: the title, series, names,
   chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
   both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.
+  ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - **Fill in from files** also reads the files that **Export metadata…** makes, next to a book or in the folder around it.
+  ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - Chapters of another version of a book are only offered if it is about as long, because their times are wrong otherwise.
+  ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
   away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
   ([`cb89e98`](https://github.com/Rinkerbel/Audiothecary/commit/cb89e98))
@@ -80,6 +84,7 @@
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.
+  ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - When chapters are found by listening, the first word of the story no longer ends up in the title of the chapter, as in
   The Pool of Tears "'Curiouser. A title with a quote in it, such as The Man Called "Fox", keeps both quotation marks.
   ([`11c8e6e`](https://github.com/Rinkerbel/Audiothecary/commit/11c8e6e))

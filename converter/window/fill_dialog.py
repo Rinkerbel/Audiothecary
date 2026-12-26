@@ -4,7 +4,7 @@ import copy
 import os
 
 from PySide6.QtCore import QEvent, QPersistentModelIndex, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QStyleOptionViewItem,
@@ -59,9 +59,17 @@ class _Cells(CellFields, Ticks):
     def has_number(self, index):
         return index.column() >= FIRST and FIELDS[index.column() - FIRST] == "part"
 
+    def _small(self, font):
+        small = QFont(font)
+        small.setPointSizeF(small.pointSizeF() * 0.88)
+        return small
+
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
         size.setWidth(size.width() + 2 * self.inset)
+        if old := index.data(OLD):
+            wide = QFontMetrics(self._small(option.font)).horizontalAdvance(old) + 2 * PADDING + 2
+            size.setWidth(max(size.width(), wide))
         return size
 
     def paint(self, painter, option, index):
@@ -82,11 +90,9 @@ class _Cells(CellFields, Ticks):
         own = QStyleOptionViewItem(option)
         self.initStyleOption(own, index)
         upper, lower = look.halves(option.rect.adjusted(PADDING, 0, -PADDING, 0), own.fontMetrics)
-        small = QFont(option.font)
-        small.setPointSizeF(small.pointSizeF() * 0.88)
         painter.save()
         look.paint_text(painter, upper, own.text, own.palette.color(QPalette.Text), own.font)
-        look.paint_text(painter, lower, old, own.palette.color(QPalette.PlaceholderText), small)
+        look.paint_text(painter, lower, old, own.palette.color(QPalette.PlaceholderText), self._small(option.font))
         painter.restore()
 
 
@@ -125,6 +131,8 @@ class _Headings(Header):
     def __init__(self, parent, boxes=True):
         super().__init__(parent)
         self.boxes, self.off, self.some = boxes, set(), False       # some is for the first one
+        if boxes:
+            self.setMinimumSectionSize(2 * self.padding() + self.BOX + 14)      # the box and a letter or two
         self.setSectionsClickable(True)
         self.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.sectionClicked.connect(self.switched)
@@ -133,13 +141,16 @@ class _Headings(Header):
         text = super()._text(index)
         return text if index or not self.boxes else "      " + text
 
+    def room_after(self, index):
+        return self.BOX if index and self.boxes else 0
+
     def box(self, rect, index):
         left = rect.left() + self.padding() if not index else rect.right() - self.BOX - 6
         return QRect(left, rect.center().y() - self.BOX // 2 + 1, self.BOX, self.BOX)
 
     def paintSection(self, painter, rect, index):
         super().paintSection(painter, rect, index)
-        if not self.boxes or not rect.isValid() or index and rect.width() < 50:
+        if not self.boxes or not rect.isValid():
             return
         option = QStyleOptionButton()
         option.initFrom(self)
@@ -554,7 +565,8 @@ class FillDialog(QDialog):
         return [used[key] for key in sorted(used, key=lambda key: (key[0], fill.ORDER.index(key[1])))]
 
     def _can_change(self, row, name):
-        return not self.only_pattern and self._is_on(row) and (name if name in FIELDS else "MORE") not in self.off
+        """Whether what somebody typed counts. The box below the list is only about the files next to a book."""
+        return not self.only_pattern and self._is_on(row) and name not in self.off
 
     def _changed(self, item):
         """A box or a text."""
@@ -565,25 +577,32 @@ class FillDialog(QDialog):
 
     def _type(self, row, name, value, goes_on=False):
         """goes_on is for a field that says so with every letter. All of them are one step for undo()."""
-        if not goes_on or self.typing != (row, name):
-            self.before.append((dict(self.own), row))
+        off = not self._is_on(row)      # below the list, a book without a tick can be changed too, and then gets one
+        if off or not goes_on or self.typing != (row, name):
+            self.before.append((dict(self.own), row, off))
         self.typing, self.undone = (row, name) if goes_on else None, []
         self.own[row, name] = value
-        self._show_one(row)
+        self._show_one(row, True if off else None)
 
     def undo(self, redo=False):
         """What was typed, one step back or forth."""
         steps, others = (self.undone, self.before) if redo else (self.before, self.undone)
         if not steps:
             return
-        own, row = steps.pop()
-        others.append((self.own, row))
+        own, row, ticked = steps.pop()
+        others.append((self.own, row, ticked))
         self.own, self.typing = own, None
-        self._show_one(row)
+        self._show_one(row, redo if ticked else None)
         self.table.setCurrentCell(row, max(self.table.currentColumn(), FIRST))
 
-    def _show_one(self, row):
+    def _show_one(self, row, tick=None):
+        """tick is for a book whose own box changes with it."""
         self.table.blockSignals(True)
+        if tick is not None:
+            self.table.item(row, FILE).setCheckState(Qt.Checked if tick else Qt.Unchecked)
+            self.table.blockSignals(False)
+            self._show()
+            return
         self._show_row(row)
         self.table.blockSignals(False)
         self._show_book()
@@ -657,7 +676,7 @@ class FillDialog(QDialog):
             self, lambda: choose_cover(self, self.fetching, book.path.parent, use),
             self.look_up and (lambda: self.look_up(self._as_filled(row), self, use)),
             lambda: convert_cover(self, self.fetching, read, use),
-            lambda: save_cover(self, self.fetching, read, book), lambda: use(b""), self._can_change(row, fill.COVER), there, there)
+            lambda: save_cover(self, self.fetching, read, book), lambda: use(b""), True, there, there)
 
     # ---- what is shown
 
@@ -741,7 +760,7 @@ class FillDialog(QDialog):
                    and (offer := self.found.get((row, name))) and offer.source != fill.FILE_NAME
                    and self._is_used(row, offer)]
         self.details.show_book(list(dict.fromkeys(filter(None, names))), columns,
-                               {name: self._value(row, name) for name in MORE}, self._can_change(row, "MORE"))
+                               {name: self._value(row, name) for name in MORE}, not self.only_pattern)
         self._show_cover(row)
 
     def _count(self):
