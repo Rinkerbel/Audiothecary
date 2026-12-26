@@ -15,7 +15,7 @@ import zipfile
 from array import array
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 
 from converter.audio import graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, compare, summary
@@ -1192,6 +1192,16 @@ def test_more_options(listener):
     assert "also Letter" in listener.more.text()
     listener.more.click()
     assert not listener.words.isHidden() and not ListenDialog(listener.book, TOOLS).words.isHidden()
+
+
+def test_the_choices_line_up(listener):
+    """Also after More options was opened and closed again, which hides the longest names."""
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (9, "Two")])
+    dialog.show()
+    for _ in range(3):
+        wait(lambda: len({part.mapTo(dialog, QPoint(0, 0)).x() for part in (
+            dialog.what, dialog.where, dialog.local_model, dialog.runs_on)}) == 1)
+        dialog.more.click()
 
 
 @pytest.mark.parametrize("seconds, most, text", [
