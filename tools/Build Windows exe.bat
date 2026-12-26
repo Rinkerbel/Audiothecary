@@ -1,7 +1,7 @@
 @echo off
-rem Makes dist\Audiothecary.exe, a single file that needs no Python and no downloads.
+rem Makes dist\Audiothecary.exe in the main folder, a single file that needs no Python and no downloads.
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 if not exist ".venv\ready-2" (
     echo Start the app once with "Start on Windows.bat" first.
     pause
