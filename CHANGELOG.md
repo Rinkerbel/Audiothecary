@@ -14,8 +14,10 @@
 
 - Editing in the table works more like renaming in Windows. A click on a highlighted book no longer opens a field right
   away: click a cell to choose it, and click it once more to edit it. A double click still opens the book.
+  ([`cb89e98`](https://github.com/Rinkerbel/Audiothecary/commit/cb89e98))
 - Editing a cell of the table with a click or F2 no longer selects the whole text, so what you type is added to it. The
   cursor is where you clicked, or at the end after F2.
+  ([`cb89e98`](https://github.com/Rinkerbel/Audiothecary/commit/cb89e98))
 - Editing hundreds of books at once, and undoing that, no longer makes the window wait for seconds.
   ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
 - Finding chapters by listening is faster when the model leaves out sentences: it listens to all of those spots in one go.
@@ -24,14 +26,17 @@
   cores of the processor, at how strong an NVIDIA card is, and at the length of the book. When one model was tested, the
   guesses for the others follow from it better. Very long books got a guess that was too high.
   ([`6d4ee7a`](https://github.com/Rinkerbel/Audiothecary/commit/6d4ee7a))
-- The window for finding chapters by listening is calmer: all of its drop-down lists are always as wide as each other,
-  whatever is chosen. **Keep the starts, and only listen for the names** is now called **Listen for chapter names**, and
-  your own ears are called **BYOE, free**.
+- The window for finding chapters by listening is calmer: every drop-down list keeps its length, whatever is chosen.
+  **Keep the starts, and only listen for the names** is now called **Listen for chapter names**, and your own ears are
+  called **BYOE, free**.
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
+  ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 - Every length of time from 60 minutes on is in hours and minutes, such as "1 h 6 min", in the whole app. Some places wrote
   "66 min" or "1.5 h".
+  ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 - Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
+  ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 
 ### 🐛 Fixes
 
