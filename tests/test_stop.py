@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from mutagen.id3 import APIC, ID3
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
 
 from converter.audio import engine, joining
 from converter.audio.engine import OpusSettings, convert, read_book
@@ -87,7 +89,7 @@ def test_every_step_of_a_conversion(step, still, cover, tmp_path):  # noqa: F811
 
 @pytest.mark.parametrize("step", ["encoding", "checking"])
 def test_closing_the_window(step, still, window, m4b, tmp_path, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
     before = digest(m4b)
     drop(window, m4b)
     still.words = STEPS[step]
@@ -101,7 +103,7 @@ def test_closing_the_window(step, still, window, m4b, tmp_path, monkeypatch):  #
 
 
 def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or True)
     before = digest(m4b)
     drop(window, m4b)
@@ -119,7 +121,7 @@ def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monke
 
 def test_a_stop_after_the_original_was_replaced(window, m4b, monkeypatch):  # noqa: F811
     """Then the book is done, and the list knows its new file."""
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or window.stop.set() or True)
     drop(window, m4b)
     window.save_to(engine.REPLACE)
@@ -193,3 +195,19 @@ def test_looking_for_a_stop_costs_no_time(monkeypatch, m4b):  # noqa: F811
     for _ in range(5):
         read_book(m4b, TOOLS)
     assert time.monotonic() - began < 20
+
+
+def test_the_app_ends_after_closing_it_while_it_converts(still, window, m4b, monkeypatch):  # noqa: F811
+    """The window is hidden until everything has stopped, and nobody could end an app without a window."""
+    monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
+    drop(window, m4b)
+    still.words = STEPS["encoding"]
+    window.start_button.click()
+    wait(still.there.is_set)
+    late = []
+    limit = QTimer(singleShot=True, interval=15000, timeout=lambda: (late.append(1), QApplication.exit()))
+    limit.start()
+    QTimer.singleShot(0, window.close)
+    QApplication.exec()
+    limit.stop()
+    assert not late and not window.running and not window.isVisible()

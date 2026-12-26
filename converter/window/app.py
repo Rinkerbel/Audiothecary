@@ -3347,6 +3347,7 @@ class Window(QMainWindow):
             QApplication.alert(self, 1000)
         if self.closing.is_set():
             self.close()
+            QApplication.quit()     # Qt only does it by itself when a window closes that can be seen
             return
         good = sum(r.status == "Done" for r, _, _ in self.job)
         bad = sum(r.status == "Failed" for r, _, _ in self.job)
@@ -3386,8 +3387,8 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if self.running and not self.closing.is_set():
-            answer = MessageBox.question(self, NAME, "Books are still being converted. Stop and "
-                                                      "close? Finished books are kept.")
+            answer = MessageBox.question(self, NAME, "Books are still being converted. Stop and close? Finished books are kept.",
+                                         MessageBox.Yes | MessageBox.No, MessageBox.No)
             if answer != MessageBox.Yes:
                 event.ignore()
                 return
