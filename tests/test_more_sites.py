@@ -610,7 +610,7 @@ def test_the_sources_say_what_they_have(own_modules):  # noqa: F811
     folder = source_files.Path(hardcover.__file__).parent
     source_files.forget()
     sources = {name: source for name, source in source_files.load(folder).items() if source.finds_books}
-    assert len(sources) == 6
+    assert len(sources) == 4
     for path in folder.glob("*.py"):
         text = path.read_text("utf-8")
         if source := sources.get(source_files.about(text.encode()).name):

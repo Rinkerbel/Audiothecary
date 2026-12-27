@@ -21,8 +21,8 @@ NARROWEST = 290         # a card
 
 
 def news(states):
-    """What the user should hear about: not what was deleted on purpose."""
-    return [state.offer for state in states if state.offer and not state.offer.deleted]
+    """What the user should hear about: not what was deleted or turned off on purpose."""
+    return [state.offer for state in states if state.offer and not state.offer.deleted and not state.off]
 
 
 def open_sources(folder, parent):
@@ -46,7 +46,7 @@ class SourcesButton(QToolButton):
         self.show_states([])
 
     def show_states(self, states):
-        new, broken = len(news(states)), sum(state.broken for state in states)
+        new, broken = len(news(states)), sum(state.broken and not state.off for state in states)
         self.color = "#d64545" if broken else "#d9822b" if new else ""
         lines = []
         if new:
@@ -217,6 +217,7 @@ class Card(QWidget):
     """One source: what it is, how it is with it, and what can be done."""
 
     asked = Signal(object)      # its State, for the settings
+    turned = Signal(object, bool)       # its State, and whether it is on now
     ticked = Signal()
 
     def __init__(self, state, source, parent):
@@ -237,8 +238,13 @@ class Card(QWidget):
         self.options.setToolTip(wrap(f"Settings of {name}"))
         self.options.setAccessibleName(f"Settings of {name}")
         self.options.clicked.connect(lambda: self.asked.emit(self.state))
+        self.on = QCheckBox("On", checked=not state.off)
+        self.on.setToolTip(wrap(f"Whether lookups ask {name}"))
+        self.on.setAccessibleName(f"{name} is on")
+        self.on.toggled.connect(lambda on: self.turned.emit(self.state, on))
         if state.version is None:
             self.options.hide()
+            self.on.hide()
         # An icon says how it is, and the words beside it say why.
         self.kind, text = self._status(state, source)
         self.sign, self.status = QLabel(), QLabel(" ".join(text.split())[:300], wordWrap=True, textFormat=Qt.PlainText)
@@ -247,7 +253,7 @@ class Card(QWidget):
         if state.offer:
             self.tick.setText(f"Update to version {state.offer.version}" if state.version is not None else
                               f"Add version {state.offer.version}")
-            self.tick.setChecked(not state.offer.changed and not state.offer.deleted)
+            self.tick.setChecked(not state.offer.changed and not state.offer.deleted and not state.off)
         else:
             self.tick.hide()
         self.tick.toggled.connect(self.ticked)
@@ -259,6 +265,7 @@ class Card(QWidget):
         top.setSpacing(10)
         top.addWidget(self.picture)
         top.addLayout(names, 1)
+        top.addWidget(self.on, 0, Qt.AlignTop)
         top.addWidget(self.options, 0, Qt.AlignTop)
         said = QHBoxLayout()
         said.addWidget(self.sign, 0, Qt.AlignTop)
@@ -281,6 +288,8 @@ class Card(QWidget):
 
     @staticmethod
     def _status(state, source):
+        if state.off:
+            return "about", "Turned off"
         if state.broken:
             return "bad", state.status
         if state.offer:
@@ -301,15 +310,17 @@ class Card(QWidget):
 class SourcesDialog(QDialog):
     """With asking, it came by itself because there is something new.
 
-    sources() gives the loaded ones by name, and asks_options is told the State of one whose settings are wanted.
+    sources() gives the loaded ones by name. asks_options is told the State of one whose settings are wanted, and turned
+    that of one that was turned on or off, with which of both.
     """
 
     asks_options = Signal(object)
+    turned = Signal(object, bool)
 
     def __init__(self, parent=None, asking=False, sources=dict):
         super().__init__(parent)
         self.setWindowTitle("Lookup sources")
-        self.states, self.sources, self.cards, self.columns = [], sources, [], 0
+        self.states, self.sources, self.cards, self.columns, self.asking = [], sources, [], 0, asking
         self.icons = _Icons(self)
         self.icons.ready.connect(self._show_icon)
         title = QLabel("Updates for lookup sources")
@@ -382,9 +393,10 @@ class SourcesDialog(QDialog):
         for state in states:
             card = Card(state, None if state.broken else loaded.get(state.name), self.grid_place)
             card.asked.connect(self.asks_options)
+            card.turned.connect(self.turned)
             card.ticked.connect(self._refresh)
             self.cards.append(card)
-            if state.icon:
+            if state.icon and not state.off and not self.asking:     # no site is asked without a click
                 self.icons.ask(state.icon)
                 card.picture.show_data(self.icons.pictures[state.icon])
         self.columns = 0
@@ -400,6 +412,10 @@ class SourcesDialog(QDialog):
         for card in self.cards:
             if card.state.icon == address:
                 card.picture.show_data(data)
+
+    def focus(self, state):
+        """Stays where the user was, after show_states made new cards."""
+        next(card for card in self.cards if card.state is state).on.setFocus()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

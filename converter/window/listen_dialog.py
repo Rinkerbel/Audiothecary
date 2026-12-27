@@ -331,12 +331,13 @@ class _Task:
         usual, thorough = engine, None
         if self.missing:
             thorough = listening.Thorough(hearing(self._engine(book, self.better, language), self.better.key) if self.better else None, voiceless)
+        about = book.title, book.author
         try:
-            result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language)
+            result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about)
                       if check and self.only_names else
-                      listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language) if check else
+                      listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about) if check else
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
-                                     engine.language, openings))
+                                     engine.language, openings, about))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
         if (not check or self.only_names) and engine.language in ("", "en"):         # other languages write titles in another way
@@ -365,7 +366,7 @@ class _Task:
         better = heard_by(self._engine(book, self.better, language)) if self.better else None
         thorough = listening.Thorough(better, lambda progress: memory.get("voiceless")) if self.missing else None
         result = listening.find(found, book.duration, heard_by(engine), words=self.words, names=names, thorough=thorough,
-                                language=engine.language, openings=openings)
+                                language=engine.language, openings=openings, about=(book.title, book.author))
         if engine.language in ("", "en"):
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         result.heard, result.places = [(mark, text) for mark, text in result.heard if text], []
@@ -1072,10 +1073,11 @@ class ListenDialog(QDialog):
         window.test_and_close()
         window.exec()
 
-    def _memory_fact(self, *models):
-        """What the largest of these models uses of the memory of the card, or of the computer."""
+    def _memory_fact(self, *models, guess=None):
+        """What the largest of these models uses of the memory of the card, or of the computer. guess is how much there is,
+        as long as that is not known."""
         needs = max((model.graphics if self.card else model.memory for model in models if model), default=0) << 20
-        there, name = self.rooms.get(self.card), "Graphics memory" if self.card and not self.card.built_in else "Memory"
+        there, name = self.rooms.get(self.card, guess), "Graphics memory" if self.card and not self.card.built_in else "Memory"
         where = self.card.name if self.card else "The processor is busy during that time"
         if not needs:
             return Fact("memory", name, "Not known", detail=where)
@@ -1252,12 +1254,7 @@ class ListenDialog(QDialog):
         """Some texts only know how high they are once the window is shown. It has to open in its final size, because on
         Wayland the desktop can still confirm the first size after the window has grown, and then everything is squashed."""
         if visible and not self.isVisible():
-            for part in reversed((self, *self.findChildren(QWidget))):      # what is inside comes first
-                part.ensurePolished()
-                part.updateGeometry()
-            for layout in reversed(self.findChildren(QLayout)):
-                layout.invalidate()
-            self.layout().activate()
+            widgets.settle(self)
         super().setVisible(visible)
 
     def resizeEvent(self, event):

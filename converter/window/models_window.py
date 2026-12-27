@@ -17,7 +17,7 @@ from converter.books.languages import LANGUAGES
 from converter.window import look
 from converter.window.theme import follow
 from converter.window.tiles import FULL, SOFT, Bar, Fact, Tiles
-from converter.window.widgets import MessageBox, wrap
+from converter.window.widgets import MessageBox, settle, wrap
 from converter.window.work import Message, Work
 
 PARAKEET_SOURCE = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
@@ -344,11 +344,18 @@ class ModelsWindow(QDialog):
         layout.addLayout(bottom)
         listener.refreshed.connect(self.refresh)
         self.refresh()
-        self.resize(980, self.sizeHint().height())
-        layout.activate()           # which says how wide the texts are
+        # With a wide font, the texts of a row would overlap in that. The right side grows along.
+        needed = max([450, *(row.minimumSizeHint().width() for row in self.rows)])
+        left_side.setMinimumWidth(needed)
+        width = 980 * needed // 450
+        self.resize(width, self.sizeHint().height())
+        # These say how wide the texts are. The one inside does not go along by itself, as long as the window is hidden.
+        layout.activate()
+        right.activate()
         self._keep_room()
+        settle(self)
         # The height that a layout wants does not count texts that need more lines, and then the rows would get too little.
-        self.resize(980, max(self.sizeHint().height(), layout.totalHeightForWidth(980)))
+        self.resize(width, max(self.sizeHint().height(), layout.totalHeightForWidth(width)))
         if self.shelf.never_complete:
             self._download(None)
 
@@ -409,7 +416,9 @@ class ModelsWindow(QDialog):
                 label.setText(text(model))
                 height = max(height, label.heightForWidth(width))
             label.setMinimumHeight(height)
-        self.here.keep_room([self._facts_here(model) for model in models], width)
+        # The size of the memory is found out in the background, and its bar must not move anything when it comes.
+        usual = room.Room(64 * room.GB, 64 * room.GB)
+        self.here.keep_room([self._facts_here(model, usual) for model in models], width)
         self.stated.keep_room([self._facts_stated(model) for model in models if model.parameters], width)
         self.show_model()
 
@@ -434,10 +443,10 @@ class ModelsWindow(QDialog):
         return self._reason(model) if model.key == self.listener.recommended().key else (
             model.about or "A file that you put in the folder yourself.")
 
-    def _facts_here(self, model):
-        """How long it takes on this computer, and the memory."""
+    def _facts_here(self, model, guess=None):
+        """How long it takes on this computer, and the memory. guess is for a memory whose size is not known yet."""
         listener = self.listener
-        memory = listener._memory_fact(model)
+        memory = listener._memory_fact(model, guess=guess)
         if listener.card and memory.detail == listener.card.name:
             memory = replace(memory, detail="")
         time = listener._time_fact(model)

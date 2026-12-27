@@ -12,7 +12,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QCheckBox, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
+    QLayout, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
@@ -45,6 +45,17 @@ def save(name, value):
 
 PICTURES = ((b"\xff\xd8", "JPEG"), (b"\x89PNG", "PNG"), (b"GIF8", "GIF"), (b"BM", "BMP"),
             (b"II*\0", "TIFF"), (b"MM\0*", "TIFF"))
+
+
+def settle(window):
+    """Asks all parts again how large they want to be. As long as a window is hidden, a change in one of them does not reach
+    the layouts around it, so the window would open in a wrong size and get the right one a moment later."""
+    for part in reversed((window, *window.findChildren(QWidget))):      # what is inside comes first
+        part.ensurePolished()
+        part.updateGeometry()
+    for layout in reversed(window.findChildren(QLayout)):
+        layout.invalidate()
+    window.layout().activate()
 
 
 def picture_info(data):
