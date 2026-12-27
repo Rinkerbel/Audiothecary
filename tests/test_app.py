@@ -194,6 +194,20 @@ def test_settings_window_gives_back_what_it_was_given(window):
         assert EncoderDialog(settings).settings() == settings
 
 
+def test_the_texts_of_the_encoder_are_whole(window):
+    dialog = EncoderDialog(OpusSettings())
+    dialog.show()
+    for advanced in (False, True):
+        dialog.fold.setChecked(advanced)
+        QApplication.processEvents()
+        dialog.resize(dialog.width(), 100)      # as low as it can be
+        QApplication.processEvents()
+        texts = [label for label in dialog.findChildren(QLabel) if label.isVisible() and label.wordWrap()]
+        assert len(texts) >= (12 if advanced else 4)
+        assert all(label.height() >= label.heightForWidth(label.width()) for label in texts)
+    dialog.reject()
+
+
 def test_every_option_is_available_in_every_mode(window):
     dialog = EncoderDialog(OpusSettings())
     for index in range(dialog.mode.count()):

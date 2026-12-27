@@ -137,6 +137,7 @@
   parts of letters any more beside the current description, and the menu with the sites opens at its button instead of
   below the whole description.
   ([`c31fd35`](https://github.com/Rinkerbel/Audiothecary/commit/c31fd35))
+- The explanations in the encoder settings are no longer cut off when **Advanced** is open or the window is made lower.
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

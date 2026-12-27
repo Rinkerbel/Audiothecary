@@ -34,6 +34,17 @@ from converter.window.widgets import (
 
 # ---------------------------------------------------------------- encoder settings
 
+class _Hint(QLabel):
+    """A text on as many lines as it needs. A window can be made too low for a usual one, which is cut off then."""
+
+    def __init__(self, text):
+        super().__init__(text, wordWrap=True)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setMinimumHeight(self.heightForWidth(self.width()))
+
+
 class EncoderDialog(QDialog):
     """Opus or AAC, with their options. The three of Opus that matter most are always visible.
 
@@ -159,7 +170,7 @@ class EncoderDialog(QDialog):
         layout.addLayout(foot)
         layout.addStretch()
         layout.addWidget(buttons)
-        self.setMinimumWidth(500)
+        self.setMinimumWidth(570)         # most texts on one line, so that all of it fits on a low screen
         if other:
             self.show_settings(other)
         self.show_settings(chosen)
@@ -254,7 +265,7 @@ class EncoderDialog(QDialog):
 
     @staticmethod
     def _hint(grid, row, text, column=1):
-        label = QLabel(text, wordWrap=True)
+        label = _Hint(text)
         label.setForegroundRole(QPalette.PlaceholderText)
         label.setIndent(0 if column else 22)
         grid.addWidget(label, row, column, 1, 3 - column)
