@@ -59,6 +59,10 @@ Linux:
 .venv/bin/python -m pytest
 ```
 
+`tests/file_names.txt` has made-up names in the ways that programs and people name audiobooks, with what each one says.
+`python tools/measure_names.py` counts how many of them the app reads right, leaves empty and gets wrong without a
+pattern, and `--wrong` and `--empty` list them. A way of naming that is read badly goes into that file first.
+
 ## Build the Windows exe
 
 Start the app from the code once, so that `.venv` exists. Then run `Build Windows exe.bat` in `tools`. It installs

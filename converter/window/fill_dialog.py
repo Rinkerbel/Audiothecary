@@ -342,7 +342,7 @@ class FillDialog(QDialog):
         self.only_pattern, self.read_as = only_pattern, pattern
         self.setWindowTitle("How to read the file names" if only_pattern else "Fill in from files")
         self.books, self.offers, self.found, self.clashes, self.unread = books, [], {}, {}, set()
-        self.people = {book.author for book in books if book.author}
+        self.guessed = fill.guessed(books)      # what the names say without a pattern
         self.readable = True
         self.own = {}           # {(row, field): what somebody typed, or a CoverInside, which is empty for none}
         self.before, self.undone, self.typing = [], [], None    # (own as it was, the place that changed), and what is typed now
@@ -519,7 +519,8 @@ class FillDialog(QDialog):
         if not pattern:
             self.wanted.clear()
         try:
-            self.offers = fill.offers(self.books, pattern, self.beside, () if self.only_pattern else self.wanted)
+            self.offers = fill.offers(self.books, pattern, self.beside, () if self.only_pattern else self.wanted,
+                                      self.guessed)
             if pattern:
                 self.unread = {row for row, book in enumerate(self.books) if not name_parser.with_pattern(book, pattern)}
                 self.clashes = {row: found for row in self.unread if (found := name_parser.clashes(self.books[row], pattern))}
@@ -751,7 +752,7 @@ class FillDialog(QDialog):
         self.which.setText(f"Book {row + 1} of {len(self.books)}" if len(self.books) > 1 else "")
         text, parts = name_parser.shown(book, pattern, LEVELS), []
         if self.readable and row not in self.unread or row in self.clashes:
-            values = {} if pattern else name_parser.guess(book, self.people)
+            values = {} if pattern else self.guessed[id(book)]
             parts = [(start, end, LABELS[name]) for start, end, name in name_parser.spans(text, pattern, values)]
         self.path.show_path(text, parts, row not in self.unread or row in self.clashes)
         side = self.beside[id(book)]
