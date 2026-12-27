@@ -395,13 +395,13 @@ def status_icon(row):
 
 
 def needs_attention(row):
-    """Whether Check books has something to say about a book that was not converted yet."""
-    return bool(row.remarks) and row.status == "Ready"
+    """Whether Check books has something to say about a book. One that is in work or failed shows that instead."""
+    return bool(row.remarks) and status_icon(row) in ("ready", "good")
 
 
 def status_tip(row):
     """What the mouse shows on the status of a book: why it failed, or what to look at."""
-    return "\n".join(row.remarks) if needs_attention(row) else row.detail
+    return "\n".join(filter(None, [*row.remarks, row.detail])) if needs_attention(row) else row.detail
 
 
 def paint_bar(painter, rect, share, color, back):

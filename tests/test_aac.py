@@ -318,7 +318,7 @@ def test_converting_with_aac(window, m4b, monkeypatch):  # noqa: F811
 
 
 def test_replacing_with_aac_in_the_window(window, m4b, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     gone = []
     monkeypatch.setattr(window, "_trash", lambda path: gone.append(path) or path.unlink() or True)
     window.settings = AacSettings()

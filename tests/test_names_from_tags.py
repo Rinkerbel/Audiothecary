@@ -104,7 +104,7 @@ def test_new_files_and_later_tags(named, folder, tmp_path, asked, where):
     # With other tags, it is still the same file, and Update files gives it the new name.
     edit(named, row, title="Second")
     assert row.there and named.places[row].target == out / f"Tale{tail}.m4b"
-    assert update(named) == "Updated 1 book. 1 was already up to date. Renamed 1 file."
+    assert update(named) == "Updated 1 book. 1 has no edits. Renamed 1 file."
     assert named.places[row].target == out / f"Second{tail}.m4b" and row.there
     assert f"Tale{tail}.m4b" not in names(out)
     named.undo()
@@ -137,7 +137,7 @@ def test_a_book_converted_under_an_earlier_name(named, folder, tmp_path):
     convert(named)
     assert names(out) == ["a.m4b", "b.m4b"]
     named.also_rename.setChecked(True)
-    assert row.there and "already converted" in convert(named) and names(out) == ["a.m4b", "b.m4b"]
+    assert row.there and not named.start_button.isEnabled() and named.update_button.text() == "Update files (2)"
     update(named)
     assert names(out) == ["Other.m4b", "Tale.m4b"]
     named.also_rename.setChecked(False)         # and back: it stays the same file
@@ -192,7 +192,7 @@ def test_originals_that_are_replaced(named, folder, asked, monkeypatch, tmp_path
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     monkeypatch.setattr(app.Window, "_trash", staticmethod(lambda path: bool(shutil.move(path, bin_ / path.name))))
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     monkeypatch.setattr(app.MessageBox, "warning", lambda *_: app.MessageBox.Yes)
     (folder / "a.jpg").write_bytes(b"picture")
     named.save_to(REPLACE)

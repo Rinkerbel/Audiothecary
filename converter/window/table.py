@@ -70,7 +70,9 @@ class Row:
     @property
     def settled(self):
         """The status once the converted file or the copy has all edits."""
-        return COPIED if self.copied and not self.there else "Done"
+        if self.copied and not self.there:
+            return COPIED
+        return "Done" if self.made and self.made[1] else CONVERTED      # without settings, it was not converted just now
 
     def has_unsaved_edits(self):
         return self.book.is_edited() if self.saved is None else self.saved != self.edits()
@@ -208,10 +210,12 @@ def by_date(text):
 # a book that is fine needs no attention.
 GREEN, RED = QColor(40, 180, 90, 28), QColor(230, 60, 50, 28)
 MISSING = "File not found"
+CONVERTED = "Already converted"
+CHANGED = "Tags changed"        # the converted file, or the copy, does not have the newest edits
 UPDATED = "Updated"             # only the tags, in the converted file or in that of the book itself
 COPIED = "Tags copied"          # a copy of the original has them. The book is not converted
 FINISHED = "Done", UPDATED, COPIED
-ROW_COLORS = {"Done": GREEN, UPDATED: GREEN, COPIED: GREEN, "Already converted": GREEN, "Failed": RED, "Not converted": RED,
+ROW_COLORS = {"Done": GREEN, UPDATED: GREEN, COPIED: GREEN, CONVERTED: GREEN, "Failed": RED, "Not converted": RED,
               MISSING: RED}
 ROW_BRUSHES = {status: QBrush(color) for status, color in ROW_COLORS.items() if color == RED}
 CAN_SELECT = Qt.ItemIsSelectable | Qt.ItemIsEnabled

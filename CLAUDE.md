@@ -9,7 +9,8 @@ how to test and build it, and the top of `.github/workflows/release.yml` how to 
   large change goes on main: `python -m pytest -q -n auto`.
 - Test with made-up books only, a few minutes long, and never against real sites.
 - Originals are never changed, unless **Save to** is **Replace the originals**. Then converting replaces them, and
-  **Update files** writes into them.
+  **Update files** writes into them. Otherwise, **Update files** only does that if the user picks it in the question about
+  books that are not converted.
 - A comment says why something is the way it is, for somebody who only sees the code. Not how it came to be.
 - Plain words in the app and in all texts, no emoji, except in the headings of CHANGELOG.md.
 - What changed for the user goes into CHANGELOG.md, under the newest version that is not released yet: `### ⭐ Highlights`

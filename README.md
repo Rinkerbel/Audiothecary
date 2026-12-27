@@ -21,7 +21,7 @@ Audiothecary converts audiobooks to small files, and puts their tags, covers and
   <img src="docs/library-light.png" alt="The main window, with books in groups by series">
 </picture>
 
-Your originals stay as they are, unless you choose to replace them. Every new file is compared with its original.
+Your originals stay as they are, unless you choose to replace them or to write new tags into them. Every new file is compared with its original.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/chapters-dark.png">

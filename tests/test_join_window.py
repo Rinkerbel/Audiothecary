@@ -86,8 +86,8 @@ def test_convert_a_joined_book(window, tmp_path):
     row.book.set("title", "Better")
     window._edited([row])
     assert row.status == "Tags changed"
-    window.start_button.click()
-    assert finish(window) == ["Done"] and engine.read_book(target, TOOLS).title == "Better"
+    window.update_button.click()
+    assert finish(window) == ["Updated"] and engine.read_book(target, TOOLS).title == "Better"
     again(window)
     drop(window, tmp_path / "in")
     [row] = window.rows
@@ -97,8 +97,7 @@ def test_convert_a_joined_book(window, tmp_path):
 def test_replace_a_joined_book(window, tmp_path, monkeypatch):
     files, asked, gone = split_book(tmp_path / "in"), [], tmp_path / "bin"
     gone.mkdir()
-    monkeypatch.setattr(app.MessageBox, "question",
-                        lambda *a, **k: asked.append(a[2]) or app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *a: asked.append(a[2]) or 0)
     monkeypatch.setattr(window, "_trash", lambda path: bool(shutil.move(path, gone)))
     drop(window, tmp_path / "in")
     [row] = window.rows
