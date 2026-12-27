@@ -419,7 +419,7 @@ def on_cards(program):
     except OSError:
         note("There is no Vulkan here (libvulkan.so.1), so the graphics card was not measured.")
         return
-    print("\nMeasuring the graphics card with Vulkan.")
+    print("\nMeasuring the graphics card with Vulkan. The makers of whisper.cpp have no program for CUDA on Linux.")
     both = WORK / "program-vulkan"
     if not (both / "ready").exists():
         packed = get(VULKAN, "vulkan.tar.gz", "sha256", "d27b66f21d021435829bb6c70a4e522299f3556cb302a2db0c083778fe46441b", 31)

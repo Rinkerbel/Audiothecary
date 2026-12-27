@@ -287,8 +287,9 @@ def test_a_guess_follows_what_was_measured(listener, monkeypatch):  # noqa: F811
     usual, slow, measured = listener.speed(MEDIUM)
     assert usual.each == pytest.approx(4 / 3) != before and slow.each == pytest.approx(8 / 3) and not measured
     monkeypatch.setattr(speed, "processors", lambda: 8)     # two for each core, which helps the large models more
-    assert listener.speed(MEDIUM)[0].each == pytest.approx(4 / 3 / 1.4)
+    assert listener.speed(MEDIUM)[0].each == pytest.approx(4 / 3 / 1.2)
     listener.show_cards([graphics.CUDA])
+    monkeypatch.setattr(graphics, "power", lambda card: 85)     # a strong card
     assert listener.speed(TURBO)[0].each < listener.speed(SMALL)[0].each < listener.speed(MEDIUM)[0].each
 
 
