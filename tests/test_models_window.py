@@ -203,7 +203,7 @@ def test_the_numbers_are_for_the_language_of_the_book(listener, code, language, 
 def test_download_use_and_delete(models, monkeypatch):
     listener, folder = models.listener, models.shelf.folder  # noqa: F811
 
-    def get(shelf, model, stopped, progress, card):
+    def get(shelf, model, stopped, progress, card, own=False):
         folder.mkdir(exist_ok=True)
         progress(0.5)
         put(shelf, *(name for _, name in model.downloads))
@@ -231,7 +231,7 @@ def test_download_use_and_delete(models, monkeypatch):
 def test_stop_and_a_failed_download(models, monkeypatch):
     began, answers = threading.Event(), []
 
-    def get(shelf, model, stopped, *_):
+    def get(shelf, model, stopped, *_, **__):
         began.set()
         if answers:
             raise answers.pop()
@@ -305,7 +305,7 @@ def test_the_programs(models, monkeypatch):
     monkeypatch.setattr(graphics, "vulkan_problem", lambda: "")
     listener.show_cards([graphics.CUDA])
 
-    def get(shelf, model, stopped, progress, card):
+    def get(shelf, model, stopped, progress, card, own=False):
         got.append((model, card))
         program = shelf.folder / ("program-gpu" if card else "program") / "whisper-cli.exe"
         program.parent.mkdir(parents=True)
@@ -324,6 +324,31 @@ def test_the_programs(models, monkeypatch):
     assert listener.card is None and dialog.model.key == TURBO.key
     processor.button.click()
     assert processor.button.text() == "Download" and not dialog.shelf.program()
+    dialog.done(0)
+
+
+def test_an_installed_program_without_the_card_can_be_replaced(listener, monkeypatch):  # noqa: F811
+    """On Linux, the user can have a whisper.cpp that only works with the processor."""
+    card, got = graphics.Card("vulkan", "Radeon"), []
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    monkeypatch.setattr(speech.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(speech.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(speech, "try_program", lambda _, card, __: "It does not." if card else "")
+    monkeypatch.setattr(speech.Shelf, "get", lambda *_, **given: got.append(given))
+    monkeypatch.setattr(graphics, "cuda_problem", lambda: "")
+    monkeypatch.setattr(graphics, "vulkan_problem", lambda: "")
+    downloaded(listener, SMALL.key)
+    listener.look_again()
+    listener.show_cards([card])
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    wait(lambda: not dialog.trying.busy)
+    vulkan, processor = dialog.programs
+    assert processor.state.text() == "✓ Works" and processor.button.isHidden()
+    assert vulkan.state.text() == "Does not work" and vulkan.button.isVisible() and vulkan.button.text() == "Download"
+    vulkan.button.click()
+    wait(lambda: not dialog.work.busy)
+    assert got == [{"own": True}]
     dialog.done(0)
 
 
@@ -451,7 +476,7 @@ def tested(models, monkeypatch):
     """The window with downloads that work at once. Gives what was tested, and what answers for the program."""
     asked, answers = [], {}
 
-    def get(shelf, model, stopped, progress, card):
+    def get(shelf, model, stopped, progress, card, own=False):
         shelf.folder.mkdir(exist_ok=True)
         if model:
             put(shelf, *(name for _, name in model.downloads))

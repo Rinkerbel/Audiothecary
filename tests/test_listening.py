@@ -5,10 +5,12 @@ import http.server
 import io
 import json
 import math
+import os
 import random
 import shutil
 import stat
 import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -1905,7 +1907,8 @@ def test_no_vulkan_here(monkeypatch):
     graphics.vulkan_cards.cache_clear()
 
 
-def test_which_card_is_chosen(listener):
+def test_which_card_is_chosen(listener, monkeypatch):
+    monkeypatch.setattr(speech.sys, "platform", "win32")
     listener.show_cards([graphics.CUDA, RADEON, INTEL])
     assert [listener.runs_on.itemText(n) for n in range(4)] == [
         "NVIDIA graphics card (CUDA)", "Radeon (Vulkan)", "Intel (Vulkan)", "Processor"] and listener.card == graphics.CUDA
@@ -1919,6 +1922,23 @@ def test_which_card_is_chosen(listener):
     assert listener.card == INTEL
     listener.show_cards([graphics.CUDA])
     assert listener.card == graphics.CUDA
+
+
+def test_on_linux_cuda_needs_a_program_of_the_user(listener, monkeypatch):
+    """The app has no program for CUDA there, and the same card also works with Vulkan."""
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    monkeypatch.setattr(speech.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(speech.shutil, "which", lambda name: "")
+    listener.show_cards([graphics.CUDA, RADEON, INTEL])
+    assert listener.card == RADEON and not listener.must_install
+    listener.runs_on.setCurrentIndex(0)
+    listener._refresh()
+    assert listener.must_install and "Install whisper.cpp" in listener.told() and "can download" in listener.told()
+    monkeypatch.setattr(speech.shutil, "which", lambda name: f"/usr/bin/{name}")
+    listener.show_cards([graphics.CUDA, RADEON, INTEL])
+    assert listener.card == graphics.CUDA and not listener.must_install
+    listener.show_cards([INTEL])
+    assert listener.card is None
 
 
 def test_choice_of_an_older_version(listener):
@@ -1963,6 +1983,66 @@ def test_windows_gets_the_part_for_vulkan(tmp_path, monkeypatch):
     files[speech.VULKAN] = packed("something else")
     with pytest.raises(speech.SpeechFailed, match="could not be unpacked"):
         shelf.get(model, card=RADEON)
+
+
+def tarred(*names, links=()):
+    content = io.BytesIO()
+    with tarfile.open(fileobj=content, mode="w:gz") as file:
+        for name in names:
+            one = tarfile.TarInfo(f"made/{name}")
+            one.size, one.mode = len(name), 0o755
+            file.addfile(one, io.BytesIO(name.encode()))
+        for name, place in links:
+            one = tarfile.TarInfo(f"made/{name}")
+            one.type, one.linkname = tarfile.SYMTYPE, place
+            file.addfile(one)
+    return content.getvalue()
+
+
+@needs_scripts
+def test_linux_gets_the_programs_too(tmp_path, monkeypatch):
+    files = {speech.LINUX_PROGRAM: tarred("whisper-cli", "parakeet-cli", "libwhisper.so.1.9", links=[("libwhisper.so.1", "libwhisper.so.1.9")]),
+             speech.LINUX_VULKAN: tarred("libggml-vulkan.so", "llama")}
+    installed = []
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    monkeypatch.setattr(speech.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(speech.shutil, "which", lambda name: name in installed and f"/usr/bin/{name}")
+    monkeypatch.setattr(speech, "fetch", lambda download, target, stopped, progress: (
+        target.parent.mkdir(exist_ok=True), target.write_bytes(files.get(download, b"model"))))
+    shelf, model = speech.Shelf(tmp_path / "speech"), speech.MODELS[1]
+    needed = lambda card=None, **more: [download for download, _ in shelf.needed(None, card, **more)]     # noqa: E731
+    assert needed() == [speech.LINUX_PROGRAM] and needed(RADEON) == [speech.LINUX_PROGRAM, speech.LINUX_VULKAN]
+    assert needed(graphics.CUDA) == [] and shelf.must_install(model, graphics.CUDA) and not shelf.must_install(model, RADEON)
+    installed.append("whisper-cli")             # which is enough, but it can be made without the part for the card
+    assert needed(RADEON) == [] and shelf.program(RADEON) == "/usr/bin/whisper-cli" and not shelf.must_install(None, graphics.CUDA)
+    assert needed(RADEON, own=True) == [speech.LINUX_PROGRAM, speech.LINUX_VULKAN]
+    shelf.get(None, card=RADEON, own=True)
+    program = speech.Path(shelf.program(RADEON))
+    assert program.is_relative_to(shelf.folder) and os.access(program, os.X_OK) and shelf.program() == "/usr/bin/whisper-cli"
+    assert sorted(path.name for path in program.parent.iterdir()) == [
+        "libggml-vulkan.so", "libwhisper.so.1", "libwhisper.so.1.9", "parakeet-cli", "whisper-cli"]
+    assert program.with_name("libwhisper.so.1").read_text() == "libwhisper.so.1.9" and not list(shelf.folder.glob("*.gz"))
+    assert needed(RADEON, own=True) == []
+    shelf.remove_program(RADEON)
+    assert shelf.program(RADEON) == "/usr/bin/whisper-cli"
+    monkeypatch.setattr(speech.platform, "machine", lambda: "aarch64")
+    installed.clear()
+    assert needed() == [] and shelf.must_install(model)
+    monkeypatch.setattr(speech.platform, "machine", lambda: "x86_64")
+    files[speech.LINUX_PROGRAM] = b"broken"
+    with pytest.raises(speech.SpeechFailed, match="could not be unpacked"):
+        shelf.get(None)
+    assert not shelf.program()
+
+
+def test_programs_do_not_get_the_libraries_of_the_built_app(monkeypatch):
+    monkeypatch.setattr(speech.sys, "platform", "linux")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEI1")
+    assert "env" not in speech._options(None)
+    monkeypatch.setattr(speech.sys, "_MEIPASS", "/tmp/_MEI1", raising=False)
+    assert "LD_LIBRARY_PATH" not in speech._options(None)["env"] and "LD_LIBRARY_PATH" not in speech._options(RADEON)["env"]
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/own")
+    assert speech._options(RADEON)["env"]["LD_LIBRARY_PATH"] == "/own"
 
 
 def test_models_that_are_deleted_by_hand(listener):

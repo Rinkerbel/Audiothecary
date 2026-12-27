@@ -2,6 +2,7 @@
 
 import math
 import re
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -109,14 +110,17 @@ def keep_works(shelf, card, works):
     _save(f"works_{_short(card)}", _state_of(shelf, card) if works else "")
 
 
-def chosen_card(cards):
+def chosen_card(cards, shelf):
     """The choice of the last time, and otherwise the best card that is not a part of the processor. None is the
     processor."""
     saved = _saved("runs_on") or ("Processor" if _saved("gpu") == "no" else "")     # gpu is what older versions saved
     if saved == "Processor":
         return None
-    return next((card for card in cards if card_name(card) == saved),
-                next((card for card in cards if not card.built_in), None))
+    separate = [card for card in cards if not card.built_in]
+    # On Linux, the app cannot download the program for CUDA, but the same card also works with Vulkan.
+    vulkan = [card for card in separate if card.kind == "vulkan" and (shelf.program_size(card) or not shelf.program(graphics.CUDA))]
+    best = separate if sys.platform == "win32" else vulkan + separate
+    return next((card for card in cards if card_name(card) == saved), next(iter(best), None))
 
 
 def chosen_model(shelf, card=None, memory=None):
@@ -142,7 +146,8 @@ def saved_engine(book):
             return None
         journal.hide([key])
         return speech.Cloud(service, key, language, model, base, per_minute), f"{model} at {service.name}"
-    shelf, card = speech.Shelf(folder), chosen_card(graphics.cards())
+    shelf = speech.Shelf(folder)
+    card = chosen_card(graphics.cards(), shelf)
     model = chosen_model(shelf, card)
     if not model or shelf.needed(model, card) or not shelf.program(card, model.program):
         return None
@@ -165,7 +170,8 @@ def engine_for_words(book):
 def ready_engines(book):
     """[(engine, its name)] of all that could do it: the choice of the last time, and every downloaded model."""
     found = [saved_engine(book)]
-    shelf, card, language = speech.Shelf(folder), chosen_card(graphics.cards()), speech.language_of(audio_language(book))
+    shelf, language = speech.Shelf(folder), speech.language_of(audio_language(book))
+    card = chosen_card(graphics.cards(), shelf)
     found += [(speech.on_this_computer(shelf, model, language, card), f"{model} on this computer")
               for model in shelf.models() if shelf.model(model) and shelf.program(card, model.program)]
     different = {}
@@ -768,7 +774,7 @@ class ListenDialog(QDialog):
     @property
     def must_install(self):
         """Whether the user has to install the program for the chosen model, because the app cannot download it."""
-        return self.shelf.must_install_for(self.local_model.currentData())
+        return self.is_local and self.shelf.must_install(self.local_model.currentData(), self.card)
 
     def _needed(self):
         """Whether something has to be downloaded first."""
@@ -819,7 +825,7 @@ class ListenDialog(QDialog):
         self.runs_on.clear()
         for card in (*cards, None):
             self.runs_on.addItem(card_name(card), card)
-        chosen = chosen_card(cards)
+        chosen = chosen_card(cards, self.shelf)
         self.runs_on.setCurrentIndex(cards.index(chosen) if chosen else len(cards))
 
     @property
@@ -1108,7 +1114,8 @@ class ListenDialog(QDialog):
             yield Fact("private", "Privacy", "Stays here", "", "Nothing leaves this computer")
             if self.must_install:
                 yield Fact("attention", "Before you start", "Install whisper.cpp", "",
-                           f"The command {self.local_model.currentData().program} has to exist.")
+                           f"The command {self.local_model.currentData().program} has to exist."
+                           + (" Or choose something else under Runs on, which the app can download." if self.shelf.can_download() else ""))
             return
         service, model = self.service, self.model.currentText().strip()
         few, most = self._places()

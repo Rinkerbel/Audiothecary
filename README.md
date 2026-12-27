@@ -34,6 +34,19 @@ Your originals stay as they are, unless you choose to replace them or to write n
 2. **Drop your books** on the window.
 3. **Press Convert all.** The new files go into a folder `Converted` inside the one that you dropped, unless you choose another place.
 
+### On Linux
+
+The app needs a system that is about as new as Ubuntu 24.04 (glibc 2.38).
+
+1. Put the file `audiothecary` in a folder of its own, such as `~/Apps/Audiothecary`. The app keeps your list and settings beside
+   it, in the folder `audiothecary-data`.
+2. Make it executable, in the properties of the file or with `chmod +x ~/Apps/Audiothecary/audiothecary`.
+3. Start it. With Wayland, it then adds itself to the menu of your desktop.
+
+To move the app, move both the file and the folder `audiothecary-data`, and start it once from the new place. That also corrects
+the menu. To update it, replace the file. To remove it, delete the folder, and for the menu also
+`~/.local/share/applications/audiothecary.desktop` and `~/.local/share/icons/hicolor/256x256/apps/audiothecary.png`.
+
 ## Learn more
 
 | I want to | Read |

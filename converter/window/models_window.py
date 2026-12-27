@@ -483,7 +483,7 @@ class ModelsWindow(QDialog):
         self.total.setText((f"{len(ours)} model{'' if len(ours) == 1 else 's'}, "
                             f"{room.text(sum(map(self.shelf.size, ours)))}. " if ours else "No models yet. ")
                            + (f"{free.free / room.GB:.0f} GB free on the disk." if free else ""))
-        must_install = self.shelf.must_install_for(model)
+        must_install = self.shelf.must_install(model, listener.card)
         size = room.text(sum(download.size for download, _ in self.shelf.missing(model, listener.card)))
         self.remove.setVisible(bool(there and model.file) and not busy)
         # A model from an earlier version came without this.
@@ -520,27 +520,33 @@ class ModelsWindow(QDialog):
         return next(program for program in self.programs if program.card == self.listener.card)
 
     def _show_programs(self):
-        """whisper.cpp for every card. On Linux, the user installs it."""
+        """whisper.cpp for every card. On Linux, the user can also have installed it."""
         self._try_programs()
         for program in self.programs:
-            there = bool(self.shelf.program(program.card))
+            there, own = bool(self.shelf.program(program.card)), self._is_downloaded(program)
             problem = self.tried.get(program.card) if there else None
             testing = there and self.trying.busy and problem is None and not program.problem
-            size = self.shelf.program_size(program.card) if there else sum(
-                file.size for file, _ in self.shelf.needed(None, program.card))
+            # One that the user installed can be made without the part for this card.
+            download = 0 if there and (own or not problem) else sum(
+                file.size for file, _ in self.shelf.needed(None, program.card, own=True))
+            size = self.shelf.program_size(program.card) if own else download
             can_get = there or bool(size)
             how = ("Testing…" if testing else "Does not work" if problem or program.problem else "✓ Works" if problem == "" else
-                   "✓ Downloaded" if size else "✓ Installed")
-            program.state.setText(f"{how}{f', {room.text(size)}' if size and not testing else ''}" if there else
+                   "✓ Downloaded" if own else "✓ Installed")
+            program.state.setText(f"{how}{f', {room.text(size)}' if own and not testing else ''}" if there else
                                   "Cannot work here" if program.problem else
                                   f"{'✓ Suitable, ' if program.card else ''}{room.text(size)}" if can_get else
                                   "Install whisper.cpp first")
             # Before the download, the driver tells whether it can work. Only a try tells whether it does.
             program.about.setText(problem or (f"{program.card.name} and its driver are suitable" if program.card and not there
                                               and can_get and not program.problem else program.usual))
-            program.button.setText("Delete" if there else "Download")
+            program.button.setText("Delete" if there and own else "Download")
             program.button.setAccessibleName(f"{program.button.text()} the program for {program.choice.text()}")
             program.button.setVisible(bool(size) and not testing and (there or not program.problem))
+
+    def _is_downloaded(self, program):
+        """Not if the user installed it, or if nothing is there."""
+        return self.shelf.program_size(program.card) > 0
 
     def _try_programs(self):
         """Every program that is there works for a second, because only that shows whether the card really does it."""
@@ -602,7 +608,8 @@ class ModelsWindow(QDialog):
         def job(stopped, progress):
             if model or program:
                 tell = self._teller(stopped)
-                self.shelf.get(model, stopped.is_set, lambda share: tell(share * DOWNLOAD), card)
+                self.shelf.get(model, stopped.is_set, lambda share: tell(share * DOWNLOAD), card,
+                               own=bool(program))
                 return measure(stopped, tell) if can_test else None
             self.shelf.complete(stopped.is_set, self._teller(stopped))
             return None
@@ -743,7 +750,7 @@ class ModelsWindow(QDialog):
 
     def _get_or_remove(self, program):
         name = program.choice.text()
-        if not self.shelf.program(program.card):
+        if not (self.shelf.program(program.card) and self._is_downloaded(program)):
             self._download(None, program)
             return
         if MessageBox.question(self, "Delete download", f"Delete the program for: {name}?",

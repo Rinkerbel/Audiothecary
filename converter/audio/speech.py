@@ -10,9 +10,11 @@ import io
 import ipaddress
 import json
 import os
+import platform
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -22,6 +24,7 @@ import urllib.request
 import uuid
 import wave
 import zipfile
+import zlib
 from array import array
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -52,7 +55,7 @@ QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
 BEFORE_WORD = 0.02          # seconds of a pause that count as the word after it, because many begin softly
 FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
-_VULKAN = "ggml-vulkan.dll"
+_VULKAN = "ggml-vulkan.dll", "libggml-vulkan.so"      # for Windows and for Linux
 # The folder of the program for every kind of graphics card, and without one.
 _FOLDERS = {None: "program", "cuda": "program-gpu", "vulkan": "program-vulkan"}
 
@@ -349,6 +352,12 @@ PARAKEET_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/do
 PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip", 8 << 20,
                    "sha256", "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a")
 
+# The same two for Linux, which need glibc 2.34. There is none for CUDA.
+LINUX_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-ubuntu-x64.tar.gz",
+                         9497583, "sha256", "46811a3ecf584307480a220b9ef5ff81b7b22dc41577cbc274ce3afc61f753b1")
+LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-ubuntu-vulkan-x64.tar.gz",
+                        32491233, "sha256", "d27b66f21d021435829bb6c70a4e522299f3556cb302a2db0c083778fe46441b")
+
 # Silero VAD, which tells speech from music and silence. It is in the source of whisper.cpp for its own tests.
 VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/models/for-tests-silero-v6.2.0-ggml.bin",
                   885098, "sha256", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
@@ -484,6 +493,19 @@ def fetch(download, target, stopped=lambda: False, progress=lambda share: None):
         part.unlink(missing_ok=True)
 
 
+_BROKEN = OSError, zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error
+
+
+def _opened(file):
+    """What unpacks a download, which is a .zip for Windows and a .tar.gz for Linux."""
+    if file.suffix == ".zip":
+        return zipfile.ZipFile(file)
+    packed = tarfile.open(file)
+    if hasattr(tarfile, "data_filter"):     # not in the first versions of Python 3.10 and 3.11
+        packed.extraction_filter = tarfile.data_filter
+    return packed
+
+
 @dataclass(frozen=True)
 class _AnyCard:
     kind: str
@@ -496,20 +518,23 @@ class Shelf:
         self.folder = Path(folder)
 
     def program(self, card=None, name=WHISPER):
-        """The path of the program, or an empty text."""
-        if sys.platform == "win32":
-            folder = _FOLDERS[card and card.kind]
-            return next((str(path) for path in sorted(self.folder.glob(f"{folder}/**/{name}.exe"))
-                         if folder != "program-vulkan" or path.with_name(_VULKAN).is_file()), "")
-        return shutil.which(name) or ""
+        """The path of the program, or an empty text. On Linux, one that the user installed is used where none was downloaded."""
+        return self._downloaded(card, name) or ("" if sys.platform == "win32" else shutil.which(name) or "")
 
-    @property
-    def must_install(self):
+    def _downloaded(self, card=None, name=WHISPER):
+        folder, windows = _FOLDERS[card and card.kind], sys.platform == "win32"
+        return next((str(path) for path in sorted(self.folder.glob(f"{folder}/**/{name}{'.exe' if windows else ''}"))
+                     if folder != "program-vulkan" or path.with_name(_VULKAN[not windows]).is_file()), "")
+
+    @staticmethod
+    def can_download(card=None):
+        """Whether there is a program for this card and this system that the app can download."""
+        return sys.platform == "win32" or (sys.platform == "linux" and platform.machine() == "x86_64"
+                                           and not (card and card.kind == "cuda"))
+
+    def must_install(self, model=None, card=None):
         """Whether the program is missing and the app cannot download it."""
-        return self.must_install_for()
-
-    def must_install_for(self, model=None):
-        return sys.platform != "win32" and not self.program(name=model.program if model else WHISPER)
+        return not self.can_download(card) and not self.program(card, model.program if model else WHISPER)
 
     def _any_program(self, name=WHISPER):
         """That for the processor, or else that for a graphics card."""
@@ -540,18 +565,22 @@ class Shelf:
         own = sorted(path for path in self.folder.glob("ggml-*.bin") if path.name not in names)
         return known + [Model(path.stem.removeprefix("ggml-")) for path in own]
 
-    def needed(self, model=None, card=None):
+    def needed(self, model=None, card=None, own=False):
         """[(Download, name)] of what this model does not work without and is not there yet. Without a model, it is only the
-        program."""
+        program. With own, one that the user installed does not count."""
         needed = [(model.file, model.file_name)] if model and model.file and not self.model(model) else []
-        if sys.platform == "win32" and not self.program(card, model.program if model else WHISPER):
-            folder = _FOLDERS[card and card.kind]
-            if folder == "program-gpu" and self.program(card):
-                return [(PARAKEET_PROGRAM, "parakeet.zip"), *needed]
-            needed.insert(0, (GPU_PROGRAM if folder == "program-gpu" else PROGRAM, folder + ".zip"))
-            if folder == "program-vulkan":
-                needed.insert(1, (VULKAN, "vulkan.zip"))
-        return needed
+        name = model.program if model else WHISPER
+        if not self.can_download(card) or (self._downloaded if own else self.program)(card, name):
+            return needed
+        return self._programs(card) + needed
+
+    def _programs(self, card):
+        folder = _FOLDERS[card and card.kind]
+        if sys.platform != "win32":
+            return [(LINUX_PROGRAM, folder + ".tar.gz"), *([(LINUX_VULKAN, "vulkan.tar.gz")] if card else [])]
+        if folder == "program-gpu":
+            return [(PARAKEET_PROGRAM, "parakeet.zip") if self.program(card) else (GPU_PROGRAM, "program-gpu.zip")]
+        return [(PROGRAM, folder + ".zip"), *([(VULKAN, "vulkan.zip")] if card else [])]
 
     def extras(self, model=None):
         """[(Download, name)] that comes along and is not there yet, but it also works without: the version of the model for
@@ -560,7 +589,7 @@ class Shelf:
         # A program that somebody put there by hand can lack what finds speech.
         if sys.platform == "win32" and self._any_program() and not self._any_program(SPEECH_FINDER):
             extras.append((PROGRAM, "program.zip"))
-        if (sys.platform == "win32" or self.program(name=SPEECH_FINDER)) and not (self.folder / _SILERO).is_file():
+        if (self.can_download() or self._any_program(SPEECH_FINDER)) and not (self.folder / _SILERO).is_file():
             extras.append((VOICES, _SILERO))
         return extras
 
@@ -569,13 +598,14 @@ class Shelf:
         """Whether something was downloaded before what finds speech came along with it."""
         return not (self.folder / _SILERO).is_file() and bool(self.extras()) and any(map(self.model, self.models()))
 
-    def missing(self, model=None, card=None):
+    def missing(self, model=None, card=None, own=False):
         """[(Download, name)] of all that is not there yet: what is needed, and the extras."""
-        both = {name: file for file, name in [*self.needed(model, card), *self.extras(model)]}
+        both = {name: file for file, name in [*self.needed(model, card, own), *self.extras(model)]}
         return [(file, name) for name, file in both.items()]
 
-    def get(self, model=None, stopped=lambda: False, progress=lambda share: None, card=None):
-        self._get(self.missing(model, card), stopped, progress)
+    def get(self, model=None, stopped=lambda: False, progress=lambda share: None, card=None,
+            own=False):
+        self._get(self.missing(model, card, own), stopped, progress)
 
     def complete(self, stopped=lambda: False, progress=lambda share: None):
         """Only what finds speech."""
@@ -586,41 +616,43 @@ class Shelf:
         for download, name in needed:
             fetch(download, self.folder / name, stopped,
                   lambda share: progress((before + share * download.size) / total))
-            if name == "vulkan.zip":
-                self._add(self.folder / name, "program-vulkan", _VULKAN)
+            if name in ("vulkan.zip", "vulkan.tar.gz"):
+                self._add(self.folder / name, "program-vulkan", _VULKAN[name.endswith(".gz")])
             elif name == "parakeet.zip":        # the program last, because that says whether it is complete
                 self._add(self.folder / name, "program-gpu", "parakeet.dll", PARAKEET + ".exe")
-            elif name.endswith(".zip"):
+            elif name.endswith((".zip", ".tar.gz")):
                 self._unpack(self.folder / name)
             before += download.size
 
     def _unpack(self, file):
         """First under another name, so that a program that is there is also complete."""
-        new, folder = self.folder / "unpacked", file.with_suffix("")
+        new, folder = self.folder / "unpacked", file.with_name(file.name.partition(".")[0])
         shutil.rmtree(new, ignore_errors=True)
         try:
-            with zipfile.ZipFile(file) as packed:
+            with _opened(file) as packed:
                 packed.extractall(new)
             shutil.rmtree(folder, ignore_errors=True)
             os.replace(new, folder)
-        except (OSError, zipfile.BadZipFile) as error:
+        except _BROKEN as error:
             raise SpeechFailed(f"The speech program could not be unpacked: {error}") from None
         finally:
             file.unlink(missing_ok=True)
             shutil.rmtree(new, ignore_errors=True)
 
     def _add(self, file, folder, *names):
-        """Puts files from a .zip next to the program, which looks there by itself for what it can work with."""
-        program = next(self.folder.glob(f"{folder}/**/{WHISPER}.exe"))
+        """Puts files from a download next to the program, which looks there by itself for what it can work with."""
+        program = next(path for ending in (".exe", "") for path in self.folder.glob(f"{folder}/**/{WHISPER}{ending}"))
         part = program.with_name("new.part")
         try:
-            with zipfile.ZipFile(file) as packed:
+            with _opened(file) as packed:
+                tar = isinstance(packed, tarfile.TarFile)
                 for name in names:
-                    inside = next((path for path in packed.namelist() if path.split("/")[-1] == name), name)
-                    with packed.open(inside) as source, open(part, "wb") as target:
+                    inside = next((path for path in (packed.getnames() if tar else packed.namelist())
+                                   if path.split("/")[-1] == name), name)
+                    with (packed.extractfile if tar else packed.open)(inside) as source, open(part, "wb") as target:
                         shutil.copyfileobj(source, target)
                     os.replace(part, program.with_name(name))
-        except (OSError, KeyError, zipfile.BadZipFile) as error:
+        except (KeyError, *_BROKEN) as error:
             raise SpeechFailed(f"{' and '.join(names)} could not be unpacked: {error}") from None
         finally:
             file.unlink(missing_ok=True)
@@ -712,11 +744,17 @@ def _why(code, messages):
 def _options(card):
     """How the program starts, so that it takes this card."""
     options = dict(IN_BACKGROUND)
+    if sys.platform == "linux" and hasattr(sys, "_MEIPASS"):
+        # The built app looks for libraries in its own folder first. Those are too old for the drivers of a newer system.
+        own = os.environ.get("LD_LIBRARY_PATH_ORIG")
+        options["env"] = {**{name: value for name, value in os.environ.items() if name != "LD_LIBRARY_PATH"},
+                          **({"LD_LIBRARY_PATH": own} if own else {})}
+    usual = options.get("env", os.environ)
     if card and card.kind == "vulkan":
-        options["env"] = {**os.environ, "GGML_VK_VISIBLE_DEVICES": str(card.place)}
+        options["env"] = {**usual, "GGML_VK_VISIBLE_DEVICES": str(card.place)}
     elif card and card.place:       # the first one is used anyway
         seen = [one for one in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if one.strip()]
-        options["env"] = {**os.environ, "CUDA_VISIBLE_DEVICES": seen[card.place] if card.place < len(seen) else str(card.place)}
+        options["env"] = {**usual, "CUDA_VISIBLE_DEVICES": seen[card.place] if card.place < len(seen) else str(card.place)}
     return options
 
 

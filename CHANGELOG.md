@@ -39,6 +39,8 @@
 - For edited books that are not converted yet, **Update files** asks whether to make a copy with the new tags or to write
   them into the file itself.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
+  with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
 
 ### 🔧 Smaller changes
 
