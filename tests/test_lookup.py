@@ -361,7 +361,7 @@ def test_yen_press(server):
         "series": "Spice and Wolf", "GENRE": "Comedy; Drama", "DATE": "2022-03-15",
         "PUBLISHER": "Yen Audio"}
     assert found.cover.endswith("w=408&s=b")
-    assert "no chapter names" in lookup.chapters(source, found, make_book()).note
+    assert "no chapter titles" in lookup.chapters(source, found, make_book()).note
 
 
 def test_yen_press_without_its_key(server):
