@@ -60,8 +60,8 @@ def test_a_heading_begins_where_its_cells_do(full):
             full.table.sortByColumn(column, order)
             QApplication.processEvents()
         heading, text, _ = places(full, "HHH")
-        # The same letters, so the same place.
-        assert heading[0] == text[0] and PADDING - 2 <= text[0] + 2 <= PADDING + 3
+        # The same letters, so the same place. Some styles of Windows round it to the next pixel.
+        assert abs(heading[0] - text[0]) <= 1 and PADDING - 2 <= text[0] + 2 <= PADDING + 3
 
 
 def test_amounts_and_their_headings_end_together(full):

@@ -410,6 +410,8 @@ def test_log_file_stays_small(tmp_path):
 
 def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_path):
     assert engine.shutil.which("ffmpeg")
+    for name in ("AUDIOTHECARY_BIN", "VOICE_CONVERTER_BIN"):      # set if the tests run in a copy without bin
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(engine, "APP_DIR", tmp_path)
     window._find_ffmpeg()
     assert not window.warning_bar.isHidden() and not window.add_files.isEnabled()

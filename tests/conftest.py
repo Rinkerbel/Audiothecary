@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox, QWidget
 
 ROOT = Path(__file__).parents[1]
@@ -38,6 +39,21 @@ def _no_real_sites(event, given):
 
 
 sys.addaudithook(_no_real_sites)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def letters():
+    """Without a screen, Qt finds no fonts on Windows. Every letter would be a wide box, and nothing would fit."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if sys.platform != "win32":
+        yield
+        return
+    qt = QApplication.instance() or QApplication([])
+    if not QFontDatabase.families():
+        for name in ("segoeui", "segoeuib", "segoeuii"):
+            QFontDatabase.addApplicationFont(str(Path(os.environ["WINDIR"], "Fonts", f"{name}.ttf")))
+        qt.setFont(QFont("Segoe UI", 9))
+    yield
 
 
 @pytest.fixture(autouse=True)

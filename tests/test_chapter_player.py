@@ -1013,7 +1013,7 @@ def test_silence_is_not_transcribed(window, tmp_path, monkeypatch):  # noqa: F81
 
 def test_the_letters_are_in_the_middle_of_the_highlight(editor):  # noqa: F811
     if not QFontInfo(editor.font()).family():
-        pytest.skip("Without fonts, as in the tests on Windows, there are only boxes instead of letters")
+        pytest.skip("Without fonts, there are only boxes instead of letters")
     editor.show()
     editor.table.selectRow(2)
     start, words = editor.chapters[2][0], editor.words

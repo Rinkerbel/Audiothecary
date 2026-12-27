@@ -17,6 +17,7 @@
 - **Convert** always converts now, and **Update files** only writes tags. The buttons count the books that they really do
   something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 
 ### ✨ New features
 
@@ -31,15 +32,20 @@
   for several books, as **Snap all to pauses** does. Locks are kept with the book, the first chapter can have one, and
   **Lock all** is above the other buttons. **It is right** locks a chapter, and so does listening if it hears the title where
   the chapter already is.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - Every way of finding or checking chapters shows its changes in the same way: each one has a warning sign, and the bar
   below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - For edited books that are not converted yet, **Update files** asks whether to make a copy with the new tags or to write
   them into the file itself.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 
 ### 🔧 Smaller changes
 
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - A long description gets more room in the details below the table: it is as wide as the other details allow. In the
   library, the cover beside the list is as large as there is room for. Drag the line beside or above the description for
   another size, and double-click that line to go back.
@@ -104,17 +110,23 @@
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - The icons on buttons and beside texts are drawn again for every size and every scale of the screen, so they are sharp
   everywhere. Before, most of them were small pictures that were made larger or smaller.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - On Linux with Wayland, the app adds itself to the menu of the desktop when it starts. The taskbar needs that to show its icon.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - A converted book that you edit is **Tags changed** until its file has the edits or you take them back, also after a new
   start. Books that are converted show the warning sign for remarks too.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 
 ### 🐛 Fixes
 
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
@@ -142,10 +154,14 @@
   ([`3cb4eda`](https://github.com/Rinkerbel/Audiothecary/commit/3cb4eda))
 - **Linux:** the button for the light and the dark theme works on every desktop. On some, such as COSMIC, the app was always
   light, and it did not follow the theme of the system there either.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - **Linux:** the taskbar shows the icon of the app on desktops with Wayland.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - **Linux:** the window for finding chapters by listening no longer opens squashed, with its fields on top of each other.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - After **Update selected** in the window with the lookup sources, the button beside it says **Close** and no longer
   **Not now**.
+  ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 
 ## 1.7
 

@@ -1035,7 +1035,7 @@ def test_a_long_description_gets_more_width_below_the_table(books):
 
 def test_the_cover_beside_the_library_stays_large(books):
     info, row = books.info, books.rows[0]
-    books.resize(1600, 900)
+    books.resize(1600, 1000)        # high enough for the largest cover, also with the higher lines of Segoe UI
     for text in ("Short.", "A lamp that burns under water. " * 400, ""):
         describe(books, row, text)
         assert info.cover.height() == info.cover.highest, text
