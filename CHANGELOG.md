@@ -37,10 +37,12 @@
   below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - For edited books that are not converted yet, **Update files** asks whether to make a copy with the new tags or to write
-  them into the file itself.
+  them into the original. Books that the app converted get them right away, wherever they are, also if they took the place of
+  their originals and **Save to** is something else now.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
+  ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
 
 ### 🔧 Smaller changes
 
@@ -140,6 +142,7 @@
   below the whole description.
   ([`c31fd35`](https://github.com/Rinkerbel/Audiothecary/commit/c31fd35))
 - The explanations in the encoder settings are no longer cut off when **Advanced** is open or the window is made lower.
+  ([`18034c0`](https://github.com/Rinkerbel/Audiothecary/commit/18034c0))
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

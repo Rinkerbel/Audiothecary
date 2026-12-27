@@ -85,14 +85,14 @@ def test_what_the_buttons_offer(window, books, where, again):  # noqa: F811
     fresh = again or where == REPLACE       # then none of the originals is Opus, so all of them can be converted
     for row in (a, b, c, d):
         can = row in (a, b) or fresh
-        assert buttons(window, row) == ["Convert selected (1)" if can else "", ""]
+        assert buttons(window, row) == ["Convert selected" if can else "", ""]
         if not can:
             assert "exists already" in window.selected_button.toolTip() and "Allow overwriting" in window.selected_button.toolTip()
     edit(window, a, b, c, d, narrator="N")
     writable = {id(row) for row in ((a, c) if where == REPLACE else (a, c, d))}
     for row in (a, b, c, d):
         can = row in (a, b) or fresh
-        assert buttons(window, row) == ["Convert selected (1)" if can else "", "Update files (1)" if id(row) in writable else ""]
+        assert buttons(window, row) == ["Convert selected" if can else "", "Update files" if id(row) in writable else ""]
     assert buttons(window, a, b, c, d) == [f"Convert selected ({4 if fresh else 2})", f"Update files ({len(writable)})"]
     window.table.clearSelection()
     assert window.start_button.text() == f"Convert all ({4 if fresh else 2})"
@@ -171,8 +171,8 @@ def test_where_the_tags_go(window, books, asked, answer, tmp_path):  # noqa: F81
     window.table.clearSelection()
     press(window, window.update_button)
     text, choices = asked[0]
-    assert text.startswith("“Tale A” is not converted yet. Make a copy") and "1 edited book is left out" in text
-    assert choices == ["Make a copy", "Write into the file"] and len(asked) == 1
+    assert text.startswith("“Tale A” is not converted yet. Where should the new tags go?") and "1 edited book is left out" in text
+    assert choices == ["Make a copy", "Write into the original"] and len(asked) == 1
     changed = [row for row in (a, b, c) if digest(row.book.path) != before[row]]
     if answer is None:
         assert not changed and [a.status, c.status] == ["Ready", "Tags changed"]
@@ -185,6 +185,39 @@ def test_where_the_tags_go(window, books, asked, answer, tmp_path):  # noqa: F81
         edit(window, a, narrator="M")
         press(window, window.update_button)
         assert len(asked) == 1 and read_book(a.copied, TOOLS).narrator == "M"
+
+
+@pytest.mark.parametrize("where", [FOLDER, NEXT_TO])
+def test_a_book_that_was_replaced_stays_converted(window, books, asked, where, tmp_path, monkeypatch):  # noqa: F811
+    """One part of the library replaced its originals, and another part goes somewhere else."""
+    monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or True)
+    a, c = books["a"], books["c"]
+    window.save_to(REPLACE)
+    window.table.select_rows([a])
+    press(window, window.selected_button)
+    assert a.status == "Done" and a.book.made_here and "converted already" not in asked[0][0]
+    window.save_to(where)
+    assert a.status == "Already converted" and buttons(window, a) == ["", ""]
+    assert "converted already" in window.selected_button.toolTip() and window.result.full == str(a.book.path)
+    edit(window, a, title="New")
+    assert a.status == "Tags changed" and buttons(window, a) == ["", "Update files"]
+    files = sorted(tmp_path.rglob("*.m4b"))
+    window.also_rename.setChecked(True)
+    window.names.setCurrentText("{title}")
+    press(window, window.update_button)
+    assert len(asked) == 1 and a.status == "Updated" and a.book.path == tmp_path / "in" / "New.m4b"
+    assert read_book(a.book.path, TOOLS).title == "New" and len(sorted(tmp_path.rglob("*.m4b"))) == len(files)
+    # Converted again, there is a new file where the others go, and this one stays.
+    window.also_rename.setChecked(False)
+    window.replace.setChecked(True)
+    held = digest(a.book.path)
+    window.table.select_rows([a])
+    press(window, window.selected_button)
+    assert a.status == "Done" and window.places[a].target.exists() and digest(a.book.path) == held
+    # In place of itself, it loses a little.
+    window.save_to(REPLACE)
+    press(window, window.selected_button)
+    assert "It is converted already. The sound" in asked[-1][0]
 
 
 def test_writing_into_the_originals_says_what_is_left_out(window, books, monkeypatch):  # noqa: F811

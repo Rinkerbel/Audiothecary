@@ -79,14 +79,12 @@ TITLE = f"{NAME}, {'fresh start' if FRESH else 'newest'} ({NEWEST})" if NEWEST e
 UPDATED, SAME, OTHER, FAILED, ONLY_NAME, NEW_COPY = "updated", "same", "other length", "failed", "only its name", "new copy"
 UPDATED_TOGETHER = 4        # files at the same time. More is hardly quicker
 # Why a book cannot be converted, for one and for several of them.
-GONE, THERE, ITSELF, MADE, ORIGINAL = "gone", "there", "itself", "made", "original"
+GONE, THERE, ITSELF, ORIGINAL = "gone", "there", "itself", "original"
 WHY_NOT = {
     THERE: ("the converted file exists already. Tick Allow overwriting to convert it again.",
             "their converted files exist already. Tick Allow overwriting to convert them again."),
     ITSELF: ("it is converted already. Tick Allow overwriting to convert it again.",
              "they are converted already. Tick Allow overwriting to convert them again."),
-    MADE: ("it was converted just now with the same settings. Select it to convert it again.",
-           "they were converted just now with the same settings. Select them to convert them again."),
     ORIGINAL: ("the new file would replace an original. Choose another output folder.",
                "the new files would replace originals. Choose another output folder."),
     GONE: ("its files were not found.", "their files were not found.")}
@@ -257,7 +255,7 @@ class Window(QMainWindow):
         self.job, self.tools = [], None
         self.updating, self.not_converted, self.no_edits, self.outcome = False, 0, 0, {}
         self.old_covers = {}        # row: what was in a file that is written again, see History
-        self.was_stopped, self.grown = False, 0
+        self.grown = 0
         self.reading, self.running = 0, False
         self.stop, self.closing = threading.Event(), threading.Event()
         self.settings, _ = settings.load_encoders(self.store)
@@ -1531,17 +1529,18 @@ class Window(QMainWindow):
         if row.status not in ("Ready", CONVERTED, CHANGED, *FINISHED):
             return
         converted, edited, place = self._is_converted(row), self._has_new_edits(row), self.places.get(row)
-        replacing = self._where() == engine.REPLACE
+        itself = self._is_itself(row)
         if not converted and not row.copied:
             if row.status not in FINISHED or edited:
                 row.status, row.detail = "Ready", ""
         elif edited:
             row.status = CHANGED
-            row.detail = f"Update files writes them into the {'file' if replacing else 'converted book' if converted else 'copy'}."
+            row.detail = f"Update files writes them into the {'file' if itself else 'converted book' if converted else 'copy'}."
         elif row.status not in FINISHED:
             row.status = row.settled
             row.detail = (f"Not converted. The copy is {row.copied}" if not converted else
-                          f"This file is {self.settings.name} already." if replacing else str(place.target))
+                          str(place.target) if not itself else f"This file is {self.settings.name} already."
+                          if self._where() == engine.REPLACE else "This app converted this file already.")
 
     def undo(self, redo=False, count=1):
         """Some steps back, or forth again. Nothing in a file changes."""
@@ -2308,7 +2307,7 @@ class Window(QMainWindow):
         def add(text, action, applies, ready=free):
             menu.addAction(text, action).setEnabled(bool(applies and ready))
 
-        add("Convert", self.convert_selected, not self._why_no_convert(rows, True))
+        add("Convert", self.convert_selected, not self._why_no_convert(rows))
         add("Update files", self.update_tags, rows and not self._why_no_update(rows))
         menu.addSeparator()
         add("Edit books…" if len(rows) > 1 else "Edit book…", lambda: self.edit_tags(), there)
@@ -2418,16 +2417,30 @@ class Window(QMainWindow):
         """Whether there are edits that can be written into the file of the book itself, or a copy of it."""
         return engine.can_hold_tags(row.book) and row.book.is_edited()
 
-    def _is_converted(self, row, place=None):
-        """Whether a book has its converted file, or is one if the originals are to be replaced."""
+    def _has_converted_file(self, row, place=None):
+        """Whether there is a converted file beside the one of the book itself."""
+        place = place or self.places.get(row)
+        return self._where() != engine.REPLACE and bool(place and place.size and not place.is_original)
+
+    def _is_itself(self, row, place=None):
+        """Whether the file of the book is a converted one, so that it gets the tags. If the app made it, that does not depend
+        on where new files go now: one part of a library can have been replaced, and another part not."""
         if self._where() == engine.REPLACE:
             return engine.is_converted(row.book, self.settings)
         place = place or self.places.get(row)
-        return bool(place and place.size and not place.is_original)
+        return self._is_made_here(row) and not self._has_converted_file(row, place) and not (place and place.copy)
 
-    def _has_new_edits(self, row):
+    @staticmethod
+    def _is_made_here(row):
+        return row.book.made_here and engine.can_hold_tags(row.book)
+
+    def _is_converted(self, row, place=None):
+        return self._has_converted_file(row, place) or self._is_itself(row, place)
+
+    def _has_new_edits(self, row, place=None):
         """Whether there are edits that the file does not have that Update files would write to."""
-        return row.book.is_edited() if self._where() == engine.REPLACE else row.has_unsaved_edits()
+        own = self._where() == engine.REPLACE or self._is_itself(row, place)
+        return row.book.is_edited() if own else row.has_unsaved_edits()
 
     def _can_update(self, row, place=None):
         """Whether Update files has a file for the tags of this book."""
@@ -2457,9 +2470,9 @@ class Window(QMainWindow):
         """The file whose name Update files can change, as a renaming.Item, or None."""
         if row.status == MISSING:
             return None
-        if self._where() == engine.REPLACE:
+        if self._where() == engine.REPLACE or self._is_itself(row, place):
             return renaming.Item(row.book, row.book.path) if engine.can_hold_tags(row.book) else None
-        if self._is_converted(row, place):
+        if self._has_converted_file(row, place):
             return self._converted_item(row, place)
         if place and place.copy:
             return renaming.Item(row.book, place.copy, engine.BESIDE if self._where() == engine.NEXT_TO else "")
@@ -2471,26 +2484,16 @@ class Window(QMainWindow):
         beside = match and place.target.parent == row.book.originals[0].parent
         return renaming.Item(row.book, place.target, match[0] if beside else "")
 
-    def _is_just_made(self, row, place):
-        """Whether converting would give the same file again."""
-        return bool(place and place.there and row.status in FINISHED and row.made == self._made_with(place.target)
-                    and not self._has_new_edits(row))
-
-    def _why_not(self, row, chosen, place=None):
-        """Why this book is not converted, as a key of WHY_NOT, or an empty text. chosen says that the user selected it."""
+    def _why_not(self, row, place=None):
+        """Why this book is not converted, as a key of WHY_NOT, or an empty text."""
         place = place or self.places.get(row)
         if row.status == MISSING:
             return GONE
-        if place and place.is_original and self._where() != engine.REPLACE:
-            return ORIGINAL
-        if not self.replace.isChecked():
-            already = ITSELF if self._where() == engine.REPLACE else THERE
-            return already if self._is_converted(row, place) else ""
-        # Convert all goes on after a stop, and does not encode the same originals over and over.
-        again = not chosen and (self.was_stopped or self._where() == engine.REPLACE)
-        return MADE if again and self._is_just_made(row, place) else ""
+        if not self.replace.isChecked() and self._is_converted(row, place):
+            return ITSELF if self._is_itself(row, place) else THERE
+        return ORIGINAL if place and place.is_original and self._where() != engine.REPLACE else ""
 
-    def _why_no_convert(self, rows, chosen):
+    def _why_no_convert(self, rows):
         """Why none of these books can be converted now, or an empty text."""
         if self.running:
             return "Wait until the books are finished."
@@ -2498,7 +2501,7 @@ class Window(QMainWindow):
             return "There are no books yet." if not self.reading else "Wait until all files are read."
         if not rows:
             return "Select books in the list first."
-        reasons = [self._why_not(row, chosen) for row in rows]
+        reasons = [self._why_not(row) for row in rows]
         if not all(reasons):
             return ""
         if len(set(reasons)) > 1:
@@ -2595,6 +2598,9 @@ class Window(QMainWindow):
         ending = f".{self.settings.container}"
         if where == engine.REPLACE and engine.is_converted(book, self.settings) and not self.replace.isChecked():
             ending = book.path.suffix       # only its tags can change
+        if row and where != engine.REPLACE and self._is_itself(row) and not self.replace.isChecked():
+            name = pattern and naming.file_name(pattern, book, book.path.parent, book.path.suffix, self._digits())
+            return self.result.show_path(book.path.with_name(name + book.path.suffix) if name else book.path, note)
         extra = engine.BESIDE if where == engine.NEXT_TO else ""
         digits = self._digits()
         output, place = naming.OutputFolder(text, digits), self.places.get(row)
@@ -2643,8 +2649,8 @@ class Window(QMainWindow):
             if row.status == MISSING and target is None:
                 row.there = False
                 continue
-            in_place = self._where() == engine.REPLACE and self._is_converted(row)
-            size = place.size if place and (in_place or not place.is_original) else 0
+            in_place = self._is_itself(row, place)
+            size = row.book.size if in_place else place.size if place and not place.is_original else 0
             row.there = bool(size) and not in_place
             copied = place.copy if place and not row.there else None
             if row.copied != copied:
@@ -2679,7 +2685,7 @@ class Window(QMainWindow):
     def _count_books(self):
         """What the buttons can do now, and for how many books."""
         def show(button, text, count, why, about=""):
-            button.setText(f"{text} ({count})" if count and not why else text)
+            button.setText(f"{text} ({count})" if count > 1 and not why else text)
             button.setEnabled(not why)
             button.setToolTip(widgets.wrap(why or about) if self._is_ready() else "")
 
@@ -2688,8 +2694,8 @@ class Window(QMainWindow):
         self.many.setText(f"Change {there} books" if there > 1 else "Change all books")
         self.many.setEnabled(not self.running and any(row.status != MISSING for row in self.rows))
         self.prepare_button.setEnabled(self.many.isEnabled())
-        show(self.selected_button, "Convert selected", sum(not self._why_not(row, True) for row in rows),
-             self._why_no_convert(rows, True))
+        show(self.selected_button, "Convert selected", sum(not self._why_not(row) for row in rows),
+             self._why_no_convert(rows))
         updated = rows or self.rows
         changed = self._to_update(updated) if self._is_ready() else []
         show(self.update_button, "Update files", len(changed), "" if changed else self._why_no_update(updated, changed),
@@ -2699,8 +2705,8 @@ class Window(QMainWindow):
             self.start_button.setEnabled(not self.stop.is_set())
             self.start_button.setToolTip("")
         else:
-            show(self.start_button, "Convert all", sum(not self._why_not(row, False) for row in self.rows),
-                 self._why_no_convert(self.rows, False))
+            show(self.start_button, "Convert all", sum(not self._why_not(row) for row in self.rows),
+                 self._why_no_convert(self.rows))
 
     def _about_update(self):
         """What Update files does with what is chosen under Save to, as a tooltip."""
@@ -2708,8 +2714,8 @@ class Window(QMainWindow):
             return ("Writes the tags into the original files themselves, and gives them new names with Rename files. Left out are "
                     "books without edits, and files other than .m4b, .m4a, .mp4 and .opus.")
         where = "next to the original" if self._where() == engine.NEXT_TO else "in the output folder"
-        return (f"Writes the tags into the converted books, and gives them new names with Rename files. For books that are not "
-                f"converted, you choose between a copy {where} and the file itself. Left out are books without edits, and "
+        return ("Writes the tags into the converted books, wherever they are, and gives them new names with Rename files. "
+                f"For books that are not converted, you choose between a copy {where} and the original file. Left out are books without edits, and "
                 "files other than .m4b, .m4a, .mp4 and .opus that are not converted.")
 
     def _is_ready(self):
@@ -2826,7 +2832,7 @@ class Window(QMainWindow):
 
     def convert_selected(self):
         if not self.running:
-            self._start(self.table.selected_rows(), True)
+            self._start(self.table.selected_rows())
 
     def update_tags(self):
         """Write the tags of the selected books, or of all, without encoding anything."""
@@ -2842,8 +2848,8 @@ class Window(QMainWindow):
             return
         self._start(self.ordered_rows())
 
-    def _start(self, rows, chosen=False, update=False):
-        """chosen says that the user selected just these books. With update, only tags are written."""
+    def _start(self, rows, update=False):
+        """With update, only tags are written."""
         if self.starting.busy:
             return
         if self.also_rename.isChecked() and (wrong := naming.problem(self._pattern())):
@@ -2878,7 +2884,7 @@ class Window(QMainWindow):
             if not self._is_ready():
                 return
             if self._choices() != choices:
-                self._start(rows, chosen, update)       # something else was chosen while the drive was slow
+                self._start(rows, update)       # something else was chosen while the drive was slow
                 return
             places, found = answer
             if found is not None:
@@ -2890,9 +2896,9 @@ class Window(QMainWindow):
                 return
             self.into_files = into if update and places else set()
             if self.also_rename.isChecked():
-                self._find_names(still, places, chosen, update)
+                self._find_names(still, places, update)
             else:
-                self._start_with(still, places, chosen, update)
+                self._start_with(still, places, update)
         self.starting.ask(look, then)
         if self.starting.busy:
             self.left.setText("Looking at the files…")
@@ -2908,11 +2914,12 @@ class Window(QMainWindow):
             return set()
         one, where = len(new) == 1, "next to the original" if self._where() == engine.NEXT_TO else "in the output folder"
         name = f"“{new[0].book.title or new[0].book.path.name}” is" if one else f"{len(new)} edited books are"
-        text = (f"{name} not converted yet. Make {'a copy' if one else 'copies'} with the new tags "
-                f"{where if one else where.replace('original', 'originals')}, or write the tags into the original "
-                f"{'file' if one else 'files'}? In the second case, the app keeps no copy of the old tags.")
+        text = (f"{name} not converted yet. Where should the new tags go?\n\n"
+                f"{'A copy' if one else 'Copies'} {where if one else where.replace('original', 'originals')} "
+                f"{'leaves the original as it is' if one else 'leave the originals as they are'}. Of the old tags in an original, "
+                "the app keeps no copy. Save to stays as it is.")
         answer = MessageBox.choose(self, NAME, "\n\n".join(filter(None, [text, self._say_in_vain(rows)])),
-                                   ["Make a copy" if one else "Make copies", f"Write into the file{'' if one else 's'}"])
+                                   ["Make a copy" if one else "Make copies", f"Write into the original{'' if one else 's'}"])
         return None if answer is None else set(new) if answer else set()
 
     def _say_in_vain(self, rows):
@@ -2922,7 +2929,7 @@ class Window(QMainWindow):
         return (f"{len(left)} edited book{' is' if len(left) == 1 else 's are'} left out, because tags can only be written into "
                 f"single .m4b, .m4a, .mp4 and .opus files. Convert {'it' if len(left) == 1 else 'them'} instead.")
 
-    def _find_names(self, rows, places, chosen, update):
+    def _find_names(self, rows, places, update):
         """Files that are there already get their names from the tags once they are written. Originals are shown first."""
         items, replacing = {}, self._where() == engine.REPLACE
         for row in rows:
@@ -2932,13 +2939,13 @@ class Window(QMainWindow):
             if update:
                 if item := self._file_to_rename(row, place):
                     items[row] = item
-            elif place and not self._why_not(row, chosen, place):
+            elif place and not self._why_not(row, place):
                 if replacing:
                     items[row] = renaming.Item(row.book, place.target, replaced=tuple(p.name for p in row.book.originals))
-                elif self._is_converted(row, place):
+                elif self._has_converted_file(row, place):
                     items[row] = self._converted_item(row, place)
         if not items:
-            self._start_with(rows, places, chosen, update)
+            self._start_with(rows, places, update)
             return
         choices, pattern, items_ = self._choices(), self._pattern(), list(items.values())
         digits = self._digits()
@@ -2962,14 +2969,14 @@ class Window(QMainWindow):
                     return
                 self.names.setCurrentText(dialog.text())
                 plan = dialog.plan
-            self._start_with(rows, places, chosen, update, dict(zip(items, plan)))
+            self._start_with(rows, places, update, dict(zip(items, plan)))
         self.starting.ask(look, then)
 
     def _choices(self):
         return (self.settings, self.output.text(), self._where(), self.keep_folders.isChecked(), self.replace.isChecked(),
                 self._pattern(), [row.status == MISSING for row in self.rows], [id(row.book) for row in self.rows])
 
-    def _start_with(self, rows, places, chosen, update, renames=None):
+    def _start_with(self, rows, places, update, renames=None):
         """places has what is where the books would go, and renames a renaming.Rename for files that also get a name."""
         replacing = self._where() == engine.REPLACE and not update
         if self._where() != engine.REPLACE and not places and any(row.status != MISSING for row in rows):
@@ -2983,14 +2990,16 @@ class Window(QMainWindow):
         if update:
             self._plan_update(rows, places)
             shown = any(one.moves or one.why for one in self.renames.values())      # the window with the names said it
-            into = self.own_files - self.into_files
-            if into and (not shown or self._edited_in_vain(rows)) and not self._may_change():
+            # Files that the app made can always be written, as in the output folder.
+            self.originals_to_write = [row for row in self.own_files - self.into_files if not self._is_made_here(row)]
+            vain = self._where() == engine.REPLACE and self.job and self._edited_in_vain(rows)
+            if (self.originals_to_write and not shown or vain) and not self._may_change():
                 self.job = []
                 self._refresh()
                 return
         else:
-            left = self._plan_converting(rows, places, chosen)
-            if self.job and not self._may_convert(left, chosen):
+            left = self._plan_converting(rows, places)
+            if self.job and not self._may_convert(left):
                 self.job = []
                 self._refresh()
                 return
@@ -3009,8 +3018,6 @@ class Window(QMainWindow):
             return
 
         self.running, self.started = True, time.monotonic()
-        if not update:
-            self.was_stopped = False
         self.stop.clear()
         self._show_progress()
         self.left.setText("Starting…")
@@ -3037,7 +3044,7 @@ class Window(QMainWindow):
             if not self._has_new_edits(row) and not (name and (name.moves or name.why)):
                 self.no_edits += 1
                 continue
-            if self._where() == engine.REPLACE or row in self.into_files:
+            if self._where() == engine.REPLACE or row in self.into_files or self._is_itself(row, place):
                 target = row.book.path
                 self.own_files.add(row)
             elif self._is_converted(row, place):
@@ -3047,25 +3054,23 @@ class Window(QMainWindow):
                 self.copying[row] = bool(place.copy)
             self.job.append((row, target, True))
 
-    def _plan_converting(self, rows, places, chosen):
+    def _plan_converting(self, rows, places):
         """Fills the job, and gives the books that are left out, by the reason."""
         left = {}
         for row in rows:
             place = places.get(row)
-            if why := self._why_not(row, chosen, place):
+            if why := self._why_not(row, place):
                 left.setdefault(why, []).append(row)
             else:
                 self.job.append((row, place.target, False))
         self.left_out = len(left.get(GONE, ()))
-        if self.was_stopped and not chosen:     # it goes on with the others, so those that are finished are no surprise
-            left = {why: [row for row in them if not self._is_just_made(row, places.get(row))] for why, them in left.items()}
-        return {why: them for why, them in left.items() if them}
+        return left
 
     def _open_remarks(self):
         """The books that are about to be converted and that Check books has something to say about."""
         return [row for row, _, _ in self.job if row.remarks]
 
-    def _may_convert(self, left, chosen, most=5):
+    def _may_convert(self, left, most=5):
         """Asks before originals are replaced, some books are left out, or remarks are open."""
         remarks, replacing = self._open_remarks(), self._where() == engine.REPLACE
         if not remarks and not left and not replacing:
@@ -3075,6 +3080,9 @@ class Window(QMainWindow):
         text = [self._about_replacing() if replacing else
                 f"Convert {count} of {total} books?" if left else "Convert this book?" if count == 1 else
                 f"Convert {count} books?"]
+        if replacing and (again := sum(self._is_itself(row) for row, _, _ in self.job)):
+            which = "It is" if count == 1 else "All of them are" if again == count else f"{again} of them {'is' if again == 1 else 'are'}"
+            text.append(f"{which} converted already. The sound gets a little worse each time, because there is no better source any more.")
         if left:
             text.append(self._about_left_out(reasons))
         if remarks:
@@ -3107,9 +3115,10 @@ class Window(QMainWindow):
 
     def _may_change(self):
         """Update files is about to write into originals."""
-        count = len(self.own_files)
+        count, converted = len(self.originals_to_write), len(self.job)
         text = (f"Write the tags into {'1 original file' if count == 1 else f'{count} original files'}? "
-                "The app keeps no copy of the old tags.")
+                "The app keeps no copy of the old tags." if count else
+                f"Write the tags into {'1 converted book' if converted == 1 else f'{converted} converted books'}?")
         answer = MessageBox.question(
             self, NAME, "\n\n".join(filter(None, [text, self._say_in_vain(self.updating_rows)])),
             MessageBox.Yes | MessageBox.No, MessageBox.No)
@@ -3591,12 +3600,12 @@ class Window(QMainWindow):
             text = text[:-1] + f" in {durations.length(seconds)}, {audio / max(seconds, 0.1):.0f}x speed."
         if bad:
             text += f" {bad} failed. Select one to see why."
-        self.was_stopped = self.stop.is_set()
-        if self.was_stopped:
+        if self.stop.is_set():
             left = len(self.job) - good - bad - gone
             text = (f"Stopped. {good} of {len(self.job)} books are finished"
                     + (f", {bad} failed" if bad else "")
-                    + (f" and {left} not. Convert all starts those from the beginning."
+                    + (f" and {left} not. " + ("Convert all converts all books again, because Allow overwriting is on."
+                                              if self.replace.isChecked() else "Convert all starts those from the beginning.")
                        if left else "."))
             self.left.show_parts([])
         text += self._say_renamed() + self._say_left_out()

@@ -69,7 +69,7 @@ def test_converted_books_with_edits(window, books, no_encoding):  # noqa: F811
     drop(window, books)
     window.settings.bitrate = 96            # the encoder settings do not matter
     edit(window, "a", "c")
-    assert window.update_button.text() == "Update files (1)"
+    assert window.update_button.text() == "Update files"
     assert run(window) == ("Updated 1 book. 1 has no edits. 1 has to be converted first.")
     assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Other"]
     assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
@@ -80,7 +80,7 @@ def test_converted_books_with_edits(window, books, no_encoding):  # noqa: F811
     window.replace.setChecked(True)
     edit(window, "b")
     window.table.selectRow(window.table.ordered_rows().index(by_name(window)["b"]))
-    assert window.update_button.isEnabled() and window.update_button.text() == "Update files (1)"
+    assert window.update_button.isEnabled() and window.update_button.text() == "Update files"
     window.update_button.click()
     wait(lambda: not window.running)
     assert window.left.text() == "Updated 1 book."

@@ -530,7 +530,7 @@ def test_sort_and_convert_only_the_selected_book(window, m4b):
     window.table.sortByColumn(part, Qt.AscendingOrder)
     assert [cell(window, "Part", i).data() for i in range(3)] == ["1", "9", "10"]
     window.table.selectRow(0)
-    assert window.selected_button.text() == "Convert selected (1)"
+    assert window.selected_button.text() == "Convert selected"
     window.selected_button.click()
     finish(window)
     assert [r.status for r in window.table.ordered_rows()] == ["Done", "Ready", "Ready"]
@@ -915,7 +915,7 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     # From now on the row is about the new file. Its tags can change, but it is not encoded again.
     window.model.remove([other])
     window.replace.setChecked(True)
-    assert not window.start_button.isEnabled() and "just now" in window.start_button.toolTip()
+    assert window.start_button.isEnabled()          # it is asked for, so it is converted again
     window.replace.setChecked(False)
     row.book.set("title", "Another title")
     window._edited([row])
@@ -945,8 +945,10 @@ def test_after_a_stop(window, m4b, tmp_path):
     assert "1 of 2 books are finished and 1 not" in window.left.text()
     first = window.places[window.rows[0]].target
     made = first.stat().st_mtime_ns
-    window.start_button.click()     # only the other one, although Replace is ticked
-    assert finish(window) == ["Done", "Done"] and first.stat().st_mtime_ns == made
+    assert "all books again" in window.left.text()
+    window.signals.log.emit = log
+    window.start_button.click()     # all of them, because overwriting is allowed
+    assert finish(window) == ["Done", "Done"] and first.stat().st_mtime_ns != made
 
 
 def test_log_gives_the_space_back(window, monkeypatch):
