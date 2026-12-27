@@ -96,14 +96,14 @@ def test_which_sources_are_used(tmp_path):
     write(mine, "own", 1)
     write(theirs, "extra", 1)
     write(theirs, "deleted", 1)
-    assert list(source_files.newer(mine, theirs, known)) == ["extra.py"]
+    assert list(source_files.newer(mine, sorted(theirs.glob("*.py")), known)) == ["extra.py"]
     # Later, there are newer ones, and the user changed something.
     write(mine, "changed", 1, "mine")
     write(mine, "ahead", 3)
     before = {path.name: path.read_bytes() for path in mine.iterdir()}
     for name in ("same", "changed", "ahead"):
         write(theirs, name, 2)
-    chosen = source_files.newer(mine, theirs, known, log.append)
+    chosen = source_files.newer(mine, sorted(theirs.glob("*.py")), known, log.append)
     assert sorted(chosen) == ["extra.py", "same.py"] and len(log) == 3
     folder, newer = source_files._Finder.folder, source_files._Finder.newer
     try:

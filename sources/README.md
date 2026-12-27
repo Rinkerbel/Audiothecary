@@ -1,8 +1,13 @@
 # Lookup sources
 
-Every file here lets the app look up books on one site. How to install them is in the [wiki](../../../wiki/Lookup-sources).
+Every file here lets the app look up books on one site. The app comes with those in [index.json](index.json). How to install
+the others is in the [wiki](../../../wiki/Lookup-sources).
 
-The data of [RanobeDB](https://ranobedb.org) is under the Open Database License (ODbL).
+A site is only asked for a book when you look something up, and hears from the app that it is Audiothecary. You can turn
+each source off under **Plugins**.
+
+The data of [RanobeDB](https://ranobedb.org) is under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/)
+(ODbL), and its API is for non-commercial use.
 
 ## Add a site
 
@@ -35,7 +40,7 @@ Put `; ` between several genres, such as `"GENRE": "Fantasy; Epic"`, so that oth
 Three more lines in the class make updates work: `version`, a whole number that goes up with every change,
 `update_url`, the `https` address of the newest version of the file, and `needs`, the `INTERFACE` in
 [lookup.py](../converter/online/lookup.py) that the file was written for. Write them as plain values, because the app reads them
-without running the file. A source can build on another one with `from sources.sevenseas import SevenSeas`.
+without running the file. A source can build on another one with `from sources.audnexus import Audnexus`.
 
 `about` is a short sentence and `icon` the `https` address of a small square picture, such as the favicon of the site. Both
 are on the card of the source. Write them as plain values too. Without an icon, the card has the first letter.

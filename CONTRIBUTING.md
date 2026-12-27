@@ -70,9 +70,10 @@ in `hooks` make sure that only those parts end up in the exe. The app also start
 plays nothing, and you save such a page with your browser instead. On Linux, playing needs PulseAudio or PipeWire, and
 the packages `libpulse0`, `libva2` and `libva-drm2`, which most systems have.
 
-The lookup sources are not in the app. `python tools/pack_sources.py` puts them in `dist/lookup-sources.zip`. When
-you change one, raise its `version`. The app looks at the files on the `main` branch, so everyone who has the
-source is asked to update as soon as it is pushed there. A new file also has to be in `sources/index.json`.
+The app comes with the lookup sources in `sources/index.json`, which a file in `hooks` puts into it.
+`python tools/pack_sources.py` puts the others in `dist/lookup-sources.zip`. When you change a source, raise its
+`version`. The app looks at the files on the `main` branch, so everyone who has the source is asked to update as soon as it
+is pushed there.
 
 ## Where things are
 

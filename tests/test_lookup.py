@@ -206,7 +206,7 @@ def test_nothing_personal_is_sent(server):
     book = make_book(r"C:\Users\Somebody\x.m4b")
     lookup.search(AUDNEXUS, Search("text", "The Hobbit"), "us", book)
     path, query, headers = server.asked[0]
-    assert set(query) == {"q", "region"} and headers["User-Agent"] == "Mozilla/5.0"
+    assert set(query) == {"q", "region"} and headers["User-Agent"] == lookup.AGENT
     assert "Somebody" not in str(server.asked)
 
 

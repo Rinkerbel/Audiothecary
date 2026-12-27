@@ -52,7 +52,7 @@ the menu. To update it, replace the file. To remove it, delete the folder, and f
 | I want to | Read |
 |---|---|
 | Convert my first books | [Getting started](../../wiki/Getting-started) |
-| Look up tags online | [Lookup sources](../../wiki/Lookup-sources). The app comes without sites, so install those first. |
+| Look up tags online | [Lookup sources](../../wiki/Lookup-sources). The app comes with five, and you can add others. |
 | Add a new series | [Many books at once](../../wiki/Many-books-at-once) |
 | Put chapters in the right place | [Editing chapters](../../wiki/Editing-chapters) |
 | Know what my player shows | [Players and their tags](../../wiki/Players-and-their-tags), such as Audiobookshelf and Voice |
