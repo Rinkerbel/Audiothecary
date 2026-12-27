@@ -264,10 +264,13 @@ _SPEED = r"\d{2,3}\s*k(?:b(?:ps|it|/s)?)?"
 _SAID = (r"(?:un)?abridged|audio ?books?|ungekürzte?(?: (?:lesung|ausgabe|fassung))?|hörbuch|luisterboek|onverkort|"
          r"livre audio|audiolibro")
 _NOISE = re.compile(rf"(?:{_SAID}|complete|retail|light novel|librivox|opus|{_FORMAT}|{_SPEED}|"
+                    r"version \d{1,2}|dramati[cs]ed|dramatic reading|"
                     r"\d{2}(?:\.\d)?\s*khz|mono|stereo|chapterized|chaptered|vbr|cbr)"
                     rf"(?:[\s,+&_-]+(?:{_SAID}|{_FORMAT}|opus|{_SPEED}|mono|stereo|vbr|cbr))*", re.IGNORECASE)
 # The same at the end of a name without brackets. A format only in capitals, so that not every title that ends in a word
 # like that loses it.
+# LibriVox ends its names in when the book was made, as year and month, itself, and the kind of file: "_0709_librivox_64kb_mp3".
+_LIBRIVOX = re.compile(r"(?:[\s_]+\d{4})?[\s_]+librivox(?:[\s_]+\d{2,3}kb)?(?:[\s_]+mp3)?$", re.IGNORECASE)
 _AT_THE_END = re.compile(rf"(?:[\s,._-]+(?:(?i:{_SAID}|{_SPEED}|librivox)|MP3|M4B|M4A|FLAC|AAC))+$")
 _READ_BY = re.compile(r"[\s,(\[-]*\b(?:(?:read|narrated|performed|told) by|gelesen von|gesprochen von|voorgelezen door|"
                       r"lu par|narrado por|le[ií]do por)[\s:]+([^()\[\]{}]+?)\s*(?:[)\]]|$| - )", re.IGNORECASE)
@@ -315,6 +318,7 @@ def _spaced(text):
 def take_marks(text, found):
     """Takes everything out of a name that is easy to know, such as [B0…], {Narrator}, (2012) and Unabridged."""
     text = text.replace("꞉", ":").replace("：", ":")       # what some programs write for a colon, which a name cannot have
+    text = _LIBRIVOX.sub("", text)
 
     def curly(match):
         if _NOISE.fullmatch(match[1].strip()):
@@ -766,7 +770,8 @@ def _guess(book, known=frozenset(), shared=frozenset(), in_order=False):
     inside = levels(book)
     above = all_levels(book)[:-len(inside)]
     chain, dropped = list(inside), above[-1] if above else ""
-    while chain and _says_nothing(chain[-1]):
+    # A folder from LibriVox has the book, and the files in it are its sections, with short names of their own.
+    while chain and (_says_nothing(chain[-1]) or _LIBRIVOX.search((chain[-2:-1] or [dropped])[0])):
         chain.pop()
     if not chain:       # a file called "audiobook" in a folder that was dropped: the folder is the book
         if not dropped or _says_nothing(dropped) or _is_shelf(dropped):
