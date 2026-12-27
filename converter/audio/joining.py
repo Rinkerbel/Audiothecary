@@ -200,7 +200,8 @@ class JoinStore:
     def waits(self, book):
         """Whether the other files of the folder have to be known before this one is shown."""
         key = os.path.normcase(real(book.path))
-        return may_belong(book) or bool(part_of_volume(book.path)) or any(key in self._keys(entry["files"]) for entry in self.joined)
+        return may_belong(book) or bool(part_of_volume(book.path)) or any(
+            key in self._keys(entry["files"]) for entry in self.joined)
 
     def arrange(self, books):
         """The books in the files of a folder: as the user chose, or else as it is clear."""
