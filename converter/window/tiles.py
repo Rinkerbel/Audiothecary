@@ -141,6 +141,7 @@ class Tiles(QWidget):
                 alone = place == self.count - 1 and not place % 2
                 wide = width if alone else (width - self.grid.horizontalSpacing()) // 2
                 tile.ensurePolished()
+                tile.layout().activate()    # as long as it is hidden, it would still have the height for other facts
                 height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
                 rows[place // 2] = max(rows.get(place // 2, 0), height)
         for row in range(self.grid.rowCount()):

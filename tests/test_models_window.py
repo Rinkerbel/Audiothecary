@@ -163,23 +163,45 @@ def test_the_window_with_the_models(models):
     assert "7 of 100" not in models.rows[2].wrong.value.text()
 
 
+def places(models):
+    """Where everything is, by its name."""
+    parts = {name: getattr(models, name) for name in "here stated languages source remark".split()}
+    parts.update((row.model.key, row) for row in models.rows)
+    parts.update((f"tile {number}", tile) for number, tile in enumerate(models.stated.tiles))
+    return {"window": models.size(), **{name: (part.mapTo(models, part.rect().topLeft()), part.size()) for name, part in parts.items()}}
+
+
+def test_nothing_moves_after_it_opens(listener, monkeypatch):  # noqa: F811
+    """The size of the memory is found out in the background, which takes a moment on a busy computer."""
+    wait(lambda: not listener.looking.busy)
+    listener.rooms.clear()
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    opened = places(dialog)
+    QTest.qWait(1)
+    assert places(dialog) == opened
+    bars = [tile.bar.isVisible() for tile in dialog.here.tiles]
+    listener.rooms[None] = room.Room(32 * room.GB, 20 * room.GB)
+    listener.refreshed.emit()
+    QTest.qWait(1)
+    assert [tile.bar.isVisible() for tile in dialog.here.tiles] != bars and places(dialog) == opened
+    dialog.done(0)
+
+
 def test_nothing_moves_from_one_model_to_the_next(models):
     downloaded(models.listener, SMALL.key)          # only this one has a link for a test
     models.listener.choose_model(SMALL)
-
-    def places():
-        QTest.qWait(1)
-        parts = (*models.rows, models.here, models.stated, *models.stated.tiles, models.languages, models.source, models.remark)
-        return [(part.mapTo(models, part.rect().topLeft()), part.size()) for part in parts], models.size()
     seen = []
     for row in models.rows:
         row.click()
-        seen.append(places())
-    assert all(place == seen[0] for place in seen)
+        QTest.qWait(1)
+        seen.append(places(models))
+        assert seen[-1] == seen[0], row.model
     models.work.start(lambda stopped, _: stopped.wait(30), lambda *_: None)
     models.show_model()
     models._tell("Testing")
-    assert models.bar.isVisible() and models.note.isVisible() and places() == seen[-1]
+    QTest.qWait(1)
+    assert models.bar.isVisible() and models.note.isVisible() and places(models) == seen[-1]
 
 
 @pytest.mark.parametrize("pixels", [10, 24])
