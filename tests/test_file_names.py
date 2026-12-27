@@ -206,3 +206,14 @@ def test_the_window_asks_the_library(window, tmp_path):
     dialog.reject()
     assert [offer.fills for offer in fill.offers(books, known=(people, series))] == [
         offer.fills for offer in fill.offers(books, read=fill.guessed(books, (people, series)))]
+
+
+def test_a_writer_in_brackets_above_what_was_dropped(window):
+    book = Book(Path("/books/(Kugo Tanemura)/Salt Road/Volume 03 {Josef Lind}/Salt Road, Vol. 03 [GRP].m4b"),
+                Path("Volume 03 {Josef Lind}"))
+    wanted = {"author": "Kugo Tanemura", "series": "Salt Road", "part": "3", "narrator": "Josef Lind", "title": "Salt Road, Vol. 03"}
+    assert name_parser.guess(book) == wanted
+    dialog = FillDialog([book], window)         # the window shows less of the path than was read
+    dialog.show()
+    assert dialog.guessed[id(book)] == wanted and "Volume 03" in dialog.path.text()
+    dialog.reject()
