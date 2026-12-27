@@ -100,6 +100,19 @@ def cached(model, language="en"):
             for key in keys:
                 (folder / f"{key}.done").write_text("")
 
+        def _spoken(self, sound):
+            """Where the app's speech finder hears somebody in a piece, kept like what the speech program wrote.
+            BENCH_FINDER=no is the app without it."""
+            if os.environ.get("BENCH_FINDER") == "no" or not getattr(self, "finder", None):
+                return None
+            kept = sound.with_suffix(".vad")
+            if not kept.exists():
+                found = speech._spoken(self.finder, sound, TOOLS)
+                if found is None:
+                    return None
+                kept.write_text(json.dumps(found))
+            return [tuple(one) for one in json.loads(kept.read_text())]
+
         def _read(self, folder, key):
             if model.is_parakeet:
                 text, log = self._heard(folder / f"{key}.wav.txt"), (folder / f"{key}.log").read_bytes()
@@ -181,7 +194,7 @@ if __name__ == "__main__":
         began, asked = time.monotonic(), type(found).asked
         result = transcribe(path, found)
         result["seconds"], result["pieces_heard"] = round(time.monotonic() - began, 1), type(found).asked - asked
-        target.write_text(json.dumps(result, ensure_ascii=False))
+        target.write_text(json.dumps(result, ensure_ascii=False), "utf-8")
         words = sum(len(run[2]) for run in result["runs"])
         print(f"{Path(path).stem}: {words} words, {result['clicks']} clicks, {result['pieces_heard']} pieces heard, "
               f"{result['seconds']} s{', PROBLEMS ' + str(result['problems']) if result['problems'] else ''}", flush=True)
