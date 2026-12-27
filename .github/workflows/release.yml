@@ -117,6 +117,17 @@ jobs:
             --add-data "$root/LICENSE:." --add-data "$root/licenses:licenses" \
             --additional-hooks-dir "$root/hooks" --name "${FILE%.exe}" \
             --workpath build --specpath build --distpath dist app.py
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        run: |
+          choco install nsis --no-progress -y
+          root=$(python -c "import os; print(os.getcwd())")
+          python -m PyInstaller --noconfirm --onedir --windowed --icon "$root/converter/icon.ico" \
+            --add-data "$root/converter/icon.ico:converter" --add-data "$root/bin:bin" \
+            --add-data "$root/LICENSE:." --add-data "$root/licenses:licenses" \
+            --additional-hooks-dir "$root/hooks" --name Audiothecary \
+            --workpath build/installer --specpath build --distpath dist app.py
+          "/c/Program Files (x86)/NSIS/makensis.exe" -V2 packaging/windows/installer.nsi
       - name: Start it once
         env:
           FILE: ${{ matrix.file }}
@@ -137,7 +148,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ runner.os }}
-          path: dist/${{ matrix.file }}
+          path: |
+            dist/${{ matrix.file }}
+            dist/Audiothecary-Setup.exe
           if-no-files-found: error
           retention-days: 3
 
