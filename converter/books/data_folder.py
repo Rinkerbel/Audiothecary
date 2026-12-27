@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from converter import told
+from converter import FRESH, told
 
 NAME = "Audiothecary data" if sys.platform == "win32" else "audiothecary-data"
 # From before the app was called Audiothecary.
@@ -52,6 +52,11 @@ def beside(app_folder):
     """The data folder next to the app. One with the old name stays as it is, so older versions still find it too."""
     folder, old = Path(app_folder) / NAME, Path(app_folder) / OLD_NAME
     return old if old.is_dir() and not folder.exists() else folder
+
+
+def is_new(settings):
+    """Whether the app starts for the first time, by its file with settings. Not with a folder that a script chose."""
+    return (not told("DATA") or FRESH) and not Path(settings).exists()
 
 
 def find(app_folder, other, packed=hasattr(sys, "_MEIPASS")):

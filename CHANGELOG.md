@@ -22,6 +22,7 @@
   and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are now in
   [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources). If you have them already, they keep
   working. Get their new versions there once, so that the app finds later updates at the new place.
+  ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 
 ### ✨ New features
 
@@ -48,6 +49,7 @@
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
   ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
 - You can turn each lookup source off under **Plugins**. The app then no longer asks that site.
+  ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 - **Fill in from files** reads many more ways of naming without a pattern: folders such as Author/Series/Book, names
   as shops and other programs write them, with or without the series, its part, the year and who reads it, in English,
   German, Dutch, French and Spanish. All books are read together, so a writer that one name is sure of is found in the
@@ -55,9 +57,13 @@
   that could be two things is left out instead of guessed, and a double click selects it whole, so that you can say what
   it is. Collections with folders such as (Writer)/Series/Volume 04 {Reader} are read too, with several readers,
   and "SoT 03" in the folder "Sword of Truth" gets the series in full.
+  ([`964a547`](https://github.com/Rinkerbel/Audiothecary/commit/964a547))
 - Reading names without a pattern also uses what the app remembers: the writers and the series of the books in the list and
   of all books that it has seen. A part of a name that is one of them is no longer left out, also if it is written as
   "Holt, Maren", or with one wrong letter in a long name.
+  ([`30897da`](https://github.com/Rinkerbel/Audiothecary/commit/30897da))
+- The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
+  recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
 
 ### 🔧 Smaller changes
 
@@ -77,8 +83,10 @@
   ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
 - The settings of a lookup source say in a readable way where its updates come from, such as "GitHub: someone/thing,
   sources/x.py".
+  ([`cc1f552`](https://github.com/Rinkerbel/Audiothecary/commit/cc1f552))
 - The list and the details show the name of a language, such as English, also if a file only has its code, such as eng. The
   file keeps what it has.
+  ([`cc1f552`](https://github.com/Rinkerbel/Audiothecary/commit/cc1f552))
 - The online lookup has simpler buttons. **Next** uses what is ticked and goes on to the next book, **Finish** uses it and
   closes the window, and **Skip** goes on without using anything. **Cancel** only leaves out the page that you see: what you
   used for the books before it stays.
@@ -144,15 +152,19 @@
 - A book in several files is also joined on its own if only the names say that it is one, such as "Some Tale 1.mp3" and
   "Some Tale 2.mp3" in the folder "Series 01 - Some Tale", also if each file is many hours long. The same files in a folder
   without the number of a volume stay apart, because they can be a series.
+  ([`292dfd6`](https://github.com/Rinkerbel/Audiothecary/commit/292dfd6))
 - The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
   person, you can still pass its check in the small window.
+  ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 
 ### 🐛 Fixes
 
 - Finding chapters by listening leaves out what some readers say about the book at every chapter, such as "Chapter 3 of Alice
   in Wonderland by Lewis Carroll. This LibriVox recording is in the public domain." It ended up in the titles, and the first
   chapter could be missed because of it. The real title is used, also if it comes after the number is said again.
+  ([`47e7c15`](https://github.com/Rinkerbel/Audiothecary/commit/47e7c15))
 - If fewer than three chapters are heard in a book, the app says so, and no longer that no numbers were heard.
+  ([`47e7c15`](https://github.com/Rinkerbel/Audiothecary/commit/47e7c15))
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
@@ -161,6 +173,7 @@
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The warning about a swapped author and narrator is no longer missing for books with more than one year in their copyright,
   such as "©2006; 2010". The button that swaps them now also shows when such a book is among the selected ones.
+  ([`95a53d0`](https://github.com/Rinkerbel/Audiothecary/commit/95a53d0))
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
@@ -200,7 +213,9 @@
   ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - **Speech models** is wider with a wide font, as some Linux systems have. The texts beside a model were on top of each other
   there, and the time was cut off.
+  ([`6cbd012`](https://github.com/Rinkerbel/Audiothecary/commit/6cbd012))
 - **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
+  ([`63d4807`](https://github.com/Rinkerbel/Audiothecary/commit/63d4807))
 
 ## 1.7
 

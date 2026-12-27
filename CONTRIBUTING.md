@@ -40,6 +40,9 @@ next to the app.
 The list, the edits and the settings are in a data folder next to `app.py`. The variable
 `AUDIOTHECARY_DATA` chooses another one. Only one app at a time can use a data folder.
 
+With a new data folder, the app first shows the window in `converter/window/first_start.py`, but not with a folder from
+`AUDIOTHECARY_DATA`, so that nothing waits for an answer in a script.
+
 ## Run the tests
 
 They also need a normal, full ffmpeg on the PATH to make their clips. The bundled one is too small for

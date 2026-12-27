@@ -28,6 +28,8 @@ libraries of Ubuntu 24.04, whose source and licenses are at [Ubuntu](https://pac
   under the MIT license.
 - The model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, made smaller by the makers of
   whisper.cpp, under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license.
+- Eleven seconds of a speech by John F. Kennedy from 1961, from the samples of whisper.cpp, to test the speed at the first start. The
+  recording is in the public domain.
 
 ## Where the lookup gets its data
 

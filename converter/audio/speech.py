@@ -361,6 +361,9 @@ LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download
 # Silero VAD, which tells speech from music and silence. It is in the source of whisper.cpp for its own tests.
 VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/models/for-tests-silero-v6.2.0-ggml.bin",
                   885098, "sha256", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
+# 11 seconds of a speech of 1961, for a test of the speed when there is no book yet. It is in the public domain.
+SAMPLE = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/samples/jfk.wav", 352078, "sha256",
+                  "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e")
 
 
 @dataclass(frozen=True)

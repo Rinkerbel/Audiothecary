@@ -1,0 +1,176 @@
+"""The welcome page of the first start, which can set up listening."""
+
+import contextlib
+import time
+import wave
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from converter.audio import graphics, pauses, room, speech, speed
+from converter.audio.engine import Book, Cancelled, find_tools
+from converter.books import data_folder, settings
+from converter.window import first_start
+from converter.window.app import open_store
+
+TOOLS = find_tools()
+
+
+def put(folder, files):
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "user").mkdir()
+    return tmp_path / "user"
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_only_the_first_start(folder, monkeypatch, writable):
+    """The settings have another name where the app may not write next to itself."""
+    monkeypatch.delenv("AUDIOTHECARY_DATA", raising=False)
+    monkeypatch.delenv("VOICE_CONVERTER_DATA", raising=False)
+    app, user = folder / "app", folder / "user/other.ini"
+    app.mkdir()
+    if not writable:
+        (app / data_folder.NAME).touch()            # a file, so there can be no such folder
+    store, _ = open_store(app, QSettings(str(user), QSettings.IniFormat))
+    assert (Path(store.fileName()) == user) != writable
+    assert data_folder.is_new(store.fileName())
+    store.setValue("x", 1)
+    store.sync()
+    assert not data_folder.is_new(store.fileName())
+
+
+def test_not_with_a_folder_that_a_script_chose(folder, monkeypatch):
+    monkeypatch.setenv("AUDIOTHECARY_DATA", str(folder))
+    assert not data_folder.is_new(folder / "settings.ini")
+
+
+CARD = graphics.Card("vulkan", "NVIDIA GeForce RTX 4090")
+
+
+@pytest.fixture
+def setup(folder, monkeypatch):
+    """Makes the window, for a computer with these cards. Nothing is really downloaded."""
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(settings, "store", None)        # the window sets it
+    monkeypatch.setattr(room, "card_memory", lambda card: room.Room(24 * room.GB))
+    monkeypatch.setattr(speech.Shelf, "can_download", lambda *_: True)
+    # Not one that is installed on this computer.
+    monkeypatch.setattr(speech.Shelf, "program", lambda shelf, card=None, name=speech.WHISPER: "x" if (
+        shelf.folder / f"program {card and card.kind}").exists() else "")
+
+    def get(shelf, model, stopped, progress, card):
+        put(shelf.folder, {model.file_name: b"model", f"program {card and card.kind}": b""})
+        progress(1)
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    monkeypatch.setattr(speech, "try_program", lambda *_: "")
+    monkeypatch.setattr(speed, "sample_book", lambda *_: contextlib.nullcontext(Book(Path("sample.wav"), duration=66)))
+    monkeypatch.setattr(speed, "test", lambda *_: speed.Speed(1, 2))
+    made = []
+
+    def make(*cards, listening=True):
+        monkeypatch.setattr(graphics, "cards", lambda: list(cards))
+        window = first_start.FirstStart(QSettings(str(folder / "settings.ini"), QSettings.IniFormat), "x", TOOLS)
+        window.listen.setChecked(listening)
+        made.append(window)
+        window.show()
+        until(lambda: not window.looking.busy)
+        return window
+    yield make
+    for window in made:
+        window.stop.set()
+        until(lambda: not window.work.busy)
+        window.deleteLater()
+
+
+def until(ready):
+    end = time.monotonic() + 20
+    while not ready():
+        assert time.monotonic() < end
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize("cards, name, saved", [((CARD,), "Large", "pace_vulkan_nvidia-geforce-rtx-4090_large-v3-turbo-q5_0"),
+                                                ((), "Small", "pace_small-q5_1")])
+def test_the_recommended_model(setup, cards, name, saved):
+    window = setup(*cards)
+    assert name in window.about.text() and window.go.text().startswith("Download ") and window.go.text()[9:] in window.about.text()
+    assert not window.shelf.model(window.model)         # nothing before the click
+    window.go.click()
+    until(lambda: not window.work.busy)
+    assert window.shelf.model(window.model) and speed.Speed.of(window.store.value(f"Speech/{saved}")) == speed.Speed(1, 2)
+    assert window.about.text() == "This is set up."
+    assert "takes about" in window.note.text() and window.go.text() == "Start" and not window.result()
+    window.go.click()
+    assert window.result()
+
+
+def test_nothing_is_downloaded_unless_it_is_ticked(setup):
+    window = setup(listening=False)
+    window.go.click()
+    assert window.result() and not window.shelf.folder.exists()
+
+
+def test_a_card_that_does_not_work(setup, monkeypatch):
+    monkeypatch.setattr(speech, "try_program", lambda shelf, card, tools: "It stopped." if card else "")
+    window = setup(CARD)
+    large = window.model
+    window.go.click()
+    until(lambda: not window.work.busy)
+    assert "It stopped." in window.note.text() and not window.shelf.model(large)
+    assert window.card is None and window.model != large and window.go.text().startswith("Download ")
+    assert window.store.value("Speech/runs_on") == "Processor"
+    window.go.click()
+    until(lambda: not window.work.busy)
+    assert "works on the processor" in window.note.text()
+
+
+def test_stop(setup, monkeypatch):
+    def get(shelf, model, stopped, progress, card):
+        while not stopped():
+            time.sleep(0.005)
+        raise Cancelled()
+    monkeypatch.setattr(speech.Shelf, "get", get)
+    window = setup()
+    window.go.click()
+    window.close()                                      # only stops
+    assert window.work.busy and not window.halt.isEnabled()
+    until(lambda: not window.work.busy)
+    assert window.note.text() == "Stopped." and window.go.text().startswith("Download ")
+
+
+def test_a_test_that_fails_keeps_the_model(setup, monkeypatch):
+    def fails(*_):
+        raise speech.SpeechFailed("No internet.")
+    monkeypatch.setattr(speed, "sample_book", fails)
+    window = setup()
+    window.go.click()
+    until(lambda: not window.work.busy)
+    assert "works" in window.note.text() and "No internet." in window.note.text() and window.shelf.model(window.model)
+
+
+def test_with_models_there_is_nothing_to_download(setup, folder):
+    put(folder / "speech", {"ggml-small-q5_1.bin": b"model", "program None": b""})
+    window = setup()
+    assert not window.listen.isEnabled() and window.go.text() == "Start"
+
+
+def test_the_sound_for_the_test(tmp_path, monkeypatch):
+    def fetch(download, target, stopped):
+        with wave.open(str(target), "wb") as file:
+            file.setparams((1, 2, 16000, 0, "NONE", ""))
+            file.writeframes(bytes(range(256)) * 1250)       # 10 seconds
+    monkeypatch.setattr(speech, "fetch", fetch)
+    shelf = speech.Shelf(tmp_path)
+    with speed.sample_book(shelf) as book:
+        sound = pauses.sound(book, 15, 25, TOOLS, 16000)
+        assert book.duration == 60 and len(sound) == 160000
+    assert not list(tmp_path.iterdir())

@@ -53,6 +53,7 @@ from converter.window.covers_dialog import CoversDialog
 from converter.window.cover_menu import CoverMenu
 from converter.window.dialogs import ColumnsDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
+from converter.window.first_start import FirstStart
 from converter.window.join_dialog import JoinDialog
 from converter.window.listen_books import ListenToBooks
 from converter.window.look import Thumbs, change_icon, give_icon
@@ -3721,6 +3722,10 @@ def main():
         MessageBox.information(None, NAME, "The app is open already, with the same list of books. Close it first, then "
                                            "start this one again.")
         sys.exit()
+    if data_folder.is_new(store.fileName()):
+        first = FirstStart(store, NAME)
+        first.exec()
+        notes = [*notes, *first.said]
     window = Window(store)
     for note in filter(None, [*notes, problem]):
         window._log(note)

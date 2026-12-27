@@ -120,8 +120,10 @@ jobs:
       - name: Start it once
         env:
           FILE: ${{ matrix.file }}
+        # With a data folder that is given, the app does not wait for an answer at its first start.
         run: |
           mkdir started
+          export AUDIOTHECARY_DATA="$PWD/started/data"
           cp "dist/$FILE" started/
           "started/$FILE" &
           app=$!

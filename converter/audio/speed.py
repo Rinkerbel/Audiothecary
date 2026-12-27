@@ -2,14 +2,17 @@
 
 import math
 import time
+import wave
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from statistics import median
 
 from converter.audio import durations, graphics, listening, pauses, speech
-from converter.audio.engine import Cancelled, cores, processors
+from converter.audio.engine import Book, Cancelled, cores, processors
 
 MANY, FEWEST = 12, 3        # places that the test listens to, and after which it can end
 LONGEST = 20                # seconds after which it ends, as soon as it has heard enough
+SAMPLES = 6                 # how many times the short recording is repeated
 READ = 300                  # seconds of sound that it reads
 LEAST = 0.001               # seconds for a place. No computer is that quick
 ENOUGH = 10                 # places after which a run says something about the speed
@@ -135,6 +138,28 @@ def test(engine, book, tools, tell=lambda share: None, expected=LONGEST):
         return Speed(0.0, max(2 * LEAST, (last - began) / after))
     each = max(2 * LEAST, (last - first) / (after - before))
     return Speed(max(0.0, first - began - before * each), each)
+
+
+@contextmanager
+def sample_book(shelf, stopped=lambda: False):
+    """Something to test the speed with when there is no book yet: a short recording, a few times after each other. It is gone
+    afterwards."""
+    one, book = shelf.folder / "sample.wav", shelf.folder / "sample book.wav"
+    try:
+        speech.fetch(speech.SAMPLE, one, stopped)
+        with wave.open(str(one), "rb") as source, wave.open(str(book), "wb") as target:
+            target.setparams(source.getparams())
+            target.writeframes(source.readframes(source.getnframes()) * SAMPLES)
+            seconds = SAMPLES * source.getnframes() / source.getframerate()
+        yield Book(book, duration=seconds)
+    finally:
+        one.unlink(missing_ok=True)
+        book.unlink(missing_ok=True)
+
+
+def for_hours(hours, speed, reading):
+    """Seconds that a book of this length usually takes, with those for reading an hour of sound."""
+    return hours * reading + speed.seconds(usually(usual_work(hours * 3600), USUAL["plain"]), SMALL_STEPS)
 
 
 def test_seconds(speed):
