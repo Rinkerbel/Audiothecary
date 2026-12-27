@@ -86,8 +86,8 @@
   the app already finds the pauses of the next ones.
 - The window that listens to several books shows with an icon which book it works on and which are done, also after you stop it.
   Books of which everything was heard before have their number of chapters before you press **Start**, and take no time.
-- **Windows:** there is an installer now, `Audiothecary-Setup.exe`. It puts the app in the start menu, needs no administrator,
-  and the app no longer unpacks itself at every start. The single file that needs no install stays.
+- **Windows:** there is an installer now, `Audiothecary-Setup.exe`. It can add a shortcut to the start menu and to the desktop,
+  needs no administrator, and the app no longer unpacks itself at every start. The single file that needs no install stays.
 - **Linux:** there is a Flatpak too, `Audiothecary.flatpak`, which works on almost every distribution. The single file stays here
   as well.
 
