@@ -40,6 +40,7 @@
 - The online lookup has simpler buttons. **Next** uses what is ticked and goes on to the next book, **Finish** uses it and
   closes the window, and **Skip** goes on without using anything. **Cancel** only leaves out the page that you see: what you
   used for the books before it stays.
+  ([`2010cbc`](https://github.com/Rinkerbel/Audiothecary/commit/2010cbc))
 - When you add a book that the app knows already, one click on **Fill in** gives it what it lacks: the title, series, names,
   chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
   both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.
@@ -86,6 +87,10 @@
 
 - **Update files** no longer fails with "tags differ (ALBUMARTIST)" when it makes a copy of a book from another program
   whose album artist is the same as its author.
+  ([`cf392b5`](https://github.com/Rinkerbel/Audiothecary/commit/cf392b5))
+- Scrolling a long text or a list no longer leaves small bits of its border behind. In the online lookup, there are no
+  parts of letters any more beside the current description, and the menu with the sites opens at its button instead of
+  below the whole description.
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

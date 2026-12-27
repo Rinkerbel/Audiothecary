@@ -185,6 +185,9 @@ class _Text(QPlainTextEdit):
         super().__init__(text, readOnly=edited is None, tabChangesFocus=True)
         self.setAcceptDrops(False)      # a saved page is for the whole window
         self.setToolTip(wrap(text))
+        # The cell below has the text too, which would be seen beside the scroll bar and in the round corners.
+        self.setBackgroundRole(QPalette.Base)
+        self.setAutoFillBackground(True)
         if edited:
             self.setPlaceholderText(REMOVES)
             self.textChanged.connect(lambda: edited(self.toPlainText().strip()))
@@ -1195,8 +1198,9 @@ class LookupDialog(QDialog):
             action.setEnabled(site in said)
             action.setCheckable(True)
             action.setChecked(site == shown)
-        below = self.values.visualItemRect(self.values.item(row, FROM)).bottomLeft()
-        widgets.open_menu(menu, self.values.viewport().mapToGlobal(below))
+        # Not below the cell, because that of a long text is much higher than the button.
+        button = self.values.cellWidget(row, FROM)
+        widgets.open_menu(menu, button.mapToGlobal(button.rect().bottomLeft()))
 
     def _choose_other(self, row, value, site, choices):
         """Also remembers it for the next books."""
