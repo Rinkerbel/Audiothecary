@@ -153,14 +153,8 @@ built on, or newer. A file built on Ubuntu 24.04 needs glibc 2.38 or newer.
 `packaging/linux/install.sh` puts the app, its menu entry and its icon where a package wants them. Both packages use it, and
 build the bundled ffmpeg themselves.
 
-- **Flatpak:** with `flatpak-builder` and [Flathub](https://flathub.org/setup) set up, run this in the main folder:
-
-  ```sh
-  flatpak-builder --user --install --force-clean --install-deps-from=flathub build/flatpak \
-      packaging/flatpak/io.github.rinkerbel.Audiothecary.yaml
-  ```
-
-  It cannot open a browser window for sites that want to see a person. Do not send this manifest to Flathub, because it was
+- **Flatpak:** `bash packaging/flatpak/build.sh` makes `dist/Audiothecary.flatpak`, which each release has too. It needs `flatpak`
+  and `flatpak-builder`. The installed app cannot open a browser window for sites that want to see a person. Do not send this manifest to Flathub, because it was
   written with AI, and [Flathub does not take those](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy).
 - **Arch and CachyOS:** `packaging/aur/PKGBUILD` is for the AUR. It downloads the release with the version in `pkgver`, so it
   works from the first release that has the folder `packaging`.

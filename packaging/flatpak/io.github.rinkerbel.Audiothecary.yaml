@@ -1,8 +1,9 @@
-# Makes a Flatpak to try or to put next to a release, see CONTRIBUTING.md.
+# For the Flatpak on the releases page. build.sh makes it.
 #
 # Do not send this file to Flathub. It was written with AI, and Flathub does not take such manifests, even if one says so:
 # https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy
 id: io.github.rinkerbel.Audiothecary
+branch: stable
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk
