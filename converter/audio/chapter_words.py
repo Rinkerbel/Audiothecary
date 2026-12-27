@@ -380,8 +380,9 @@ class Counted:
             return Said(match.start(), digits.end(), match[0], int(digits[0]))
         if read := number_at(text, at, self.numbers[folded(match[0])]):
             return Said(match.start(), read[1], match[0], read[0])
-        letters = re.compile(r"[IVXLC]{1,8}(?!\w)").match(text, at)
-        value = letters and roman(letters[0])
+        # In small letters only before a full stop or "of", because "the chapter I wrote" can be without capitals too.
+        letters = re.compile(rf"[IVXLC]{{1,8}}(?!\w)|[ivxlc]{{1,8}}(?=\s*(?:[{END}‖]|$|of\b))").match(text, at)
+        value = letters and roman(letters[0].upper())
         return Said(match.start(), letters.end(), match[0], value) if value else None
 
     def _before(self, text, match):

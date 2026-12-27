@@ -70,6 +70,17 @@ def test_a_split_book_is_one_row(window, tmp_path):
     assert len(window.rows) == 3
 
 
+def test_parts_in_the_folder_of_a_volume_are_one_row(window, tmp_path):
+    """Without a track in the tags, only the folders tell a volume in parts from a series."""
+    for volume, name in enumerate(("Its Start", "Its End"), 1):
+        for path in split_book(tmp_path / "in" / "Some Tales" / f"ST 0{volume} - {name}", 2, tracks=False, album=name):
+            path.rename(path.with_name(path.name.replace("Tale", name)))
+    split_book(tmp_path / "in" / "Tale", 2, tracks=False)
+    drop(window, tmp_path / "in")
+    assert names(window) == [["Its End 1.mp3", "Its End 2.mp3"], ["Its Start 1.mp3", "Its Start 2.mp3"], ["Tale 1.mp3"],
+                             ["Tale 2.mp3"]]
+
+
 def test_convert_a_joined_book(window, tmp_path):
     files = split_book(tmp_path / "in")
     before = [digest(path) for path in files]

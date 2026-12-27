@@ -934,6 +934,15 @@ def test_swapped_names_are_seen_from_the_other_books():
     assert swapped(told) == ["Told"]
 
 
+@pytest.mark.parametrize("years", ["", "2006 ", "2006; 2010 ", "2006, 2010 ", "2006-2010 ", "2006 and 2010 by "])
+def test_swapped_names_are_seen_from_the_copyright(years):
+    line = f"\xa9{years}A Writer; English translation by Some Press (P)2022 Some Audio"
+    wrong, right = names("Wrong", "R Eader, S Peaker", "A Writer"), names("Right", "A Writer", "R Eader, S Peaker")
+    for book in (wrong, right):
+        book.set("COPYRIGHT", line)
+    assert swapped(wrong) == ["Wrong"] and not swapped(right)
+
+
 def test_swapping_from_the_check(window, m4b, monkeypatch):
     drop(window, m4b)
     book = window.rows[0].book
