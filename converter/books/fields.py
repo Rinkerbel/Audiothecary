@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from converter.audio import engine
+from converter.books.languages import in_words
 
 KINDS = [("Text", "text"), ("Long text", "long"), ("Number", "number"), ("Date", "date")]
 # What players show or search. These have a name of their own, because each of them can be in several tags. Which ones,
@@ -48,6 +49,12 @@ def default_fields():
 def as_shown(name, text):
     """The text of a field for where it is only shown: several genres with commas. Editing keeps what is stored."""
     return ", ".join(engine.split_genres(text.split(engine.SEPARATOR))) if name == "GENRE" else text
+
+
+def as_listed(name, text):
+    """The same for the list and the details, with the name of a language instead of its code. Not for where values are
+    compared, because eng and English would look the same there."""
+    return engine.SEPARATOR.join(map(in_words, text.split(engine.SEPARATOR))) if name == "LANGUAGE" else as_shown(name, text)
 
 
 def is_old_default(fields):

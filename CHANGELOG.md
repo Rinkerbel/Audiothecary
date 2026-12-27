@@ -65,6 +65,10 @@
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
   shrink cover…**, for one book or for all that are selected.
   ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
+- The settings of a lookup source say in a readable way where its updates come from, such as "GitHub: someone/thing,
+  sources/x.py".
+- The list and the details show the name of a language, such as English, also if a file only has its code, such as eng. The
+  file keeps what it has.
 - The online lookup has simpler buttons. **Next** uses what is ticked and goes on to the next book, **Finish** uses it and
   closes the window, and **Skip** goes on without using anything. **Cancel** only leaves out the page that you see: what you
   used for the books before it stays.

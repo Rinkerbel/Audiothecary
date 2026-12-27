@@ -1207,6 +1207,16 @@ def test_another_address_for_updates(window, update, monkeypatch):
     window.sources_window.reject()
 
 
+def test_an_address_for_updates_is_readable(window):
+    address = "https://raw.githubusercontent.com/someone/thing/main/sources/x.py"
+    dialog = app.OptionsDialog(None, window, source_files.State("x.py", "X", 1, address, "Up to date", usual=address))
+    assert dialog.place.text() == "GitHub: someone/thing, sources/x.py" and dialog.updates.text() == address
+    dialog.updates.setText("https://x.test/x.py")
+    assert dialog.place.text() == ""        # it would only say the same again
+    dialog.back.click()
+    assert dialog.place.text().startswith("GitHub: ")
+
+
 def test_no_sites_to_ask(window, tmp_path, monkeypatch):
     said, opened = [], []
 
