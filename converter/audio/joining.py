@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from converter.audio.engine import Book, _fill_in, is_known_as, real
+from converter.books.name_parser import take_marks
 
 # Where the chapters of the book come from.
 CHAPTERS = {"files": "Merge the chapters of the files", "each": "One chapter for each file",
@@ -81,8 +82,49 @@ def belong_together(books):
 
 
 def may_belong(book):
-    """Whether it is worth to wait for the other files of the folder."""
+    """Whether the tags make it worth to wait for the other files of the folder."""
     return bool(book.tag("ALBUM") and place(book) and book.path.suffix.lower() != ".m4b")
+
+
+def _words(text):
+    return re.findall(r"\d+(?:[.,]\d+)?|[^\W\d_]+", re.sub(r"['’`´]", "", text.casefold()))
+
+
+def _is_volume(word):
+    """Longer numbers are years."""
+    return bool(re.fullmatch(r"\d{1,3}(?:[.,]\d{1,2})?", word))
+
+
+def part_of_volume(path):
+    """(name, number) of a file such as "Some Tale 2.mp3" in a folder such as "Series 01 - Some Tale", or None.
+
+    The folder has the number of the volume already, so the one of the file can only be its part. In a folder that is only
+    called "Some Tale", the same files can be the volumes of a series.
+    """
+    if path.suffix.lower() == ".m4b" or not (ending := _ENDING.search(path.stem)):
+        return None
+    name, folder = _words(path.stem[:ending.start()]), _words(take_marks(path.parent.name, {}))
+    if name == folder:      # the files have the whole name of the folder
+        name = next((name[at + 1:] for at, word in enumerate(name) if _is_volume(word)), [])
+    before = folder[:-len(name)] if name and folder[-len(name):] == name else []
+    # Two numbers are several volumes, such as "Series 1-3 - Some Tale".
+    if not before or not _is_volume(before[-1]) or any(map(_is_volume, before[:-1])):
+        return None
+    return tuple(name), int(re.search(r"\d+", ending[0])[0])
+
+
+def parts_of_volume(books):
+    """Whether these files with the same name from part_of_volume() are one book, however long they are. It is not if a part
+    is missing, or if the tags say that they are several books."""
+    if len(books) < 2 or sorted(part_of_volume(book.path)[1] for book in books) != list(range(1, len(books) + 1)):
+        return False
+
+    def different(value):
+        return len({tuple(_words(value(book))) for book in books} - {()}) > 1
+    return not (different(lambda book: _ENDING.sub("", book.tag("ALBUM")))
+                or different(lambda book: book.tag("ALBUMARTIST", "ARTIST"))
+                or different(lambda book: f"{book.series} {book.part}")
+                or different(lambda book: book.get("ASIN")) or different(lambda book: book.get("ISBN")))
 
 
 class JoinStore:
@@ -158,7 +200,7 @@ class JoinStore:
     def waits(self, book):
         """Whether the other files of the folder have to be known before this one is shown."""
         key = os.path.normcase(real(book.path))
-        return may_belong(book) or any(key in self._keys(entry["files"]) for entry in self.joined)
+        return may_belong(book) or bool(part_of_volume(book.path)) or any(key in self._keys(entry["files"]) for entry in self.joined)
 
     def arrange(self, books):
         """The books in the files of a folder: as the user chose, or else as it is clear."""
@@ -168,12 +210,21 @@ class JoinStore:
             if all(key in by_key for key in keys):
                 found.append(join([by_key.pop(key) for key in keys], entry.get("chapters", "")))
         apart = set().union(*map(self._keys, self.apart))
-        groups = {}
+        groups, volumes = {}, {}
         for key, book in by_key.items():
             name = (book.path.parent, book.tag("ALBUM").casefold())
             groups.setdefault(name if may_belong(book) and key not in apart else key, []).append(book)
         for group in groups.values():
-            found += [join(in_order(group))] if belong_together(group) else group
+            if belong_together(group):
+                found.append(join(in_order(group)))
+                continue
+            for book in group:
+                key = os.path.normcase(real(book.path))
+                part = part_of_volume(book.path) if key not in apart else None
+                volumes.setdefault((book.path.parent, part[0]) if part else key, []).append(book)
+        for group in volumes.values():
+            # The names say the order here, because tracks can start again in every file.
+            found += [join(in_order(group, "name"))] if parts_of_volume(group) else group
         return sorted(found, key=lambda book: natural(book.path))
 
 
@@ -205,6 +256,8 @@ def _title(files, tags):
                 return tags[name][0]
             if len(short) == 1 and "" not in short:
                 return _ENDING.sub("", texts[0]).strip()
+    if all(part_of_volume(file.path) for file in files):
+        return _ENDING.sub("", files[0].path.stem).strip()      # the folder has the series and its number too
     return files[0].path.parent.name or files[0].path.stem
 
 

@@ -122,6 +122,9 @@
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- A book in several files is also joined on its own if only the names say that it is one, such as "Some Tale 1.mp3" and
+  "Some Tale 2.mp3" in the folder "Series 01 - Some Tale", also if each file is many hours long. The same files in a folder
+  without the number of a volume stay apart, because they can be a series.
 
 ### 🐛 Fixes
 
