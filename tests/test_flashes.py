@@ -167,3 +167,29 @@ def test_the_style_does_that_for_every_window():
     style.polish(dialog)
     style.polish(part)
     assert given == [dialog]
+
+
+def test_the_window_for_listening_opens_in_its_final_size(window, tmp_path, monkeypatch):  # noqa: F811
+    """On Wayland, the desktop can confirm the first size after the window has another one, and then it stays squashed."""
+    monkeypatch.setattr(graphics, "cards", list)
+    monkeypatch.setattr(listen_dialog, "folder", tmp_path / "speech")
+    dialog, sizes = ListenDialog(book(), None), []
+
+    class Sizes(QObject):
+        def eventFilter(self, _, event):
+            if event.type() == QEvent.Resize:
+                sizes.append(event.size().toTuple())
+            return False
+    watcher = Sizes()
+    dialog.installEventFilter(watcher)
+    dialog.show()
+    for _ in range(5):
+        QApplication.processEvents()
+    assert len(sizes) == 1 and sizes[0] == dialog.layout().totalSizeHint().toTuple()
+    dialog.more.click()
+    for _ in range(5):
+        QApplication.processEvents()
+    assert len(sizes) == 2 and sizes[1][1] > sizes[0][1]        # once, and not with every row
+    dialog.windowHandle().resize(sizes[0][0], sizes[0][1])      # the desktop insists on the size from before
+    wait(lambda: dialog.size().toTuple() == sizes[1], 5)
+    dialog.close()

@@ -265,7 +265,8 @@ def paint_turning(painter, rect, color, degrees):
 def paint_icon(painter, name, rect, color, thick=2.0):
     if color.alpha() < 255:
         # Drawn as a whole first. Otherwise, lines of a see-through colour are darker where they meet.
-        solid, sharp = QColor(color), painter.device().devicePixelRatioF()
+        solid, drawn = QColor(color), painter.worldTransform()
+        sharp = painter.device().devicePixelRatioF() * math.hypot(drawn.m11(), drawn.m12())
         solid.setAlpha(255)
         painter.save()
         painter.setOpacity(painter.opacity() * color.alphaF())
