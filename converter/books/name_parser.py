@@ -395,11 +395,9 @@ def _one_person(name):
     return int(not any(word.strip(".,").casefold() in COMMON for word in names))
 
 
-def _person(text, known=()):
-    """How much a text looks like the name of a person, or of several: 3 if it is one that is known, 2 with a first name or
-    initials, 1 if it only could be one, and 0 if not."""
-    if _simple(text) in known:
-        return 3
+def _person(text):
+    """How much a text looks like the name of a person, or of several: 2 with a first name or initials, 1 if it only could be
+    one, and 0 if not."""
     found = []
     for name in re.split(r"\s*(?:&|;|\band\b|\bund\b)\s*", text.strip()):
         if match := re.fullmatch(r"([^,]+), ([^,]+)", name):
@@ -413,6 +411,84 @@ def _person(text, known=()):
         else:
             found.append(_one_person(name))
     return min(found, default=0)
+
+
+def _turned(text):
+    """Maren Holt for "Holt, Maren", simple."""
+    last, comma, first = text.partition(",")
+    return _simple(f"{first} {last}" if comma else text)
+
+
+def _one_slip(one, other):
+    """Whether two texts differ by one letter that is wrong, missing or too many, or by two that changed places. Not by a
+    digit: "Tales 2" and "Tales 3" are two things."""
+    if abs(len(one) - len(other)) > 1 or one == other:
+        return False
+    if len(one) > len(other):
+        one, other = other, one
+    place = next((number for number, (a, b) in enumerate(zip(one, other)) if a != b), len(one))
+    if one[place:place + 1].isdigit() or other[place].isdigit():
+        return False
+    if len(one) < len(other):
+        return one[place:] == other[place + 1:]
+    return one[place + 1:] == other[place + 1:] or (one[place:place + 2] == other[place:place + 2][::-1]
+                                                    and one[place + 2:] == other[place + 2:])
+
+
+class _Names:
+    """Names that are known, to ask whether a text is one of them. Texts are compared as _simple makes them, so "J.R. Holt" is
+    "J. R. Holt", and one slip of the keyboard in a long name is still that name."""
+    SHORTEST = 8        # with fewer letters, one that differs is too often another name: Tales and Tiles
+
+    def __init__(self, keys):
+        self.keys = frozenset(keys)
+        self.by_length, self.asked = {}, {}
+        for key in self.keys:
+            self.by_length.setdefault(len(key), []).append(key)
+
+    def __contains__(self, key):
+        if key in self.keys:
+            return True
+        if len(key) < self.SHORTEST:
+            return False
+        if key not in self.asked:
+            self.asked[key] = any(_one_slip(key, other) for length in (len(key) - 1, len(key), len(key) + 1)
+                                  if length >= self.SHORTEST for other in self.by_length.get(length, ()))
+        return self.asked[key]
+
+
+def _without_article(key):
+    first, _, rest = key.partition(" ")
+    return rest if rest and first in ARTICLES else key
+
+
+class _Who:
+    """How much a text looks like a person, as _person says, with the people and the series that are known: from the tags
+    of the books, from the names of the other books, and from the library. A series that is known is no person.
+
+    "Holt, Maren" is "Maren Holt" too, and "The Tales" is "Tales".
+    """
+
+    def __init__(self, people=(), series=()):
+        self.people = _Names(people)
+        self.all_series = _Names({_without_article(key) for key in series} - self.people.keys)
+
+    def __call__(self, text):
+        if _simple(text) in self.people or "," in text and _turned(text) in self.people:
+            return 3
+        return 0 if self.series(text) else _person(text)
+
+    def series(self, text):
+        return _without_article(_simple(text)) in self.all_series
+
+    def knowing(self, people):
+        return _Who(self.people.keys | people, self.all_series.keys)
+
+
+def _keys(names, turn=False):
+    """The names as _Who compares them."""
+    found = {_simple(name) for name in names} | ({_turned(name) for name in names} if turn else set())
+    return found - {""}
 
 
 def _says_nothing(text):
@@ -498,6 +574,8 @@ def _without_brackets(piece, found, who):
             elif (both := _SERIES.fullmatch(inside)) and not _ONE_HALF.fullmatch(inside):       # not "(Part 2)"
                 found.setdefault("series", _tidy(both[1]))
                 found.setdefault("part", both[2])
+            elif who.series(inside):
+                found.setdefault("series", inside)
             elif match[2] == "(" and who(inside):      # who wrote it or who reads it: the name does not say which
                 if who(inside) == 3:
                     found.setdefault("author", inside)
@@ -625,6 +703,19 @@ def _settle(level, who, author="", series="", title="", shared=(), order=-1):
     for piece in texts:
         if _NOBODY.fullmatch(piece.text) and len(texts) > 1:
             piece.kind = ""             # Various - Tales
+    texts = [piece for piece in texts if piece.kind == "text"]
+    for piece in texts:
+        # A series that is known. Often its first book is called the same, so it is only the series if the name has
+        # another title, or a number behind it, and says nothing else about a series.
+        if "series" in found or "part" in found or any(one.kind == "series" for one in pieces) \
+                or like(piece.text, title) or like(piece.series, title):
+            break
+        others = [one for one in texts if one is not piece and who(one.text) < 2 and not like(one.text, author)
+                  and not _SUBTITLE.fullmatch(one.text) and not re.match(r"(?i)books?\s+\d", one.text)]
+        if who.series(piece.text) and others:
+            found["series"], piece.kind = piece.text, ""        # Tales - The Tale
+        elif piece.series and who.series(piece.series):
+            piece.kind = "series"                               # "Tales 5" is its part 5, and no title with a number in it
     named = [piece for piece in pieces if piece.kind == "series"]
     for piece in named:
         found.setdefault("series", piece.series)
@@ -797,6 +888,8 @@ def _from_folders(folders, levels, who):
         looks = who(names[0])
         if _simple(names[0]) in said:
             return "", "", False
+        if who.series(names[0]) and not said:
+            return "", names[0], False
         loose = set().union(*(level.could_be_series for level in levels))
         if loose:           # above "Tales 5", the folder Tales says that this is its part 5, and another one who wrote it
             return ("", names[0], False) if _simple(names[0]) in loose else (names[0] if looks else "", "", looks > 1)
@@ -807,14 +900,12 @@ def _from_folders(folders, levels, who):
     return "", "", False
 
 
-def _guess(book, known=frozenset(), shared=frozenset(), in_order=False, order=-1):
+def _guess(book, who, shared=frozenset(), in_order=False, order=-1):
     """(what the name of a book most likely says, whether who wrote it is beyond doubt, the parts of its name with their place,
     which of two parts surely is who wrote it or -1).
 
-    order is that place in the names of the other books. in_order says that a number in front of its name is its part, because the books next to it have one too."""
-    def who(text):
-        return _person(text, known)
-
+    who is a _Who. order is that place in the names of the other books. in_order says that a number in front of its name is
+    its part, because the books next to it have one too."""
     inside = levels(book)
     above = all_levels(book)[:-len(inside)]
     # Only what was dropped is about the books, and not "Downloads" or the name of a user above it. A folder in brackets is
@@ -920,9 +1011,10 @@ def _same_title(one, other, who):
     return True, both[0]
 
 
-def guess(book, people=()):
-    """Field: text for what the name of a book most likely says. people are names of known authors."""
-    return _guess(book, {_simple(name) for name in people} - {""})[0]
+def guess(book, people=(), series=()):
+    """Field: text for what the name of a book most likely says. people are names of known authors, series those of known
+    series."""
+    return _guess(book, _Who(_keys(people, True), _keys(series)))[0]
 
 
 def _numbered(books):
@@ -944,12 +1036,12 @@ def _numbered(books):
     return found
 
 
-def guess_all(books, people=()):
+def guess_all(books, people=(), series=()):
     """The same for several books at once. They are read together: who is surely the writer of one book is known in the names
     of the others, a part that several names have is not the title, and numbers in front of several names are their parts."""
-    known, numbered = {_simple(name) for name in people} - {""}, _numbered(books)
-    first = [_guess(book, known, in_order=id(book) in numbered) for book in books]
-    known |= {_simple(found["author"]) for found, sure, *_ in first if sure and found.get("author")}
+    who, numbered = _Who(_keys(people, True), _keys(series)), _numbered(books)
+    first = [_guess(book, who, in_order=id(book) in numbered) for book in books]
+    sure_of = _keys(found["author"] for found, sure, *_ in first if sure and found.get("author")) - who.people.keys
     # People name their books in one way. If the writer is surely in the same place of several names, and nearly never in
     # the other, it is there too in the names that do not say.
     places = Counter(place for *_, place in first if place >= 0)
@@ -959,9 +1051,9 @@ def guess_all(books, people=()):
     counts = Counter(text for _, _, texts, _ in first for text in texts)
     spread = Counter(text for text, _ in counts)
     shared = {text for (text, _), count in counts.items() if count > 1 and spread[text] == 1}
-    if not known and not shared and order < 0:
+    if not sure_of and not shared and order < 0:
         return [found for found, *_ in first]
-    return [_guess(book, known, shared, id(book) in numbered, order)[0] for book in books]
+    return [_guess(book, who.knowing(sure_of), shared, id(book) in numbered, order)[0] for book in books]
 
 
 def _checked(found):

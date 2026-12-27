@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1731,19 +1732,33 @@ class Window(QMainWindow):
         if not rows:
             return
         self.lookup.sources = self.lookup.sources or self.lookup.load()
-        dialog = PrepareDialog([row.book for row in rows], self.fields, self.lookup, self.tools, self)
+        dialog = PrepareDialog([row.book for row in rows], self.fields, self.lookup, self.tools, self, self._known_names())
         prepared = dialog.exec()
         self._remember_lookup()
         if prepared:
             self._edited([rows[number] for number in dialog.apply()], "Prepared")
             self.check_books([row.book for row in rows], dialog.remarks, dialog.said)
 
+    def _known_names(self):
+        """The authors and the series of all books that the library remembers and of those in the list, to tell them apart
+        in the name of a file."""
+        try:
+            people, series = self.library.names()
+        except (OSError, sqlite3.Error, ValueError) as error:
+            self._log(f"The library of metadata could not be read: {error}")
+            people, series = set(), set()
+        listed = [row.book for row in self.rows]
+        people |= {book.author for book in listed if book.author}
+        series |= {book.series for book in listed if book.series}
+        return people - series, series - people
+
     def fill_in(self):
         """Tags from the names of the files and from what other programs put next to them."""
         rows = self._editable_rows()
         if not rows:
             return
-        dialog = FillDialog([row.book for row in rows], self, tools=self.tools, look_up=self._look_up_one_cover)
+        dialog = FillDialog([row.book for row in rows], self, tools=self.tools, look_up=self._look_up_one_cover,
+                            known=self._known_names())
         if dialog.exec():
             chosen = dialog.chosen()
             failed = fill.apply(chosen)

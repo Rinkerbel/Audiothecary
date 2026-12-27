@@ -333,16 +333,18 @@ class FillDialog(QDialog):
 
     look_up(book, window, then) searches for a cover online.
 
+    known has (the authors, the series) that the library knows, which tells them apart in a name.
+
     chosen() has the offers that are used. Nothing is changed here. With only_pattern, it is about how the names are read,
     which is then in self.read_as, and there are no boxes: every empty field gets filled.
     """
 
-    def __init__(self, books, parent=None, only_pattern=False, pattern="", tools=None, look_up=None):
+    def __init__(self, books, parent=None, only_pattern=False, pattern="", tools=None, look_up=None, known=((), ())):
         super().__init__(parent)
         self.only_pattern, self.read_as = only_pattern, pattern
         self.setWindowTitle("How to read the file names" if only_pattern else "Fill in from files")
         self.books, self.offers, self.found, self.clashes, self.unread = books, [], {}, {}, set()
-        self.guessed = fill.guessed(books)      # what the names say without a pattern
+        self.guessed = fill.guessed(books, known)       # what the names say without a pattern
         self.readable = True
         self.own = {}           # {(row, field): what somebody typed, or a CoverInside, which is empty for none}
         self.before, self.undone, self.typing = [], [], None    # (own as it was, the place that changed), and what is typed now

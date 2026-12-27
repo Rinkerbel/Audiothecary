@@ -794,6 +794,21 @@ class Library:
         with self.lock:
             del self.waiting[:len(now)]
 
+    def names(self):
+        """(who wrote the books that are known, their series), to tell the two apart in the name of a file. A name that
+        is both is in neither."""
+        with self.lock:
+            records = [*self.expected.values(), *(record for record, *_ in self.waiting)]
+        rows = [(record.author, *(record.tags.get(name, [""])[0] for name, _ in engine.SERIES_TAGS)) for record in records]
+        if self.file.exists():
+            tags = ", ".join(f"json_extract(data, '$.tags.{name}[0]')" for name, _ in engine.SERIES_TAGS)
+            with closing(self._open(wait=0.2)) as base:         # the window waits for this
+                for table in ("books", "seen"):
+                    rows += base.execute(f"select distinct json_extract(data, '$.author'), {tags} from {table}").fetchall()
+        people = {name.strip() for author, *_ in rows if author for name in (author, *re.split(r"[;&]|\band\b", author))} - {""}
+        series = {name.strip() for _, *names in rows for name in names if name and name.strip()}
+        return people - series, series - people
+
     def known(self):
         """All of them as Known, without the covers. Of those that were only read there is just enough to compare them,
         because there can be thousands."""
