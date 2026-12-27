@@ -1,7 +1,9 @@
 # Lookup sources
 
-Every file here lets the app look up books on one site. The app comes with those in [index.json](index.json). How to install
-the others is in the [wiki](../../../wiki/Lookup-sources).
+Every file here lets the app look up books on one site. The app comes with those in [index.json](index.json).
+
+`sevenseas.py` and `yenpress.py` moved to [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources),
+which says how to install them. They are only still here because installed copies look here for the update that tells them so.
 
 A site is only asked for a book when you look something up, and hears from the app that it is Audiothecary. You can turn
 each source off under **Plugins**.

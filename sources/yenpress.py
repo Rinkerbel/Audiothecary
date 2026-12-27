@@ -14,11 +14,11 @@ PICTURES = "https://images.yenpress.com"
 
 class YenPress(Source):
     name = "Yen Press"
-    version = 5
+    version = 6
     needs = 1
-    update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
-                  "sources/yenpress.py")
-    about = "The audiobooks of Yen Audio. No lengths or chapter names."
+    update_url = ("https://raw.githubusercontent.com/Rinkerbel/audiothecary-extra-sources/main/"
+                  "yenpress.py")
+    about = "The audiobooks of Yen Audio"
     icon = "https://yenpress.com/images/favicon.png"
     gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "ISBN",
              "DESCRIPTION", "cover")

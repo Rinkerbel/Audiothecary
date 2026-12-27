@@ -19,8 +19,9 @@
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
-  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are still a download of their own,
-  `lookup-sources.zip`. What you installed before keeps working.
+  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas now have
+  [a place of their own](https://github.com/Rinkerbel/audiothecary-extra-sources). What you installed before keeps working,
+  and one last update from the old place tells the app where the new one is.
 
 ### ✨ New features
 

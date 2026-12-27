@@ -259,9 +259,10 @@ def test_the_sources_of_this_repository():
     included = json.loads((OWN / INDEX).read_text("utf-8"))
     assert included == [name for name in files if name not in (YEN, "sevenseas.py")] and len(included) == 5
     assert source_files.PLACE.startswith("https://raw.githubusercontent.com/")
+    moved = "https://raw.githubusercontent.com/Rinkerbel/audiothecary-extra-sources/main/"
     for file in files:
         found = about((OWN / file).read_bytes())
-        assert found.update_url == source_files.PLACE + file and found.name and found.version >= 1
+        assert found.update_url == (source_files.PLACE if file in included else moved) + file and found.name and found.version >= 1
         assert found.needs <= lookup.INTERFACE
 
 
