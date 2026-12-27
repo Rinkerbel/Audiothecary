@@ -164,6 +164,9 @@ def test_the_speech_finder_is_left_out_without_music():
     heard = [(start + 2 * n, end + 2 * n) for n in range(5) for start, end in ((0.28, 1.02), (1.38, 1.97))]
     heard[3] = heard[3][0] + 0.06, heard[3][1]
     assert word_times.Sound(several, heard).stretches == word_times.Sound(several).stretches
+    # The first word of a piece is the one that it hears late most often.
+    late = [(heard[0][0] + 0.2, heard[0][1]), *heard[1:]]
+    assert word_times.Sound(several, late).stretches == word_times.Sound(several).stretches
     # Under music it is all there is, late or not.
     ends = [after / 200 for _, after in word_times.Sound(voice(music=2500) * 5, heard).stretches]
     assert ends[:4] == pytest.approx([0.28, 1.38, 2.28, 3.44], abs=0.006)

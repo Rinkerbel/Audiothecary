@@ -20,6 +20,7 @@ STEP = 2                        # frames between two places where a word may beg
 SLOTS = (-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16)       # frames around a place: the sound is averaged between each two
 STRETCH = 24                    # frames that a quiet stretch takes at least: 0.12 s
 SEEN = 0.98                     # of the speech finder's pauses: if the loudness shows so much of them, it is left out
+WARM = 50                       # frames before the finder's first speech in a piece that do not count for that: 0.25 s
 EDGE = 12                       # frames at the end of a quiet stretch where a word may begin, because many begin softly
 BEFORE_END = 120                # frames before the end of its first part where a word of unknown start may begin
 WORD = 10                       # frames that a word takes at least
@@ -136,8 +137,11 @@ def _without_speech(low, spoken, count):
 def _hidden(quiet, spoken, count):
     """Whether the loudness misses a part of the time in which the speech finder hears nobody, before and between its
     stretches of speech. Then there is music or noise under the voice, and only the finder knows the pauses. Otherwise the
-    loudness is the better judge of them: the finder hears a word that begins softly up to a quarter of a second late."""
+    loudness is the better judge of them: the finder hears a word that begins softly up to a quarter of a second late.
+    The quarter of a second before its first speech does not count: a piece mostly begins in a pause, so that is where
+    the finder is late most often."""
     edges = [0, *(min(count, round(time * RATE / FRAME)) for times in spoken for time in times)]
+    edges[1] -= WARM
     gaps = [(first, after) for first, after in zip(edges[::2], edges[1::2]) if after - first >= STRETCH]
     return sum(sum(quiet[first:after]) for first, after in gaps) < SEEN * sum(after - first for first, after in gaps)
 
