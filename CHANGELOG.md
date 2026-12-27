@@ -45,6 +45,10 @@
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
   shrink cover…**, for one book or for all that are selected.
   ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
+- The online lookup has simpler buttons. **Next** uses what is ticked and goes on to the next book, **Finish** uses it and
+  closes the window, and **Skip** goes on without using anything. **Cancel** only leaves out the page that you see: what you
+  used for the books before it stays.
+  ([`2010cbc`](https://github.com/Rinkerbel/Audiothecary/commit/2010cbc))
 - When you add a book that the app knows already, one click on **Fill in** gives it what it lacks: the title, series, names,
   chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
   both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.
@@ -86,13 +90,23 @@
 - After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
   "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
+- A right click on **+ 30s from here**, or on the other small buttons in the transcript, lets you choose the speech model. The
+  model that you clicked last there is used from then on, until you search for chapters with another one.
+- While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
+  ten minutes before that. The time for each step does so too.
 
 ### 🐛 Fixes
 
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
+- The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
+  that have this already, it goes away when you open the book.
 - **Update files** no longer fails with "tags differ (ALBUMARTIST)" when it makes a copy of a book from another program
   whose album artist is the same as its author.
+  ([`cf392b5`](https://github.com/Rinkerbel/Audiothecary/commit/cf392b5))
+- Scrolling a long text or a list no longer leaves small bits of its border behind. In the online lookup, there are no
+  parts of letters any more beside the current description, and the menu with the sites opens at its button instead of
+  below the whole description.
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

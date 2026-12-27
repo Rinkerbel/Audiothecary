@@ -3,7 +3,7 @@
 import threading
 
 from converter.audio import listening, speech
-from converter.window import live
+from converter.window import live, progress
 from converter.window.live import Live
 from test_app import wait, window  # noqa: F401
 from test_listening import choose, fake, listener, needs_scripts  # noqa: F401
@@ -47,8 +47,38 @@ def test_the_time_for_everything(window):  # noqa: F811
     forecast.seconds = 10
     assert shown.facts()[0].value == "About 30 min"         # it does not jump all the time
     shown.end()
-    assert [live._left(seconds) for seconds in (3, 41, 70, 250, 5700)] == [
-        "About 10 s", "About 50 s", "About 1 min", "About 4 min", "About 1 h 35 min"]
+    assert [progress.counted(seconds) for seconds in (0.4, 3, 41, 60, 72, 250, 5700)] == [
+        "Almost done", "About 3 s", "About 41 s", "About 1 min", "About 1 min 10 s", "About 4 min 10 s", "About 1 h 35 min"]
+
+
+def test_the_last_minute_is_counted_down(window, monkeypatch):  # noqa: F811
+    now = [100.0]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+
+    class Forecast:
+        books, asked = 1, 0
+
+        def left(self):
+            self.asked += 1
+            return 150 - now[0] + self.asked % 2 * 3         # it is never quite sure
+    shown, seen = Live(), []
+    shown.begin(forecast=Forecast())
+    for _ in range(45):
+        seen.append(int(shown.facts()[0].value.split()[1]))
+        now[0] += 1
+    shown.end()
+    assert all(0 <= one - two <= 2 for one, two in zip(seen, seen[1:])) and len(set(seen)) > 35
+
+
+def test_a_very_different_guess_counts_at_once():
+    count = progress.Countdown()
+    assert count.left(0) is None
+    count.tell(50, 0)
+    assert count.left(10) == 40
+    count.tell(44, 10)
+    assert count.left(10) == 41
+    count.tell(300, 10)
+    assert count.left(10) == 300 and count.left(999) == 0
 
 
 def test_every_book_has_its_own_chapters(window):  # noqa: F811

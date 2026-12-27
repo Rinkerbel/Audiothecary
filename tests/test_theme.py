@@ -101,7 +101,7 @@ def test_lookup_window(switch, server, pictures, monkeypatch):  # noqa: F811
         lookup._answers.clear()
         dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
         search(dialog)
-        wait(dialog.use.isEnabled)
+        wait(dialog.finish.isEnabled)
         # The found cover comes later, and is then converted by another thread. Until then there are dots.
         wait(lambda: dialog.icons and dialog.new_info.text() and dialog.options.after.text() not in ("", "…"))
         dialog.resize(1000, 700)        # not the size that another test left
@@ -200,6 +200,38 @@ def test_scroll_bars_work(rounded):
     QTest.mouseClick(bar, Qt.LeftButton, pos=bar.rect().bottomLeft() - bar.rect().topLeft())
     assert bar.value() > before
     text.close()
+
+
+def on_screen(widget):
+    """As it is on the screen now. grab() would draw it again."""
+    QApplication.processEvents()
+    return widget.screen().grabWindow(widget.winId()).toImage()
+
+
+@pytest.mark.parametrize("make", [QPlainTextEdit, QTableWidget], ids=["text", "table"])
+def test_scrolling_leaves_no_bits_of_the_line(rounded, switch, make):
+    switch(LIGHT)
+    holder, area = QWidget(), make()
+    if make is QTableWidget:
+        area.setColumnCount(1)
+        area.setRowCount(60)
+        area.setVerticalScrollMode(QTableWidget.ScrollPerPixel)
+        area.horizontalHeader().hide()
+        area.verticalHeader().hide()
+    else:
+        area.setPlainText("\n".join("line" for _ in range(60)))
+    area.setParent(holder)
+    area.setGeometry(10, 10, 200, 90)
+    holder.resize(220, 110)
+    holder.show()
+    for _ in range(4):
+        QApplication.processEvents()
+        area.verticalScrollBar().setValue(area.verticalScrollBar().value() + 3)
+    scrolled = on_screen(holder)
+    for widget in (holder, *holder.findChildren(QWidget)):
+        QWidget.update(widget)
+    assert scrolled == on_screen(holder)
+    holder.close()
 
 
 def test_lists_touch_their_line(rounded, switch):

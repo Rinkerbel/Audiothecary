@@ -1042,8 +1042,8 @@ class TagEditor(QDialog):
         books, single = self._with_changes(), len(self.books) == 1 and len(self.in_list) > 1
         everything = [books[0] if n == self.at else book for n, book in enumerate(self.in_list)] if single else None
         dialog = LookupDialog(books, self.shown, self.lookup, self, around=(everything, self.at) if single else None)
-        if dialog.exec():
-            chosen = dict(dialog.chosen)
+        dialog.exec()
+        if chosen := dict(dialog.chosen):       # also after Cancel, which is only about the page that it shows
             if single:
                 here = chosen.pop(self.at, None)
                 self._save_others(chosen)

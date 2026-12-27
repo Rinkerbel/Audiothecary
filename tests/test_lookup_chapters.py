@@ -34,7 +34,7 @@ def book_of(seconds, chapters=(), name="x.m4b"):
 def looked_up(*books):
     dialog = open_dialog(*books)
     search(dialog)
-    wait(dialog.use.isEnabled)
+    wait(dialog.finish.isEnabled)
     wait(lambda: dialog.names.names or "Not offered" in dialog.names.note)
     return dialog
 
@@ -60,7 +60,7 @@ def test_estimated_times(server, pictures, tmp_path, more, words, starts):  # no
     assert dialog.chapters.isEnabled() and not dialog.chapters.isChecked()
     assert dialog.names.starts == starts and starts[-1] < book.duration
     dialog.chapters.click()
-    dialog.use.click()
+    dialog.finish.click()
     wait(lambda: not dialog.isVisible())
     dialog.chosen[0].use_chapters(book)
     assert book.is_edited() and book.chapter_names == NAMES
@@ -114,7 +114,7 @@ def test_from_the_tag_editor(window, server, pictures, monkeypatch):  # noqa: F8
     book = book_of(THEIRS + 192)
     dialog = looked_up(book)
     dialog.chapters.click()
-    dialog.use.click()
+    dialog.finish.click()
     wait(lambda: not dialog.isVisible())
     editor = TagEditor([book], window)
     editor.use_found(dialog.chosen)
@@ -131,7 +131,7 @@ def test_genres(server, pictures, genre, same):  # noqa: F811
     book = make_book(title="The Hobbit", author="J.R.R. Tolkien", GENRE=genre)
     dialog = open_dialog(book)
     search(dialog)
-    wait(dialog.use.isEnabled)
+    wait(dialog.finish.isEnabled)
     tick = dialog.values.item(row_of(dialog, "Genre"), TICK)
     assert bool(tick.flags() & Qt.ItemIsUserCheckable) != same
     dialog.reject()

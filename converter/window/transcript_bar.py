@@ -113,6 +113,7 @@ class TranscriptBar(QAbstractScrollArea):
     tag_dropped = Signal()
     tag_menu = Signal(int, object)
     word_menu = Signal(object)
+    pill_menu = Signal(str, float, str, object)     # the kind, place and text of a small button, and the point on the screen
     returned = Signal()                     # it has to follow the player again
     LINES, LEAST = 4, 2
     SPREAD = 1.4        # of the lines, so that there is room for the small buttons
@@ -440,6 +441,8 @@ class TranscriptBar(QAbstractScrollArea):
         if event.button() == Qt.RightButton:
             if isinstance(item, Tag):
                 self.tag_menu.emit(item.row, event.globalPosition().toPoint())
+            elif isinstance(item, Pill):
+                self.pill_menu.emit(item.kind, item.at, self.text_of(item), event.globalPosition().toPoint())
             else:
                 self.word_menu.emit(event.globalPosition().toPoint())
             return

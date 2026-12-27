@@ -20,7 +20,7 @@ from converter.window import app
 from converter.window.batch_dialog import BatchDialog, RulesTable
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import TagEditor
-from converter.window.lookup_dialog import FROM, NEW, TICK, Choice, LookupDialog, Online
+from converter.window.lookup_dialog import FROM, NEW, OLD, TICK, Choice, LookupDialog, Online
 from converter.window.names_online import NamesOnline
 from converter.window.source_dialog import OptionsDialog, SourcesDialog
 from sources import audiosilo, hardcover, openlibrary, ranobedb
@@ -435,18 +435,36 @@ def test_the_asin_of_audible_counts():
     assert found.values["ASIN"] == "B0000SOUND" and ("B000AMAZON", "Shop") in found.choices["ASIN"]
 
 
+def test_a_long_text_in_its_row(window, no_pictures, monkeypatch):
+    long = {**TALE, "DESCRIPTION": "Quite a long text. " * 60}
+    mine, points = book(), []
+    mine.set("DESCRIPTION", "The text that the book has now. " * 60)
+    dialog = looking(window, [mine], Site("One", (600, long)), Site("Two", (600, long)))
+    row = found_in(dialog, "DESCRIPTION")[0]
+    button, text = dialog.values.cellWidget(row, FROM), dialog.values.cellWidget(row, OLD)
+    monkeypatch.setattr("converter.window.widgets.open_menu", lambda menu, point: points.append(point))
+    button.click()
+    # The menu opens at the button, not below the whole text.
+    assert points == [button.mapToGlobal(button.rect().bottomLeft())] and button.height() < dialog.values.rowHeight(row) / 2
+    # The text of the cell below is not seen, also not beside the scroll bar.
+    before = dialog.values.viewport().grab(text.geometry()).toImage()
+    dialog.values.item(row, OLD).setText("")
+    assert text.verticalScrollBar().isVisible() and dialog.values.viewport().grab(text.geometry()).toImage() == before
+    dialog.reject()
+
+
 def test_going_on_from_a_single_book(window, no_pictures):
     books = series()
     dialog = looking(window, books[1:2], Volumes("One"), Volumes("Two"), around=(books, 1))
-    assert dialog.heading.text().startswith("Book 2 of 3: The Tale, Vol. 2") and dialog.skip.isHidden() and dialog.at_once.isHidden()
-    assert dialog.back.isEnabled() and dialog.next.isEnabled() and not dialog.finish.isEnabled()
-    dialog.use_next.click()
+    assert dialog.heading.text().startswith("Book 2 of 3: The Tale, Vol. 2") and dialog.at_once.isHidden()
+    assert dialog.back.isEnabled() and dialog.next.isEnabled() and dialog.finish.isEnabled()
+    dialog.next.click()
     ready(dialog)
     assert dialog.at == 2 and not dialog.next.isEnabled() and dialog.finish.isEnabled()
     dialog.back.click()
     dialog.back.click()
     ready(dialog)
-    dialog.use.click()                  # this is all
+    dialog.finish.click()                  # this is all
     assert dialog.result() and sorted(dialog.chosen) == [0, 1]
 
 
@@ -482,7 +500,7 @@ def test_only_some_of_the_chapters(window, no_pictures, own, chosen):
     if not own:
         dialog.names_table.item(2, TICK).setCheckState(Qt.Checked)
     assert dialog.chapters.isChecked() and dialog.all_names.checkState() == Qt.PartiallyChecked
-    dialog.use.click()
+    dialog.finish.click()
     assert (dialog.chosen[0].chapters, dialog.chosen[0].starts) == chosen
     dialog.chosen[0].use_chapters(mine)
     assert mine.chapter_names == chosen[0]

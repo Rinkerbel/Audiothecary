@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 
-from converter.audio.transcript import Transcript, apart, spoken, without_music
+from converter.audio.transcript import Transcript, apart, said_once, spoken, without_music
 from converter.books.edits import EditStore
 
 VERSION = 3         # files with 2 are read too, see EARLY. Older ones only have estimated times
@@ -39,7 +39,7 @@ def load(book):
                 pauses = kept_pauses.load(book)
                 for run in heard.runs:          # files with 2 can still have music in them
                     run.words = without_music(spoken(run.words), run.start, run.end, pauses)
-                    run.words = apart(run.words)        # and words at the same moment
+                    run.words = said_once(apart(run.words), pauses)     # and words at the same moment, or Prologue four times
                 return heard
         except (OSError, ValueError, KeyError, TypeError):
             pass

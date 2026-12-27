@@ -1469,6 +1469,40 @@ def test_what_transcribes(window, tmp_path, monkeypatch):  # noqa: F811
     assert engine.key == "k" and engine.model in about and "Groq" in about
 
 
+def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
+    """Also for the small buttons, from the menu of one of them or from that of the words."""
+    kept, used, shown = {}, [], {}
+    monkeypatch.setattr(widgets, "load", lambda name, usual: kept.get(name, usual))
+    monkeypatch.setattr(widgets, "save", kept.__setitem__)
+    engines = [(object(), "Small"), (object(), "Large & new")]
+    monkeypatch.setattr(listen_dialog, "ready_engines", lambda book: engines)
+    monkeypatch.setattr(listen_dialog, "saved_engine", lambda book: engines[0])
+    monkeypatch.setattr(editor, "_hear", lambda engine, name, *_, **__: used.append(name))
+
+    def look(menu, point):
+        shown.clear()
+        shown.update({action.text(): action for action in menu.actions()})
+        shown.update({"> " + model.text(): model for action in menu.actions() if action.menu() for model in action.menu().actions()})
+        shown["menu"] = menu
+    monkeypatch.setattr(widgets, "open_menu", look)
+    editor.show()
+    editor.go_to(100)
+    QTest.mouseClick(editor.words.viewport(), Qt.RightButton, Qt.NoModifier, find(editor.words, HERE))
+    assert "+ 30s from here" in shown and shown["> Small"].isChecked() and not used
+    shown["> Large && new"].trigger()
+    editor.words.show_busy(None)
+    press(editor, HERE)
+    editor.words.show_busy(None)
+    QTest.mouseClick(editor.words.viewport(), Qt.RightButton, Qt.NoModifier, find(editor.words, HERE))
+    assert shown["> Large && new"].isChecked()
+    shown["+ 30s from here"].trigger()
+    assert used == ["Large & new"] * 3
+    engines.pop()                       # that model was deleted
+    editor.words.show_busy(None)
+    press(editor, HERE)
+    assert used[-1] == "Small"
+
+
 def test_ticks_in_the_middle(editor):  # noqa: F811
     editor.show()
     table = editor.table

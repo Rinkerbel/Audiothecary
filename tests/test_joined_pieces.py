@@ -108,3 +108,49 @@ def test_music_at_the_end_of_a_piece():
     assert " ".join(map(said, known.runs)) == "Lee. Prologue. I"
     kept = [(25, "Lee."), (25.97, "Music"), (34.94, "Prologue."), (36, "Music."), (37, "Yes")]
     assert [word for _, word in transcript.without_music(kept, 20, 45, None)] == ["Lee.", "Prologue.", "Music.", "Yes"]
+
+
+@pytest.mark.parametrize("off, long, music", [(-1.2, 1, 0), (-0.9, 1.6, 4), (-0.6, 1.6, 4), (0, 1.6, 4)])
+def test_an_announcement_is_not_added_every_time(off, long, music):
+    """The model can say that it begins in the pause before it. Then there still seems to be sound without words."""
+    begins, ends = 11, 11 + long
+    after = ends + 1 + music
+    pauses = [Pause(10, begins), Pause(ends, ends + 1)]
+
+    def hear(start, end):
+        return words((max(start, begins + off), "Prologue."), start=start) if start < ends and end >= ends - 0.1 else Heard()
+    piece = words((9, "the"), (9.4, "end."), (after, "When"), (after + 0.4, "I"))
+    known = Transcript()
+    known.add(0, after + 5, filled(piece, 0, after + 5, pauses, hear), pauses, last=True)
+    assert said(known.runs[0]) == "the end. Prologue. When I"
+
+
+def test_words_beside_a_hole_are_not_added_again():
+    piece = words((1, "He"), (1.4, "went"), (1.8, "home."), (9, "She"), (9.4, "stayed."))
+    again = words((1.8, "Home."), (4, "It"), (4.4, "was"), (4.8, "late."), (9, "She"))
+    answers = [again]
+    assert filled(piece, 0, 12, [], lambda start, _: Heard.of(again, [(max(0, a - start), max(0, b - start), word) for a, b, word in answers.pop().words])
+                  if answers else Heard()) == "He went home. It was late. She stayed."
+
+
+def test_repeats_of_before_are_repaired():
+    many = [(9, "end."), (9.8, "Prologue."), (11, "Prologue."), (11.7, "Prologue"), (12.4, "Prologue."), (15, "No."), (15.5, "No.")]
+    assert transcript.said_once(many, [Pause(10, 11)]) == [many[0], many[2], *many[5:]]
+    chapters = [(1, "Chapter"), (1.5, "1."), (2, "Chapter"), (2.5, "1."), (9, "Chapter"), (9.5, "2.")]
+    assert transcript.said_once(chapters) == [*chapters[:2], *chapters[4:]]
+    apart = [(1, "Prologue."), (20, "Prologue.")]
+    assert transcript.said_once(apart) == apart
+
+
+def test_music_before_an_announcement():
+    """There is sound without words before it every time, so it is listened to three times, and each time ends with the
+    same word."""
+    asked = []
+
+    def hear(start, end):
+        asked.append((start, end))
+        return words((34.3, "Prologue"), start=start)
+    piece = words((24.7, "Lee"), (25.7, "The"), (34.88, "Prologue"), (36.5, "Preparing"), (37.2, "the"), (37.4, "stage"), start=20)
+    known = Transcript()
+    known.add(20, 42, filled(piece, 20, 42, MUSIC, hear), MUSIC, last=True)
+    assert said(known.runs[0]) == "Lee The Prologue Preparing the stage" and asked

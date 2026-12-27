@@ -20,11 +20,11 @@ from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language
 from converter.books import kept_heard, kept_pauses, settings
 from converter.books.languages import LANGUAGES
-from converter.window import look
+from converter.window import look, widgets
 from converter.window.likely_dialog import LikelyList
 from converter.window.live import Live
 from converter.window.models_window import ModelsWindow
-from converter.window.progress import time_left
+from converter.window.progress import Countdown, counted, seconds_left
 from converter.window.table import clock
 from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import wrap
@@ -144,6 +144,19 @@ def saved_engine(book):
     if not model or shelf.needed(model, card) or not shelf.program(card, model.program):
         return None
     return speech.on_this_computer(shelf, model, language, card), f"{model} on this computer"
+
+
+# The model that was chosen for words, by its name. Empty for that of the last search.
+FOR_WORDS = "Window/model_for_transcribing_again"
+
+
+def engine_for_words(book):
+    """What transcribes a part of this book: (engine, its name), or None. That is the model that was clicked last in the
+    transcript, and otherwise that of the last search."""
+    if name := widgets.load(FOR_WORDS, ""):
+        if found := next((found for found in ready_engines(book) if found[1] == name), None):
+            return found
+    return saved_engine(book)
 
 
 def ready_engines(book):
@@ -592,6 +605,7 @@ class ListenDialog(QDialog):
         self.heard.hide()
         self.likely = None          # the list of places that may be chapters, if no numbers were heard
         self.live = Live()
+        self.live.timer.timeout.connect(self._show_step)
         self.one_heard.connect(self._show_said)
         self.go, self.cancel = QPushButton(), QPushButton("Cancel")
         self.go.clicked.connect(self.start)
@@ -838,9 +852,13 @@ class ListenDialog(QDialog):
     def _keep(self):
         """Remember what was chosen, for the next time."""
         service = self.service
-        _save("with", service.key if service else "")
         if self.by_ear:
+            _save("with", service.key if service else "")
             return
+        chosen = (service.key, self.model.currentText().strip()) if service else ("", self.local_model.currentData().key)
+        if chosen != (_saved("with"), _saved(chosen[0] + "_model" if service else "model")):
+            widgets.save(FOR_WORDS, "")         # the last choice counts, also for the transcript
+        _save("with", service.key if service else "")
         _save("words", self.words.text().strip())
         _save("jingle", self.jingle.currentData())
         chosen = self.missing.currentData()
@@ -1434,7 +1452,7 @@ class ListenDialog(QDialog):
         self.asking, self.result_ = False, None
         self.looking_back.stop()
         self.note.setText("")
-        self.stage_name, self.stage_began, self.shows_left = "", 0, False
+        self.stage_name, self.stage_began, self.step_left = "", 0, None
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast)
         self.work.start(job, then)
         self._show_stage("Starting", 0)
@@ -1444,15 +1462,25 @@ class ListenDialog(QDialog):
         if self.work.busy and not self.asking:
             now = time.monotonic()
             if text != self.stage_name:
-                self.stage_name, self.stage_began, self.shows_left = text, now, False
+                self.stage_name, self.stage_began, self.step_left = text, now, None
                 self.live.new_step()
             if text.endswith(READING):
                 self.live.read(share * self._books()[self.row].duration, now - self.stage_began)
             self.bar.setValue(round(share * 1000))
-            left = time_left(now - self.stage_began, share, self.shows_left)
-            self.shows_left = bool(left)
-            # The time for everything is above it.
-            self.note.setText(f"{text}…" + (f"  This step: {left[0].lower()}{left[1:]}" if left else ""))
+            left = seconds_left(now - self.stage_began, share, self.step_left is not None)
+            if left is None:
+                self.step_left = None
+            else:
+                self.step_left = self.step_left or Countdown()
+                self.step_left.tell(left, now)
+            self._show_step()
+
+    def _show_step(self):
+        """What it does, and how long that still takes. The time for everything is above it."""
+        if self.work.busy and not self.asking:
+            left = self.step_left and self.step_left.left(time.monotonic())
+            # The guess can be too short, and then it says nothing until there is another one.
+            self.note.setText(f"{self.stage_name}…" + (f"  This step: {counted(left).lower()} left." if left and left >= 1 else ""))
             self.note.show()
 
     def reject(self):

@@ -26,17 +26,52 @@ def sections(parts, width):
     return found
 
 
-def time_left(spent, share, shown=False):
-    """What is left of this step, going by what it took so far. Nothing if it is too early to say, or almost done.
+def seconds_left(spent, share, shown=False):
+    """What is left of this step, going by what it took so far. None if it is too early to say, or almost done.
 
     shown says whether there is a time already. If not, a step that ends soon does not get one any more.
     """
     if spent < 3 or not 0.05 <= share < 1:
-        return ""
+        return None
     left = spent * (1 - share) / share
-    if left < (5 if shown else 15):
-        return ""
-    return f"About {durations.length(5 * round(left / 5), 60)} left."
+    return None if left < (5 if shown else 15) else left
+
+
+def time_left(spent, share, shown=False):
+    """The same as a text, for what is only drawn when there is progress."""
+    left = seconds_left(spent, share, shown)
+    return "" if left is None else f"About {durations.length(5 * round(left / 5), 60)} left."
+
+
+class Countdown:
+    """Seconds that are left, which go down with the clock between two guesses. A new guess that is only a little different
+    makes it go faster or slower for a while, so that nobody sees it jump."""
+
+    LITTLE, PART = 5, 0.25      # a guess is only a little different by so many seconds, or by this part of what is left
+
+    def __init__(self):
+        self.guess, self.since = None, 0
+
+    def tell(self, guess, now):
+        left = self.left(now)
+        if left is not None and abs(guess - left) <= max(self.LITTLE, self.PART * left):
+            guess = left + (guess - left) * self.PART
+        self.guess, self.since = guess, now
+
+    def left(self, now):
+        return None if self.guess is None else max(0, self.guess - (now - self.since))
+
+
+def counted(seconds):
+    """What is left as a text for a Countdown: every second in the last minute, and in steps before that."""
+    if seconds < 1:
+        return "Almost done"
+    if seconds <= 60:
+        return f"About {durations.length(seconds)}"
+    if seconds < 600:
+        return f"About {durations.length(10 * round(seconds / 10))}"
+    whole = round(seconds / 60)
+    return f"About {durations.minutes(5 * round(whole / 5) if whole > 10 else whole)}"
 
 
 class ProgressBar(QWidget):

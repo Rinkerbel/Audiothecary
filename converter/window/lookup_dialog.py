@@ -185,6 +185,9 @@ class _Text(QPlainTextEdit):
         super().__init__(text, readOnly=edited is None, tabChangesFocus=True)
         self.setAcceptDrops(False)      # a saved page is for the whole window
         self.setToolTip(wrap(text))
+        # The cell below has the text too, which would be seen beside the scroll bar and in the round corners.
+        self.setBackgroundRole(QPalette.Base)
+        self.setAutoFillBackground(True)
         if edited:
             self.setPlaceholderText(REMOVES)
             self.textChanged.connect(lambda: edited(self.toPlainText().strip()))
@@ -201,8 +204,8 @@ class _Text(QPlainTextEdit):
 class LookupDialog(QDialog):
     """Goes through the books one by one. The result is in self.chosen, and nothing else changes.
 
-    chosen has a Choice for the number of every book for which something was used. With
-    covers_only, there is nothing else to choose.
+    chosen has a Choice for the number of every book for which something was used. It counts after Cancel too, which
+    only leaves out the page that is shown. With covers_only, there is nothing else to choose.
 
     With around, a book and the others in the list as (all of them, the number of that book), it starts with that one
     and the user can go on to the others. The numbers in chosen are then those of that list.
@@ -415,31 +418,26 @@ class LookupDialog(QDialog):
             self.found.setColumnHidden(5, True)     # the language
 
         several = len(books) > 1 and not self.in_list
-        self.use = QPushButton("Use and go to next" if several else
-                               "Use this cover" if covers_only else "Use ticked values")
-        self.back = QPushButton("Back")
-        self.back.clicked.connect(lambda: self.go_to(self.at - 1))
-        self.use.clicked.connect(lambda: self.take_over(not self.in_list))
-        self.skip, self.finish = QPushButton("Skip"), QPushButton("Finish")
-        self.skip.clicked.connect(self.skip_book)
-        self.finish.clicked.connect(self.accept)
-        self.next, self.use_next = QPushButton("Next"), QPushButton("Use and go to next")
-        self.next.clicked.connect(lambda: self.go_to(self.at + 1))
-        self.use_next.clicked.connect(lambda: self.take_over(True))
-        there = ((self.back, several or self.in_list), (self.finish, several or self.in_list), (self.skip, several),
-                 (self.next, self.in_list), (self.use_next, self.in_list))
-        for button, needed in there:
-            if not needed:
-                button.hide()
-        for button, key in (self.back, "Alt+Left"), (self.next, "Alt+Right"):
-            if self.in_list:
-                button.setToolTip(wrap(key))
-                QShortcut(QKeySequence(key), self, activated=button.click)
+        self.back, self.skip = QPushButton("Back"), QPushButton("Skip")
+        self.next, self.finish = QPushButton("Next"), QPushButton("Finish")
         cancel = QPushButton("Cancel")
+        self.back.clicked.connect(lambda: self.go_to(self.at - 1))
+        self.skip.clicked.connect(self.skip_book)
+        self.next.clicked.connect(lambda: self.save_page(True))
+        self.finish.clicked.connect(lambda: self.save_page(False))
         cancel.clicked.connect(self.reject)
         if several or self.in_list:
-            cancel.setToolTip(wrap("Changes nothing for this book. The covers of the books before it "
-                                   "are saved." if covers_only else "Leaves out all of these books"))
+            for button, tip in ((self.back, "Alt+Left"), (self.skip, "Goes on without using anything for this book"),
+                                (self.next, "Uses what is ticked and goes on (Alt+Right)"),
+                                (self.finish, "Uses what is ticked and closes this window"),
+                                (cancel, "Closes this window without using anything of this page. What you used for "
+                                         "other books stays.")):
+                button.setToolTip(wrap(tip))
+            for button, key in (self.back, "Alt+Left"), (self.next, "Alt+Right"):
+                QShortcut(QKeySequence(key), self, activated=button.click)
+        else:
+            for button in (self.back, self.skip, self.next):
+                button.hide()
         bottom = QHBoxLayout()
         self.at_once = QPushButton("Look up all books…")
         self.at_once.setToolTip(wrap("Looks up all books that are left in one go, and ticks those with one clear match"))
@@ -449,9 +447,9 @@ class LookupDialog(QDialog):
             self.at_once.hide()
         bottom.addWidget(QLabel("Your files do not change until you save and convert."), 1)
         bottom.addWidget(self.at_once)
-        for button in (self.back, self.next, self.use_next, self.use, self.skip, self.finish, cancel):
+        for button in (self.back, self.skip, self.next, self.finish, cancel):
             bottom.addWidget(button)
-        for button in (self.go, self.back, self.next, self.use_next, self.use, self.skip, self.finish, cancel):
+        for button in (self.go, self.back, self.skip, self.next, self.finish, cancel):
             button.setAutoDefault(False)
 
         layout = QVBoxLayout(self)
@@ -516,6 +514,7 @@ class LookupDialog(QDialog):
     def _set_searching(self, on):
         self.searching = on
         self.go.setText("Stop" if on else "Search")
+        self._show_buttons()
 
     def done(self, result):
         self._stop()
@@ -756,15 +755,9 @@ class LookupDialog(QDialog):
     def book(self):
         return self.books[self.at]
 
-    def next_book(self):
-        if self.at + 1 == len(self.books):
-            self.accept()
-        else:
-            self.go_to(self.at + 1)
-
     def skip_book(self):
         self.chosen.pop(self.at, None)
-        self.next_book()
+        self.go_to(self.at + 1)
 
     def go_to(self, number):
         self._leave()
@@ -773,9 +766,7 @@ class LookupDialog(QDialog):
         place = f"Book {self.at + 1} of {len(self.books)}: " if len(self.books) > 1 else ""
         length = f", {_hours(round(book.duration / 60))}" if book.duration else ""
         self.heading.setText(f"{place}{book.title or book.path.name}{length}")
-        self.finish.setEnabled(bool(self.chosen))
-        self.back.setEnabled(self.at > 0)
-        self.next.setEnabled(self.at + 1 < len(self.books))
+        self._show_buttons()
         self._picture(self.now, self.now_info, None)
         self.current_cover = False      # whether it was read
         self._arrive()
@@ -1034,8 +1025,8 @@ class LookupDialog(QDialog):
         self._list_names(result)
         if not result:
             return
-        # Whoever is quick would miss what is still on its way, so wait for it.
         self.waiting = True
+        self._show_buttons()
         if not source.has_details:
             self._show_details(result)
             return
@@ -1207,8 +1198,9 @@ class LookupDialog(QDialog):
             action.setEnabled(site in said)
             action.setCheckable(True)
             action.setChecked(site == shown)
-        below = self.values.visualItemRect(self.values.item(row, FROM)).bottomLeft()
-        widgets.open_menu(menu, self.values.viewport().mapToGlobal(below))
+        # Not below the cell, because that of a long text is much higher than the button.
+        button = self.values.cellWidget(row, FROM)
+        widgets.open_menu(menu, button.mapToGlobal(button.rect().bottomLeft()))
 
     def _choose_other(self, row, value, site, choices):
         """Also remembers it for the next books."""
@@ -1389,9 +1381,15 @@ class LookupDialog(QDialog):
         rows = self._tickable()
         self.all.show_state(sum(self.values.item(row, TICK).checkState() == Qt.Checked
                                 for row in rows), len(rows))
-        for button in (self.use, self.use_next):
-            button.setEnabled(bool(self.selected() and not self.waiting and (
-                self.ticked() or self.cover.isChecked() or self.chapters.isChecked())))
+        self._show_buttons()
+
+    def _show_buttons(self):
+        # Whoever is quick would leave out what is still on its way. Skip and Cancel do not have to wait for it.
+        ready, more = not self.searching and not self.waiting, self.at + 1 < len(self.books)
+        self.back.setEnabled(self.at > 0)
+        self.skip.setEnabled(more)
+        self.next.setEnabled(more and ready)
+        self.finish.setEnabled(ready)
 
     def take_all(self):
         """Look up the books that are left without asking for each of them."""
@@ -1422,9 +1420,15 @@ class LookupDialog(QDialog):
         book = self.books[number]
         journal.say(f"Used from {self.source.name} for {book.title or book.path.stem}: {', '.join(what)}")
 
-    def take_over(self, go_on=True):
-        """Use what is ticked and go to the next book. After the last one, or with go_on=False, that was all."""
+    def save_page(self, go_on):
+        """Use what is ticked for this book, and go to the next one or close the window."""
         self.setFocus()     # finishes a cell that is still being typed in
+        leave = (lambda: self.go_to(self.at + 1)) if go_on else self.accept
+        if not (self.selected() and (self.ticked() or self.cover.isChecked() or self.chapters.isChecked())):
+            if self.selected():
+                self.chosen.pop(self.at, None)      # the user came back and took the ticks away
+            leave()
+            return
         choice, result, source = Choice(self.ticked()), self.selected(), self.source
         self._use_names(choice)
 
@@ -1434,7 +1438,7 @@ class LookupDialog(QDialog):
             self._say_used(self.at, choice)
             self.chosen[self.at] = choice
             self.taken.emit(self.at, choice)
-            self.next_book() if go_on else self.accept()
+            leave()
 
         if not self.cover.isChecked() or self.options.original:
             finish()
@@ -1449,7 +1453,7 @@ class LookupDialog(QDialog):
                           + (f" {self._explain(problem)}" if problem else ""), True)
                 self._ticks_changed()
 
-        for button in (self.use, self.use_next):
+        for button in (self.next, self.finish):
             button.setEnabled(False)
         self._say("Getting the cover…")
         self._start(lambda stopped: lookup.download_cover(source, self.online.taste.cover(result), stopped), with_cover)

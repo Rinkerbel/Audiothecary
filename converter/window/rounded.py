@@ -86,6 +86,16 @@ class _Corners(QObject):
             else:
                 part.setMask(inside.intersected(place).translated(-place.topLeft()))
 
+    def scrolled(self):
+        """Qt moves what is shown as a picture, with the bits of the line that are in the cut corners. So everything
+        is drawn again, and the frame too, because those bits are missing there."""
+        area = self.sender().parentWidget()
+        while area and not _is_list(area):
+            area = area.parentWidget()
+        if area:
+            area.viewport().update()
+            QWidget.update(area)        # a list has another update, for one cell
+
     def eventFilter(self, thing, event):
         kind = event.type()
         if kind in (QEvent.Resize, QEvent.Move, QEvent.Show):
@@ -160,12 +170,15 @@ class Rounded(QProxyStyle):
             thing.setAttribute(Qt.WA_Hover)
         elif _is_list(thing):
             self.corners.add(thing)
+            if not thing.property("draws_again"):
+                thing.setProperty("draws_again", True)
+                for bar in (thing.horizontalScrollBar(), thing.verticalScrollBar()):
+                    bar.valueChanged.connect(self.corners.scrolled)
             if isinstance(thing, QTableView) and not thing.property("own_lines"):
                 thing.setProperty("own_lines", True)
-                thing.setGridStyle(Qt.NoPen)        # the lines are in _cell, but keep their room
-                # What is at the edge has no line, so what moves away from it has to be drawn again.
-                for bar in (thing.horizontalScrollBar(), thing.verticalScrollBar()):
-                    bar.valueChanged.connect(thing.viewport().update)
+                # The lines are in _cell, but keep their room. What is at the edge has no line, so this also needs
+                # that everything is drawn again after scrolling.
+                thing.setGridStyle(Qt.NoPen)
         return result
 
     def subElementRect(self, element, option, widget=None):
