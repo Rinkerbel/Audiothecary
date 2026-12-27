@@ -438,15 +438,15 @@ def test_the_asin_of_audible_counts():
 def test_going_on_from_a_single_book(window, no_pictures):
     books = series()
     dialog = looking(window, books[1:2], Volumes("One"), Volumes("Two"), around=(books, 1))
-    assert dialog.heading.text().startswith("Book 2 of 3: The Tale, Vol. 2") and dialog.skip.isHidden() and dialog.at_once.isHidden()
-    assert dialog.back.isEnabled() and dialog.next.isEnabled() and not dialog.finish.isEnabled()
-    dialog.use_next.click()
+    assert dialog.heading.text().startswith("Book 2 of 3: The Tale, Vol. 2") and dialog.at_once.isHidden()
+    assert dialog.back.isEnabled() and dialog.next.isEnabled() and dialog.finish.isEnabled()
+    dialog.next.click()
     ready(dialog)
     assert dialog.at == 2 and not dialog.next.isEnabled() and dialog.finish.isEnabled()
     dialog.back.click()
     dialog.back.click()
     ready(dialog)
-    dialog.use.click()                  # this is all
+    dialog.finish.click()                  # this is all
     assert dialog.result() and sorted(dialog.chosen) == [0, 1]
 
 
@@ -482,7 +482,7 @@ def test_only_some_of_the_chapters(window, no_pictures, own, chosen):
     if not own:
         dialog.names_table.item(2, TICK).setCheckState(Qt.Checked)
     assert dialog.chapters.isChecked() and dialog.all_names.checkState() == Qt.PartiallyChecked
-    dialog.use.click()
+    dialog.finish.click()
     assert (dialog.chosen[0].chapters, dialog.chosen[0].starts) == chosen
     dialog.chosen[0].use_chapters(mine)
     assert mine.chapter_names == chosen[0]

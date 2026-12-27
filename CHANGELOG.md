@@ -37,6 +37,9 @@
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
   shrink cover…**, for one book or for all that are selected.
   ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
+- The online lookup has simpler buttons. **Next** uses what is ticked and goes on to the next book, **Finish** uses it and
+  closes the window, and **Skip** goes on without using anything. **Cancel** only leaves out the page that you see: what you
+  used for the books before it stays.
 - When you add a book that the app knows already, one click on **Fill in** gives it what it lacks: the title, series, names,
   chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
   both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.

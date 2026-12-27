@@ -101,7 +101,7 @@ def test_lookup_window(switch, server, pictures, monkeypatch):  # noqa: F811
         lookup._answers.clear()
         dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
         search(dialog)
-        wait(dialog.use.isEnabled)
+        wait(dialog.finish.isEnabled)
         # The found cover comes later, and is then converted by another thread. Until then there are dots.
         wait(lambda: dialog.icons and dialog.new_info.text() and dialog.options.after.text() not in ("", "…"))
         dialog.resize(1000, 700)        # not the size that another test left
