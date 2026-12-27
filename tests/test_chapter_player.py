@@ -196,6 +196,13 @@ def test_real_times_fit_the_pauses():
     assert silent.runs == [Run(103.1, 105.9, [])]
 
 
+def test_a_word_that_begins_softly_keeps_its_time():
+    """The pauses are found in the low sounds, and an s has none, so such a word begins a little before a pause ends."""
+    known, gap = Transcript(), [Pause(99, 100.5), Pause(103, 106)]
+    known.add(100, 110, heard((0.35, 0.8, "Six"), (0.8, 1.4, "swans."), (5.85, 6.4, "So"), (6.4, 6.9, "far.")), gap)
+    assert known.runs[0].words == [(100.35, "Six"), (100.8, "swans."), (105.85, "So"), (106.4, "far.")]
+
+
 def test_words_that_are_cut_in_two_are_left_out():
     known = Transcript()
     piece = heard((0, 0.2, "otted"), (0.2, 0.6, "and"), (0.6, 1, "smiled"), (1, 1.4, "a"), (1.4, 2, "fai"))

@@ -1,0 +1,137 @@
+"""Where every word of a piece begins: what the speech model says, put right with the sound. The voice is made up here."""
+
+import math
+import random
+from array import array
+
+import pytest
+
+from converter.audio import speech, word_times
+from converter.audio.transcript import SHORT
+from test_listening import told
+
+WHISPER = sorted(set(speech._TIMED.values()))
+# The made-up voice says four words, with a pause after the second: when each begins and ends.
+SPOKEN = (0.30, 0.62), (0.70, 1.00), (1.40, 1.75), (1.80, 1.95)
+BEGINS = [start for start, _ in SPOKEN]
+
+
+def voice(hiss=0):
+    """Two seconds: a hum with overtones for every word, that swells in 20 ms, and silence or a hiss around it."""
+    chance, found = random.Random(1), array("h")
+    for n in range(2 * word_times.RATE):
+        at = n / word_times.RATE
+        loud = max((min(1, (at - start) / 0.02, (end - at) / 0.03) for start, end in SPOKEN if start <= at < end), default=0)
+        hum = math.sin(n / 9) + 0.5 * math.sin(n / 4.5) + 0.3 * math.sin(n / 2.1)
+        found.append(round(6000 * loud * hum + hiss * chance.uniform(-1, 1)))
+    return found
+
+
+VOICE = voice()
+
+
+def told_by_parakeet(*parts):
+    """What parakeet-cli writes with -ps, for (part, step at which it begins, steps that it takes). A step is 0.08 s."""
+    lines, before = ["Processing file: 0.wav"], 0
+    for number, (text, step, steps) in enumerate(parts):
+        # A mark gets the moment at which the part before it ends.
+        start, end = (step * 8, (step + steps) * 8) if any(map(str.isalnum, text)) else (before, before)
+        lines.append(f'  [{number:2}] id= 1 frame={step:3} dur_idx= {steps} dur_val= {steps} p=0.99 plog=-0.01 t0={start:4} '
+                     f't1={end:4} word_start={"true" if text.startswith(speech._BEGINS) else "false"} "{text}"')
+        before = end
+    return "\n".join(lines).encode()
+
+
+def starts(found):
+    return [start for start, *_ in found]
+
+
+def test_every_model_has_weights():
+    """Also the ones that nobody measured: they take those of the model that is most like them."""
+    assert all(len(word_times._weights(name)[0]) == 3 for name in WHISPER) and len(WHISPER) == 12
+    assert len(word_times._weights(word_times.PARAKEET)[0]) == 10
+    assert all(len(word_times._weights(name)[1]) == 4 for name in [*WHISPER, word_times.PARAKEET])
+
+
+def test_what_is_known_of_the_part_before_a_word():
+    """When that began and ended and what it was, and the first part of the word itself."""
+    content = told((" The", 640), (" Wolf", 674), (" Prom", 710), ("ise", 740), (".", 742), (" Plop", 980))
+    assert speech._timed_words(content)[1] == [
+        (0, 0, "", " The"), (0, 6.4, " The", " Wolf"), (6.4, 6.74, " Wolf", " Prom"), (7.4, 7.42, ".", " Plop")]
+    # A word takes its time from the part after its quotation mark, and so what is known of it too.
+    quoted = told((" Tears", 640), (' "', 650), ("'", 655), ("Cur", 900), ("ious", 930), ('"', 935))
+    assert speech._timed_words(quoted)[1] == [(0, 0, "", " Tears"), (6.5, 6.55, "'", "Cur")]
+    # Parakeet: a mark is where its steps say, not where its time says.
+    said = told_by_parakeet(("▁O", 4, 1), ("ne", 5, 2), (".", 8, 4), ("▁two", 18, 3))
+    (words, about), = speech._timed_tokens(said)
+    assert words == [(0.32, 0.4, "One."), (1.44, 1.68, "two")]
+    assert about == [(0.32, 0.32, "", "O"), (pytest.approx(0.64), pytest.approx(0.96), ".", "two")]
+
+
+@pytest.mark.parametrize("model", WHISPER)
+def test_the_line_between_two_words(model):
+    """Whisper puts it too early after a long word and too late after a short one."""
+    words = [(0, 0.3, "so"), (0.3, 0.7, "it"), (0.7, 1, "was")]
+
+    def expected(before, first):
+        return word_times.expected(words, [(0, 0, "", "so"), (0, 0.3, before, first), (0.3, 0.7, first, "was")], model)[1][0]
+    assert expected("extraordinary", "a") > expected("so", "it") > expected("a", "extraordinary")
+
+
+@pytest.mark.parametrize("parts", [
+    ((" One", 64), (" two", 100), (".", 138), (" Three", 176), (" four", 196)),     # the full stop takes the pause
+    ((" One", 64), (" two", 100), (".", 102), (" Three", 176), (" four", 196)),     # the pause is in the word after it
+    ((" One", 64), (" two", 100), (".", 176), (" Three", 176), (" four", 196)),     # that word got no time of its own
+    ((" One", 64), (" two", 100), (" three", 176), (" four", 196))])                # Whisper noticed no pause
+@pytest.mark.parametrize("model", WHISPER)
+def test_where_the_words_begin(parts, model):
+    """Whatever Whisper makes of the pause: the word after it begins where the pause ends, and the others where the voice
+    swells."""
+    words, about = speech._timed_words(told(*parts))
+    found = word_times.begun(words, about, VOICE, model)
+    assert starts(found) == pytest.approx(BEGINS, abs=0.05) and found[2][0] == pytest.approx(1.4, abs=0.02)
+    assert [(end, word) for _, end, word in found] == [(end, word) for _, end, word in words]
+
+
+@pytest.mark.parametrize("parts", [
+    (("▁One", 4, 2), ("▁two", 9, 3), (".", 12, 4), ("▁Three", 18, 3), ("▁four", 23, 2)),
+    (("▁O", 4, 1), ("ne", 5, 2), ("▁two", 9, 3), (".", 12, 1), ("▁Th", 18, 1), ("ree", 19, 3), ("▁four", 23, 2)),
+    (("▁One", 5, 2), ("▁two", 10, 3), ("▁three", 19, 3), ("▁four", 24, 1))])         # a step late, and no full stop
+def test_where_the_words_of_parakeet_begin(parts):
+    (words, about), = speech._timed_tokens(told_by_parakeet(*parts))
+    found = word_times.begun(words, about, VOICE, word_times.PARAKEET)
+    assert starts(found) == pytest.approx(BEGINS, abs=0.05) and found[2][0] == pytest.approx(1.4, abs=0.02)
+
+
+def test_a_recording_that_hisses():
+    """Its pauses are not silent, and they are pauses all the same."""
+    hissing = voice(hiss=150)
+    assert [after / 200 for _, after in word_times.Sound(hissing).stretches] == pytest.approx([0.3, 1.4], abs=0.03)
+    words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 176), (" Three", 176), (" four", 196)))
+    assert starts(word_times.begun(words, about, hissing, "small")) == pytest.approx(BEGINS, abs=0.05)
+
+
+def test_the_words_stay_in_order():
+    """Two words at one moment, as in 'by Terry', and words past the end of the sound."""
+    parts = (" One", 64), (" two", 100), (" by", 176), (" Terry", 176), (" and", 230), (" more", 300)
+    words, about = speech._timed_words(told(*parts))
+    found = word_times.begun(words, about, VOICE, "small")
+    times = starts(found)
+    assert times == sorted(times) and times[-1] < 2 and [word for *_, word in found] == [word for *_, word in words]
+    # Within the sound, every word gets the time that the transcript needs to show it.
+    assert all(after - before >= SHORT - 0.001 for before, after in zip(times[:4], times[1:5]))
+    assert all(end >= start for start, end, _ in found)
+
+
+def test_no_sound_and_no_words():
+    words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 138), (" Three", 176), (" four", 196)))
+    assert word_times.begun([], [], VOICE, "small") == []
+    assert word_times.begun(words, about, array("h", [5] * 50), "small") == words       # less than a frame of sound
+    silent = starts(word_times.begun(words, about, array("h", [0] * 32000), "small"))
+    assert silent == sorted(silent) and silent == pytest.approx(starts(words), abs=0.3)
+
+
+def test_words_without_spaces_get_a_place():
+    words, about = speech._timed_words(told(("狼", 50), ("と", 80), ("香辛料", 150), ("。", 160)))
+    found = word_times.begun(words, about, VOICE, "small")
+    assert [word for *_, word in found] == ["狼", "と", "香辛料。"] and starts(found) == sorted(starts(found))

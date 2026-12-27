@@ -67,6 +67,11 @@
 
 ### 🔧 Smaller changes
 
+- The marked word in the transcript follows the voice more closely, with every speech model and most of all with Tiny,
+  Large and Parakeet. Each model tells the time of a word wrong in its own way, so the app now knows by how much, and it
+  looks at the sound around every word to see where it really begins. A word after a pause is marked when it is said: not
+  during the pause, and not late if it begins softly, as with an s or an f. Transcripts that you already have keep their
+  times, until you transcribe a part again.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.
