@@ -60,8 +60,6 @@
 - The menu of a right click on books also has **Convert**, **Update files**, **Prepare…**, **Check…** and **Convert or
   shrink cover…**, for one book or for all that are selected.
   ([`21c73f6`](https://github.com/Rinkerbel/Audiothecary/commit/21c73f6))
-- **Insert** beside the output folder has ready-made folders: one for each book, each series or each author. With one for
-  each book, Audiobookshelf no longer takes several books of a series for one book.
 - The settings of a lookup source say in a readable way where its updates come from, such as "GitHub: someone/thing,
   sources/x.py".
 - The list and the details show the name of a language, such as English, also if a file only has its code, such as eng. The
