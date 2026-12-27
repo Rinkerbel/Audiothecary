@@ -131,6 +131,8 @@
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The warning about a swapped author and narrator is no longer missing for books with more than one year in their copyright,
+  such as "©2006; 2010". The button that swaps them now also shows when such a book is among the selected ones.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
