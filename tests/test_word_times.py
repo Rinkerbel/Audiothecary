@@ -7,7 +7,8 @@ from array import array
 import pytest
 
 from converter.audio import speech, word_times
-from converter.audio.transcript import SHORT
+from converter.audio.pauses import Pause
+from converter.audio.transcript import SHORT, fitted
 from test_listening import told
 
 WHISPER = sorted(set(speech._TIMED.values()))
@@ -100,6 +101,9 @@ def test_the_last_word_of_a_sentence_stays_before_the_pause(model):
     words, about = speech._timed_words(told((" One", 64), (" two", 176), (".", 178), (" Three", 196), (" four", 216)))
     found = word_times.begun(words, about, VOICE, model)
     assert 0.6 <= found[1][0] < 1 and starts(found) == sorted(starts(found))
+    # Its first part ends before the pause too, so that the transcript does not put the word after the pause.
+    assert found[1][1] == pytest.approx(1, abs=0.05)
+    assert fitted(found, 0, [Pause(1, 1.4)])[1] == (pytest.approx(found[1][0], abs=0.006), "two.")
 
 
 @pytest.mark.parametrize("parts", [

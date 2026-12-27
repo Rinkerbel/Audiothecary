@@ -371,4 +371,11 @@ def begun(words, about, samples, model):
         values.append(scores(word[2], words[number - 1][2] if number else "", expect[number], some, far, sound, model))
     sizes = [max(1, _letters(text)) for _, _, text in words]
     starts = [frame * FRAME / RATE for frame in line_up(values, frames, sound.stretches, sizes)]
-    return [(round(start, 3), max(end, start), text) for start, (_, end, text) in zip(starts, words)]
+    found = []
+    for start, (_, end, text), known in zip(starts, words, expect):
+        if known is not None and not known[4]:
+            # The first part of a word that closes a sentence ends before the pause after it, wherever the model put
+            # that end. Otherwise the transcript takes the pause to lie in the word, and marks it after the pause.
+            end = min([end, *(first * FRAME / RATE for first, _ in sound.stretches if first * FRAME / RATE > start)])
+        found.append((round(start, 3), max(end, start), text))
+    return found
