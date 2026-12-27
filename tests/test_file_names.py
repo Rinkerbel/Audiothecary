@@ -130,3 +130,14 @@ def test_a_double_click_takes_a_whole_part_that_was_not_read(window):
     QTest.mouseDClick(path, Qt.LeftButton, pos=middle("Shelf"))      # not read as anything: the whole folder
     assert path.selectedText() == "Old Shelf Seven"
     dialog.reject()
+
+
+def test_a_writer_in_brackets_above_what_was_dropped(window):
+    book = Book(Path("/books/(Kugo Tanemura)/Salt Road/Volume 03 {Josef Lind}/Salt Road, Vol. 03 [GRP].m4b"),
+                Path("Volume 03 {Josef Lind}"))
+    wanted = {"author": "Kugo Tanemura", "series": "Salt Road", "part": "3", "narrator": "Josef Lind", "title": "Salt Road, Vol. 03"}
+    assert name_parser.guess(book) == wanted
+    dialog = FillDialog([book], window)         # the window shows less of the path than was read
+    dialog.show()
+    assert dialog.guessed[id(book)] == wanted and "Volume 03" in dialog.path.text()
+    dialog.reject()

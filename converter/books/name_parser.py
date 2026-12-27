@@ -249,6 +249,7 @@ _SERIES = re.compile(r"(.+?)[\s,]+(0?\d{1,2}(?:[.,]\d{1,2})?)")
 # the number, as in "Tales: Nights, Vol. 3".
 _SHOP = re.compile(rf"(.+?): ([^:]+?),? (?:book|buch|boek)\s*({_NUMBER})", re.IGNORECASE)
 _OF_SERIES = re.compile(rf"{_NUMBERED}({_NUMBER}) (?:of|in|von|van|de) (.+?)(?: series)?", re.IGNORECASE)
+_BRACKETED = re.compile(r"(?:\([^()]+\)\s*)+")       # the folder (Some Writer), or (Some Writer)(Another Writer)
 _VOLUME_FOLDER = re.compile(rf"{_VOLUME_WORD}[\s._#]*({_NUMBER})(?:\s+[-–—]\s+.+)?", re.IGNORECASE)
 _OWN_VOLUME = re.compile(r"\b(?:vol(?:ume)?s?|band|bd|deel|tome)\b", re.IGNORECASE)
 _YEAR = r"(?:1[5-9]|20)\d\d"
@@ -776,7 +777,7 @@ def _from_folders(folders, levels, who):
     """
     for place, folder in enumerate(folders):
         # A folder in brackets is who wrote all that is in it, and the one below it the series: (Some Writer)/Tales.
-        if re.fullmatch(r"(?:\([^()]+\)\s*)+", folder):
+        if _BRACKETED.fullmatch(folder):
             below = _folder_name(folders[place + 1], who) if place + 1 < len(folders) else ""
             return " & ".join(re.findall(r"\(([^()]+)\)", folder)), below, True
     names = [name for name in (_folder_name(folder, who) for folder in folders) if name]
@@ -816,6 +817,12 @@ def _guess(book, known=frozenset(), shared=frozenset(), in_order=False, order=-1
 
     inside = levels(book)
     above = all_levels(book)[:-len(inside)]
+    # Only what was dropped is about the books, and not "Downloads" or the name of a user above it. A folder in brackets is
+    # the exception: in a collection with (Some Writer)/Tales/Volume 04, each of those can be what was dropped.
+    for place in range(len(above) - 1, max(len(above) - 5, -1), -1):
+        if _BRACKETED.fullmatch(above[place]):
+            inside, above = [*above[place:], *inside], above[:place]
+            break
     chain, dropped = list(inside), above[-1] if above else ""
     # A folder from LibriVox has the book, and the files in it are its sections, with short names of their own. Only the
     # one file with the whole book has its title in full, as TheLongTale.
