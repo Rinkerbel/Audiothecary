@@ -30,7 +30,7 @@ from converter.books.history import State
 from converter.window import chapter_editor, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.listen_books import ListenToBooks
-from converter.window.listen_dialog import ListenDialog
+from converter.window.listen_dialog import ListenDialog, ONLY_NAMES, OWN_TITLES
 from converter.window.snap_dialog import SnapReview
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
@@ -1020,7 +1020,16 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
 
 def test_names_of_the_book(listener):
     dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (20, "Two"), (40, "Three")])
-    assert dialog.names.itemData(1) == ["One", "Two", "Three"] and listener.names.count() == 2
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [False, OWN_TITLES, True, ONLY_NAMES]
+    dialog.shows_more = True
+    assert dialog.titles == [] and dialog.keeps_names and not dialog.which_one.isHidden()
+    dialog.what.setCurrentIndex(1)
+    assert dialog.titles == ["One", "Two", "Three"] and not dialog.keeps_names and dialog.finds and not dialog.checks
+    assert dialog.names.isHidden() and not dialog.missing.isHidden()        # its titles are chosen already
+    dialog.what.setCurrentIndex(2)
+    assert dialog.titles == [] and dialog.keeps_names and dialog.checks is True
+    assert listener.what.findData(OWN_TITLES) < 0 and listener.which_one.isHidden()
+    assert dialog.names.count() == listener.names.count() == 2
 
 
 @pytest.mark.parametrize("spent, share, text", [
@@ -1716,6 +1725,7 @@ def test_all_ticks_at_once(several):
 def test_the_descriptions_keep_their_room(listener):
     chapters = [(0, "One"), (9, "Two"), (18, "Three")]
     dialog = ListenDialog(listener.book, TOOLS, chapters=chapters)
+    dialog._add_names("Use the 3 titles in a file", ["One", "Two", "Three"], "Only listens for these titles, in the whole book.", 1)
     dialog.shows_more = True
     dialog._refresh()
     dialog.show()
@@ -1842,8 +1852,8 @@ def test_check_in_the_editor(listener, monkeypatch):
         assert dialog.what.currentData() is False and not dialog.what.isHidden()
         choose(dialog, "groq")
         dialog.key.setText("made-up")
-        dialog.what.setCurrentIndex(1)
-        assert dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
+        dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
+        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
         dialog.start()
         wait(lambda: not dialog.work.busy, 20)
         return dialog.result()

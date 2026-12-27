@@ -89,8 +89,9 @@
 - Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 - The window for finding chapters by listening says below **What to do** and **Chapter titles** where each choice listens, what
-  it can change and when to use it. The choices have clearer names: **Search the whole book for chapters**, **Check the
-  chapters where they are now** and, for the titles, **Look for the titles that the book has now**.
+  it can change and when to use it. The choices have clearer names: **Search the whole book for chapters**, or
+  for the titles that it has now, **Check the chapters where they are now** and **Only listen for the titles**. A link below
+  them opens a flowchart that shows which one to choose.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 - After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
   "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
