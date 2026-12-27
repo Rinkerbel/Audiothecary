@@ -326,7 +326,7 @@ class SourcesDialog(QDialog):
         self.remark = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.again, self.update_button = QPushButton("Check again"), QPushButton("Update selected")
         self.open_folder = QPushButton("Open sources folder")
-        close = QPushButton("Not now" if asking else "Close")
+        close = self.close_button = QPushButton("Not now" if asking else "Close")
         close.clicked.connect(self.reject)
         buttons = QHBoxLayout()
         buttons.addWidget(self.again)
@@ -419,6 +419,10 @@ class SourcesDialog(QDialog):
 
     def _refresh(self):
         self.update_button.setEnabled(bool(self.chosen()))
+
+    def took_some(self):
+        """There was an answer to what it came for, so there is nothing left to put off."""
+        self.close_button.setText("Close")
 
     def chosen(self):
         return [card.state.offer for card in self.cards if card.state.offer and card.tick.isChecked()]

@@ -86,6 +86,9 @@
   model that you clicked last there is used from then on, until you search for chapters with another one.
 - While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
   ten minutes before that. The time for each step does so too.
+- The icons on buttons and beside texts are drawn again for every size and every scale of the screen, so they are sharp
+  everywhere. Before, most of them were small pictures that were made larger or smaller.
+- On Linux with Wayland, the app adds itself to the menu of the desktop when it starts. The taskbar needs that to show its icon.
 
 ### 🐛 Fixes
 
@@ -112,6 +115,12 @@
 - **Fill in from files** shows which part of a file name is selected. The cell around it got the same colour, which hid
   the selection.
   ([`3cb4eda`](https://github.com/Rinkerbel/Audiothecary/commit/3cb4eda))
+- **Linux:** the button for the light and the dark theme works on every desktop. On some, such as COSMIC, the app was always
+  light, and it did not follow the theme of the system there either.
+- **Linux:** the taskbar shows the icon of the app on desktops with Wayland.
+- **Linux:** the window for finding chapters by listening no longer opens squashed, with its fields on top of each other.
+- After **Update selected** in the window with the lookup sources, the button beside it says **Close** and no longer
+  **Not now**.
 
 ## 1.7
 

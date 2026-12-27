@@ -1,10 +1,11 @@
 """Tests that everything follows the theme, by comparing it with windows that were made in it."""
 
 import gc
+import sys
 
 import pytest
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTabWidget,
@@ -18,8 +19,9 @@ from converter.audio.engine import OpusSettings
 from converter.books import settings
 from converter.online import lookup
 from converter.online.source_files import State
-from converter.window import app, theme
+from converter.window import app, look, theme
 from converter.window.dialogs import EncoderDialog, TagEditor
+from converter.window.drawing import draw
 from converter.window.source_dialog import SourcesDialog
 from converter.window.table import Row
 from converter.window.widgets import Calendar, DateButton
@@ -298,3 +300,51 @@ def test_a_menu_of_a_list_is_not_cut(rounded):
         assert any(not part.mask().isEmpty() for part in table.findChildren(QWidget, options=Qt.FindDirectChildrenOnly))
         menu.close()
     holder.close()
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="Qt knows the theme there")
+def test_a_desktop_that_qt_does_not_know(switch, monkeypatch):
+    """The offscreen windows of the tests are such a desktop: Qt does not follow what it is asked."""
+    said = []
+    monkeypatch.setattr(theme._Desktop, "_asked", lambda _: said[-1])
+    monkeypatch.setattr(theme._Desktop, "_listen", lambda _: None)
+    colour = lambda: QApplication.palette().color(QPalette.Window).lightness()
+    usual = colour()
+    try:
+        theme.use("dark")
+        assert colour() < 80
+        theme.use("light")
+        assert colour() > 200
+        said.append(Qt.ColorScheme.Dark)
+        theme.use("auto")
+        assert colour() < 80
+        said.append(Qt.ColorScheme.Light)       # changed in the settings of the desktop
+        theme._desktop.changed("org.freedesktop.appearance", "color-scheme", None)
+        assert colour() > 200
+        said.append(Qt.ColorScheme.Unknown)
+        theme.use("auto")
+        assert colour() == usual
+        theme.use("light")
+        said.append(Qt.ColorScheme.Dark)
+        theme._desktop.changed("org.freedesktop.appearance", "color-scheme", None)
+        assert colour() > 200                   # the choice of the user counts more
+    finally:
+        said.append(Qt.ColorScheme.Unknown)
+        theme.use("auto")
+
+
+def test_icons_are_drawn_for_every_size():
+    red, blue = QColor("red"), QColor("blue")
+    icon = draw(red, lambda painter: painter.fillRect(8, 8, 16, 16, red), lambda painter: painter.fillRect(8, 8, 16, 16, blue))
+    copy = QIcon(icon)
+    del icon
+    gc.collect()
+    for side in (16, 40, 96, 256):              # a picture that is made larger or smaller has soft edges
+        image = copy.pixmap(QSize(side, side), 1.0).toImage()
+        row = [image.pixelColor(x, side // 2).alpha() for x in range(side)]
+        assert image.width() == side and set(row) == {0, 255} and row.count(255) == side // 2
+    assert copy.pixmap(QSize(16, 16), 1.0, QIcon.Disabled).toImage().pixelColor(8, 8) == blue
+    see_through = QColor(0, 0, 0, 128)
+    image = look.icon("stop", see_through).pixmap(QSize(256, 256), 1.0).toImage()
+    row = [image.pixelColor(x, 128).alpha() for x in range(256)]
+    assert max(row) in (127, 128) and sum(0 < alpha < 127 for alpha in row) <= 4

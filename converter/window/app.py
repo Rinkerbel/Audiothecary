@@ -44,7 +44,7 @@ from converter.books.pictures import COVERS, Pictures
 from converter.books.sizes import size_text
 from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
-from converter.window import check_window, cover_menu, garbage, listen_dialog, theme, widgets
+from converter.window import check_window, cover_menu, desktop_entry, garbage, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, PathValue, Value
 from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
@@ -1943,6 +1943,7 @@ class Window(QMainWindow):
                           f"Updated the lookup source {offer.name} to version {offer.version}")
         self.store.setValue("Lookup/known_files", json.dumps(known))
         self._refuse_sources()
+        self.sources_window.took_some()
         self._check_sources_again()
         if failed:
             MessageBox.warning(self.sources_window, "Lookup sources", "These do not work, so nothing "
@@ -3483,6 +3484,7 @@ def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICON)))
     app.setApplicationName(NAME)
+    problem = desktop_entry.add(ICON) if sys.platform == "linux" else ""
     garbage.start(app)
     # Only one thread of Python runs at a time. While one works in the background, the window has to ask for its turn many times
     # for every picture, and usually waits 5 ms or more each time. Then everything that moves stutters. Not less than 1 ms:
@@ -3499,7 +3501,7 @@ def main():
                                            "start this one again.")
         sys.exit()
     window = Window(store)
-    for note in notes:
+    for note in filter(None, [*notes, problem]):
         window._log(note)
     if NOTE:
         window._log(NOTE)

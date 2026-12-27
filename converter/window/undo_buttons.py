@@ -1,12 +1,13 @@
 """The arrows for undo and redo, each with a list of the last steps, as in a word processor."""
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QMenu, QSizePolicy, QStyledItemDelegate,
     QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from converter.window.drawing import SIDE, draw
 from converter.window.look import paint_icon
 from converter.window.theme import follow
 from converter.window.widgets import wrap
@@ -15,14 +16,10 @@ STAYS, FADES = 4000, 600        # milliseconds
 WIDEST = 520
 
 
-def _picture(name, color, side, sharp=3):
-    picture = QPixmap(round(side * sharp), round(side * sharp))
-    picture.setDevicePixelRatio(sharp)
-    picture.fill(Qt.transparent)
-    painter = QPainter(picture)
-    paint_icon(painter, name, QRectF(0, 0, side, side), color)
-    painter.end()
-    return picture
+def _icon(name, color, weak):
+    def paint_in(color):
+        return lambda painter: paint_icon(painter, name, QRectF(0, 0, SIDE, SIDE), color)
+    return draw(color, paint_in(color), paint_in(weak))
 
 
 def capital(text):
@@ -196,10 +193,8 @@ class UndoButtons(QWidget):
         weak = self.palette().color(QPalette.PlaceholderText)
         weak.setAlphaF(color.alphaF() * 0.35)
         for redo, name in ((False, "undo"), (True, "redo")):
-            for button, drawn, size in ((self.arrows[redo], name, 20), (self.openers[redo], "open", 10)):
-                icon = QIcon(_picture(drawn, color, size))
-                icon.addPixmap(_picture(drawn, weak, size), QIcon.Disabled)
-                button.setIcon(icon)
+            self.arrows[redo].setIcon(_icon(name, color, weak))
+            self.openers[redo].setIcon(_icon("open", color, weak))
 
     def refresh(self, locked=None):
         """The steps are different, or nothing can be undone for now."""

@@ -1118,7 +1118,7 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     assert not update(fine) and window.puzzle.toolTip() == wrap("Plugins")
     quiet = window.puzzle.color
     question = update(state_of(2))
-    assert question.isVisible() and question.update_button.isEnabled()
+    assert question.isVisible() and question.update_button.isEnabled() and question.close_button.text() == "Not now"
     card = question.cards[0]
     assert [card.name.text(), card.version.text(), card.status.text(), card.tick.text()] == [
         "X", "Version 1", "Version 2 available", "Update to version 2"]
@@ -1135,6 +1135,7 @@ def test_newer_sources_are_only_used_after_a_yes(window, update):
     assert update(fine, action=question.update_button.click) is question
     assert file.read_bytes() == made(3, "X") and window.lookup.sources["X"].version == 3
     assert not question.update_button.isEnabled() and window.puzzle.color == quiet
+    assert question.close_button.text() == "Close"
     question.reject()
     text = window.log.toPlainText()
     assert "Updated the lookup source X to version 3" in text and "only for the debug" not in text

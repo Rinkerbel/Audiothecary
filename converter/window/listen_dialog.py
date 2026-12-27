@@ -4,10 +4,11 @@ import math
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
@@ -480,6 +481,7 @@ class ListenDialog(QDialog):
     FOR_ONE = True              # whether it is about one book, that somebody can listen to
     HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
+    insisted = None             # the size that it last asked for again
 
     def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=()):
         super().__init__(parent)
@@ -1173,7 +1175,8 @@ class ListenDialog(QDialog):
     def _switch_more(self):
         self.shows_more = not self.shows_more
         _save("more", "yes" if self.shows_more else "")
-        self._show_more()
+        with self._one_size():
+            self._show_more()
 
     def _show_more(self):
         """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
@@ -1211,6 +1214,47 @@ class ListenDialog(QDialog):
         else:
             layout.setSizeConstraint(QLayout.SetFixedSize)
 
+    def setVisible(self, visible):
+        """Some texts only know how high they are once the window is shown. It has to open in its final size, because on
+        Wayland the desktop can still confirm the first size after the window has grown, and then everything is squashed."""
+        if visible and not self.isVisible():
+            for part in reversed((self, *self.findChildren(QWidget))):      # what is inside comes first
+                part.ensurePolished()
+                part.updateGeometry()
+            for layout in reversed(self.findChildren(QLayout)):
+                layout.invalidate()
+            self.layout().activate()
+        super().setVisible(visible)
+
+    def resizeEvent(self, event):
+        """The same can happen when the window grows or shrinks with its settings. It asks once for every size, because a
+        desktop that puts windows beside each other may insist on its own."""
+        super().resizeEvent(event)
+        wanted = self.layout().totalSizeHint()
+        if self.layout().sizeConstraint() != QLayout.SetFixedSize or event.size() == wanted:
+            self.insisted = None
+        elif self.insisted != wanted:
+            self.insisted = wanted
+            QTimer.singleShot(0, self, self._insist)
+
+    def _insist(self):
+        if self.insisted and self.layout().sizeConstraint() == QLayout.SetFixedSize:
+            self.resize(self.layout().totalSizeHint())
+
+    @contextmanager
+    def _one_size(self):
+        """What is shown and hidden in here changes the size of the window once, and not again with every row."""
+        layout = self.layout()
+        if not layout.isEnabled():      # inside of another one
+            yield
+            return
+        layout.setEnabled(False)
+        try:
+            yield
+        finally:
+            layout.setEnabled(True)
+            layout.activate()
+
     def _refresh_own_ears(self):
         """There is nothing to choose for them."""
         for field in self.form.rows:
@@ -1226,9 +1270,10 @@ class ListenDialog(QDialog):
         self.refreshed.emit()
 
     def _refresh(self):
-        if self.by_ear:
-            self._refresh_own_ears()
-            return
+        with self._one_size():
+            self._refresh_own_ears() if self.by_ear else self._refresh_settings()
+
+    def _refresh_settings(self):
         self.about.show()
         self.form.show_row(self.where, True)
         self.form.show_row(self.more, True)
