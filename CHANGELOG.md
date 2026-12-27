@@ -48,7 +48,8 @@
   German, Dutch, French and Spanish. All books are read together, so a writer that one name is sure of is found in the
   others too, and if most names have the writer in front or behind, the others are read the same way. A part of a name
   that could be two things is left out instead of guessed, and a double click selects it whole, so that you can say what
-  it is.
+  it is. Collections with folders such as (Writer)/Series/Volume 04 {Reader} are read too, with several readers,
+  and "SoT 03" in the folder "Sword of Truth" gets the series in full.
 
 ### 🔧 Smaller changes
 
