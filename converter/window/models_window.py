@@ -344,11 +344,15 @@ class ModelsWindow(QDialog):
         layout.addLayout(bottom)
         listener.refreshed.connect(self.refresh)
         self.refresh()
-        self.resize(980, self.sizeHint().height())
+        # With a wide font, the texts of a row would overlap in that. The right side grows along.
+        needed = max([450, *(row.minimumSizeHint().width() for row in self.rows)])
+        left_side.setMinimumWidth(needed)
+        width = 980 * needed // 450
+        self.resize(width, self.sizeHint().height())
         layout.activate()           # which says how wide the texts are
         self._keep_room()
         # The height that a layout wants does not count texts that need more lines, and then the rows would get too little.
-        self.resize(980, max(self.sizeHint().height(), layout.totalHeightForWidth(980)))
+        self.resize(width, max(self.sizeHint().height(), layout.totalHeightForWidth(width)))
         if self.shelf.never_complete:
             self._download(None)
 

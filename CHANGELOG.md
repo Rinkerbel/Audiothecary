@@ -184,6 +184,8 @@
 - After **Update selected** in the window with the lookup sources, the button beside it says **Close** and no longer
   **Not now**.
   ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
+- **Speech models** is wider with a wide font, as some Linux systems have. The texts beside a model were on top of each other
+  there, and the time was cut off.
 
 ## 1.7
 
