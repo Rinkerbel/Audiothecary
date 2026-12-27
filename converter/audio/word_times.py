@@ -18,6 +18,7 @@ RATE = 16000
 FRAME = 80                      # samples: 5 ms
 STEP = 2                        # frames between two places where a word may begin
 SLOTS = (-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16)       # frames around a place: the sound is averaged between each two
+STRETCH = 24                    # frames that a quiet stretch takes at least: 0.12 s
 EDGE = 12                       # frames at the end of a quiet stretch where a word may begin, because many begin softly
 BEFORE_END = 120                # frames before the end of its first part where a word of unknown start may begin
 WORD = 10                       # frames that a word takes at least
@@ -105,11 +106,30 @@ def _quiet(samples, count):
         if n < many and quiet[n]:
             first = n if first is None else first
         elif first is not None:
-            if n - first >= 12:
+            if 2 * (n - first) >= STRETCH:
                 long[first:n] = [True] * (n - first)
             first = None
     rest = [False] * (count - 2 * many)
     return [value for value in quiet for _ in (0, 1)] + rest, [value for value in long for _ in (0, 1)] + rest
+
+
+def _without_speech(low, spoken, count):
+    """The same two lists as _quiet gives, with as quiet also every moment in which the speech finder hears nobody. spoken
+    are its (start, end) in seconds. Under music no moment is quiet, but it tells a voice from music."""
+    heard = [False] * count
+    for start, end in spoken:
+        first, after = max(0, round(start * RATE / FRAME)), min(count, round(end * RATE / FRAME))
+        heard[first:after] = [True] * max(0, after - first)
+    low = [quiet or not voice for quiet, voice in zip(low, heard)]
+    long, first = [False] * count, None
+    for n in range(count + 1):
+        if n < count and low[n]:
+            first = n if first is None else first
+        elif first is not None:
+            if n - first >= STRETCH:
+                long[first:n] = [True] * (n - first)
+            first = None
+    return low, long
 
 
 def _stretches(quiet):
@@ -127,10 +147,12 @@ def _stretches(quiet):
 class Sound:
     """What is known of the sound of a piece, for every frame of 5 ms."""
 
-    def __init__(self, samples):
+    def __init__(self, samples, spoken=None):
         self.count = count = len(samples) // FRAME
         self.bands = _bands(samples, count) if count else []
         low, quiet = _quiet(samples, count)
+        if spoken:
+            low, quiet = _without_speech(low, spoken, count)
         self.stretches = _stretches(quiet)
         # The time without the quiet moments, however short. Whoever looks for a word after a pause skips the pause.
         self.speaking = list(accumulate(not value for value in low))
@@ -357,11 +379,19 @@ def line_up(values, frames, stretches, sizes):
     return found
 
 
-def begun(words, about, samples, model):
+def _hears(spoken, words):
+    """Whether the speech finder heard somebody where most of the words are. If not, it took this voice for something else,
+    and where it hears nobody is no pause."""
+    inside = sum(any(start - 0.3 <= end <= after + 0.3 for start, after in spoken) for _, end, _ in words)
+    return inside >= 0.8 * len(words)
+
+
+def begun(words, about, samples, model, spoken=None):
     """The words, as (start, end of the first part, word), with the moment when each really begins. about is what
     expected() wants to know of them, samples the sound of the piece at 16000 a second, and model what whisper.cpp calls
-    the model, or PARAKEET."""
-    sound = Sound(samples)
+    the model, or PARAKEET. spoken is where the speech finder hears somebody in the piece, as (start, end) in seconds, if
+    there is one: with it, the pauses are also found where music plays under the voice."""
+    sound = Sound(samples, spoken if spoken and _hears(spoken, words) else None)
     if not words or not sound.count:
         return list(words)
     expect, frames, values = expected(words, about, model), [], []

@@ -17,14 +17,16 @@ SPOKEN = (0.30, 0.62), (0.70, 1.00), (1.40, 1.75), (1.80, 1.95)
 BEGINS = [start for start, _ in SPOKEN]
 
 
-def voice(hiss=0):
-    """Two seconds: a hum with overtones for every word, that swells in 20 ms, and silence or a hiss around it."""
+def voice(hiss=0, music=0):
+    """Two seconds: a hum with overtones for every word, that swells in 20 ms, and silence, a hiss or music around it.
+    The music is two tones that beat, as loud as music under them."""
     chance, found = random.Random(1), array("h")
     for n in range(2 * word_times.RATE):
         at = n / word_times.RATE
         loud = max((min(1, (at - start) / 0.02, (end - at) / 0.03) for start, end in SPOKEN if start <= at < end), default=0)
         hum = math.sin(n / 9) + 0.5 * math.sin(n / 4.5) + 0.3 * math.sin(n / 2.1)
-        found.append(round(6000 * loud * hum + hiss * chance.uniform(-1, 1)))
+        tune = (math.sin(n / 23) + 0.6 * math.sin(n / 13.7)) * (0.75 + 0.25 * math.sin(at * 31))
+        found.append(round(6000 * loud * hum + hiss * chance.uniform(-1, 1) + music * tune))
     return found
 
 
@@ -122,6 +124,37 @@ def test_a_recording_that_hisses():
     assert [after / 200 for _, after in word_times.Sound(hissing).stretches] == pytest.approx([0.3, 1.4], abs=0.03)
     words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 176), (" Three", 176), (" four", 196)))
     assert starts(word_times.begun(words, about, hissing, "small")) == pytest.approx(BEGINS, abs=0.05)
+
+
+def test_music_under_the_voice():
+    """No moment of it is quiet, so only the speech finder knows where the pause is. Without it, the word after the pause
+    is put where the word before it ends."""
+    music = voice(music=2500)
+    assert not word_times.Sound(music).stretches
+    heard = [(0.28, 1.02), (1.38, 1.97)]
+    assert [after / 200 for _, after in word_times.Sound(music, heard).stretches] == pytest.approx([0.28, 1.38], abs=0.006)
+    pause_in_the_word, no_pause = told((" One", 64), (" two", 100), (".", 102), (" Three", 176), (" four", 196)), told(
+        (" One", 64), (" two", 100), (" three", 176), (" four", 196))
+    for model in WHISPER:
+        words, about = speech._timed_words(pause_in_the_word)
+        assert word_times.begun(words, about, music, model)[2][0] < 1.2
+        for said in pause_in_the_word, no_pause:
+            words, about = speech._timed_words(said)
+            found = word_times.begun(words, about, music, model, heard)
+            assert found[2][0] == pytest.approx(1.4, abs=0.08) and starts(found) == sorted(starts(found)), model
+    (words, about), = speech._timed_tokens(told_by_parakeet(("▁One", 4, 2), ("▁two", 9, 3), (".", 12, 4), ("▁Three", 18, 3),
+                                                            ("▁four", 23, 2)))
+    assert word_times.begun(words, about, music, word_times.PARAKEET, heard)[2][0] == pytest.approx(1.4, abs=0.08)
+
+
+def test_a_speech_finder_that_does_not_hear_this_voice():
+    """Where it hears nobody is no pause then: the words would all be put at the few moments that it did hear."""
+    words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 138), (" Three", 176), (" four", 196)))
+    usual = word_times.begun(words, about, VOICE, "small")
+    assert word_times.begun(words, about, VOICE, "small", [(0.0, 0.2)]) == usual
+    assert word_times.begun(words, about, VOICE, "small", []) == usual
+    # In a recording without music it hears the same pauses as the loudness shows.
+    assert word_times.begun(words, about, VOICE, "small", [(0.28, 1.02), (1.38, 1.97)]) == usual
 
 
 def test_the_words_stay_in_order():

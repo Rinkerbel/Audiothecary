@@ -656,6 +656,19 @@ def _wav(samples):
 _FROM_TO = re.compile(r"start = ([\d.]+), end = ([\d.]+)")
 
 
+def _spoken(finder, sound, tools):
+    """[(start, end)] in seconds of where somebody speaks in a sound file, or None if the speech finder cannot say."""
+    program, model = finder
+    try:
+        code, output, _ = _execute([program, "-np", "-t", "1", "-vm", str(model), "-f", str(sound)], tools,
+                                   "Looking for speech", options=IN_BACKGROUND)
+        # It gives hundredths of a second.
+        return None if code else [(float(one) / 100, float(two) / 100)
+                                  for one, two in _FROM_TO.findall(output.decode("utf-8", "replace"))]
+    except (OSError, ValueError):
+        return None
+
+
 def voiceless(book, shelf, tools, progress=lambda share: None, parts=None):
     """The stretches of the book without speech, as pauses in order. None if this computer has no program for that. parts are
     [(from, to)] of the only parts of the book to look at, which do not overlap."""
@@ -772,6 +785,7 @@ class Local:
         self.tells_times = True         # until the program turns out to be too old for that
         self.name = f"{key} {language}"
         self.unfinished = {}            # what was heard since hear() was called, in case it is stopped
+        self.finder, self.finding = shelf.speech_finder(), {}       # finding: for a sound, the answer that is on its way
 
     def hear(self, book, spots, tools, progress=lambda share: None):
         """What was Heard at every spot."""
@@ -783,13 +797,17 @@ class Local:
         return said
 
     def _some(self, book, spots, tools, progress):
-        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
+        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder, \
+                ThreadPoolExecutor(2) as finders:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
             texts = [self._text_of(path) for path in sounds]
             with ThreadPoolExecutor(min(4, processors())) as pool:
                 for path, content in zip(sounds, pool.map(lambda spot: piece(book, spot, tools), spots)):
                     path.write_bytes(content)
+            # Where somebody speaks in every piece, for the moments of the words. That is found while the program listens.
+            self.finding = {path: finders.submit(_spoken, self.finder, path, tools) for path in sounds} \
+                if self.finder and (self.timed or self.model_of.is_parakeet) else {}
             command, times = self._command(spots, sounds)
             options = _options(self.card)
             said = []
@@ -862,13 +880,18 @@ class Local:
         """What was Heard, with what only the messages at the end say. sounds are the files that were listened to."""
         return said
 
+    def _spoken(self, sound):
+        """Where somebody speaks in a sound that the speech finder got, or None without an answer."""
+        return self.finding[sound].result() if sound in self.finding else None
+
     def _heard(self, path):
         text = _said(path)
         try:
             content = path.with_suffix(".json").read_bytes()
             words, about = _timed_words(content)
             if self.timed:
-                words = begun(words, about, _samples(path.with_suffix(".wav")), self.timed)
+                sound = path.with_suffix(".wav")
+                words = begun(words, about, _samples(sound), self.timed, self._spoken(sound))
             heard = Heard.of(text, words)
             if not self.language:
                 heard.language = json.loads(content.decode("latin-1")).get("result", {}).get("language", "")
@@ -955,7 +978,7 @@ class Parakeet(Local):
         if len(timed) != len(said):
             return said
         try:
-            return [Heard.of(text, begun(words, about, _samples(sound), TIMED_PARAKEET))
+            return [Heard.of(text, begun(words, about, _samples(sound), TIMED_PARAKEET, self._spoken(sound)))
                     for text, (words, about), sound in zip(said, timed, sounds)]
         except (OSError, wave.Error):
             return [Heard.of(text, words) for text, (words, _) in zip(said, timed)]

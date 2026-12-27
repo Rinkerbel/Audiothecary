@@ -517,6 +517,35 @@ if "-dtw" in given:
 
 
 @needs_scripts
+def test_local_asks_where_somebody_speaks(tmp_path, fake, monkeypatch):
+    """With what finds speech on the shelf, the moments of the words are worked out with its answer for each piece."""
+    program = tmp_path / "bin" / "whisper-cli"
+    first, rest = program.read_text().split("given = sys.argv[1:]\n")
+    given = told((" Chapter", 60), (" One", 90)).decode()
+    program.write_text(first + f"""given = sys.argv[1:]
+if "-vm" in given:
+    if "broken" in open(given[given.index("-vm") + 1]).read():
+        sys.exit("error: failed to detect speech")
+    print("Speech segment 0: start = 30.00, end = 100.00")
+    sys.exit(0)
+""" + rest + f"""
+for target in targets:
+    open(target + ".json", "w").write({given!r})
+""")
+    seen = []
+    monkeypatch.setattr(speech, "begun", lambda words, about, samples, model, spoken=None: seen.append(spoken) or words)
+    book = recording(tmp_path / "a.wav", [20])
+    speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    assert seen == [None]                   # nothing on the shelf finds speech
+    (fake.folder / speech._SILERO).write_text("model")
+    said = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0), Spot(5, 5)], TOOLS)
+    assert seen[1:] == [[(0.3, 1.0)], [(0.3, 1.0)]] and [word for *_, word in said[1].words] == ["Chapter", "One"]
+    (fake.folder / speech._SILERO).write_text("broken")
+    said, = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    assert seen[3:] == [None] and [word for *_, word in said.words] == ["Chapter", "One"]      # it goes on without
+
+
+@needs_scripts
 def test_an_old_program_that_tells_no_times(tmp_path, fake):
     program = tmp_path / "bin" / "whisper-cli"
     first, rest = program.read_text().split("given = sys.argv[1:]\n")
