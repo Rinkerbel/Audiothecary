@@ -264,7 +264,7 @@ _SPEED = r"\d{2,3}\s*k(?:b(?:ps|it|/s)?)?"
 _SAID = (r"(?:un)?abridged|audio ?books?|ungekürzte?(?: (?:lesung|ausgabe|fassung))?|hörbuch|luisterboek|onverkort|"
          r"livre audio|audiolibro")
 _NOISE = re.compile(rf"(?:{_SAID}|complete|retail|light novel|librivox|opus|{_FORMAT}|{_SPEED}|"
-                    r"version \d{1,2}|dramati[cs]ed|dramatic reading|"
+                    r"(?:version|ver\.?|vers[aã]o|versi[oó]n) \d{1,2}|dramati[cs]ed|dramatic reading|"
                     r"\d{2}(?:\.\d)?\s*khz|mono|stereo|chapterized|chaptered|vbr|cbr)"
                     rf"(?:[\s,+&_-]+(?:{_SAID}|{_FORMAT}|opus|{_SPEED}|mono|stereo|vbr|cbr))*", re.IGNORECASE)
 # The same at the end of a name without brackets. A format only in capitals, so that not every title that ends in a word
@@ -279,6 +279,9 @@ _NARRATOR = re.compile(r"(?:narrat(?:ed|or)|read(?:er)?|performed|sprecher|voorl
 # Names that are about a file and not about a book, and those of one of several files or discs.
 _NO_NAME = re.compile(r"audio ?books?|audio(?: ?(?:file|track))?|book|output|full|track|file|title|album|unknown|untitled|"
                       rf"{_FORMAT}", re.IGNORECASE)
+# What stands where the writer would, for a book of many or of nobody that is known.
+_NOBODY = re.compile(r"various(?: authors| artists)?|anonymous|anon\.?|unknown(?: author)?|verschiedene|diverse|unbekannt|"
+                     r"anoniem|onbekend|varios|an[oó]nimo|divers|anonyme", re.IGNORECASE)
 _NUMBER_ONLY = re.compile(r"(?:audio ?(?:books?|file|track)?|track|file|chapter|kapitel|hoofdstuk|chapitre|cap[ií]tulo|"
                           r"piste|pista|cd|dis[ck]|side|part|pt|teil)?"
                           r"[\s._#-]*\d{1,3}", re.IGNORECASE)
@@ -296,8 +299,13 @@ _SHELF = frozenset("""audio audiobook audiobooks book books ebooks hörbuch hör
     favorites series standalone standalones""".split())
 
 
+_CAMEL = re.compile(r"[^\W\d_A-Z][A-Z].*[^\W\d_A-Z][A-Z]")     # words without spaces, each with a capital: twice or more
+
+
 def _spaced(text):
     """(the name with spaces, whether it had none): Some.One.-.The.Tale.2001.MP3-ABC and Some_One-The_Tale."""
+    if " " not in text and _CAMEL.search(text):       # TheLongTale2_librivox
+        text = re.sub(r"(?<=[^\W\d_A-Z])(?=[A-Z])|(?<=[^\W\d_])(?=\d)", " ", text)
     if " " in text:
         return text, False
     if "_" in text:
@@ -368,7 +376,7 @@ def _series_in(text):
 
 def _one_person(name):
     words = name.split()
-    if not 2 <= len(words) <= 5 or re.search(r"\d|'s\b|’s\b", name) or words[0].casefold() in ARTICLES:
+    if not 2 <= len(words) <= 5 or re.search(r"\d|'s\b|’s\b|[:;!?]", name) or words[0].casefold() in ARTICLES:
         return 0
     plain = [word.strip(".,").casefold() for word in words]
     names = [word for word, bare in zip(words, plain) if not (word.islower() and bare in INSIDE_A_NAME)]
@@ -487,6 +495,9 @@ def _is_shelf(text):
     return all(word in _SHELF for word in re.findall(r"[^\W\d_]+", text.casefold()))
 
 
+BY = 2      # where the writer is in "The Tale by Some Writer", next to 0 and 1 for the first and the second of two parts
+
+
 @dataclass
 class _Piece:
     """One of the parts of a name between dashes."""
@@ -503,6 +514,7 @@ class _Level:
     found: dict = field(default_factory=dict)
     pieces: list = field(default_factory=list)
     behind: str = ""        # "Part 2", which goes behind the title
+    writer_at: int = -1     # of two parts, the one that surely is who wrote it: 0 or 1. BY for "The Tale by Some Writer".
 
     @property
     def names(self):
@@ -554,7 +566,7 @@ def _without_brackets(piece, found, who):
                 found.setdefault("part", both[1])
             elif (number := _PART.fullmatch(inside)) and number[1]:
                 found.setdefault("part", number[2])
-            elif both := _SERIES.fullmatch(inside):
+            elif (both := _SERIES.fullmatch(inside)) and not _ONE_HALF.fullmatch(inside):       # not "(Part 2)"
                 found.setdefault("series", _tidy(both[1]))
                 found.setdefault("part", both[2])
             elif who.series(inside):
@@ -586,7 +598,7 @@ def _read_level(text, who, in_order=False):
     if spaced and (match := re.fullmatch(rf"(.+\w)\s+({_YEAR})", text)):       # the year behind such a name is when it came out
         text = match[1]
         level.found.setdefault("DATE", match[2])
-    for piece in filter(None, re.split(r"\s+[-–—]\s+", text)):
+    for piece in filter(None, re.split(r"\s+[-–—]\s+(?![^()]*\))", text)):         # not at a dash inside brackets
         piece = re.sub(r"^[(\[]([^()\[\]]+)[)\]]$", r"\1", piece.strip()).strip()
         if _ONE_FILE.fullmatch(piece):
             continue
@@ -629,11 +641,11 @@ def _read_level(text, who, in_order=False):
     return level
 
 
-def _settle(level, who, author="", series="", title="", shared=()):
+def _settle(level, who, author="", series="", title="", shared=(), order=-1):
     """Says what each part of a name is, and puts it into level.found.
 
     author and series are what the folders above say, title is the part that another level of the path has too, and shared
-    are the parts that other books have as well.
+    are the parts that other books have as well. order is where the other books have who wrote them, of two parts: 0 or 1.
     """
     found, pieces = level.found, level.pieces
 
@@ -683,6 +695,10 @@ def _settle(level, who, author="", series="", title="", shared=()):
             elif who(last.text) < 3 and not like(last.text, author):
                 last.kind = ""
     texts = [piece for piece in pieces if piece.kind == "text"]
+    for piece in texts:
+        if _NOBODY.fullmatch(piece.text) and len(texts) > 1:
+            piece.kind = ""             # Various - Tales
+    texts = [piece for piece in texts if piece.kind == "text"]
     for piece in texts:
         # A series that is known. Often its first book is called the same, so it is only the series if the name has
         # another title, or a number behind it, and says nothing else about a series.
@@ -735,6 +751,8 @@ def _settle(level, who, author="", series="", title="", shared=()):
             if behind and (like(only.text, author) or who(only.text) >= 2
                            or (who(only.text) or " " not in only.text) and _OWN_VOLUME.search(named[0].text)):
                 writer, name = only.text, named[0].text         # Some Writer - Tales, Vol. 3
+            elif named and not behind and (like(only.text, author) or who(only.text) >= 2 or order == 1 and who(only.text)):
+                writer, name = only.text, named[0].text         # Tales, Vol. 3 - Some Writer
             elif only.series and "part" in found and not like(only.part, found["part"]):
                 name = only.series              # the number at the end is that of a file: Book 2 - The Tale 01
             else:
@@ -777,12 +795,24 @@ def _settle(level, who, author="", series="", title="", shared=()):
                     name, writer = other.text, one.text if first or other.series else None
                 else:
                     name, writer = one.text, other.text if second else None
-            elif first >= 2 > second or first and first >= second:
-                writer, name = one.text, other.text         # most names begin with who wrote it
+            elif first >= 2 > second or second >= 2 > first:
+                # Only one of them has a first name or initials.
+                level.writer_at = int(second > first)
+                writer, name = (other.text, one.text) if second > first else (one.text, other.text)
+                if first > second and other.series and other.part.startswith("0") and "part" not in found:
+                    split(other)
+            elif order in (0, 1) and (who(texts[order].text) or " " not in texts[order].text):
+                # Both could be a person, or neither is one for sure. The names next to this one are made in the same way.
+                writer, name = texts[order].text, texts[1 - order].text
+            elif first > second:            # it only could be a person, and the other could not
+                writer, name = one.text, other.text
                 if other.series and other.part.startswith("0") and "part" not in found:
                     split(other)
-            elif second:
+            elif second > first:
                 name, writer = one.text, other.text
+            elif first or second or " " not in one.text + other.text:
+                # Both could be a person, as in "Jane Eyre - Charlotte Brontë", or both are one word.
+                name = f"{one.text} - {other.text}"
             elif " " not in one.text:
                 # One word in front is a writer with one name or the series. It is left out, unless the series is known.
                 name, writer = other.text, one.text if "series" in found else None
@@ -794,17 +824,22 @@ def _settle(level, who, author="", series="", title="", shared=()):
             first, last = texts[0], texts[-1]
             if like(first.text, author) or who(first.text) or " " not in first.text and len(texts) == 3 and not author:
                 writer, texts = first.text, texts[1:]
-                if len(texts) == 2 and "series" not in found and not _SUBTITLE.fullmatch(last.text):
-                    # Some Writer - Tales - The Tale
+                if len(texts) == 2 and "series" not in found and _simple(texts[0].text) in shared:
+                    # Some Writer - Tales - The Tale, if other books have Tales there too. If not, it is as often a title
+                    # with more to it.
                     found["series"] = texts.pop(0).text
             elif like(last.text, author) or who(last.text) >= 2:
                 writer, texts = last.text, texts[:-1]
             name = " - ".join(piece.text for piece in texts)
     if name is None and named:
         name = named[0].text        # "Tales, Vol. 3" is the title too
-    if name and not writer and (match := re.fullmatch(r"(.+?) by ([^(),]+?)\s*(,? part \d+)?", name, re.IGNORECASE)) \
-            and who(match[2]):
+    # "The Tale by Some Writer". A writer with one name, or one that does not look like a person, counts if other books next
+    # to this one are named like that.
+    if name and not writer and (match := re.fullmatch(r"(.+?) by ([^()]+?)\s*(,? part \d+)?", name, re.IGNORECASE)) \
+            and (who(match[2]) or order == BY and re.fullmatch(r"(?:[^\W\d_a-z][\w.'’-]*,?\s*|(?:de|van|von|der|la|le|du|of|the)\s+){1,6}", match[2] + " ")):
         name, writer = match[1] + (match[3] or ""), match[2]
+        if who(match[2]) >= 2:
+            level.writer_at = BY
     if writer:
         found.setdefault("author", writer)
     if name:
@@ -813,6 +848,8 @@ def _settle(level, who, author="", series="", title="", shared=()):
 
 def _folder_name(text, who):
     """What the name of a folder above a book says: without its marks, "S01 " and "(Some Reader)"."""
+    if _LIBRIVOX.search(text):          # the book once more, in short
+        return ""
     text = re.sub(r"^S\d{1,2}\s+(?=\S)", "", take_marks(text, {}), flags=re.IGNORECASE)
     if (match := re.fullmatch(r"(.+?)\s*\(([^()]+)\)", text)) and who(match[2]):
         text = match[1]
@@ -853,19 +890,23 @@ def _from_folders(folders, levels, who):
     return "", "", False
 
 
-def _guess(book, who, shared=frozenset(), in_order=False):
-    """(what the name of a book most likely says, whether who wrote it is beyond doubt, the parts of its name with their place).
+def _guess(book, who, shared=frozenset(), in_order=False, order=-1):
+    """(what the name of a book most likely says, whether who wrote it is beyond doubt, the parts of its name with their place,
+    which of two parts surely is who wrote it or -1).
 
-    who is a _Who. in_order says that a number in front of its name is its part, because the books next to it have one too."""
+    who is a _Who. order is that place in the names of the other books. in_order says that a number in front of its name is
+    its part, because the books next to it have one too."""
     inside = levels(book)
     above = all_levels(book)[:-len(inside)]
     chain, dropped = list(inside), above[-1] if above else ""
-    # A folder from LibriVox has the book, and the files in it are its sections, with short names of their own.
-    while chain and (_says_nothing(chain[-1]) or _LIBRIVOX.search((chain[-2:-1] or [dropped])[0])):
+    # A folder from LibriVox has the book, and the files in it are its sections, with short names of their own. Only the
+    # one file with the whole book has its title in full, as TheLongTale.
+    while chain and (_says_nothing(chain[-1])
+                     or _LIBRIVOX.search((chain[-2:-1] or [dropped])[0]) and not _CAMEL.search(chain[-1])):
         chain.pop()
     if not chain:       # a file called "audiobook" in a folder that was dropped: the folder is the book
         if not dropped or _says_nothing(dropped) or _is_shelf(dropped):
-            return {}, False, set()
+            return {}, False, set(), -1
         chain, dropped = [dropped], ""
     texts, title = [chain.pop()], ""
     own = [_read_level(texts[0], who, in_order)]
@@ -898,7 +939,7 @@ def _guess(book, who, shared=frozenset(), in_order=False):
         author = dropped
     found = {}
     for level in own:
-        _settle(level, who, author, series, title, shared)
+        _settle(level, who, author, series, title, shared, order)
         for name, text in level.found.items():
             if name == "title" and found.get("title", "").islower() and not text.islower():
                 found["title"] = text
@@ -908,7 +949,7 @@ def _guess(book, who, shared=frozenset(), in_order=False):
         found.setdefault("author", author)
     if series and _simple(series) != _simple(found.get("author", "")):
         found.setdefault("series", series)
-    return _checked(found), sure, {(_simple(text), place) for place, text in enumerate(own[0].names)}
+    return _checked(found), sure, {(_simple(text), place) for place, text in enumerate(own[0].names)}, own[0].writer_at
 
 
 def _same_title(one, other, who):
@@ -961,15 +1002,19 @@ def guess_all(books, people=(), series=()):
     of the others, a part that several names have is not the title, and numbers in front of several names are their parts."""
     who, numbered = _Who(_keys(people, True), _keys(series)), _numbered(books)
     first = [_guess(book, who, in_order=id(book) in numbered) for book in books]
-    sure_of = _keys(found["author"] for found, sure, _ in first if sure and found.get("author")) - who.people.keys
+    sure_of = _keys(found["author"] for found, sure, *_ in first if sure and found.get("author")) - who.people.keys
+    # People name their books in one way. If the writer is surely in the same place of several names, and nearly never in
+    # the other, it is there too in the names that do not say.
+    places = Counter(place for *_, place in first if place >= 0)
+    order = next((place for place, count in places.items() if count > 1 and count >= 0.8 * sum(places.values())), -1)
     # Who wrote the books or their series is in the same place of every name. What is here in front and there behind is
     # the same title, of a book that is there twice.
-    counts = Counter(text for _, _, texts in first for text in texts)
-    places = Counter(text for text, _ in counts)
-    shared = {text for (text, _), count in counts.items() if count > 1 and places[text] == 1}
-    if not sure_of and not shared:
-        return [found for found, _, _ in first]
-    return [_guess(book, who.knowing(sure_of), shared, id(book) in numbered)[0] for book in books]
+    counts = Counter(text for _, _, texts, _ in first for text in texts)
+    spread = Counter(text for text, _ in counts)
+    shared = {text for (text, _), count in counts.items() if count > 1 and spread[text] == 1}
+    if not sure_of and not shared and order < 0:
+        return [found for found, *_ in first]
+    return [_guess(book, who.knowing(sure_of), shared, id(book) in numbered, order)[0] for book in books]
 
 
 def _checked(found):

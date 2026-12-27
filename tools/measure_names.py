@@ -86,7 +86,8 @@ BOOKS = [("Maren Holt", "The Harbour Lanterns", "1", "Low Water", "1994", "Josef
          ("Penny Marsh", "Penny Marsh Investigates", "7", "Ash-Wednesday", "2014", "Tom Okoye"),
          ("Hanne Sørensen", "Tidewater", "21", "The Long Way Home, Again", "2023", "Maren Holt")]
 
-# The name, with / between folders and the dropped folder before " > ". After " :: ", what the title is read as, if not {t}.
+# The name, with / between folders and the dropped folder before " > ". After " :: ", what the title is read as, if not {t},
+# with " | " between two that are both right. " ?series" at the end: the series may stay empty.
 # With _ in front, the name has underscores for its spaces.
 WITH_SERIES = """
 Library > {a}/{s}/Vol {p} - {y} - {t} {{{n}}}/{t}
@@ -122,7 +123,7 @@ Media > {s}/{p} - {t}/{t}
 {a} - {t} ({s} #{p})
 {a} - {t} [{s} {p}]
 {a} - {t} - {s} Book {p}
-{a} - {s} - {t}
+{a} - {s} - {t} :: {t} | {s} - {t} ?series
 {s} {pp} - {t}
 {s} - {pp} - {t}
 {s} Book {p} - {t}
@@ -205,13 +206,16 @@ def made():
     for ways in (WITH_SERIES, ALONE):
         for way in filter(None, map(str.strip, ways.splitlines())):
             way, _, title = way.partition(" :: ")
+            title, unsure, _ = title.partition(" ?series")
             for number, (author, series, part, name, year, narrator) in enumerate(BOOKS):
                 values = {"a": author, "s": series, "p": part, "pp": part.zfill(4 if "." in part else 2), "t": name, "y": year,
                           "n": narrator, "id": f"B0{number}XKQ2M7R", "isbn": f"97812345678{number}7"}
                 used = {PLACES[place] for place in re.findall(r"\{(\w+)\}", way.replace("{{", "").replace("}}", ""))}
                 wanted = {field: ([values[place]], False) for place, field in PLACES.items() if field in used}
                 if title:
-                    wanted["title"] = [title.format(**values)], False
+                    wanted["title"] = [one.format(**values) for one in title.split(" | ")], False
+                if unsure:
+                    wanted["series"] = wanted["series"][0], True
                 name = way.format(**values)
                 found.append((name[1:].replace(" ", "_") if way.startswith("_") else name, wanted))
     return found

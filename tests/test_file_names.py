@@ -79,6 +79,33 @@ def test_numbers_in_front_of_several_names_are_their_parts():
     assert name_parser.guess_all(books[2:]) == [{"title": "12 Rules of Salt"}]
 
 
+def test_two_parts_that_both_could_be_a_person_go_by_the_other_names():
+    def read(*names):
+        return name_parser.guess_all([named(name) for name in names])
+    # Alone, nothing says which of the two wrote the other, so it stays one title.
+    assert read("Edwin Marlow - Josef Lind") == [{"title": "Edwin Marlow - Josef Lind"}]
+    assert read("Thaw by Zorath") == [{"title": "Thaw by Zorath"}]
+    behind = read("Sister Hazel - Anna Holt", "Edwin Marlow - Josef Lind", "Low Water - Peter Lind", "Thaw - Zorath")
+    assert behind[1] == {"author": "Josef Lind", "title": "Edwin Marlow"}
+    assert behind[3] == {"author": "Zorath", "title": "Thaw"}
+    in_front = read("Anna Holt - Sister Hazel", "Josef Lind - Edwin Marlow", "Peter Lind - Low Water", "Zorath - Thaw")
+    assert in_front[1] == {"author": "Josef Lind", "title": "Edwin Marlow"}
+    assert in_front[3] == {"author": "Zorath", "title": "Thaw"}
+    # One name each way says nothing.
+    assert read("Anna Holt - Sister Hazel", "Low Water - Peter Lind", "Edwin Marlow - Josef Lind")[2] == {
+        "title": "Edwin Marlow - Josef Lind"}
+    assert read("Sister Hazel by Anna Holt", "Low Water by Peter Lind", "Thaw by Zorath")[2] == {"author": "Zorath", "title": "Thaw"}
+    with_number = read("The Tide Ledger, Volume 2 - Wren Marsh", "Low Water - Anna Holt", "Salt Line - Peter Lind")
+    assert with_number[0] == {"series": "The Tide Ledger", "part": "2", "author": "Wren Marsh", "title": "The Tide Ledger, Volume 2"}
+
+
+def test_a_series_without_a_number_needs_other_books_that_have_it():
+    assert name_parser.guess(named("Anna Holt - Tidewater - Nine Bells")) == {"author": "Anna Holt", "title": "Tidewater - Nine Bells"}
+    read = name_parser.guess_all([named("Anna Holt - Tidewater - Nine Bells"), named("Anna Holt - Tidewater - Salt Line")])
+    assert read == [{"author": "Anna Holt", "series": "Tidewater", "title": "Nine Bells"},
+                    {"author": "Anna Holt", "series": "Tidewater", "title": "Salt Line"}]
+
+
 def test_the_window_reads_the_books_together(window):
     books = [named(name, "Stories") for name in ("1 Low Water", "2 The Tide Ledger", "12 Rules of Salt")]
     assert fill.guessed(books)[id(books[2])]["part"] == "12"
