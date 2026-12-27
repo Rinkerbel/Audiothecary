@@ -17,7 +17,7 @@ _DOMAIN = r"recordings? (?:is|are) in the public domain\b"
 _STATEMENT = re.compile(
     rf"(?:\b(?:this|these|all|it|for (?:more|further) information|diese[rs]?|alle|dit|deze|cette|tou[ts]e?s?|esta|todas|questa|tutte)\b[^.!?;…{SILENT}]{{0,70}}?)?"
     rf"(?:{_LIBRIVOX}(?:\W{{1,3}}{_DOMAIN}|[^.!?;…{SILENT}]{{0,40}}?\bpublic domain\b|[^.!?;…{SILENT}]*)|{_DOMAIN}|"
-    r"\b(?:is|are) (?:in )?the public domain\b)", re.IGNORECASE)
+    r"\b(?:is|are|in|to) (?:in )?the public domain\b)", re.IGNORECASE)
 _READ_BY = re.compile(rf"(?:this )?(?:recording|recorded|read|narrated|translated)(?: for you)? by\b[^.!?;…{SILENT}]*", re.IGNORECASE)
 _LINK = re.compile(r"\s*(?:of|from|von|aus|van|uit|de|du|di|del|della)\s+(?=\w)", re.IGNORECASE)
 _BY = r"[\s,]*\b(?:by|von|door|van|par|de|di|por)\s+"
@@ -111,7 +111,9 @@ class Introductions:
         if about or _LINK.match(first):         # "of" a book that is not known by this title
             first = first[about or re.match(rf"[^{_STOP[1:-1]}]*", first).end():]
         title = first.strip(_SIGNS)
-        if not title or self._begins_with(title, self.titles, ALIKE) == len(title):
+        # A model can leave out "by" between the book and its author.
+        of_book = title[self._begins_with(title, self.titles, ALIKE):].strip(_SIGNS)
+        if not title or not of_book or len(of_book) < len(title) and self._begins_with(of_book, self.authors, AUTHOR_ALIKE) == len(of_book):
             return " " + rest, True
         # The title comes first. It ends where the sentence about the recording begins, also without a full stop. If there is more
         # than one sentence before it, the story has begun already.

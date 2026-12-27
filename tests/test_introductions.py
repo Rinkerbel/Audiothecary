@@ -45,6 +45,9 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     ("XVI. THE HARBOUR\nThen he went", "Chapter 16: THE HARBOUR"),
     ("Chapter 2 of The Old Lighthouse by Louise Carter. This is the public domain. CHAPTER ‖", "Chapter 2"),
     ("Chapter 13 A Highly Made-up History CHAPTER ‖ Then", "Chapter 13: A Highly Made-up History"),
+    # What a model left out of it.
+    ("CHAPTER XI. THE OLD LIGHTHOUSE Louise Carter. This LibriVox recording is in the public XI. A New Lamp ‖ Then he", "Chapter 11: A New Lamp"),
+    ("Chapter 7 of The Old Lighthouse to the public domain. Recording by Ann Smith. The Harbour. Then he went", "Chapter 7: The Harbour"),
     # The title can also come before the sentence about the recording.
     (f"Chapter 3, The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
     (f"Chapter 3. The Sleepy Harbour by Louise Carter {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
