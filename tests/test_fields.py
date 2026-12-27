@@ -15,7 +15,9 @@ from converter.books import history
 from converter.books.edits import EditStore
 from converter.books.fields import default_columns, default_fields
 from converter.online import lookup
+from converter.window.book_info import DIFFERENT
 from converter.window.dialogs import TagEditor
+from converter.window.series_view import SeriesView
 from converter.window.table import Row
 from converter.window.widgets import NumberBox
 from sources.audnexus import source as AUDNEXUS
@@ -230,6 +232,26 @@ def test_enter_in_the_tag_editor(window, name, key):  # noqa: F811
         if editor.isVisible():
             QTest.keyClick(editor, key)
         assert not editor.isVisible() and all(book.get(name) == "2020" for book in books)
+
+
+def test_a_language_is_shown_by_its_name(window):  # noqa: F811
+    """The book keeps the code, and that is what can be edited."""
+    books = [make_book(title="a", LANGUAGE="eng"), make_book(title="b", LANGUAGE="English"), make_book(title="c", LANGUAGE="ger")]
+    for book in books:
+        window.model.add(Row(book))
+    rows = window.model.rows
+    column = [each.name for each in window.model.fields].index("LANGUAGE")
+    cells = [window.model.index(number, column) for number in range(3)]
+    assert [cell.data() for cell in cells] == ["English", "English", "German"]
+    assert cells[0].data(Qt.EditRole) == "eng" and "English" in cells[0].data(Qt.ToolTipRole)
+    assert [SeriesView.detail(window.model.columns[column], row) for row in rows] == ["English", "English", "German"]
+    order = window.model.columns[column].sort
+    assert order(rows[0]) == order(rows[1]) < order(rows[2])
+    window.info.show_rows(rows[:2])
+    assert window.info.values["Language"].full == "English"
+    window.info.show_rows(rows)
+    assert window.info.values["Language"].full == DIFFERENT
+    assert books[0].get("LANGUAGE") == "eng"
 
 
 def test_clear_and_enter_for_several_books(window):  # noqa: F811

@@ -1073,10 +1073,11 @@ class ListenDialog(QDialog):
         window.test_and_close()
         window.exec()
 
-    def _memory_fact(self, *models):
-        """What the largest of these models uses of the memory of the card, or of the computer."""
+    def _memory_fact(self, *models, guess=None):
+        """What the largest of these models uses of the memory of the card, or of the computer. guess is how much there is,
+        as long as that is not known."""
         needs = max((model.graphics if self.card else model.memory for model in models if model), default=0) << 20
-        there, name = self.rooms.get(self.card), "Graphics memory" if self.card and not self.card.built_in else "Memory"
+        there, name = self.rooms.get(self.card, guess), "Graphics memory" if self.card and not self.card.built_in else "Memory"
         where = self.card.name if self.card else "The processor is busy during that time"
         if not needs:
             return Fact("memory", name, "Not known", detail=where)
@@ -1253,12 +1254,7 @@ class ListenDialog(QDialog):
         """Some texts only know how high they are once the window is shown. It has to open in its final size, because on
         Wayland the desktop can still confirm the first size after the window has grown, and then everything is squashed."""
         if visible and not self.isVisible():
-            for part in reversed((self, *self.findChildren(QWidget))):      # what is inside comes first
-                part.ensurePolished()
-                part.updateGeometry()
-            for layout in reversed(self.findChildren(QLayout)):
-                layout.invalidate()
-            self.layout().activate()
+            widgets.settle(self)
         super().setVisible(visible)
 
     def resizeEvent(self, event):

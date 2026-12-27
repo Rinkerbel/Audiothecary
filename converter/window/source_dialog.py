@@ -121,6 +121,9 @@ class OptionsDialog(QDialog):
         line.addWidget(look)
         line.addWidget(self.back)
         form.addRow("Updates from:", line)
+        self.place = QLabel(textFormat=Qt.PlainText, textInteractionFlags=Qt.TextSelectableByMouse)
+        self.place.setForegroundRole(QPalette.PlaceholderText)
+        form.addRow("", self.place)
         form.addRow(QLabel("The file at this address is a small program that the app runs after you take the update, so "
                            "only use one that you trust.", wordWrap=True))
         form.addRow("File:", QLabel(state.file, textInteractionFlags=Qt.TextSelectableByMouse))
@@ -128,7 +131,9 @@ class OptionsDialog(QDialog):
 
     def _address_changed(self):
         text = self.updates.text().strip()
-        self.look.setEnabled(sites.place(text).page.startswith("https://"))
+        place = sites.place(text)
+        self.place.setText(place.label if place.origin.startswith(tuple(f"{name}: " for name in sites.NAMES)) else "")
+        self.look.setEnabled(place.page.startswith("https://"))
         self.back.setEnabled(text != self.usual)
 
     def values(self):

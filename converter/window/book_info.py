@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import durations
-from converter.books.fields import as_shown
+from converter.books.fields import as_listed, as_shown
 from converter.books.sizes import size_text
 from converter.window import widgets
 from converter.window.look import ChapterStrip, icon_label
@@ -779,7 +779,7 @@ class BookInfo(QGroupBox):
         known = all(row.new_size for row in rows)
         values = {
             "Series": series, "Genre": as_shown("GENRE", tag("GENRE")), "Released": tag("DATE"),
-            "Publisher": tag("PUBLISHER"), "Language": tag("LANGUAGE"),
+            "Publisher": tag("PUBLISHER"), "Language": shared(as_listed("LANGUAGE", book.get("LANGUAGE")) for book in books),
             "Audio": shared(audio_facts(b)[0] for b in books),
             "Sound": shared(audio_facts(b)[1] for b in books),
             "Length": clock(seconds) + (" in total" if len(books) > 1 else ""),

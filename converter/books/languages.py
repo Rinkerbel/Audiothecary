@@ -63,6 +63,15 @@ LANGUAGES = {
 CODES = {name: code for code, names in LANGUAGES.items() for name in [code, *names.split()]}
 
 
+def in_words(text):
+    """The name of the language if this is only its code, such as English for eng and English (US) for en-US."""
+    match = re.fullmatch(r"([a-z]{2,3})(?:[-_]([a-z]{2}))?", text.strip(), re.IGNORECASE)
+    if not match or not (code := CODES.get(match[1].casefold())):
+        return text
+    name = next(name for name in LANGUAGES[code].split() if len(name) > 3).title()     # behind the other codes
+    return f"{name} ({match[2].upper()})" if match[2] else name
+
+
 def language_code(text):
     """The code for the first language in this text, or nothing if it is not known."""
     text = text.casefold().strip()

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from converter.audio import engine
 from converter.audio.engine import (
     Book, OpusSettings, convert, find_books, plan_targets, read_book, update_tags)
-from converter.books.languages import language_code
+from converter.books.languages import LANGUAGES, in_words, language_code
 from converter.books.made import MadeStore
 
 TOOLS = engine.find_tools()
@@ -521,6 +521,17 @@ def test_tags_from_quicktime_keys(tmp_path):
     ("French, English", "fra"), ("Klingon", ""), ("", "")])
 def test_language_codes(text, code):
     assert language_code(text) == code
+
+
+@pytest.mark.parametrize("text, words", [
+    ("eng", "English"), ("EN", "English"), ("en-US", "English (US)"), ("ger", "German"), ("nob", "Norwegian"),
+    ("und", "und"), ("Deutsch", "Deutsch"), ("British English", "British English"), ("", "")])
+def test_language_codes_in_words(text, words):
+    assert in_words(text) == words
+
+
+def test_every_language_has_a_name():
+    assert all(in_words(code).isalpha() and len(in_words(code)) > 3 for code in LANGUAGES)
 
 
 def test_language_of_the_audio(m4b, tmp_path):
