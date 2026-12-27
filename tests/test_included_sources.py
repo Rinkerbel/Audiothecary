@@ -51,10 +51,9 @@ def test_a_new_user_has_five_and_asks_them_together(window, monkeypatch, own_mod
     assert "Open Database License" in window.lookup.sources["RanobeDB"].about
 
 
-def test_who_works_on_the_app_has_all(inside, monkeypatch):
+def test_only_those_in_the_index(inside, monkeypatch):
     inside(one=made(1, "One"))
     assert [path.name for path in source_files.included()] == ["one.py"]
-    assert [path.name for path in source_files.included(everything=True)] == ["extra.py", "one.py"]
     monkeypatch.setattr(source_files, "INCLUDED", Path("not there"))
     assert source_files.included() == []
 

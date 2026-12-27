@@ -767,7 +767,8 @@ class Book:
                                                "LONGDESCRIPTION")).casefold()
         if re.search(r"(?:narrated|read) by:?\s+" + re.escape(author), text):
             return True
-        written = r"(?:\xa9|\(c\)|copyright)\s*(?:\d{4})?\s*(?:by )?"
+        # A translation has the year of the original too, such as "2006; 2010".
+        written = r"(?:\xa9|\(c\)|copyright)\s*(?:\d{4}[\s,;/&\u2013-]*(?:and\s+)?)*(?:by )?"
         return bool(re.search(written + re.escape(narrator), text)
                     and not re.search(written + re.escape(author), text))
 

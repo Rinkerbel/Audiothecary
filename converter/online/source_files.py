@@ -86,13 +86,13 @@ def _read(path):
     return source
 
 
-def included(everything=False):
-    """The files that come with the app. With everything, also the others that are next to its code."""
+def included():
+    """The files that come with the app."""
     try:
         names = json.loads((INCLUDED / INDEX).read_text("utf-8"))
     except (OSError, ValueError):
         return []
-    return sorted(path for path in INCLUDED.glob("*.py") if everything or path.name in names)
+    return sorted(path for path in INCLUDED.glob("*.py") if path.name in names)
 
 
 def newer(folder, others, known, log=lambda text: None):

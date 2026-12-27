@@ -19,8 +19,9 @@
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
-  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are still a download of their own,
-  `lookup-sources.zip`. What you installed before keeps working.
+  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are now in
+  [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources). If you have them already, they keep
+  working. Get their new versions there once, so that the app finds later updates at the new place.
 
 ### ✨ New features
 
@@ -134,12 +135,18 @@
 
 ### 🐛 Fixes
 
+- Finding chapters by listening leaves out what some readers say about the book at every chapter, such as "Chapter 3 of Alice
+  in Wonderland by Lewis Carroll. This LibriVox recording is in the public domain." It ended up in the titles, and the first
+  chapter could be missed because of it. The real title is used, also if it comes after the number is said again.
+- If fewer than three chapters are heard in a book, the app says so, and no longer that no numbers were heard.
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The warning about a swapped author and narrator is no longer missing for books with more than one year in their copyright,
+  such as "©2006; 2010". The button that swaps them now also shows when such a book is among the selected ones.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
