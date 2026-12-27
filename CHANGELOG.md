@@ -46,8 +46,9 @@
 - **Fill in from files** reads many more ways of naming without a pattern: folders such as Author/Series/Book, names
   as shops and other programs write them, with or without the series, its part, the year and who reads it, in English,
   German, Dutch, French and Spanish. All books are read together, so a writer that one name is sure of is found in the
-  others too. A part of a name that could be two things is left out instead of guessed, and a double click selects it
-  whole, so that you can say what it is.
+  others too, and if most names have the writer in front or behind, the others are read the same way. A part of a name
+  that could be two things is left out instead of guessed, and a double click selects it whole, so that you can say what
+  it is.
 
 ### 🔧 Smaller changes
 

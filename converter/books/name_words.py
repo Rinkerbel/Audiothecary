@@ -36,6 +36,25 @@ sophia sophie stefan stella stephan stephanie stephen steve steven stuart susan 
 tatiana ted teresa terry tessa theo theodore theresa thijs thomas tim timothy tina tobias toby todd tom tommy tony
 tracy travis trevor tristan tyler ursula valerie vanessa vera veronica vicky victoria vincent virginia vivian
 vladimir walter warren wayne wendy wesley wilhelm william wolfgang wouter xavier yvonne zachary zoe
+abbie abby abigail abner abram abu ada adah adelaide adele adolf adolphe adolphus agnes agustín alban alec aleksandr
+alexandre alexis algernon alicia allen alphonse amelia anatole andre andré angelina anita arabella archibald arnold
+asa augusta auguste augustin augustus austin barry bartolomé basil bayard benedict benito bernhard bertha bertrand
+blanche bruno camille campbell carlo carroll caspar catharine cesare chester christoph clarence claude clayton
+clemence clement clifford clyde conrad constance cornelia cornelius cyril cyrus dante dion dmitry dolores dora doris
+dudley dwight eddie edmond edmund edna eduard eduardo effie elinor elisabeth ella elliott ellis elmer emerson emile
+emilia emilie emilio emmanuel emmeline emmy emory enid enos enrique erich ernst ethel eugen eugène everett evgeny
+fannie fanny ferdinand flavius florence forrest francis franklin françois frederic frederik fredrick friedrich
+frédéric félix gabriela gabrielle gaius gaston genevieve georg georges georgette georgiana georgios georgy geraldine
+gerard gertrude giacomo gilbert gladys glenn godfrey gottfried grenville guido gustav gustave gustavus gérard hamilton
+harlan harrison hattie hector hedwig helena hendrik henriette herman hermann hester hilda hiram honoré horace horatio
+hubert ida ignatius irving jakob jay jeanette jeanne jeannette jennie jessie joaquim johanna josiah josé joão jules
+juliet julio justus katharine knut leandro leigh leonardo leonid leopold leopoldo leroy leslie lester lev lilian
+lionel lizette lizzie lorenzo louisa lucius ludwig luigi luise luís lyman lyndon lynn mabel mae manfred mara marcellus
+margery marguerite marianne mariano marjorie melvin morgan morris moses muriel ned nellie norman orville osborne oskar
+oswald pauline percival percy pieter prosper publius quintus ramón randolph regina rené reuben ricardo rosa rosamund
+rudolf rufus rutherford santiago sewell sidney stanley stanton susanna sydney talbot theodor thornton théodore
+théophile tomás vance vasily vernon vicente victor viktor wallace walt wei wilbur wilfred wilfrid willard willem
+willis winifred winston winthrop władysław zacharias ángel élisabeth émile étienne
 """.split())
 
 # What comes before a name, and counts like a first name.

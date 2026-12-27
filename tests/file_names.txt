@@ -65,7 +65,7 @@ Plex > Tobias Wren/2011 - A Quiet Kind of Storm/A Quiet Kind of Storm (2011)  =>
 Plex > Tobias Wren/2011 - A Quiet Kind of Storm/  =>  author=Tobias Wren ; title=A Quiet Kind of Storm ; year=2011
 Maren Holt - Low Water (1994) [9781234567897] {128Kbps}  =>  author=Maren Holt ; title=Low Water ; year=1994 ; isbn=9781234567897
 Maren Holt - The Harbour Lanterns 02 - The Tide Ledger (1995) [9781234567903] {64Kbps}  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger ; year=1995 ; isbn=9781234567903
-Maren Holt - The Harbour Lanterns - Low Water (1994) {64Kbps}  =>  author=Maren Holt ; series=The Harbour Lanterns ; title=Low Water ; year=1994
+Maren Holt - The Harbour Lanterns - Low Water (1994) {64Kbps}  =>  author=Maren Holt ; series?=The Harbour Lanterns ; title=Low Water | The Harbour Lanterns - Low Water ; year=1994
 Maren Holt - Low Water (1994) [B01ABCDE2F] {64Kbps}  =>  author=Maren Holt ; title=Low Water ; year=1994 ; asin=B01ABCDE2F
 
 # ---- Readarr, beets, FileBot and other programs that sort a library
@@ -99,7 +99,7 @@ Maren Holt - Salt Road (The Harbour Lanterns, Book 3)  =>  author=Maren Holt ; s
 Maren Holt - Salt Road (The Harbour Lanterns #3)  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
 Maren Holt - Salt Road [The Harbour Lanterns 3]  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
 Maren Holt - Salt Road - The Harbour Lanterns Book 3  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
-Maren Holt - The Harbour Lanterns - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; title=Salt Road
+Maren Holt - The Harbour Lanterns - Salt Road  =>  author=Maren Holt ; series?=The Harbour Lanterns ; title=Salt Road | The Harbour Lanterns - Salt Road
 The Harbour Lanterns 03 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
 The Harbour Lanterns - 03 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
 The Harbour Lanterns Book 3 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
@@ -257,7 +257,7 @@ Maren Holt - De Havenlantaarns 02 - Het Getijdenboek (luisterboek)  =>  author=M
 De Havenlantaarns - Deel 2 - Het Getijdenboek  =>  series=De Havenlantaarns ; part=2 ; title=Het Getijdenboek
 Maren Holt - Laag Water - voorgelezen door Josef Lind  =>  author=Maren Holt ; title=Laag Water ; narrator=Josef Lind
 Maren Holt - Les Lanternes du Port - Tome 1 - Basse Mer  =>  author=Maren Holt ; series=Les Lanternes du Port ; part=1 ; title=Basse Mer
-Maren Holt - Basse Mer (lu par Josef Lind)  =>  author=Maren Holt ; title=Basse Mer ; narrator=Josef Lind
+! Maren Holt - Basse Mer (lu par Josef Lind)  =>  author=Maren Holt ; title=Basse Mer ; narrator=Josef Lind
 Las Linternas del Puerto - Libro 2 - El Libro de Mareas  =>  series=Las Linternas del Puerto ; part=2 ; title=El Libro de Mareas
 Hanne Sørensen - Lavvande  =>  author=Hanne Sørensen ; title=Lavvande
 
@@ -289,7 +289,7 @@ Wen Li - [The Long Dark #2] - Under Pale Suns  =>  series=The Long Dark ; part=2
 Wen.Li.-.The.Long.Dark.02.-.Under.Pale.Suns.2019.M4B  =>  series=The Long Dark ; part=2 ; title=Under Pale Suns ; author=Wen Li ; year?=2019
 Under_Pale_Suns-Wen_Li-2019-AUDIOBOOK  =>  title=Under Pale Suns ; author?=Wen Li ; year?=2019
 Kestrel (Unabridged)  =>  title=Kestrel
-Nkem - Kestrel  =>  title=Kestrel ; author?=Nkem
+Nkem - Kestrel  =>  author?=Nkem ; title=Kestrel | Nkem - Kestrel
 Shelf > Nkem/Kestrel/Kestrel  =>  title=Kestrel ; author?=Nkem
 Priya Raman & Lucas Ferreira - If on a Winter's Tide  =>  author=Priya Raman & Lucas Ferreira ; title=If on a Winter's Tide
 If on a Winter's Tide, by Priya Raman and Lucas Ferreira  =>  author=Priya Raman and Lucas Ferreira ; title=If on a Winter's Tide
@@ -413,3 +413,22 @@ Low Water (Version 2)  =>  title=Low Water
 Low Water (version 3) (Dramatic Reading)  =>  title=Low Water
 Short Tale Collection Vol. 014  =>  series=Short Tale Collection ; part=14 ; title=Short Tale Collection Vol. 014
 Chronicles of the Coast Volume 02 - Low Water꞉ A Chronicle of the Tides  =>  series=Chronicles of the Coast ; part=2 ; title=Low Water: A Chronicle of the Tides
+LowWaterAtDawn_librivox  =>  title=Low Water At Dawn
+Downloads > low_water_0711_librivox/LowWaterAtDawn_librivox  =>  title=Low Water At Dawn
+Downloads > harbour_lanterns_vol2_0706_librivox/HarbourLanternsVolume2_librivox  =>  series=Harbour Lanterns ; part=2 ; title=Harbour Lanterns Volume 2
+McAllister  =>  title=McAllister
+
+# ---- Real writers and titles are harder than made-up ones: a title can look like a person, and a writer can have one name
+
+Sister Hazel - Maren Holt  =>  author=Maren Holt ; title=Sister Hazel
+! Edwin Marlow - Josef Lind  =>  author?=Josef Lind ; title=Edwin Marlow
+Thaw - Zorath  =>  title=Thaw - Zorath | Thaw ; author?=Zorath
+Various - Short Tale Collection 048  =>  series?=Short Tale Collection ; part?=48 ; title=Short Tale Collection 048
+Short Tale Collection 048 - Various  =>  series?=Short Tale Collection ; part?=48 ; title=Short Tale Collection 048
+Anonymous - The Salt Ledger  =>  title=The Salt Ledger
+The Tide Ledger, Volume 2 - Maria Holt  =>  author=Maria Holt ; series=The Tide Ledger ; part=2 ; title=The Tide Ledger, Volume 2
+The Tide Ledger (Lind Translation) (version 2)  =>  title=The Tide Ledger | The Tide Ledger (Lind Translation)
+Sermons of the Coast (Sermons I - XXV)  =>  title=Sermons of the Coast (Sermons I - XXV) | Sermons of the Coast
+World of Tides, Volume 2_ Salt (Part 1)  =>  series=World of Tides ; part=2 ; title=Salt (Part 1) | World of Tides, Volume 2: Salt (Part 1) | Salt
+Low Water_ A Modern Fantasy - Arnold Holt  =>  author=Arnold Holt ; title=Low Water: A Modern Fantasy
+Maria Holt - Wir sind - Neue Gedichte  =>  author=Maria Holt ; title=Wir sind - Neue Gedichte
