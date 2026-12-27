@@ -157,6 +157,18 @@ def test_a_speech_finder_that_does_not_hear_this_voice():
     assert word_times.begun(words, about, VOICE, "small", [(0.28, 1.02), (1.38, 1.97)]) == usual
 
 
+def test_the_speech_finder_is_left_out_without_music():
+    """It hears a word that begins softly late. Where the loudness shows the pauses anyway, that would only put the word
+    after such a pause too late."""
+    several = VOICE * 5
+    heard = [(start + 2 * n, end + 2 * n) for n in range(5) for start, end in ((0.28, 1.02), (1.38, 1.97))]
+    heard[3] = heard[3][0] + 0.06, heard[3][1]
+    assert word_times.Sound(several, heard).stretches == word_times.Sound(several).stretches
+    # Under music it is all there is, late or not.
+    ends = [after / 200 for _, after in word_times.Sound(voice(music=2500) * 5, heard).stretches]
+    assert ends[:4] == pytest.approx([0.28, 1.38, 2.28, 3.44], abs=0.006)
+
+
 def test_the_words_stay_in_order():
     """Two words at one moment, as in 'by Terry', and words past the end of the sound."""
     parts = (" One", 64), (" two", 100), (" by", 176), (" Terry", 176), (" and", 230), (" more", 300)

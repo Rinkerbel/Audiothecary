@@ -19,6 +19,7 @@ FRAME = 80                      # samples: 5 ms
 STEP = 2                        # frames between two places where a word may begin
 SLOTS = (-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16)       # frames around a place: the sound is averaged between each two
 STRETCH = 24                    # frames that a quiet stretch takes at least: 0.12 s
+SEEN = 0.98                     # of the speech finder's pauses: if the loudness shows so much of them, it is left out
 EDGE = 12                       # frames at the end of a quiet stretch where a word may begin, because many begin softly
 BEFORE_END = 120                # frames before the end of its first part where a word of unknown start may begin
 WORD = 10                       # frames that a word takes at least
@@ -132,6 +133,15 @@ def _without_speech(low, spoken, count):
     return low, long
 
 
+def _hidden(quiet, spoken, count):
+    """Whether the loudness misses a part of the time in which the speech finder hears nobody, before and between its
+    stretches of speech. Then there is music or noise under the voice, and only the finder knows the pauses. Otherwise the
+    loudness is the better judge of them: the finder hears a word that begins softly up to a quarter of a second late."""
+    edges = [0, *(min(count, round(time * RATE / FRAME)) for times in spoken for time in times)]
+    gaps = [(first, after) for first, after in zip(edges[::2], edges[1::2]) if after - first >= STRETCH]
+    return sum(sum(quiet[first:after]) for first, after in gaps) < SEEN * sum(after - first for first, after in gaps)
+
+
 def _stretches(quiet):
     """(first, after last) frame of every quiet stretch."""
     found, first = [], None
@@ -151,7 +161,7 @@ class Sound:
         self.count = count = len(samples) // FRAME
         self.bands = _bands(samples, count) if count else []
         low, quiet = _quiet(samples, count)
-        if spoken:
+        if spoken and _hidden(quiet, spoken, count):
             low, quiet = _without_speech(low, spoken, count)
         self.stretches = _stretches(quiet)
         # The time without the quiet moments, however short. Whoever looks for a word after a pause skips the pause.
