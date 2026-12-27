@@ -4,7 +4,7 @@ import random
 import pytest
 
 from converter.audio import listening
-from converter.audio.listening import Words, names_at
+from converter.audio.listening import Words, in_sentences, names_at
 from converter.audio.pauses import Pause
 from converter.audio.speech import Heard
 
@@ -33,6 +33,15 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     ("CHAPTER IX. CHAPTER IX. CHAPTER IX. THE OLD LIGHTHOUSE. BY LOUISE CARTR. THIS LIBRIVOX. RECORDING IS IN THE PUBLIC DOMAIN.", "Chapter 9"),
     ("CHAPTER IX. THE OLD LIGHTHOUSE. BY LOUISE CARTR. THIS LIBRIVOX. RECORDING IS IN THE PUBLIC DOMAIN. SHAKING. She took her",
      "Chapter 9: Shaking"),
+    # With new lines, which listening marks.
+    ("Chapter 19\nOf The Old Lighthouse\nBy Louise Carter\nThis LibriVox recording is in the public domain.", "Chapter 19"),
+    ("CHAPTER XXIV OF THE OLD LIGHTHOUSE\nBY LOUISE CARTER\nTHE HARBOUR ‖ Then", "Chapter 24: THE HARBOUR"),
+    ("Chapter 3 of The Old Lighthouse\nThe Harbour by the Sea ‖ Then he went", "Chapter 3: The Harbour by the Sea"),
+    # The number is said again without the word, or the piece ends after the word.
+    (f"Chapter 12 of The Old Lighthouse by Louise Carter. {DOMAIN} XII. Mr. A. B. Smith, C. D. ‖ Then", "Chapter 12: Mr. A. B. Smith, C. D"),
+    (f"Chapter 12 of The Old Lighthouse by Louise Carter. {DOMAIN}. Twelve. The Harbour. Then he", "Chapter 12: The Harbour"),
+    ("Chapter 2 of The Old Lighthouse by Louise Carter. This is the public domain. CHAPTER ‖", "Chapter 2"),
+    ("Chapter 13 A Highly Made-up History CHAPTER ‖ Then", "Chapter 13: A Highly Made-up History"),
     # The title can also come before the sentence about the recording.
     (f"Chapter 3, The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
     (f"Chapter 3. The Sleepy Harbour by Louise Carter {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
@@ -40,7 +49,7 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     ("Kapitel 3 von The Old Lighthouse von Louise Carter. Diese LibriVox-Aufnahme ist in der Public Domain. Der Hafen. Es war",
      "Kapitel 3: Der Hafen")])
 def test_what_is_said_about_the_book_is_no_title(text, name):
-    assert Words(about=ABOUT).heading(text).name == name
+    assert Words(about=ABOUT).heading(in_sentences(text)).name == name
 
 
 def test_also_if_the_book_has_no_tags():
@@ -53,6 +62,9 @@ def test_also_if_the_book_has_no_tags():
     ("Chapter 3. Of Ships and Men. He was there and", "Chapter 3: Of Ships and Men"),
     (f"Chapter 3. Of Ships and Men. {DOMAIN}. He was there and", "Chapter 3: Of Ships and Men"),
     ("Chapter 3. By the Lake. He was there and", "Chapter 3: By the Lake"),
+    ("Chapter 3. The Old Lighthouse by the Sea. He was there and", "Chapter 3: The Old Lighthouse by the Sea"),
+    ("Chapter 3. The Last Chapter. He was there and", "Chapter 3: The Last Chapter"),
+    ("CHAPTER 3. THE LAST CHAPTER. HE WAS THERE AND", "Chapter 3: THE LAST CHAPTER"),
     ("Chapter 3. The Public Library. He was there and", "Chapter 3: The Public Library"),
     ("Chapter 3. The Old Lighthouse Keeper. He was there and", "Chapter 3: The Old Lighthouse Keeper")])
 def test_real_titles_stay(text, name):
@@ -120,6 +132,12 @@ def test_a_whole_book(again, about):
     assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(TITLES, 1)]
     assert all(abs(start - real) < 3.1 for (start, _), real in zip(result.chapters, reader.starts)) and result.chapters[0][0] == 0
     assert not result.doubtful and not result.missing
+
+
+def test_two_chapters_are_heard_but_not_enough():
+    reader = Reader(TITLES[:2])
+    result = listening.find(reader.pauses, reader.duration, reader.hear, about=ABOUT)
+    assert not result.chapters and result.note.startswith("Only 2 chapters with a number were heard")
 
 
 def test_a_book_without_titles():

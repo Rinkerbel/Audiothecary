@@ -4,6 +4,7 @@ import re
 from difflib import SequenceMatcher
 
 SILENT = "‖"            # as in listening, which stands on this
+NEW_LINE = ".\u200b"     # what listening writes for a new line, because a title often ends there
 ALIKE = 0.8             # how much the title that was heard must be like that of the book, because names are misheard
 AUTHOR_ALIKE = 0.7      # the same for the author. Names have more spellings, such as Lewis and Louis
 MOST_AUTHOR = 5         # words after "by", if nobody knows the author
@@ -15,7 +16,8 @@ _LIBRIVOX = r"\blib\w{1,3}[ -]?[vbf]ox\w*(?:\.(?:org|com)\b)?"
 _DOMAIN = r"recordings? (?:is|are) in the public domain\b"
 _STATEMENT = re.compile(
     rf"(?:\b(?:this|these|all|it|for (?:more|further) information|diese[rs]?|alle|dit|deze|cette|tou[ts]e?s?|esta|todas|questa|tutte)\b[^.!?;…{SILENT}]{{0,70}}?)?"
-    rf"(?:{_LIBRIVOX}(?:\W{{1,3}}{_DOMAIN}|[^.!?;…{SILENT}]{{0,40}}?\bpublic domain\b|[^.!?;…{SILENT}]*)|{_DOMAIN})", re.IGNORECASE)
+    rf"(?:{_LIBRIVOX}(?:\W{{1,3}}{_DOMAIN}|[^.!?;…{SILENT}]{{0,40}}?\bpublic domain\b|[^.!?;…{SILENT}]*)|{_DOMAIN}|"
+    r"\b(?:is|are) (?:in )?the public domain\b)", re.IGNORECASE)
 _READ_BY = re.compile(rf"(?:this )?(?:recording|recorded|read|narrated|translated)(?: for you)? by\b[^.!?;…{SILENT}]*", re.IGNORECASE)
 _LINK = re.compile(r"\s*(?:of|from|von|aus|van|uit|de|du|di|del|della)\s+(?=\w)", re.IGNORECASE)
 _BY = r"[\s,]*\b(?:by|von|door|van|par|de|di|por)\s+"
@@ -57,12 +59,13 @@ class Introductions:
             return 0
         if end := self._begins_with(text[by.end():], self.authors, AUTHOR_ALIKE):
             return by.end() + end
-        name = re.match(rf"[^,:{_STOP[1:-1]}]+", text[by.end():])
+        name = re.match(rf"[^,:\n{_STOP[1:-1]}]+", text[by.end():])
         return by.end() + name.end() if name and len(name[0].split()) <= MOST_AUTHOR else 0
 
     def _book(self, text):
         """Where the title of the book, and its author, end that the text begins with, or 0. A chapter can be called as its book,
         so there must be something that shows that the book is meant: "of" before the title, or the author after it."""
+        text = text.replace(NEW_LINE, "\n ")     # of the same length. Here a new line ends nothing
         link = _LINK.match(text)
         if link and self._begins_with(text, [title for title in self.titles if title[0] == link[0].strip().lower()], ALIKE):
             link = None         # Of Mice and Men begins like this itself
@@ -73,15 +76,15 @@ class Introductions:
         end = begin + known
         sentence = re.match(rf"[^{_STOP[1:-1]}]*", text[end:])[0]
         for by in re.finditer(_BY, sentence, re.IGNORECASE):       # a subtitle can stand between the two
-            after = text[end + by.end():]
-            if known and (author := self._author(text[end + by.start():])):
-                return end + by.start() + author
-            if author := self._begins_with(after, self.authors, AUTHOR_ALIKE):
+            if author := self._begins_with(text[end + by.end():], self.authors, AUTHOR_ALIKE):
                 return end + by.end() + author
-        # Some models write a full stop between the two.
-        if known and (stop := re.match(rf"(?:{_STOP}|\s)+(?={_BY})", text[end:], re.IGNORECASE)) and (
-                author := self._author(text[end + stop.end():])):
-            return end + stop.end() + author
+        # Some models write a full stop between the two. Another name can be a misheard one, but "The Lake by the Sea" can be a
+        # chapter.
+        if known and (stop := re.match(rf"(?:{_STOP}|\s)*(?={_BY})", text[end:], re.IGNORECASE)):
+            by = re.match(_BY, text[end + stop.end():], re.IGNORECASE)
+            begins = self._begins_with(text[end + stop.end() + by.end():], self.authors, AUTHOR_ALIKE)
+            if (begins or link or not self.authors) and (author := self._author(text[end + stop.end():])):
+                return end + stop.end() + author
         return end if known and link else 0
 
     def _after(self, text):

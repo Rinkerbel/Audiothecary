@@ -353,8 +353,10 @@ class Words:
         alone = self._number_alone(name + ".")
         return name[alone[1]:] if alone else name
 
-    def _number_alone(self, text):
+    def _number_alone(self, text, romans=False):
         """(number, where it ends) if a text begins with only a number."""
+        if romans and (letters := re.match(r"[IVXLC]{1,8}(?!\w)", text)) and (value := chapter_words.roman(letters[0])):
+            return (value, letters.end()) if re.match(rf"\s*(?:[{END}{SILENT}]|$)", text[letters.end():]) else None
         digits = re.match(r"\d{1,3}(?!\w)", text)
         found = (int(digits[0]), digits.end()) if digits else chapter_words.number_at(text, 0, self.numbers)
         return found if found and re.match(rf"\s*(?:[{END}{SILENT}]|$)", text[found[1]:]) else None
@@ -397,11 +399,19 @@ class Words:
             if part and part.end <= chapter.start:
                 name = f"{part.written()}, {name}"
             rest, introduced = self.introductions.after_number(self._after_same(text[chapter.end:], chapter))
-            head = self._with_title(name, number or chapter.number, True, self._after_same(rest, chapter), led)
+            if introduced:
+                rest = self._after_same(rest, chapter)
+                if (alone := self._number_alone(rest.lstrip(), romans=True)) and alone[0] == chapter.number:
+                    rest = rest.lstrip()[alone[1]:]
+            head = self._with_title(name, number or chapter.number, True, rest, led)
             # Beside CHAPTER in capitals, the capitals of a single word mean nothing. Alone, it could be NASA.
             title = head.name.removeprefix(f"{head.bare}: ") if head.bare and chapter.name.isupper() else ""
             if title.isupper() and len(title.split()) == 1:
                 head = replace(head, name=f"{head.bare}: {title.capitalize()}")
+            # A model that hears the number again can stop after the word: "A New Friend CHAPTER".
+            title, _, last = head.name.rpartition(" ")
+            if head.bare and last.isupper() and self.chapters.word.fullmatch(last) and not title.removeprefix(head.bare).isupper():
+                head = replace(head, name=title.rstrip(" :"), bare="" if title == f"{head.bare}:" else head.bare)
             return replace(head, introduced=introduced)
         if after := _AFTERWORD.match(start):
             title = _ended(text[after.end():]) if after[0].lower() != "afterword" else ""
@@ -425,7 +435,8 @@ class Words:
         """What follows the number of this chapter, if that is said or written again right after it."""
         while (again := self.chapters.search(text)) and again.number == chapter.number and not re.search(r"\w", text[:again.start]):
             text = text[again.end:]
-        return text
+        only = re.match(rf"\W*(?:{self.chapters.word.pattern})(?=\W*(?:[{END}{SILENT}]|$))", text, re.IGNORECASE)
+        return text[only.end():] if only else text
 
     @staticmethod
     def _with_title(name, number, sure, rest, led=""):
@@ -1385,7 +1396,10 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
     else:
         result.places = search.places()
         if likely := sum(place.weight >= usual_weight(result.places, duration) > 0 for place in result.places):
-            result.note = (f"No numbers were heard. {likely} place{' looks' if likely == 1 else 's look'} like "
+            count = len(search.links)
+            heard = ("No numbers were heard." if not count else
+                     f"Only {count} chapter{'' if count == 1 else 's'} with a number {'was' if count == 1 else 'were'} heard, which can be chance.")
+            result.note = (f"{heard} {likely} place{' looks' if likely == 1 else 's look'} like "
                            f"{'a chapter' if likely == 1 else 'chapters'}.")
         else:
             result.places = []
