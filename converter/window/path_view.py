@@ -1,6 +1,7 @@
 """The folders of a file in large letters and on the next line its name, with below each part what it is. A part can be selected."""
 
 import os
+import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetricsF, QKeySequence, QPainter, QPalette, QTextLayout, QTextOption
@@ -60,9 +61,15 @@ class PathView(QWidget):
         return self.anchor != self.cursor_at
 
     def _word_at(self, place):
-        """The part that was read there, or else the word."""
+        """The part that was read there. Else all there is between two dashes or folders, if nothing of it was read, so that
+        a name of several words is chosen at once. Else the word."""
         for start, end, _ in self.parts:
             if start <= place < end:
+                return start, end
+        for piece in re.finditer(r"[^/]+?(?=\s+[-\u2013\u2014]\s+|/|$)", self._text):
+            start, end = piece.start() + len(piece[0]) - len(piece[0].lstrip(" -\u2013\u2014")), piece.end()
+            if start <= place < end and not any(first < end and last > start for first, last, _ in self.parts) \
+                    and not re.search(r"[(\[{]", self._text[start:end]):
                 return start, end
         start = end = place
         while start and self._text[start - 1].isalnum():

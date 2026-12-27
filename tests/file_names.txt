@@ -1,0 +1,404 @@
+# How programs and people name audiobooks, and what a careful reader takes from each name. All books are made up.
+#
+#     the folder that was dropped > folders/file name  =>  field=text ; field=text
+#
+# Without " > ", the file was dropped on its own. A name that ends in / is a folder with the files of one book.
+# A field that is not named has to stay empty. "field?=text" may stay empty too, and "one | other" are both right.
+# A line that begins with ! is not read well yet. test_file_names.py says so when that changes.
+
+# ---- Audiobookshelf: Author/Series/Book, with a folder for every book
+
+Library > Maren Holt/Low Water/Low Water  =>  author=Maren Holt ; title=Low Water
+Library > Maren Holt/Low Water {Josef Lind}/Audiobook  =>  author=Maren Holt ; title=Low Water ; narrator=Josef Lind
+Library > Maren Holt/1994 - Low Water/Audio File  =>  author=Maren Holt ; title=Low Water ; year=1994
+Library > Maren Holt/Low Water - A Tale of the Coast/Low Water  =>  author=Maren Holt ; title=Low Water | Low Water - A Tale of the Coast
+Library > Maren Holt/The Harbour Lanterns/1994 - Book 1 - Low Water/Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Library > Maren Holt/The Harbour Lanterns/1994 - Volume 1. Low Water {Josef Lind}/audio  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994 ; narrator=Josef Lind
+Library > Maren Holt/The Harbour Lanterns/Vol 1 - 1994 - Low Water/Audiobook  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Library > Maren Holt/The Harbour Lanterns/1994 - Low Water - Volume 1/Audiobook  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Library > Maren Holt/The Harbour Lanterns/Vol. 2 - 1995 - The Tide Ledger - A Tale of the Coast {Josef Lind}/The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger | The Tide Ledger - A Tale of the Coast ; year=1995 ; narrator=Josef Lind
+Library > Maren Holt/(1994) - Low Water - A Tale of the Coast/Low Water  =>  author=Maren Holt ; title=Low Water | Low Water - A Tale of the Coast ; year=1994
+Library > Maren Holt/The Harbour Lanterns/1 - Low Water/Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Library > Maren Holt/The Harbour Lanterns/1. Low Water/Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Library > Maren Holt/The Harbour Lanterns/1. Low Water [B01ABCDE2F]/Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; asin=B01ABCDE2F
+Library > Maren Holt/The Harbour Lanterns/Book 2 - The Tide Ledger/The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger
+Library > Maren Holt/The Harbour Lanterns/0.5 - Before the Tide/audiobook  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=0.5 ; title=Before the Tide
+Library > Holt, Maren/Low Water/Low Water  =>  author=Holt, Maren | Maren Holt ; title=Low Water
+Library > Maren Holt & Tobias Wren/Nine Bells/Nine Bells  =>  author=Maren Holt & Tobias Wren ; title=Nine Bells
+Library > Maren Holt, Tobias Wren/Nine Bells/Nine Bells  =>  author=Maren Holt, Tobias Wren ; title=Nine Bells
+Library > Maren Holt/The Harbour Lanterns/1 - Low Water/  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Library > Maren Holt/1994 - Low Water/CD 1/  =>  author=Maren Holt ; title=Low Water ; year=1994
+Library > Maren Holt/Low Water/Disc 2/  =>  author=Maren Holt ; title=Low Water
+Library > Low Water  =>  title=Low Water
+Library > Maren Holt/Low Water  =>  author=Maren Holt ; title=Low Water
+Library > Maren Holt/The Harbour Lanterns/2 - The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger
+
+# ---- Libation: the title as the shop has it, and the number of the shop
+
+Books > Low Water [B01ABCDE2F]/Low Water [B01ABCDE2F]  =>  title=Low Water ; asin=B01ABCDE2F
+Books > Low Water [B01ABCDE2F]/Low Water꞉ The Harbour Lanterns, Book 1 [B01ABCDE2F]  =>  title=Low Water ; series=The Harbour Lanterns ; part=1 ; asin=B01ABCDE2F
+Books > A Quiet Kind of Storm [B07QRSTU1V]/A Quiet Kind of Storm꞉ A Novel [B07QRSTU1V]  =>  title=A Quiet Kind of Storm: A Novel | A Quiet Kind of Storm ; asin=B07QRSTU1V
+Books > Maren Holt/The Harbour Lanterns/Low Water [B01ABCDE2F]/Low Water [B01ABCDE2F]  =>  author=Maren Holt ; series=The Harbour Lanterns ; title=Low Water ; asin=B01ABCDE2F
+Books > Maren Holt/The Harbour Lanterns (Josef Lind)/00.5. Before the Tide/Before the Tide  =>  author=Maren Holt ; series=The Harbour Lanterns ; narrator?=Josef Lind ; part=0.5 ; title=Before the Tide
+Books > Maren Holt/The Harbour Lanterns (Josef Lind)/02. The Tide Ledger/The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; narrator?=Josef Lind ; part=2 ; title=The Tide Ledger
+Low Water (Unabridged) [B01ABCDE2F]  =>  title=Low Water ; asin=B01ABCDE2F
+The Harbour Lanterns 1 - Low Water [B01ABCDE2F]  =>  series=The Harbour Lanterns ; part=1 ; title=Low Water ; asin=B01ABCDE2F
+
+# ---- OpenAudible and AAXtoMP3: the title, with or without the author
+
+Low Water  =>  title=Low Water
+Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Low Water - Maren Holt  =>  author=Maren Holt ; title=Low Water
+The Tide Ledger - Maren Holt  =>  author=Maren Holt ; title=The Tide Ledger
+Books > Audiobook/Maren Holt/Low Water/Low Water  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt/Low Water-Josef Lind/Low Water-Josef Lind  =>  author=Maren Holt ; title=Low Water | Low Water-Josef Lind ; narrator?=Josef Lind
+Books > Maren Holt/The Harbour Lanterns/Book 1 - Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Low Water_ The Harbour Lanterns, Book 1  =>  title=Low Water ; series=The Harbour Lanterns ; part=1
+Low Water_ The Harbour Lanterns, Book 1 (Unabridged)  =>  title=Low Water ; series=The Harbour Lanterns ; part=1
+A Quiet Kind of Storm_ A Novel  =>  title=A Quiet Kind of Storm: A Novel | A Quiet Kind of Storm
+
+# ---- Mp3tag, as the guide for Plex names them
+
+Plex > Maren Holt/The Harbour Lanterns/1994 - Low Water [The Harbour Lanterns 1]/Low Water (1994) [The Harbour Lanterns 1]  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Plex > Maren Holt/The Harbour Lanterns/1994 - Low Water [The Harbour Lanterns 1]/Low Water (1994) [The Harbour Lanterns 1] - pt01  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Plex > Tobias Wren/2011 - A Quiet Kind of Storm/A Quiet Kind of Storm (2011)  =>  author=Tobias Wren ; title=A Quiet Kind of Storm ; year=2011
+Plex > Tobias Wren/2011 - A Quiet Kind of Storm/  =>  author=Tobias Wren ; title=A Quiet Kind of Storm ; year=2011
+Maren Holt - Low Water (1994) [9781234567897] {128Kbps}  =>  author=Maren Holt ; title=Low Water ; year=1994 ; isbn=9781234567897
+Maren Holt - The Harbour Lanterns 02 - The Tide Ledger (1995) [9781234567903] {64Kbps}  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger ; year=1995 ; isbn=9781234567903
+Maren Holt - The Harbour Lanterns - Low Water (1994) {64Kbps}  =>  author=Maren Holt ; series=The Harbour Lanterns ; title=Low Water ; year=1994
+Maren Holt - Low Water (1994) [B01ABCDE2F] {64Kbps}  =>  author=Maren Holt ; title=Low Water ; year=1994 ; asin=B01ABCDE2F
+
+# ---- Readarr, beets, FileBot and other programs that sort a library
+
+Media > Maren Holt/The Harbour Lanterns/Low Water (The Harbour Lanterns #1)/Low Water (The Harbour Lanterns #1) (01)  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Media > Maren Holt/Low Water/Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Media > Maren Holt/Low Water/Maren Holt - Low Water (1)  =>  author=Maren Holt ; title=Low Water
+Media > Maren Holt/The Harbour Lanterns/01 Low Water (1994)/01 Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994
+Media > The Harbour Lanterns/1 - Low Water/Low Water  =>  series=The Harbour Lanterns ; part=1 ; title=Low Water
+Media > The Harbour Lanterns/1 - Low Water/low water  =>  series=The Harbour Lanterns ; part=1 ; title=Low Water | low water
+Media > Maren Holt/The Harbour Lanterns/1 - Low Water/low water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water | low water
+Media > Tobias Wren/Ember Road/Book 4 - Cinder Gate(2022)/Book 4 - Cinder Gate  =>  author=Tobias Wren ; series=Ember Road ; part=4 ; title=Cinder Gate ; year=2022
+Media > Tobias Wren/Ember Road/2021 - Book 1 - Ember Road/Ember Road 1  =>  author=Tobias Wren ; series=Ember Road ; part=1 ; title=Ember Road ; year=2021
+Media > Tobias Wren/Ember Road/Book 2 - Ash Mile {Ann Lee}/Book 2 - Ash Mile {Ann Lee} 01  =>  author=Tobias Wren ; series=Ember Road ; part=2 ; title=Ash Mile ; narrator=Ann Lee
+Media > Tobias Wren/A Quiet Kind of Storm(2011)/A Quiet Kind of Storm  =>  author=Tobias Wren ; title=A Quiet Kind of Storm ; year=2011
+Media > Maren Holt/The Harbour Lanterns/1. Low Water (Book 1) - 1994 (Narrated - Josef Lind)  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water ; year=1994 ; narrator=Josef Lind
+Media > Maren Holt/S01 The Harbour Lanterns/S01E02 The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger
+Media > Maren Holt/The Harbour Lanterns/Low Water (The Harbour Lanterns Book 1)/Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Media > Maren Holt/The Harbour Lanterns 1 - Low Water/  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+
+# ---- everything in the name of the file, as shared files and many own collections have it
+
+Maren Holt - The Harbour Lanterns 01 - Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Maren Holt - The Harbour Lanterns #2 - The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger
+Maren Holt - The Harbour Lanterns Book 3 - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - The Harbour Lanterns, Book 3 - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - The Harbour Lanterns - Book 3 - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - The Harbour Lanterns - 03 - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - [The Harbour Lanterns 03] - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - Salt Road (The Harbour Lanterns, Book 3)  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - Salt Road (The Harbour Lanterns #3)  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - Salt Road [The Harbour Lanterns 3]  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - Salt Road - The Harbour Lanterns Book 3  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Maren Holt - The Harbour Lanterns - Salt Road  =>  author=Maren Holt ; series=The Harbour Lanterns ; title=Salt Road
+The Harbour Lanterns 03 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+The Harbour Lanterns - 03 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+The Harbour Lanterns Book 3 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+The Harbour Lanterns, Book 3 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+The Harbour Lanterns #3 - Salt Road  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+The Harbour Lanterns 3  =>  series?=The Harbour Lanterns ; part?=3 ; title=The Harbour Lanterns 3
+The Harbour Lanterns Book 3  =>  series=The Harbour Lanterns ; part=3 ; title?=The Harbour Lanterns Book 3
+The Harbour Lanterns 03 - Salt Road - Maren Holt  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+[The Harbour Lanterns 03] Salt Road - Maren Holt  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Salt Road (The Harbour Lanterns, Book 3)  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Salt Road (The Harbour Lanterns #3)  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Salt Road (The Harbour Lanterns Book 3)  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Salt Road - The Harbour Lanterns Book 3  =>  series=The Harbour Lanterns ; part=3 ; title=Salt Road
+Salt Road - The Harbour Lanterns, Book 3 - Maren Holt  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=3 ; title=Salt Road
+03 - Salt Road  =>  part=3 ; title=Salt Road
+03 Salt Road  =>  part=3 ; title=Salt Road
+03. Salt Road  =>  part=3 ; title=Salt Road
+Book 3 - Salt Road  =>  part=3 ; title=Salt Road
+Salt Road by Maren Holt  =>  author=Maren Holt ; title=Salt Road
+Salt Road (Maren Holt)  =>  title=Salt Road ; author?=Maren Holt
+Salt Road [Maren Holt]  =>  title=Salt Road ; author?=Maren Holt
+Maren Holt - Salt Road (Unabridged)  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road [Unabridged] [64kbps] [M4B]  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road (2001) (Unabridged) 64k  =>  author=Maren Holt ; title=Salt Road ; year=2001
+Maren Holt - Salt Road - 2001  =>  author=Maren Holt ; title=Salt Road ; year=2001
+Maren Holt - 2001 - Salt Road  =>  author=Maren Holt ; title=Salt Road ; year=2001
+Maren Holt - Salt Road - read by Josef Lind  =>  author=Maren Holt ; title=Salt Road ; narrator=Josef Lind
+Maren Holt - Salt Road (read by Josef Lind)  =>  author=Maren Holt ; title=Salt Road ; narrator=Josef Lind
+Maren Holt - Salt Road, narrated by Josef Lind  =>  author=Maren Holt ; title=Salt Road ; narrator=Josef Lind
+Maren Holt - Salt Road (Narrator Josef Lind)  =>  author=Maren Holt ; title=Salt Road ; narrator=Josef Lind
+Maren Holt - Salt Road - Audiobook  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road Audiobook  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road - Unabridged  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road (MP3 Audiobook)  =>  author=Maren Holt ; title=Salt Road
+Holt, Maren - Salt Road  =>  author=Holt, Maren | Maren Holt ; title=Salt Road
+M. Holt - Salt Road  =>  author=M. Holt ; title=Salt Road
+J. R. Halloway - The Clockmaker's Apprentice 02 - Brass Winter  =>  author=J. R. Halloway ; series=The Clockmaker's Apprentice ; part=2 ; title=Brass Winter
+Ilse van der Meer - Nine Bells  =>  author=Ilse van der Meer ; title=Nine Bells
+Dara O'Neill - Nine Bells  =>  author=Dara O'Neill ; title=Nine Bells
+Maren Holt and Tobias Wren - Nine Bells  =>  author=Maren Holt and Tobias Wren ; title=Nine Bells
+Maren Holt, Tobias Wren - Nine Bells  =>  author=Maren Holt, Tobias Wren ; title=Nine Bells
+Zorath - Gate of Ash 01 - Before the Gate  =>  author=Zorath ; series=Gate of Ash ; part=1 ; title=Before the Gate
+! Zorath - Before the Gate  =>  author=Zorath ; title=Before the Gate
+Salt Road - A Tale of the Coast  =>  title=Salt Road - A Tale of the Coast | Salt Road
+The Salt Road - The Long Way Home  =>  title=The Salt Road - The Long Way Home | The Salt Road
+
+# ---- dots and underscores for spaces, and marks of who made the file
+
+Maren_Holt_-_Salt_Road  =>  author=Maren Holt ; title=Salt Road
+Maren.Holt.-.Salt.Road  =>  author=Maren Holt ; title=Salt Road
+Maren_Holt-Salt_Road  =>  author=Maren Holt ; title=Salt Road
+Maren Holt-Salt Road  =>  author?=Maren Holt ; title=Salt Road | Maren Holt-Salt Road
+Salt_Road_(Unabridged)  =>  title=Salt Road
+Salt.Road.2001.Unabridged.MP3  =>  title=Salt Road ; year?=2001
+Maren.Holt.-.Salt.Road.2001.Audiobook.MP3-GRP  =>  author=Maren Holt ; title=Salt Road ; year?=2001
+Maren Holt - Salt Road [GRP]  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road (2001) [ENG] [M4B 64kbps]  =>  author=Maren Holt ; title=Salt Road ; year=2001
+salt_road_holt_64kb  =>  title=Salt Road | salt road | salt road holt | Salt Road Holt
+saltroad_01_holt_64kb  =>  title?=saltroad | saltroad 01 holt | saltroad holt ; part?=1
+SaltRoad  =>  title=SaltRoad | Salt Road
+Salt Road by Maren Holt - 64 kbps  =>  author=Maren Holt ; title=Salt Road
+Salt Road by Maren Holt , Part 1  =>  author=Maren Holt ; title=Salt Road | Salt Road, Part 1 ; part?=1
+[SPANISH]Camino de Sal Part1  =>  title=Camino de Sal | Camino de Sal Part1 | Camino de Sal Part 1 ; part?=1
+Maren Holt - Salt Road (1 of 3)  =>  author=Maren Holt ; title=Salt Road
+Maren Holt - Salt Road - pt1  =>  author=Maren Holt ; title=Salt Road ; part?=1
+Maren Holt - Salt Road - Part 2  =>  author=Maren Holt ; title=Salt Road | Salt Road - Part 2 ; part?=2
+Salt Road Part 1  =>  title=Salt Road | Salt Road Part 1 ; part?=1 ; series?=Salt Road
+Salt Road_Part 1  =>  title=Salt Road | Salt Road Part 1 ; part?=1 ; series?=Salt Road
+
+# ---- titles as the shops write them, also for light novels
+
+The Lighthouse Keeper's Second Life, Vol. 1  =>  series=The Lighthouse Keeper's Second Life ; part=1 ; title=The Lighthouse Keeper's Second Life, Vol. 1
+The Lighthouse Keeper's Second Life, Vol. 2_ The Drowned Bell  =>  series=The Lighthouse Keeper's Second Life ; part=2 ; title=The Lighthouse Keeper's Second Life, Vol. 2: The Drowned Bell | The Drowned Bell
+The Lighthouse Keeper's Second Life, Vol. 3 (light novel)  =>  series=The Lighthouse Keeper's Second Life ; part=3 ; title=The Lighthouse Keeper's Second Life, Vol. 3
+The Lighthouse Keeper's Second Life (Light Novel) Vol. 4  =>  series=The Lighthouse Keeper's Second Life ; part=4 ; title=The Lighthouse Keeper's Second Life (Light Novel) Vol. 4 | The Lighthouse Keeper's Second Life Vol. 4 | The Lighthouse Keeper's Second Life, Vol. 4
+The Lighthouse Keeper's Second Life_ Volume 5  =>  series=The Lighthouse Keeper's Second Life ; part=5 ; title=The Lighthouse Keeper's Second Life: Volume 5
+The Lighthouse Keeper's Second Life Volume 6 [Tidewater Audio]  =>  series=The Lighthouse Keeper's Second Life ; part=6 ; title=The Lighthouse Keeper's Second Life Volume 6 ; publisher?=Tidewater Audio
+Wandering Lantern_ Harbour Nights, Vol. 26 [ABC]  =>  series=Wandering Lantern: Harbour Nights ; part=26 ; title=Wandering Lantern: Harbour Nights, Vol. 26
+Books > Kugo Tanemura/The Lighthouse Keeper's Second Life, Vol. 7  =>  author=Kugo Tanemura ; series=The Lighthouse Keeper's Second Life ; part=7 ; title=The Lighthouse Keeper's Second Life, Vol. 7
+Books > The Lighthouse Keeper's Second Life/The Lighthouse Keeper's Second Life, Vol. 8  =>  series=The Lighthouse Keeper's Second Life ; part=8 ; title=The Lighthouse Keeper's Second Life, Vol. 8
+Books > Kugo Tanemura/The Lighthouse Keeper's Second Life/The Lighthouse Keeper's Second Life, Vol. 9  =>  author=Kugo Tanemura ; series=The Lighthouse Keeper's Second Life ; part=9 ; title=The Lighthouse Keeper's Second Life, Vol. 9
+Kugo Tanemura - The Lighthouse Keeper's Second Life, Vol. 10  =>  author=Kugo Tanemura ; series=The Lighthouse Keeper's Second Life ; part=10 ; title=The Lighthouse Keeper's Second Life, Vol. 10
+The Lighthouse Keeper's Second Life 11  =>  series?=The Lighthouse Keeper's Second Life ; part?=11 ; title=The Lighthouse Keeper's Second Life 11
+Low Water_ The Harbour Lanterns, Book 1 - Maren Holt  =>  author=Maren Holt ; title=Low Water ; series=The Harbour Lanterns ; part=1
+Low Water (The Harbour Lanterns)  =>  title=Low Water | Low Water (The Harbour Lanterns) ; series?=The Harbour Lanterns
+Ember Road 4_ Cinder Gate  =>  series?=Ember Road ; part?=4 ; title=Cinder Gate | Ember Road 4: Cinder Gate
+Ember Road_ Book Four  =>  title=Ember Road: Book Four ; series?=Ember Road ; part?=4
+Ember Road IV - Cinder Gate  =>  title=Cinder Gate | Ember Road IV - Cinder Gate ; series?=Ember Road ; part?=4 | IV
+
+# ---- titles and names that look like something else
+
+1887  =>  title=1887
+1984  =>  title=1984
+11 22 63  =>  title=11 22 63
+Maren Holt - 1887  =>  author=Maren Holt ; title=1887
+Maren Holt - 1887 (2003)  =>  author=Maren Holt ; title=1887 ; year=2003
+Maren Holt - The Clockmaker's Apprentice 03 - 1887  =>  author=Maren Holt ; series=The Clockmaker's Apprentice ; part=3 ; title=1887
+The 7th Lamp  =>  title=The 7th Lamp
+Maren Holt - The 7th Lamp  =>  author=Maren Holt ; title=The 7th Lamp
+Station Twelve  =>  title=Station Twelve
+Maren Holt - Room 9  =>  author=Maren Holt ; title=Room 9
+Room 9  =>  title=Room 9
+Maren Holt - Room 9 02 - Station Twelve  =>  author=Maren Holt ; series=Room 9 ; part=2 ; title=Station Twelve
+Catch-22  =>  title=Catch-22
+Maren Holt - Ash-Wednesday  =>  author=Maren Holt ; title=Ash-Wednesday
+Fahrenheit 451  =>  title=Fahrenheit 451
+2001_ A Tide Odyssey  =>  title=2001: A Tide Odyssey
+101 Lanterns  =>  title=101 Lanterns
+20,000 Fathoms under the Quay  =>  title=20,000 Fathoms under the Quay
+The 39 Quays  =>  title=The 39 Quays
+Dr. Tide  =>  title=Dr. Tide
+Mr. Holt's Lantern  =>  title=Mr. Holt's Lantern
+Maren Holt - Salt & Iron  =>  author=Maren Holt ; title=Salt & Iron
+Low Water, High Water  =>  title=Low Water, High Water
+Maren Holt - Low Water, High Water  =>  author=Maren Holt ; title=Low Water, High Water
+What Now_  =>  title=What Now?
+Books > Audiobooks/Low Water  =>  title=Low Water
+Books > Fantasy/Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Books > New folder/Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Books > The Harbour Lanterns/Low Water  =>  title=Low Water ; series?=The Harbour Lanterns
+! Books > Harbour Lanterns/01 - Low Water  =>  series=Harbour Lanterns ; part=1 ; title=Low Water
+Books > Maren Holt/01 - Low Water  =>  author?=Maren Holt ; part=1 ; title=Low Water
+Books > Penny Marsh/03 - Salt Road  =>  part=3 ; title=Salt Road ; author?=Penny Marsh ; series?=Penny Marsh
+Books > Maren Holt/Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt/Low Water - Maren Holt  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt/The Harbour Lanterns/The Harbour Lanterns 01 - Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Books > Maren Holt/The Harbour Lanterns/Maren Holt - The Harbour Lanterns 01 - Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Books > Maren Holt - The Harbour Lanterns/01 - Low Water  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=1 ; title=Low Water
+Books > Maren Holt - The Harbour Lanterns/Book 2 - The Tide Ledger  =>  author=Maren Holt ; series=The Harbour Lanterns ; part=2 ; title=The Tide Ledger
+Books > Maren Holt - Low Water/Low Water  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt - Low Water (Unabridged)/Low Water (Unabridged)  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt - Low Water/audiobook  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt - Low Water/Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Books > The Harbour Lanterns/The Harbour Lanterns 01 - Low Water  =>  series=The Harbour Lanterns ; part=1 ; title=Low Water
+Books > Maren Holt/Low Water/01  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt/Low Water/Track 01  =>  author=Maren Holt ; title=Low Water
+Books > Maren Holt/Low Water/mp3/  =>  author=Maren Holt ; title=Low Water
+Maren Holt - Low Water  >  audiobook  =>  author=Maren Holt ; title=Low Water
+Maren Holt - Low Water  >  Low Water  =>  author=Maren Holt ; title=Low Water
+Maren Holt/The Harbour Lanterns/1 - Low Water  >  Low Water  =>  part=1 ; title=Low Water
+Downloads  >  Low Water  =>  title=Low Water
+Downloads/unconverted  >  Maren Holt - Low Water  =>  author=Maren Holt ; title=Low Water
+Maren Holt - Low Water/  =>  author=Maren Holt ; title=Low Water
+The Harbour Lanterns 01 - Low Water/  =>  series=The Harbour Lanterns ; part=1 ; title=Low Water
+
+# ---- other languages
+
+Maren Holt - Die Hafenlaternen 01 - Niedrigwasser (ungekürzt)  =>  author=Maren Holt ; series=Die Hafenlaternen ; part=1 ; title=Niedrigwasser
+Maren Holt - Niedrigwasser - gelesen von Josef Lind  =>  author=Maren Holt ; title=Niedrigwasser ; narrator=Josef Lind
+Maren Holt - Niedrigwasser (Ungekürzte Lesung)  =>  author=Maren Holt ; title=Niedrigwasser
+Die Hafenlaternen - Band 3 - Salzstraße  =>  series=Die Hafenlaternen ; part=3 ; title=Salzstraße
+Die Hafenlaternen, Band 3_ Salzstraße  =>  series=Die Hafenlaternen ; part=3 ; title=Die Hafenlaternen, Band 3: Salzstraße | Salzstraße
+Maren Holt - Niedrigwasser (Hörbuch)  =>  author=Maren Holt ; title=Niedrigwasser
+Maren Holt - De Havenlantaarns 02 - Het Getijdenboek (luisterboek)  =>  author=Maren Holt ; series=De Havenlantaarns ; part=2 ; title=Het Getijdenboek
+De Havenlantaarns - Deel 2 - Het Getijdenboek  =>  series=De Havenlantaarns ; part=2 ; title=Het Getijdenboek
+Maren Holt - Laag Water - voorgelezen door Josef Lind  =>  author=Maren Holt ; title=Laag Water ; narrator=Josef Lind
+Maren Holt - Les Lanternes du Port - Tome 1 - Basse Mer  =>  author=Maren Holt ; series=Les Lanternes du Port ; part=1 ; title=Basse Mer
+Maren Holt - Basse Mer (lu par Josef Lind)  =>  author=Maren Holt ; title=Basse Mer ; narrator=Josef Lind
+Las Linternas del Puerto - Libro 2 - El Libro de Mareas  =>  series=Las Linternas del Puerto ; part=2 ; title=El Libro de Mareas
+Hanne Sørensen - Lavvande  =>  author=Hanne Sørensen ; title=Lavvande
+
+# ---- Names that were written after the reading was made, to see how it does with what it has not seen
+
+Odile Marchetti - The Glass Orchard  =>  author=Odile Marchetti ; title=The Glass Orchard
+The Glass Orchard - Odile Marchetti  =>  author=Odile Marchetti ; title=The Glass Orchard
+Shelf > Odile Marchetti/The Glass Orchard/The Glass Orchard  =>  author=Odile Marchetti ; title=The Glass Orchard
+Shelf > Marchetti, Odile/The Meridian Cycle/02 - Ninety-Nine Doors  =>  author=Marchetti, Odile | Odile Marchetti ; series=The Meridian Cycle ; part=2 ; title=Ninety-Nine Doors
+T. J. Bexley - The Meridian Cycle 3 - Hollow Crown Rising (Unabridged)  =>  author=T. J. Bexley ; series=The Meridian Cycle ; part=3 ; title=Hollow Crown Rising
+Hollow Crown Rising (The Meridian Cycle Book 3) - T. J. Bexley  =>  author=T. J. Bexley ; series=The Meridian Cycle ; part=3 ; title=Hollow Crown Rising
+Hollow Crown Rising_ The Meridian Cycle, Book 3  =>  series=The Meridian Cycle ; part=3 ; title=Hollow Crown Rising
+Thaw  =>  title=Thaw
+Imre Kovacs - Thaw  =>  author=Imre Kovacs ; title=Thaw
+Thaw - Imre Kovacs  =>  author=Imre Kovacs ; title=Thaw
+My Second Life as a Village Baker, Vol. 3  =>  series=My Second Life as a Village Baker ; part=3 ; title=My Second Life as a Village Baker, Vol. 3
+Shelf > Sana Yukimura/My Second Life as a Village Baker/My Second Life as a Village Baker, Vol. 3 [Dawnlight]  =>  author=Sana Yukimura ; series=My Second Life as a Village Baker ; part=3 ; title=My Second Life as a Village Baker, Vol. 3
+My Second Life as a Village Baker Vol 03 (Light Novel)  =>  series=My Second Life as a Village Baker ; part=3 ; title=My Second Life as a Village Baker Vol 03
+Sana Yukimura - My Second Life as a Village Baker - Volume 4  =>  author=Sana Yukimura ; part=4 ; series?=My Second Life as a Village Baker ; title=My Second Life as a Village Baker | My Second Life as a Village Baker - Volume 4
+[B09ZZTOP12] The Cartographer's Debt  =>  asin=B09ZZTOP12 ; title=The Cartographer's Debt
+The Cartographer's Debt (2018) {Narrated by Bartholomew Quill}  =>  year=2018 ; narrator=Bartholomew Quill ; title=The Cartographer's Debt
+Ruan Oosthuizen - The Cartographer's Debt [2018] [Unabridged] [128k]  =>  author=Ruan Oosthuizen ; year=2018 ; title=The Cartographer's Debt
+3 Days in Marrow  =>  title=3 Days in Marrow
+Ruan Oosthuizen - 3 Days in Marrow  =>  author=Ruan Oosthuizen ; title=3 Days in Marrow
+Shelf > Ruan Oosthuizen/3 Days in Marrow (2020)/3 Days in Marrow  =>  author=Ruan Oosthuizen ; title=3 Days in Marrow ; year=2020
+Under Pale Suns - Book 2 of The Long Dark  =>  title=Under Pale Suns | Under Pale Suns - Book 2 of The Long Dark ; series?=The Long Dark ; part?=2
+The Long Dark, Book 2 - Under Pale Suns - Wen Li  =>  series=The Long Dark ; part=2 ; title=Under Pale Suns ; author=Wen Li
+Wen Li - [The Long Dark #2] - Under Pale Suns  =>  series=The Long Dark ; part=2 ; title=Under Pale Suns ; author=Wen Li
+Wen.Li.-.The.Long.Dark.02.-.Under.Pale.Suns.2019.M4B  =>  series=The Long Dark ; part=2 ; title=Under Pale Suns ; author=Wen Li ; year?=2019
+Under_Pale_Suns-Wen_Li-2019-AUDIOBOOK  =>  title=Under Pale Suns ; author?=Wen Li ; year?=2019
+Kestrel (Unabridged)  =>  title=Kestrel
+Nkem - Kestrel  =>  title=Kestrel ; author?=Nkem
+Shelf > Nkem/Kestrel/Kestrel  =>  title=Kestrel ; author?=Nkem
+Priya Raman & Lucas Ferreira - If on a Winter's Tide  =>  author=Priya Raman & Lucas Ferreira ; title=If on a Winter's Tide
+If on a Winter's Tide, by Priya Raman and Lucas Ferreira  =>  author=Priya Raman and Lucas Ferreira ; title=If on a Winter's Tide
+Shelf > de Wit, Jolanda/Het Glazen Huis/Het Glazen Huis  =>  author=de Wit, Jolanda | Jolanda de Wit ; title=Het Glazen Huis
+Jolanda de Wit - Het Glazen Huis (luisterboek, onverkort)  =>  author=Jolanda de Wit ; title=Het Glazen Huis
+Shelf > Hörbücher/Imre Kovacs/Tauwetter (Ungekürzt)/Tauwetter - Teil 1  =>  author=Imre Kovacs ; title=Tauwetter | Tauwetter - Teil 1
+Imre Kovacs - Tauwetter [gelesen von Odile Marchetti]  =>  author=Imre Kovacs ; title=Tauwetter ; narrator=Odile Marchetti
+Shelf > Imre Kovacs/Die Meridian-Saga/Band 2 - Neunundneunzig Türen/Neunundneunzig Türen  =>  author=Imre Kovacs ; series=Die Meridian-Saga ; part=2 ; title=Neunundneunzig Türen
+The Meridian Cycle 1-3 Box Set  =>  title=The Meridian Cycle 1-3 Box Set ; series?=The Meridian Cycle
+The Meridian Cycle - Books 1-3  =>  title=The Meridian Cycle - Books 1-3 | The Meridian Cycle ; series?=The Meridian Cycle
+Odile Marchetti - The Meridian Cycle 01 - The Glass Orchard - Part 1 of 2  =>  author=Odile Marchetti ; series=The Meridian Cycle ; part=1 ; title=The Glass Orchard | The Glass Orchard - Part 1 of 2
+01 - The Glass Orchard - Odile Marchetti  =>  part=1 ; title=The Glass Orchard ; author=Odile Marchetti
+Shelf > Odile Marchetti/The Meridian Cycle/The Glass Orchard  =>  author=Odile Marchetti ; series=The Meridian Cycle ; title=The Glass Orchard
+Shelf > Odile Marchetti/The Glass Orchard/The Glass Orchard (Disc 1)/  =>  author=Odile Marchetti ; title=The Glass Orchard
+The Glass Orchard - Odile Marchetti - Narrated by T. J. Bexley  =>  author=Odile Marchetti ; title=The Glass Orchard ; narrator=T. J. Bexley
+The Glass Orchard (Odile Marchetti) [2017]  =>  title=The Glass Orchard ; year=2017 ; author?=Odile Marchetti
+Odile Marchetti - The Glass Orchard - The Meridian Cycle #1  =>  author=Odile Marchetti ; title=The Glass Orchard ; series=The Meridian Cycle ; part=1
+the glass orchard - odile marchetti  =>  title=the glass orchard | the glass orchard - odile marchetti ; author?=odile marchetti
+ODILE MARCHETTI - THE GLASS ORCHARD  =>  title=THE GLASS ORCHARD | ODILE MARCHETTI - THE GLASS ORCHARD ; author?=ODILE MARCHETTI
+Shelf > Fantasy/Odile Marchetti/The Meridian Cycle/1 - The Glass Orchard (2017)/The Glass Orchard  =>  author=Odile Marchetti ; series=The Meridian Cycle ; part=1 ; title=The Glass Orchard ; year=2017
+Shelf > Odile Marchetti/The Meridian Cycle 2 - Ninety-Nine Doors/Ninety-Nine Doors  =>  author=Odile Marchetti ; series=The Meridian Cycle ; part=2 ; title=Ninety-Nine Doors
+Ninety-Nine Doors (Meridian Cycle, #2)  =>  series=Meridian Cycle ; part=2 ; title=Ninety-Nine Doors
+Ninety-Nine Doors - Meridian Cycle 2  =>  title=Ninety-Nine Doors | Ninety-Nine Doors - Meridian Cycle 2 ; series?=Meridian Cycle ; part?=2
+Marchetti - Ninety-Nine Doors  =>  title=Ninety-Nine Doors ; author?=Marchetti
+O. Marchetti - Ninety-Nine Doors (retail)  =>  author=O. Marchetti ; title=Ninety-Nine Doors
+Odile Marchetti - Ninety-Nine Doors (Book 2)  =>  author=Odile Marchetti ; title=Ninety-Nine Doors ; part=2
+Ninety-Nine Doors [Meridian Cycle 02] [Odile Marchetti]  =>  title=Ninety-Nine Doors ; series=Meridian Cycle ; part=2 ; author?=Odile Marchetti
+Odile Marchetti; T. J. Bexley - Ninety-Nine Doors  =>  author=Odile Marchetti; T. J. Bexley ; title=Ninety-Nine Doors
+Shelf > Odile Marchetti/Standalones/The Glass Orchard  =>  author=Odile Marchetti ; title=The Glass Orchard
+Shelf > Odile Marchetti - The Glass Orchard (2017) [B0ABCDEFGH]/The Glass Orchard  =>  author=Odile Marchetti ; title=The Glass Orchard ; year=2017 ; asin=B0ABCDEFGH
+Bartholomew Quill - Hollow Crown Rising - A Meridian Cycle Novel  =>  author=Bartholomew Quill ; title=Hollow Crown Rising - A Meridian Cycle Novel | Hollow Crown Rising
+Sana Yukimura - My Second Life as a Village Baker 05  =>  author=Sana Yukimura ; title=My Second Life as a Village Baker 05 ; series?=My Second Life as a Village Baker ; part?=5
+Shelf > Sana Yukimura/My Second Life as a Village Baker 05  =>  author=Sana Yukimura ; title=My Second Life as a Village Baker 05 ; series?=My Second Life as a Village Baker ; part?=5
+Ingrid Solberg - Winter Bees  =>  author=Ingrid Solberg ; title=Winter Bees
+Winter Bees by Ingrid Solberg  =>  author=Ingrid Solberg ; title=Winter Bees
+Audio > Ingrid Solberg/Winter Bees/  =>  author=Ingrid Solberg ; title=Winter Bees
+Audio > Solberg, Ingrid/Winter Bees (2011)/Winter Bees  =>  author=Solberg, Ingrid | Ingrid Solberg ; title=Winter Bees ; year=2011
+Audio > Ingrid Solberg/The Frostline Books/Book 2 - Salt and Antlers/Salt and Antlers  =>  author=Ingrid Solberg ; series=The Frostline Books ; part=2 ; title=Salt and Antlers
+Ingrid Solberg - The Frostline Books 02 - Salt and Antlers  =>  author=Ingrid Solberg ; series=The Frostline Books ; part=2 ; title=Salt and Antlers
+Salt and Antlers (The Frostline Books #2)  =>  series=The Frostline Books ; part=2 ; title=Salt and Antlers
+Salt and Antlers - The Frostline Books, Book 2 - Ingrid Solberg  =>  author=Ingrid Solberg ; series=The Frostline Books ; part=2 ; title=Salt and Antlers
+Ingrid_Solberg_-_Salt_and_Antlers  =>  author=Ingrid Solberg ; title=Salt and Antlers
+Salt and Antlers [B0AB12CD34]  =>  title=Salt and Antlers ; asin=B0AB12CD34
+Salt and Antlers (Unabridged) [2012] 64kbps  =>  title=Salt and Antlers ; year=2012
+Downloads > Salt and Antlers - Ingrid Solberg (read by Tomas Reyes)/Salt and Antlers - 01  =>  author=Ingrid Solberg ; title=Salt and Antlers ; narrator=Tomas Reyes
+Downloads > Frostline 3 - The Quiet Herd/The Quiet Herd - Part 1  =>  series=Frostline ; part=3 ; title=The Quiet Herd
+The Quiet Herd - Frostline, Volume 3  =>  series=Frostline ; part=3 ; title=The Quiet Herd
+Frostline - 03 - The Quiet Herd  =>  series=Frostline ; part=3 ; title=The Quiet Herd
+03 The Quiet Herd  =>  part?=3 ; title=The Quiet Herd
+Books > Ingrid Solberg/Frostline/03 The Quiet Herd/  =>  author=Ingrid Solberg ; series=Frostline ; part=3 ; title=The Quiet Herd
+Books > Ingrid Solberg - Frostline/3. The Quiet Herd  =>  author=Ingrid Solberg ; series=Frostline ; part=3 ; title=The Quiet Herd
+Dmitri Vance - Paper Satellites (2020)  =>  author=Dmitri Vance ; title=Paper Satellites ; year=2020
+Paper.Satellites.Dmitri.Vance.2020.MP3  =>  author?=Dmitri Vance ; title=Paper Satellites | Paper Satellites Dmitri Vance ; year=2020
+Vance, Dmitri - Paper Satellites  =>  author=Vance, Dmitri | Dmitri Vance ; title=Paper Satellites
+D. Vance - Paper Satellites - Narrated by Ruth Adeyemi  =>  author=D. Vance ; title=Paper Satellites ; narrator=Ruth Adeyemi
+Paper Satellites  =>  title=Paper Satellites
+Stuff > audiobooks/Dmitri Vance/Paper Satellites/Chapter 01  =>  author=Dmitri Vance ; title=Paper Satellites
+Stuff > Dmitri Vance/Orbit Decay Trilogy/1 - Paper Satellites/track01  =>  author=Dmitri Vance ; series=Orbit Decay Trilogy ; part=1 ; title=Paper Satellites
+Orbit Decay 2 - Tin Horizon - Dmitri Vance  =>  author=Dmitri Vance ; series=Orbit Decay ; part=2 ; title=Tin Horizon
+Tin Horizon: Orbit Decay, Book 2  =>  series=Orbit Decay ; part=2 ; title=Tin Horizon
+Tin Horizon (Orbit Decay 2) (Unabridged)  =>  series=Orbit Decay ; part=2 ; title=Tin Horizon
+Reborn as a Lighthouse Keeper, Vol. 4  =>  series=Reborn as a Lighthouse Keeper ; part=4 ; title?=Reborn as a Lighthouse Keeper, Vol. 4 | Reborn as a Lighthouse Keeper 4 | Reborn as a Lighthouse Keeper
+Novels > Reborn as a Lighthouse Keeper/Reborn as a Lighthouse Keeper Volume 04  =>  series=Reborn as a Lighthouse Keeper ; part=4 ; title?=Reborn as a Lighthouse Keeper Volume 04 | Reborn as a Lighthouse Keeper 4 | Reborn as a Lighthouse Keeper
+Kaito Morishige - Reborn as a Lighthouse Keeper 04  =>  author=Kaito Morishige ; series=Reborn as a Lighthouse Keeper ; part=4 ; title?=Reborn as a Lighthouse Keeper 04 | Reborn as a Lighthouse Keeper 4 | Reborn as a Lighthouse Keeper
+Hörbuch > Greta Lindemann/Der stille Garten (Ungekürzt)/Der stille Garten - Teil 1  =>  author=Greta Lindemann ; title=Der stille Garten
+Greta Lindemann - Nebelkinder 2 - Der stille Garten (gelesen von Jonas Weber)  =>  author=Greta Lindemann ; series=Nebelkinder ; part=2 ; title=Der stille Garten ; narrator=Jonas Weber
+Luisterboek > Sanne de Wit - Het Zoute Huis/Het Zoute Huis  =>  author=Sanne de Wit ; title=Het Zoute Huis
+Sanne de Wit - Het Zoute Huis (voorgelezen door Pim Bakker)  =>  author=Sanne de Wit ; title=Het Zoute Huis ; narrator=Pim Bakker
+Mix > Oluwaseun Abara/2018 - Glass Rain [Granite Audio]/Glass Rain  =>  author=Oluwaseun Abara ; title=Glass Rain ; year=2018 ; publisher?=Granite Audio
+Glass Rain - Oluwaseun Abara - 2018 - 128k  =>  author=Oluwaseun Abara ; title=Glass Rain ; year=2018
+Abara - Glass Rain  =>  author?=Abara ; title=Glass Rain
+Glass Rain (Disc 2 of 9)  =>  title=Glass Rain
+Mix > Glass Rain/CD 3/Track 07  =>  title=Glass Rain
+Mix > Mystery/Oluwaseun Abara/The Ferryman Files/The Ferryman Files 05 - Dry Dock/Dry Dock  =>  author=Oluwaseun Abara ; series=The Ferryman Files ; part=5 ; title=Dry Dock ; genre?=Mystery
+The Ferryman Files, Book 5: Dry Dock  =>  series=The Ferryman Files ; part=5 ; title=Dry Dock
+Oluwaseun Abara - [Ferryman Files 05] - Dry Dock  =>  author=Oluwaseun Abara ; series=Ferryman Files ; part=5 ; title=Dry Dock
+2018 - Dry Dock [Ferryman Files 5]  =>  series=Ferryman Files ; part=5 ; title=Dry Dock ; year=2018
+Dry Dock - A Ferryman Files Mystery  =>  title=Dry Dock | Dry Dock - A Ferryman Files Mystery ; series?=Ferryman Files
+Priya Raman - The Lantern Tax  =>  author=Priya Raman ; title=The Lantern Tax
+The Lantern Tax - Priya Raman (2016)  =>  author=Priya Raman ; title=The Lantern Tax ; year=2016
+Box > Priya Raman/The Lantern Tax  =>  author=Priya Raman ; title=The Lantern Tax
+Box > Raman, Priya/Guild of Ash/Guild of Ash 1 - The Lantern Tax/  =>  author=Raman, Priya | Priya Raman ; series=Guild of Ash ; part=1 ; title=The Lantern Tax
+Guild of Ash Book 1 - The Lantern Tax  =>  series=Guild of Ash ; part=1 ; title=The Lantern Tax
+The Lantern Tax (Guild of Ash, #1)  =>  series=Guild of Ash ; part=1 ; title=The Lantern Tax
+The Lantern Tax - Guild of Ash 01 [Unabridged]  =>  series=Guild of Ash ; part=1 ; title=The Lantern Tax
+Priya Raman - Guild of Ash - Book 01 - The Lantern Tax  =>  author=Priya Raman ; series=Guild of Ash ; part=1 ; title=The Lantern Tax
+Priya Raman - Guild of Ash #1.5 - Cinders for Sale  =>  author=Priya Raman ; series=Guild of Ash ; part=1.5 ; title=Cinders for Sale
+! [Priya Raman] Cinders for Sale  =>  author=Priya Raman ; title=Cinders for Sale
+Cinders_for_Sale_(Unabridged)  =>  title=Cinders for Sale
+! cinders for sale - priya raman  =>  author=priya raman | Priya Raman ; title=cinders for sale | Cinders for Sale
+! Box > Cinders for Sale/01 Cinders for Sale  =>  title=Cinders for Sale
+! Box > Cinders for Sale - Priya Raman/Cinders for Sale 03  =>  author=Priya Raman ; title=Cinders for Sale
+Box > Priya Raman/Guild of Ash/2 - The Copper Oath (2018) {Lena Brandt}/The Copper Oath  =>  author=Priya Raman ; series=Guild of Ash ; part=2 ; title=The Copper Oath ; year=2018 ; narrator=Lena Brandt
+The Copper Oath꞉ Guild of Ash, Book 2 [B0ZZ99YY88]  =>  series=Guild of Ash ; part=2 ; title=The Copper Oath ; asin=B0ZZ99YY88
+The Copper Oath (Narrated by Lena Brandt)  =>  title=The Copper Oath ; narrator=Lena Brandt
+The Copper Oath - Raman  =>  title=The Copper Oath ; author?=Raman
+Henrik Aldous - 17 Clocks  =>  author=Henrik Aldous ; title=17 Clocks
+17 Clocks  =>  title=17 Clocks
+Henrik Aldous - 2094  =>  author=Henrik Aldous ; title=2094
+Inbox > Henrik Aldous/17 Clocks/17 Clocks - Chapter 04  =>  author=Henrik Aldous ; title=17 Clocks
+Inbox > Aldous Henrik - 17 Clocks (2009) MP3 64kbps/17clocks_01  =>  author=Aldous Henrik ; title=17 Clocks ; year=2009
+H. P. Aldous - The Long Thaw - Book 3 of The Meltwater Quartet  =>  author=H. P. Aldous ; title=The Long Thaw ; series?=The Meltwater Quartet ; part?=3
+! The Meltwater Quartet 3 ꞉ The Long Thaw  =>  series?=The Meltwater Quartet ; part?=3 ; title=The Long Thaw | The Meltwater Quartet 3: The Long Thaw
+Meltwater Quartet, Band 3 - Das lange Tauen (Ungekürzte Lesung)  =>  series=Meltwater Quartet ; part=3 ; title=Das lange Tauen
+Inbox > Fantasy/Meltwater Quartet/Meltwater Quartet 03 - The Long Thaw/The Long Thaw (1 of 12)  =>  series=Meltwater Quartet ; part=3 ; title=The Long Thaw ; genre?=Fantasy
+Inbox > Yuki Tanabe/I Opened a Bakery in the Demon Realm/I Opened a Bakery in the Demon Realm, Vol. 2  =>  author=Yuki Tanabe ; series=I Opened a Bakery in the Demon Realm ; part=2 ; title?=I Opened a Bakery in the Demon Realm, Vol. 2 | I Opened a Bakery in the Demon Realm 2 | I Opened a Bakery in the Demon Realm
+I Opened a Bakery in the Demon Realm 02 (Light Novel)  =>  series?=I Opened a Bakery in the Demon Realm ; part?=2 ; title=I Opened a Bakery in the Demon Realm 02 | I Opened a Bakery in the Demon Realm 2 | I Opened a Bakery in the Demon Realm
+! Inbox > Pod/The Night Signal S01E04 - Static  =>  series?=The Night Signal ; part?=4 ; title=Static | The Night Signal S01E04 - Static
+Marguerite Dufour - Les Heures Salées (lu par Alain Petit)  =>  author=Marguerite Dufour ; title=Les Heures Salées ; narrator=Alain Petit
+Inbox > Livres audio/Marguerite Dufour/Les Heures Salées/Piste 03  =>  author=Marguerite Dufour ; title=Les Heures Salées
+Carlos Mendoza - La Casa de Sal - Libro 2 - El Faro  =>  author=Carlos Mendoza ; series=La Casa de Sal ; part=2 ; title=El Faro
+El Faro (La Casa de Sal nº 2)  =>  title=El Faro ; series?=La Casa de Sal ; part?=2

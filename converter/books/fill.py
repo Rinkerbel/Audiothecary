@@ -29,20 +29,28 @@ def _same(one, other):
     return " ".join(one.split()).casefold() == " ".join(other.split()).casefold()
 
 
-def offers(books, pattern="", beside=None, by_name=()):
+def guessed(books):
+    """What the names of these books say without a pattern, by the id of the book. Who wrote one of them is known in the
+    names of the others."""
+    people = {name for book in books for name in (book.author,) if name}
+    return {id(book): values for book, values in zip(books, name_parser.guess_all(books, people))}
+
+
+def offers(books, pattern="", beside=None, by_name=(), read=None):
     """Everything that differs from what the books have. Without a pattern, the names are guessed.
 
-    beside has what side_files.read gave before, by the id of the book. For the fields in by_name, the name of the file counts
-    more than a file next to it. Raises ValueError for a pattern that cannot be used.
+    beside has what side_files.read gave before, by the id of the book, and read what guessed gave. For the fields in by_name,
+    the name of the file counts more than a file next to it. Raises ValueError for a pattern that cannot be used.
     """
     if pattern:
         name_parser.check(pattern, books)
-    people = {name for book in books for name in (book.author,) if name}
+    elif read is None:
+        read = guessed(books)
     found, before = [], {}
     for book in books:
         side = beside[id(book)] if beside else side_files.read(book, before)
         values = dict(side.values)
-        from_name = name_parser.with_pattern(book, pattern) if pattern else name_parser.guess(book, people)
+        from_name = name_parser.with_pattern(book, pattern) if pattern else read[id(book)]
         for name, text in from_name.items():
             if name in by_name or name not in values:
                 values[name] = text, FILE_NAME

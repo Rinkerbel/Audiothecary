@@ -43,6 +43,11 @@
 - **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
   ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
+- **Fill in from files** reads many more ways of naming without a pattern: folders such as Author/Series/Book, names
+  as shops and other programs write them, with or without the series, its part, the year and who reads it, in English,
+  German, Dutch, French and Spanish. All books are read together, so a writer that one name is sure of is found in the
+  others too. A part of a name that could be two things is left out instead of guessed, and a double click selects it
+  whole, so that you can say what it is.
 
 ### 🔧 Smaller changes
 
