@@ -31,6 +31,7 @@ AFTER_MARK = {False: (-50, 40), True: (100, 60)}
 FIRST_PART = 0.6                # seconds that the first part of a word takes at most: speech.py cuts it there
 PAUSE_IN_IT = 1.0               # seconds. A first part that takes longer than this has a pause in it
 PARAKEET, PARAKEET_STEP = "parakeet", 0.08      # its name here, and the seconds that it counts in
+CLOSES = tuple(".,!?;:…。、，！？；：")      # after a word with one of these comes the pause, if there is one
 # A model that nobody measured is taken for the one that is most like it.
 LIKE = {"medium.en": "medium", "large.v1": "large.v3", "large.v2": "large.v3"}
 
@@ -170,6 +171,11 @@ def _is_mark(text):
     return bool(text.strip("\u2581 ")) and not _letters(text)
 
 
+def _closes(text):
+    """Whether a word has a full stop, a comma or another such mark after it."""
+    return text.rstrip("\"'”’»)]")[-1:] in CLOSES
+
+
 def _pace(words, about):
     """Seconds for a letter in this piece: the middle one of what the first parts of its words take."""
     each = sorted((end - until) / _letters(first) for (_, end, _), (_, until, _, first) in zip(words, about)
@@ -183,14 +189,21 @@ def _weights(model):
     return MODELS.get(model) or MODELS[LIKE[model]]
 
 
-def clues(word, known, per_letter, parakeet):
-    """The numbers that say how far the model's time is from the start of a word in speech, for the weights of the model."""
+def closing(words, number):
+    """Whether a word closes a sentence or a part of one, and whether the word after it does."""
+    return tuple(place < len(words) and _closes(words[place][2]) for place in (number, number + 1))
+
+
+def clues(word, known, per_letter, parakeet, closes=(False, False)):
+    """The numbers that say how far the model's time is from the start of a word in speech, for the weights of the model.
+    closes is what closing() says of the word."""
     (start, end, _), (since, until, before, first) = word, known
     if parakeet:
         # It says how many steps a part takes and how many it leaves out before it, and those tell how far off it is.
+        # Towards the end of a sentence it runs late.
         steps, steps_before = round((end - start) / PARAKEET_STEP), round((until - since) / PARAKEET_STEP)
         return (1, steps == 1, steps == 3, steps >= 4, steps_before == 1, steps_before == 3, steps_before >= 4,
-                min(3, round((start - until) / PARAKEET_STEP)), _letters(before), _letters(first))
+                min(3, round((start - until) / PARAKEET_STEP)), _letters(before), _letters(first), *closes)
     # Whisper puts the line between two parts too early after a long part and too late after a short one, and the longer
     # the part that begins there, the more.
     return 1, (_letters(before) - _letters(first)) * per_letter * 1000, min(FIRST_PART, end - until) * 1000
@@ -198,17 +211,20 @@ def clues(word, known, per_letter, parakeet):
 
 def expected(words, about, model):
     """For every word (the frames from the model's time to where it is expected, whether it comes after a mark, how many
-    frames from there it may be, how long its first part is around a quarter of a second), or None if the model's time
-    says nothing about where the word begins: the first word of a piece of Whisper, one whose first part takes no time
-    and one whose first part has a pause in it.
+    frames from there it may be, how long its first part is around a quarter of a second, whether a pause may lie
+    between that place and the word), or None if the model's time says nothing about where the word begins: the first
+    word of a piece of Whisper, one whose first part takes no time and one whose first part has a pause in it.
     about has for every word (when the part before it began, when that ended, its text, the text of its own first part),
     in seconds. The part before the first word of Parakeet begins and ends where that word begins."""
     weights, parakeet = _weights(model)[0], model == PARAKEET
     per_letter, found = _pace(words, about), []
     for number, (word, known) in enumerate(zip(words, about)):
-        (start, end, _), (_, until, before, _) = word, known
+        (start, end, text), (_, until, before, _) = word, known
         took = end - start if parakeet else end - until
-        if not parakeet and (not number or took < 0.03 or took > PAUSE_IN_IT):
+        # A word that closes a sentence has the pause after it. The small models of Whisper now and then end its first
+        # part after that pause, so a long first part says nothing of a pause before it, and none is skipped to find it.
+        closes = not parakeet and _closes(text) and not _is_mark(before)
+        if not parakeet and (not number or took < 0.03 or took > PAUSE_IN_IT and not closes):
             found.append(None)
             continue
         # The first part was cut at FIRST_PART. The part before it really ends at until.
@@ -216,10 +232,11 @@ def expected(words, about, model):
         if _is_mark(before):
             # A mark takes its time from the words around it. If there is a pause, that is skipped anyway.
             shift, reach = AFTER_MARK[parakeet]
-            found.append((uncut + shift / 5, True, reach, 0.0))
+            found.append((uncut + shift / 5, True, reach, 0.0, True))
         else:
             reach = 44 if parakeet else round(16 + 40 * length)
-            found.append((uncut + sumprod(weights, clues(word, known, per_letter, parakeet)) / 5, False, reach, length - 0.25))
+            shift = sumprod(weights, clues(word, known, per_letter, parakeet, closing(words, number))) / 5
+            found.append((uncut + shift, False, reach, length - 0.25, not closes))
     return found
 
 
@@ -236,13 +253,14 @@ def places(word, expect, sound):
         order = [abs(n - centre) for n in frames]
         far = None
     else:
-        shift, _, reach, _ = expect
+        shift, _, reach, _, over_pauses = expect
         centre = min(last, max(0, min(last, max(0, round(start * RATE / FRAME))) + int(round(shift))))
         frames = [n for n in range(max(0, centre - reach), centre) if not inner[n]]
         far = [(n - centre) / 20 for n in frames]
         # Forward a quiet moment does not count, because the model often leaves a word at the start of the pause before
-        # it. Backward it does: no word begins before a pause and goes on after it.
-        speaking, n = sound.speaking, centre
+        # it. Backward it does: no word begins before a pause and goes on after it. And forward too for a word that
+        # closes a sentence: that pause comes after it.
+        speaking, n = sound.speaking if over_pauses else range(count), centre
         while n < count and speaking[n] - speaking[centre] <= reach:
             if not inner[n]:
                 frames.append(n)
@@ -253,7 +271,7 @@ def places(word, expect, sound):
     if len(keep) > MANY:
         keep = sorted(sorted(keep, key=order.__getitem__)[:MANY])
     if not keep:
-        return [centre], far and [0.0]
+        return [centre], None if far is None else [0.0]
     return [frames[k] for k in keep], far and [far[k] for k in keep]
 
 

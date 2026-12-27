@@ -49,7 +49,7 @@ def starts(found):
 def test_every_model_has_weights():
     """Also the ones that nobody measured: they take those of the model that is most like them."""
     assert all(len(word_times._weights(name)[0]) == 3 for name in WHISPER) and len(WHISPER) == 12
-    assert len(word_times._weights(word_times.PARAKEET)[0]) == 10
+    assert len(word_times._weights(word_times.PARAKEET)[0]) == 12
     assert all(len(word_times._weights(name)[1]) == 4 for name in [*WHISPER, word_times.PARAKEET])
 
 
@@ -86,11 +86,20 @@ def test_the_line_between_two_words(model):
 @pytest.mark.parametrize("model", WHISPER)
 def test_where_the_words_begin(parts, model):
     """Whatever Whisper makes of the pause: the word after it begins where the pause ends, and the others where the voice
-    swells."""
+    swells. These times are the same for every model, and a model that draws its lines late, such as Tiny, then looks for
+    the word before the pause a little early."""
     words, about = speech._timed_words(told(*parts))
     found = word_times.begun(words, about, VOICE, model)
-    assert starts(found) == pytest.approx(BEGINS, abs=0.05) and found[2][0] == pytest.approx(1.4, abs=0.02)
+    assert starts(found) == pytest.approx(BEGINS, abs=0.08) and found[2][0] == pytest.approx(1.4, abs=0.02)
     assert [(end, word) for _, end, word in found] == [(end, word) for _, end, word in words]
+
+
+@pytest.mark.parametrize("model", WHISPER)
+def test_the_last_word_of_a_sentence_stays_before_the_pause(model):
+    """Whisper can end the first part of that word after the pause, most of all the small models. It was said before."""
+    words, about = speech._timed_words(told((" One", 64), (" two", 176), (".", 178), (" Three", 196), (" four", 216)))
+    found = word_times.begun(words, about, VOICE, model)
+    assert 0.6 <= found[1][0] < 1 and starts(found) == sorted(starts(found))
 
 
 @pytest.mark.parametrize("parts", [
