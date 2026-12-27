@@ -104,6 +104,7 @@ def test_closing_the_window(step, still, window, m4b, tmp_path, monkeypatch):  #
 
 def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or True)
     before = digest(m4b)
     drop(window, m4b)
@@ -122,6 +123,7 @@ def test_stop_and_start_again_in_place_of_the_original(still, window, m4b, monke
 def test_a_stop_after_the_original_was_replaced(window, m4b, monkeypatch):  # noqa: F811
     """Then the book is done, and the list knows its new file."""
     monkeypatch.setattr(app.MessageBox, "_show", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or window.stop.set() or True)
     drop(window, m4b)
     window.save_to(engine.REPLACE)

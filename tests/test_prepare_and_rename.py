@@ -162,9 +162,8 @@ def test_prepare_and_converted_files_in_folders_from_tags(window, two):  # noqa:
     assert books(where) == NEW and read_book(where / NEW[0], TOOLS).series == "Tales"
     # It is still the same converted book, so there is nothing to convert.
     window.table.selectAll()
-    window.selected_button.click()
-    wait(lambda: not window.starting.busy and not window.running, 20)
-    assert books(where) == NEW and "already converted" in window.left.text()
+    assert books(where) == NEW and not window.selected_button.isEnabled()
+    assert "exist already" in window.selected_button.toolTip()
 
 
 def test_converting_after_a_new_name(window, two):  # noqa: F811

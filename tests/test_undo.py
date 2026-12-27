@@ -340,7 +340,7 @@ def test_after_converting(window, three):  # noqa: F811
 
 
 def test_a_replaced_original(window, three, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     monkeypatch.setattr(window, "_trash", lambda path: path.unlink() or True)
     row = three[0]
     first = read_cover(row.book, TOOLS)

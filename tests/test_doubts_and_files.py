@@ -31,7 +31,7 @@ def books(window, tmp_path, monkeypatch):  # noqa: F811
     window.also_rename.setChecked(True)
     window.names.setCurrentText("{title}")
     monkeypatch.setattr(RenameDialog, "exec", lambda _: True)
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     monkeypatch.setattr(app.MessageBox, "warning", lambda *_: app.MessageBox.Yes)
     trash = tmp_path / "bin"
     trash.mkdir()

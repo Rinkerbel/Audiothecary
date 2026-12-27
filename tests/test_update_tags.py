@@ -57,19 +57,28 @@ def no_encoding(monkeypatch):
     monkeypatch.setattr(engine, "_encode_in_parts", None)
 
 
-def test_all_converted_books(window, books, no_encoding):  # noqa: F811
+def edit(window, *names, title="Other"):  # noqa: F811
+    rows = [by_name(window)[name] for name in names]
+    for row in rows:
+        row.book.set("title", title)
+    window._edited(rows)
+
+
+def test_converted_books_with_edits(window, books, no_encoding):  # noqa: F811
     before = {path: digest(path) for path in books.glob("*.flac")}
     drop(window, books)
     window.settings.bitrate = 96            # the encoder settings do not matter
-    assert run(window) == ("Updated 1 book. 1 was already up to date. 1 has to be converted first.")
-    assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Tale"]
+    edit(window, "a", "c")
+    assert window.update_button.text() == "Update files (1)"
+    assert run(window) == ("Updated 1 book. 1 has no edits. 1 has to be converted first.")
+    assert MP4(books / "Converted" / "a.m4b").tags["\xa9nam"] == ["Other"]
     assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
-    assert [by_name(window)[name].status for name in "abc"] == ["Updated", "Done", "Ready"]
-    assert run(window) == ("Updated 0 books. 2 were already up to date. 1 has to be converted first.")
+    assert [by_name(window)[name].status for name in "abc"] == ["Updated", "Already converted", "Ready"]
+    assert not window.update_button.isEnabled()
     assert {path: digest(path) for path in books.glob("*.flac")} == before
     # An edit is taken over, also when books that are converted already would be encoded again.
     window.replace.setChecked(True)
-    by_name(window)["b"].book.set("title", "Other")
+    edit(window, "b")
     window.table.selectRow(window.table.ordered_rows().index(by_name(window)["b"]))
     assert window.update_button.isEnabled() and window.update_button.text() == "Update files (1)"
     window.update_button.click()
@@ -92,28 +101,30 @@ def test_another_length_is_left_alone(window, books, no_encoding, tmp_path):  # 
     before = digest(books / "Converted" / "b.m4b")
     drop(window, books)
     window.remove_done.setChecked(True)     # that is about converting
-    assert run(window) == ("Updated 1 book. 1 has to be converted first. 1 was left alone, because its "
+    edit(window, "a", "b")
+    assert run(window) == ("Updated 1 book. 1 has no edits. 1 was left alone, because its "
                            "converted file has another length.")
     assert digest(books / "Converted" / "b.m4b") == before and len(window.rows) == 3
-    assert by_name(window)["b"].status == "Already converted"
+    assert by_name(window)["b"].status == "Tags changed"
 
 
 def test_stopped_and_failed(window, books, monkeypatch):  # noqa: F811
     drop(window, books)
+    edit(window, "a", "b")
     before, real = digest(books / "Converted" / "a.m4b"), engine.needs_update
 
     def stopping(*args):
         window.stop.set()
         raise engine.Cancelled()
     monkeypatch.setattr(engine, "needs_update", stopping)
-    assert run(window) == ("Stopped. Updated 0 books. 1 has to be converted first. 2 were not looked at.")
-    assert [by_name(window)[name].status for name in "ab"] == ["Already converted"] * 2
+    assert run(window) == ("Stopped. Updated 0 books. 1 has no edits. 2 were not looked at.")
+    assert [by_name(window)[name].status for name in "ab"] == ["Tags changed"] * 2
     monkeypatch.setattr(engine, "needs_update", real)
 
     def broken(*args):
         raise engine.ConversionError("no room")
     monkeypatch.setattr(engine, "_write_tags", broken)
-    assert "1 failed. Select it to see why." in run(window)
+    assert "2 failed. Select one to see why." in run(window)
     assert digest(books / "Converted" / "a.m4b") == before
     assert sorted(p.name for p in (books / "Converted").iterdir()) == ["a.m4b", "b.m4b"]
 
@@ -209,7 +220,9 @@ def test_edits_go_into_the_file_itself(window, own, cover, chapters, no_encoding
     row.book.set("GENRE", "Z; Y")
     row.book.set_cover(cover + b"x")
     window._edited([row])
-    assert row.status == "Ready" and run(window) == "Updated 1 book."
+    # One that is Opus already does not have to be converted, so only its file lacks the edits.
+    assert row.status == ("Tags changed" if own.name.startswith("o") else "Ready")
+    assert run(window) == "Updated 1 book."
     file = MP4(own) if own.suffix != ".opus" else OggOpus(own)
     assert file["aART" if own.suffix != ".opus" else "ALBUMARTIST"] == ["C D"]
     assert engine.read_cover(read_book(own, TOOLS), TOOLS) == cover + b"x" and sound(own) == before
@@ -352,7 +365,7 @@ def test_only_what_is_not_in_the_converted_file_is_bold(window, books, no_encodi
     edit("author", "Somebody")
     assert bold(window, row) == ["Author"] and row.status == "Tags changed"
     window.undo()
-    assert not bold(window, row) and row.status == "Done"
+    assert not bold(window, row) and row.status == "Already converted"
     window.undo()           # the genre that the converted file has is not in the book any more
     assert bold(window, row) == ["Genre"] and row.status == "Tags changed"
     window.undo(redo=True)
@@ -423,9 +436,8 @@ def test_when_the_times_of_the_chapters_are_known(books, tmp_path):
 
 def test_books_without_changes_do_not_look_busy(window, books, no_encoding, monkeypatch):  # noqa: F811
     drop(window, books)
-    run(window)
     rows, real = by_name(window), engine.needs_update
-    rows["a"].book.set("title", "Other")
+    edit(window, "a")
     before, go_on = rows["b"].status, threading.Event()
 
     def slowly(*args, **more):
@@ -438,6 +450,6 @@ def test_books_without_changes_do_not_look_busy(window, books, no_encoding, monk
     seen = rows["b"].status, len(window.looked_at)
     go_on.set()
     wait(lambda: not window.running)
-    assert seen == (before, 0) and before == "Done"
-    assert [rows[name].status for name in "ab"] == ["Updated", "Done"] and len(window.looked_at) == 2
-    assert window.left.text().startswith("Updated 1 book. 1 was already up to date.")
+    assert seen == (before, 0) and before == "Already converted"
+    assert [rows[name].status for name in "ab"] == ["Updated", before] and len(window.looked_at) == 1
+    assert window.left.text() == "Updated 1 book. 2 have no edits."

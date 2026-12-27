@@ -14,6 +14,9 @@
 - Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
   copy of the cover fills the empty space around it.
   ([`c556176`](https://github.com/Rinkerbel/Audiothecary/commit/c556176))
+- **Convert** always converts now, and **Update files** only writes tags. The buttons count the books that they really do
+  something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
+  overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
 
 ### ✨ New features
 
@@ -30,6 +33,8 @@
   the chapter already is.
 - Every way of finding or checking chapters shows its changes in the same way: each one has a warning sign, and the bar
   below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
+- For edited books that are not converted yet, **Update files** asks whether to make a copy with the new tags or to write
+  them into the file itself.
 
 ### 🔧 Smaller changes
 
@@ -92,24 +97,33 @@
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 - A right click on **+ 30s from here**, or on the other small buttons in the transcript, lets you choose the speech model. The
   model that you clicked last there is used from then on, until you search for chapters with another one.
+  ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
   ten minutes before that. The time for each step does so too.
+  ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - The icons on buttons and beside texts are drawn again for every size and every scale of the screen, so they are sharp
   everywhere. Before, most of them were small pictures that were made larger or smaller.
 - On Linux with Wayland, the app adds itself to the menu of the desktop when it starts. The taskbar needs that to show its icon.
+- A converted book that you edit is **Tags changed** until its file has the edits or you take them back, also after a new
+  start. Books that are converted show the warning sign for remarks too.
+- The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
 
 ### 🐛 Fixes
 
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
+- When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
+  the rest of the series.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
+  ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - **Update files** no longer fails with "tags differ (ALBUMARTIST)" when it makes a copy of a book from another program
   whose album artist is the same as its author.
   ([`cf392b5`](https://github.com/Rinkerbel/Audiothecary/commit/cf392b5))
 - Scrolling a long text or a list no longer leaves small bits of its border behind. In the online lookup, there are no
   parts of letters any more beside the current description, and the menu with the sites opens at its button instead of
   below the whole description.
+  ([`c31fd35`](https://github.com/Rinkerbel/Audiothecary/commit/c31fd35))
 - Switching between the table and the library keeps all selected books selected, and no longer only the first one.
   ([`7e12460`](https://github.com/Rinkerbel/Audiothecary/commit/7e12460))
 - **Remembered books** no longer shows the single files of a book that was joined from them.

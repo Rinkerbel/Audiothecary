@@ -574,6 +574,17 @@ class MessageBox(QMessageBox):
         return MessageBox._show(QMessageBox.Question, parent, title, text, buttons, default)
 
     @staticmethod
+    def choose(parent, title, text, choices, default=0):
+        """The number of the choice that was clicked, or None after Cancel."""
+        box = MessageBox(QMessageBox.Question, title, text, QMessageBox.Cancel, parent)
+        # The first one is the answer that was expected, the others are something else instead.
+        buttons = [box.addButton(choice, QMessageBox.ActionRole if number else QMessageBox.AcceptRole)
+                   for number, choice in enumerate(choices)]
+        box.setDefaultButton(box.button(QMessageBox.Cancel) if default is None else buttons[default])
+        box.exec()
+        return buttons.index(box.clickedButton()) if box.clickedButton() in buttons else None
+
+    @staticmethod
     def warning(parent, title, text):
         return MessageBox._show(QMessageBox.Warning, parent, title, text, QMessageBox.Ok)
 

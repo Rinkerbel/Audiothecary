@@ -141,7 +141,7 @@ def test_only_the_name(window, folder, pattern):  # noqa: F811
     window.table.select_rows([one])
     assert window.update_button.isEnabled() and update(window) == "Updated 0 books. Renamed 1 file."
     assert digest(one.book.path) == before and title in one.book.path.stem and one.book.path.stem.startswith(one.book.series)
-    assert update(window) == "Updated 0 books. 1 has no edits."       # it has that name now
+    assert not window.update_button.isEnabled()         # it has that name now
 
 
 def test_names_that_clash(window, folder, pattern):  # noqa: F811

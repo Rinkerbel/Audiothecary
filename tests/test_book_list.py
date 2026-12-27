@@ -74,7 +74,7 @@ def test_the_same_books_after_a_restart(window, start, m4b, tmp_path, monkeypatc
     assert start().rows == []
 
 
-def test_missing_books_are_red(window, start, m4b, tmp_path):
+def test_missing_books_are_red(window, start, m4b, tmp_path, monkeypatch):
     one, two = files(tmp_path / "in", m4b, "a.m4b", "b.m4b")
     tale = split_book(tmp_path / "in" / "Tale", 3)
     drop(window, tmp_path / "in")
@@ -98,14 +98,16 @@ def test_missing_books_are_red(window, start, m4b, tmp_path):
     assert not any(a.isEnabled() for a in after._cover_menu().actions())
     assert not after.model.flags(cell(after, "Title", place)) & Qt.ItemIsEditable
 
-    # Only the others are converted.
+    # Only the others are converted, which is asked first.
+    asked = []
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *given: asked.append(given[2]) or 0)
     after.start_button.click()
     finish(after)
     assert {name: row.status for name, row in by_name.items()} == {
         "a.m4b": MISSING, "b.m4b": "Done", "Tale 1.mp3": MISSING}
     after.table.select_rows([by_name["a.m4b"]])
-    after.convert_selected()
-    assert not after.running and "1 book was left out" in after.left.text()
+    assert asked == ["Convert 1 of 3 books?\n\n2 books are left out, because their files were not found."]
+    assert not after.selected_button.isEnabled() and "not found" in after.selected_button.toolTip()
 
     # One is back, and the other is removed.
     shutil.copyfile(two, one)
@@ -203,7 +205,7 @@ def test_a_replaced_original_is_not_missing(window, start, m4b, tmp_path, monkey
     [one] = files(tmp_path / "in", m4b, "a.m4b")
     drop(window, one)
     monkeypatch.setattr(app.Window, "_trash", staticmethod(lambda path: Path(path).unlink() or True))
-    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *_: 0)
     window.settings.container = "opus"
     window.save_to(engine.REPLACE)
     window.start_button.click()

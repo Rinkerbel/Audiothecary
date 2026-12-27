@@ -178,7 +178,7 @@ def test_originals_stay_as_they_are(window, folder, where, monkeypatch):  # noqa
         assert facts(folder, "a.m4b") == {name: one for name, one in before.items() if name != "a.m4b"}
         assert (a.status, a.copied, a.book.is_edited()) == ("Updated", None, False)
         return
-    assert "Originals stay as they are" in window.update_button.toolTip() and "copy" in window.update_button.toolTip()
+    assert "you choose between a copy" in window.update_button.toolTip()
     assert update(window) == ("Made a copy with the new tags. The original was not changed. 1 has to be converted first.")
     target = folder / "Converted" / "a.m4b" if where == FOLDER else folder / "a (Audiothecary).m4b"
     beside = target.name if where == NEXT_TO else ""
@@ -194,7 +194,7 @@ def test_originals_stay_as_they_are(window, folder, where, monkeypatch):  # noqa
     window.undo()
     assert not a.book.is_edited()
     assert "Updated 1 book." in update(window) and read_book(target, TOOLS).title == "Tale"
-    assert "1 was already up to date." in update(window) and a.status == "Tags copied"
+    assert a.status == "Tags copied" and not window.update_button.isEnabled()
     assert facts(folder, beside) == before
 
 

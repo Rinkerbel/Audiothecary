@@ -436,7 +436,8 @@ def _sorted(value):
 def _once(remarks):
     """The remarks about one book, without those that another one says better, and with one new value for a field at a time."""
     lacking = {remark.field: remark for remark in remarks if remark.kind == "missing"}
-    result, fixed = [], set()
+    # With swapped names, the rest of the series also says that the author is another one.
+    result, fixed = [], {name for remark in remarks if remark.kind == "swapped" for name, _ in remark.fix}
     for remark in remarks:
         if remark.kind in ("author", "narrator", "genre", "description") and remark.text.startswith("It has no"):
             if remark.field in lacking:

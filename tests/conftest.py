@@ -71,6 +71,17 @@ def own_modules():
     source_files._Finder.folder = folder
 
 
+real_questions = {name: getattr(app.Window, name) for name in ("_open_remarks", "_ask_where_to_write")}
+
+
+@pytest.fixture(autouse=True)
+def fewer_questions(monkeypatch):
+    """Books that are made up lack a lot, and the app would ask about that before converting any of them. It would also ask
+    before each first copy with new tags. test_what_is_left_out.py has the real ones."""
+    monkeypatch.setattr(app.Window, "_open_remarks", lambda window: [])
+    monkeypatch.setattr(app.Window, "_ask_where_to_write", lambda *_: set())
+
+
 @pytest.fixture(autouse=True)
 def silence(monkeypatch):
     """The recordings of the tests are loud noise, which nobody should hear from their speakers."""

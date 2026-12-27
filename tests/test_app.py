@@ -106,7 +106,7 @@ def test_drop_a_folder_and_convert(window, m4b):
     drop(window, folder)    # neither the same book nor the converted one is added
     assert len(window.rows) == 1
     window.start_button.click()
-    assert window.rows[0].status == "Already converted" and not window.running
+    assert window.rows[0].status == "Done" and not window.running and not window.start_button.isEnabled()
 
 
 def test_many_books_are_shown_in_groups(window, m4b, monkeypatch):
@@ -180,8 +180,9 @@ def test_output_in_the_folder_of_the_original(window, m4b):
     drop(window, m4b)
     window.output.setText(str(m4b.parent))
     window.replace.setChecked(True)
-    window.start_button.click()
-    assert window.rows[0].status == "Not converted" and digest(m4b) == before
+    assert not window.start_button.isEnabled() and "would replace an original" in window.start_button.toolTip()
+    window._start(window.rows)
+    assert not window.running and digest(m4b) == before
 
 
 def test_settings_window_gives_back_what_it_was_given(window):
@@ -451,16 +452,15 @@ def test_edit_in_the_list_and_update_a_converted_book(window, m4b):
     target = m4b.parent / "Converted" / m4b.name
     assert engine.read_book(target, TOOLS).author == "Someone"
 
-    # Editing a finished book only renews its tags.
+    # After an edit, Update files only renews its tags. Converting does nothing, because the file is there.
     window.model.setData(window.table.sorter.mapToSource(cell(window, "Part")), "2")
     assert window.rows[0].status == "Tags changed"
-    window.start_button.click()
-    assert finish(window) == ["Done"] and "Updating the tags" in window.log.toPlainText()
+    assert not window.start_button.isEnabled() and "exists already" in window.start_button.toolTip()
+    window.update_button.click()
+    assert finish(window) == ["Updated"] and "Updating the tags" in window.log.toPlainText()
     result = engine.read_book(target, TOOLS)
     assert (result.author, result.part, len(result.chapters)) == ("Someone", "2", 3)
-    window.start_button.click()
-    assert window.rows[0].status == "Already converted"
-    assert digest(m4b) == before
+    assert not window.update_button.isEnabled() and digest(m4b) == before
 
 
 def test_edits_are_still_there_after_a_restart(window, m4b, cover, tmp_path):
@@ -873,9 +873,9 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     first, second = two_books(m4b, tmp_path / "in")
     old, asked, gone = digest(first), [], tmp_path / "bin"
     gone.mkdir()
-    answers = [app.MessageBox.No, app.MessageBox.Yes, app.MessageBox.Yes]
-    monkeypatch.setattr(app.MessageBox, "question",
-                        lambda *a, **k: asked.append(a[2]) or answers.pop(0))
+    answers = [None, 0]
+    monkeypatch.setattr(app.MessageBox, "choose", lambda *a: asked.append(a[2]) or answers.pop(0))
+    monkeypatch.setattr(app.MessageBox, "question", lambda *_: app.MessageBox.Yes)
     monkeypatch.setattr(window, "_trash", lambda path: "Two" not in str(path) and bool(
         shutil.move(path, gone / f"{len(list(gone.iterdir()))}.m4b")))
     drop(window, tmp_path / "in")
@@ -899,16 +899,14 @@ def test_replacing_originals(window, m4b, tmp_path, monkeypatch):
     # From now on the row is about the new file. Its tags can change, but it is not encoded again.
     window.model.remove([other])
     window.replace.setChecked(True)
-    window.start_button.click()
-    assert not window.running and "Nothing to do" in window.left.text()
+    assert not window.start_button.isEnabled() and "just now" in window.start_button.toolTip()
     window.replace.setChecked(False)
     row.book.set("title", "Another title")
     window._edited([row])
-    assert row.status == "Tags changed"
-    window.start_button.click()
-    assert finish(window) == ["Done"]
-    assert engine.read_book(first, TOOLS).title == "Another title"
-    assert engine.read_book(gone / "1.m4b", TOOLS).title == "A new title"
+    assert row.status == "Tags changed" and not window.start_button.isEnabled()
+    window.update_button.click()
+    assert finish(window) == ["Updated"]
+    assert engine.read_book(first, TOOLS).title == "Another title" and len(list(gone.iterdir())) == 1
     assert sorted(p.name for p in first.parent.iterdir()) == ["Book.m4b"]
 
 
