@@ -222,6 +222,24 @@ def test_texts_do_not_overlap_with_a_wide_font(request, pixels):
         QApplication.setFont(before)
 
 
+@pytest.mark.parametrize("pixels", [10, 24])
+def test_texts_do_not_overlap_with_a_wide_font(request, pixels):
+    font = QApplication.font()
+    before = QFont(font)
+    font.setPixelSize(pixels)
+    QApplication.setFont(font)
+    try:
+        dialog = request.getfixturevalue("models")
+        QTest.qWait(1)
+        assert dialog.width() >= 980
+        for row in dialog.rows:
+            assert row.width() >= row.minimumSizeHint().width()
+            assert row.wrong.geometry().right() < row.time.geometry().left()
+            assert row.rect().contains(row.time.geometry())
+    finally:
+        QApplication.setFont(before)
+
+
 def test_languages_are_ranked_down_the_columns(models):
     pick(models, TURBO.key)
     cells = [cell for cell in models.languages.cells if cell[0].isVisible()]

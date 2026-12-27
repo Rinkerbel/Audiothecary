@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QStyle, QStyleOptionViewI
 
 from test_app import wait, window  # noqa: F401  (window is a fixture)
 from test_engine import cover, m4b  # noqa: F401
+import page_shop
 import test_lookup
 from test_lookup import (  # noqa: F401
     DEFAULTS, HOBBIT, SHORT, audnexus_chapters, make_book, server, with_chapters,
@@ -23,7 +24,7 @@ from converter.online import lookup
 from converter.window import app
 from converter.window.dialogs import TagEditor
 from converter.window.lookup_dialog import NAME, NEW, NEW_NAME, OLD, REMOVES, TICK, Choice, LookupDialog, Online
-from sources import audnexus, sevenseas
+from sources import audnexus
 from converter.window.widgets import NumberBox, picture_info, wrap
 
 
@@ -390,25 +391,24 @@ def test_found_chapter_names_can_be_edited(server, pictures):
 
 def test_another_source(server, pictures):
     server.answers = [(200, {}, [HOBBIT]), (200, {}, [{
-        "link": server.address + "/x/", "title": {"rendered": "The Hobbit"}}]),
-        (200, {}, b'<div id="volume-meta"><p><b>Length:</b> 11 hrs</p>'
-                  b'<div id="single-book-retailers">')]
+        "link": server.address + "/x/", "title": "The Hobbit"}]),
+        (200, {}, b'<div id="book">Hours: 11</div>')]
     dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"))
     search(dialog)
     wait(dialog.finish.isEnabled)
-    dialog.place.setCurrentText("Seven Seas")
-    assert dialog.online.source == "Seven Seas" and not dialog.region.isVisible()
+    dialog.place.setCurrentText("Page Shop")
+    assert dialog.online.source == "Page Shop" and not dialog.region.isVisible()
     assert dialog.text.text() == "The Hobbit" and not dialog.found.rowCount()
     search(dialog)                                  # it searches by itself
     wait(dialog.finish.isEnabled)
     assert rows(dialog.found)[0][4] == "11:00 (-4 min)"
-    assert dialog.ticked()["PUBLISHER"] == "Seven Seas Siren"
+    assert dialog.ticked()["PUBLISHER"] == "Page House"
     dialog._set_value(row_of(dialog, "Publisher"), "Mine", True)
     asked = len(server.asked)
     dialog.place.setCurrentText("Audnexus")
     wait(dialog.finish.isEnabled)
     assert rows(dialog.found)[0][4] != "11:00 (-4 min)"
-    dialog.place.setCurrentText("Seven Seas")       # as it was left, without asking anything
+    dialog.place.setCurrentText("Page Shop")       # as it was left, without asking anything
     wait(dialog.finish.isEnabled)
     assert dialog.ticked()["PUBLISHER"] == "Mine" and not dialog.searching
     assert len(server.asked) == asked
@@ -583,10 +583,10 @@ def test_sort_the_results(server, pictures, monkeypatch):
 
 def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     server.answers = [(202, {}, b"captcha")]
-    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), source="Seven Seas")
+    dialog = open_dialog(make_book(title="The Hobbit", author="Tolkien"), source="Page Shop")
     search(dialog)
     text = dialog.status.text()
-    assert text.startswith("The search on Seven Seas failed.") and "you are a person" in text
+    assert text.startswith("The search on Page Shop failed.") and "you are a person" in text
     assert "or open a saved page" in text and dialog.person.isVisible()
     assert dialog.warning.isVisible() and "color" in dialog.status.styleSheet()
     assert dialog.saved_button.isVisible()
@@ -595,8 +595,7 @@ def test_check_and_saved_page(server, pictures, tmp_path, monkeypatch):
     assert "save it" in dialog.status.text()
     page = tmp_path / "book.html"
     page.write_text(f'<!-- saved from url=(0030){server.address}/books/x/ -->'
-                    '<h2 class="topper">The Hobbit (Audiobook)</h2><div id="volume-meta">'
-                    '<p><b>Length:</b> 11 hrs</p><div id="single-book-retailers">')
+                    '<div id="book"><h1>The Hobbit</h1> Hours: 11</div>')
     dialog.open_page(page)
     wait(dialog.finish.isEnabled)
     assert rows(dialog.found)[0][4] == "11:00 (-4 min)" and not dialog.person.isVisible()
@@ -624,15 +623,14 @@ def test_a_source_without_saved_pages(server, pictures, tmp_path):
 
 
 def test_details_that_fail(server, pictures):
-    seas = {"link": server.address + "/books/x/", "title": {"rendered": "The Hobbit (Audiobook)"}}
-    other = {"link": server.address + "/books/y/", "title": {"rendered": "Hobbit 2"}}
-    server.answers = [(200, {}, [seas, other]), (400, {}, b""),
-                      (200, {}, b'<h2 class="topper">Hobbit 2</h2>')]
-    dialog = open_dialog(make_book(title="The Hobbit"), source="Seven Seas")
+    first = {"link": server.address + "/books/x/", "title": "The Hobbit"}
+    other = {"link": server.address + "/books/y/", "title": "Hobbit 2"}
+    server.answers = [(200, {}, [first, other]), (400, {}, b""), (200, {}, b"<h1>Hobbit 2</h1>")]
+    dialog = open_dialog(make_book(title="The Hobbit"), source="Page Shop")
     search(dialog)
     dialog.found.selectRow(0)
     wait(lambda: dialog.failed)
-    assert dialog.status.text().startswith("The details from Seven Seas could not be read.")
+    assert dialog.status.text().startswith("The details from Page Shop could not be read.")
     dialog.found.selectRow(1)
     wait(lambda: not dialog.failed)
     assert dialog.status.text().startswith("Found 2 books") and not dialog.warning.isVisible()
@@ -667,19 +665,19 @@ def test_drop_a_page_anywhere(server, pictures, tmp_path, monkeypatch):
 def test_source_with_a_mistake(server, pictures, monkeypatch):
     told = []
     monkeypatch.setattr("sys.excepthook", lambda *error: told.append(error))
-    monkeypatch.setattr(sevenseas.source, "search", lambda *_: 1 / 0, raising=False)
-    dialog = open_dialog(make_book(title="x"), source="Seven Seas")
+    monkeypatch.setattr(page_shop.source, "search", lambda *_: 1 / 0, raising=False)
+    dialog = open_dialog(make_book(title="x"), source="Page Shop")
     search(dialog)
-    assert "Seven Seas does not work: ZeroDivisionError" in dialog.status.text() and told
+    assert "Page Shop does not work: ZeroDivisionError" in dialog.status.text() and told
     dialog.reject()
 
 
 def test_source_that_never_answers(server, pictures, monkeypatch):
     monkeypatch.setattr("converter.window.lookup_dialog.PATIENCE", 0.1)
-    monkeypatch.setattr(sevenseas.source, "search", lambda *_: time.sleep(1), raising=False)
-    dialog = open_dialog(make_book(title="x"), source="Seven Seas")
+    monkeypatch.setattr(page_shop.source, "search", lambda *_: time.sleep(1), raising=False)
+    dialog = open_dialog(make_book(title="x"), source="Page Shop")
     search(dialog)
-    assert dialog.status.text() == ("The search on Seven Seas failed. Seven Seas takes too long. "
+    assert dialog.status.text() == ("The search on Page Shop failed. Page Shop takes too long. "
                                     "Try again later.")
     dialog.reject()
 

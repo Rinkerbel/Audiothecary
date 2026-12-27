@@ -3,7 +3,5 @@
  "audnexus.py",
  "hardcover.py",
  "openlibrary.py",
- "ranobedb.py",
- "sevenseas.py",
- "yenpress.py"
+ "ranobedb.py"
 ]

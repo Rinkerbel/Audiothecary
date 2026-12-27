@@ -75,6 +75,12 @@ def clean_up():
     garbage.look()
 
 
+@pytest.fixture(autouse=True)
+def no_included_sources(monkeypatch, tmp_path_factory):
+    """The windows of the tests only have the sources that a test gives them. test_included_sources.py has the real ones."""
+    monkeypatch.setattr(source_files, "INCLUDED", tmp_path_factory.getbasetemp() / "no sources")
+
+
 @pytest.fixture
 def own_modules():
     """Lets a test load sources of its own, and puts the modules of the other tests back."""
