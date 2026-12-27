@@ -125,6 +125,9 @@
 
 ### 🐛 Fixes
 
+- Finding chapters by listening leaves out what some readers say about the book at every chapter, such as "Chapter 3 of Alice
+  in Wonderland by Lewis Carroll. This LibriVox recording is in the public domain." It ended up in the titles, and the first
+  chapter could be missed because of it. The real title is used, also if it comes after the number is said again.
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))

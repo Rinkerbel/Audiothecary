@@ -1,0 +1,125 @@
+"""What some readers say about the book at every chapter, as in the recordings of LibriVox."""
+import random
+
+import pytest
+
+from converter.audio import listening
+from converter.audio.listening import Words, names_at
+from converter.audio.pauses import Pause
+from converter.audio.speech import Heard
+
+ABOUT = ("The Old Lighthouse", "Louise Carter")
+DOMAIN = "This LibriVox recording is in the public domain"
+LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public domain. For more information, or to volunteer, please visit "
+        "librivox.org. Recording by Ann Smith.")
+
+
+@pytest.mark.parametrize("text, name", [
+    (f"Chapter three of The Old Lighthouse by Lewis Carter. {DOMAIN}. The Sleepy Harbour. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    (f"Chapter 3 of The Old Lighthouse by Louise Carter {DOMAIN} ‖ The sleepy harbour ‖ Of course", "Chapter 3: The sleepy harbour"),
+    (f"Chapter 3 of The Old Lighthouse. {DOMAIN}. Chapter 3. The Sleepy Harbour. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    (f"chapter three of the old lighthouse by lewis carter {DOMAIN.lower()} ‖ chapter three ‖ the sleepy harbour ‖ of course",
+     "Chapter 3: the sleepy harbour"),
+    (f"Chapter 3 of The Old Lighthouse by Louise Carter. {DOMAIN}. Of course the first thing to do was", "Chapter 3"),
+    (f"Chapter 3 of The Old Lighthouse by Louise Carter. {DOMAIN}.", "Chapter 3"),
+    ("Chapter 3 of The Old Lighthouse by Louise Carter. This LibriVox recording is", "Chapter 3"),
+    (f"Chapter 1 of The Old Lighthouse. {LONG} The Old Lighthouse by Louise Carter. Chapter 1. The Letter. It was dark and",
+     "Chapter 1: The Letter"),
+    (f"{LONG} The Old Lighthouse by Louise Carter. Chapter 1. The Letter. It was dark and", "Chapter 1: The Letter"),
+    ("the old lighthouse by louise carter chapter one ‖ the letter ‖ it was dark", "Chapter 1: the letter"),
+    ("chapter i of the old lighthouse this is a librivox recording", "Chapter 1"),
+    ("Chapter 3 of The Old Lighthouse, a story of the North, by Louise Carter. The Sleepy Harbour. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    # The title can also come before the sentence about the recording.
+    (f"Chapter 3, The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    (f"Chapter 3. The Sleepy Harbour by Louise Carter {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    (f"Chapter 3 of The Old Lighthouse. The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    (f"Kapitel 3 von The Old Lighthouse von Louise Carter. Diese LibriVox-Aufnahme ist in der Public Domain. Der Hafen. Es war",
+     "Kapitel 3: Der Hafen")])
+def test_what_is_said_about_the_book_is_no_title(text, name):
+    assert Words(about=ABOUT).heading(text).name == name
+
+
+def test_also_if_the_book_has_no_tags():
+    words = Words()
+    assert words.heading(f"Chapter 3 of The Old Lighthouse by Louise Carter. {DOMAIN}. The Harbour. Of course the").name == "Chapter 3: The Harbour"
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Chapter 3. The Old Lighthouse. Of course the first", "Chapter 3: The Old Lighthouse"),        # called as the book
+    ("Chapter 3. Of Ships and Men. He was there and", "Chapter 3: Of Ships and Men"),
+    (f"Chapter 3. Of Ships and Men. {DOMAIN}. He was there and", "Chapter 3: Of Ships and Men"),
+    ("Chapter 3. By the Lake. He was there and", "Chapter 3: By the Lake"),
+    ("Chapter 3. The Public Library. He was there and", "Chapter 3: The Public Library"),
+    ("Chapter 3. The Old Lighthouse Keeper. He was there and", "Chapter 3: The Old Lighthouse Keeper")])
+def test_real_titles_stay(text, name):
+    assert Words(about=ABOUT).heading(text).name == name
+
+
+def test_a_book_that_begins_with_of():
+    assert Words(about=("Of Boats and Men", "Louise Carter")).heading("Chapter 3 Of Boats and Men. He was there").name == "Chapter 3: Of Boats and Men"
+
+
+def test_a_small_letter_is_no_number():
+    assert Words().heading("the chapter i wrote was long") is None and Words().heading("chapter i wrote") is None
+
+
+TITLES = ["The Letter", "The Sleepy Harbour", "A Light at Night", "The Storm", "Two Boats"]
+
+
+class Reader:
+    """Says it as the readers of LibriVox do, and is heard without capitals and full stops."""
+
+    def __init__(self, titles=TITLES, again=True):
+        self.words, self.pauses, self.starts, at = [], [], [], 0.0
+        luck = random.Random(3)
+        for number, title in enumerate(titles, 1):
+            self.starts.append(at)
+            said = [f"chapter {number} of the old lighthouse by lewis carter {DOMAIN.lower()}", f"chapter {number}" if again else "", title.lower()]
+            for part, pause in zip(said, (0.9, 0.8, 1.5)):
+                at = self.say(part, at)
+                at = self.wait(at, pause) if part else at
+            for _ in range(60):
+                at = self.wait(self.say("then he walked on to the town and said nothing about it", at), luck.uniform(0.4, 1))
+            at = self.wait(at, 3)
+        self.duration = at
+
+    def say(self, text, at):
+        for word in text.split():
+            self.words.append((at, word))
+            at += 0.4
+        return at
+
+    def wait(self, at, length):
+        self.pauses.append(Pause(at, at + length))
+        return at + length
+
+    def hear(self, spots, progress):
+        found = []
+        for spot in spots:
+            inside = [(at - spot.listen, at + 0.4 - spot.listen, word) for at, word in self.words
+                      if spot.listen <= at < spot.listen + spot.length]
+            found.append(Heard.of(" ".join(word for *_, word in inside), inside))
+        return found
+
+
+@pytest.mark.parametrize("again", [True, False])
+@pytest.mark.parametrize("about", [ABOUT, ("", "")])
+def test_a_whole_book(again, about):
+    reader = Reader(again=again)
+    result = listening.find(reader.pauses, reader.duration, reader.hear, about=about)
+    assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(TITLES, 1)]
+    assert all(abs(start - real) < 3.1 for (start, _), real in zip(result.chapters, reader.starts)) and result.chapters[0][0] == 0
+    assert not result.doubtful and not result.missing
+
+
+def test_a_book_without_titles():
+    reader = Reader([""] * 5)
+    result = listening.find(reader.pauses, reader.duration, reader.hear, about=ABOUT)
+    assert [name for _, name in result.chapters] == [f"Chapter {n}" for n in range(1, 6)] and not result.missing
+
+
+def test_only_the_titles():
+    reader = Reader()
+    old = [(start, f"Track {n}") for n, start in enumerate(reader.starts, 1)]
+    result = names_at(reader.pauses, reader.duration, old, reader.hear, about=ABOUT)
+    assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(TITLES, 1)]

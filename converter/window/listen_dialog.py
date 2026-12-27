@@ -331,12 +331,13 @@ class _Task:
         usual, thorough = engine, None
         if self.missing:
             thorough = listening.Thorough(hearing(self._engine(book, self.better, language), self.better.key) if self.better else None, voiceless)
+        about = book.title, book.author
         try:
-            result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language)
+            result = (listening.names_at(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about)
                       if check and self.only_names else
-                      listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language) if check else
+                      listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about) if check else
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
-                                     engine.language, openings))
+                                     engine.language, openings, about))
         except (speech.ConversionError, OSError) as error:
             return found, None, error
         if (not check or self.only_names) and engine.language in ("", "en"):         # other languages write titles in another way
@@ -365,7 +366,7 @@ class _Task:
         better = heard_by(self._engine(book, self.better, language)) if self.better else None
         thorough = listening.Thorough(better, lambda progress: memory.get("voiceless")) if self.missing else None
         result = listening.find(found, book.duration, heard_by(engine), words=self.words, names=names, thorough=thorough,
-                                language=engine.language, openings=openings)
+                                language=engine.language, openings=openings, about=(book.title, book.author))
         if engine.language in ("", "en"):
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         result.heard, result.places = [(mark, text) for mark, text in result.heard if text], []
