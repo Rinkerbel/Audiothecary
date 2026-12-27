@@ -300,7 +300,7 @@ class Window(QMainWindow):
         self.source_states, self.source_remark, self.source_check = [], "", 0
         self.sources_window = None
         places = self._load_sources()
-        self.lookup = Online(places, self.store.value("Lookup/source", next(iter(places), ""), str),
+        self.lookup = Online(places, self.store.value("Lookup/source", "", str),
                              self.store.value("Lookup/store", "us", str),
                              lambda book: engine.read_cover(book, self.tools),
                              self.store.value("Lookup/browser", "", str), self.sources,
@@ -1858,17 +1858,33 @@ class Window(QMainWindow):
 
     def _load_sources(self):
         source_files.forget()
-        self.source_problems, self.newer_sources = {}, {}
-        if NEWEST:
-            known = self._stored("known_files")
-            self.newer_sources = source_files.newer(self.sources, ROOT / "sources", known, self._log)
-            self.store.setValue("Lookup/known_files", json.dumps(known))
-        found = source_files.load(self.sources, self._log, self.source_problems, self.newer_sources)
+        self.source_problems, known = {}, self._stored("known_files")
+        # Who works on the app also has those that it does not come with, except to see it as a new user does.
+        there = source_files.included(everything=bool(NEWEST) and not FRESH)
+        self.newer_sources = source_files.newer(self.sources, there, known, self._log)
+        self.store.setValue("Lookup/known_files", json.dumps(known))
+        found = source_files.load(self.sources, self._log, self.source_problems, self.newer_sources, self._off_sources())
         for source in found.values():
             source.set_to = {option.name: self.store.value(self._option_key(source, option.name), "", str)
                              for option in source.options}
             journal.hide(source.set_to[option.name] for option in source.options if option.secret)
         return found
+
+    def _off_sources(self):
+        """The names of the files of those that the user turned off."""
+        return set(self.store.value("Lookup/off", "", str).split("|")) - {""}
+
+    def _turn_source(self, state, on):
+        off = self._off_sources() - {state.file} if on else self._off_sources() | {state.file}
+        self.store.setValue("Lookup/off", "|".join(sorted(off)))
+        journal.say(f"The plugin {state.name or state.file} was turned {'on' if on else 'off'}")
+        self.lookup.sources = self._load_sources()
+        state.off, problem = not on, self.source_problems.get(state.file)
+        if problem:
+            state.broken, state.status = True, f"Cannot be loaded: {problem}"
+        self.puzzle.show_states(self.source_states)
+        self.sources_window.show_states(self.source_states, self.source_remark)
+        self.sources_window.focus(state)
 
     @staticmethod
     def _option_key(source, name):
@@ -1901,7 +1917,7 @@ class Window(QMainWindow):
         """Look at the files and for newer ones, in the background. Nothing changes without a yes."""
         known, problems = self._stored("known_files"), dict(self.source_problems)
         self.source_check += 1
-        number, newer = self.source_check, self.newer_sources
+        number, newer, off = self.source_check, self.newer_sources, self._off_sources()
         addresses = self._stored_texts(self._stored("update_addresses"))
 
         def debug(text):
@@ -1909,7 +1925,7 @@ class Window(QMainWindow):
                 self.signals.log.emit(text)
 
         def work():
-            found = source_files.check(self.sources, known, problems, online, debug, newer, addresses)
+            found = source_files.check(self.sources, known, problems, online, debug, newer, addresses, off)
             if not self.closing.is_set():
                 self.signals.sources_checked.emit(number, found)
 
@@ -1932,6 +1948,7 @@ class Window(QMainWindow):
     def show_sources(self, asking=False):
         window = self.sources_window = SourcesDialog(self, asking, lambda: self.lookup.sources)
         window.asks_options.connect(self._set_options)
+        window.turned.connect(self._turn_source)
         window.show_states(self.source_states, self.source_remark)
         window.again.clicked.connect(self._check_sources_again)
         window.update_button.clicked.connect(lambda: self._use_sources(window.chosen()))

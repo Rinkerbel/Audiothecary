@@ -18,6 +18,9 @@
   something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
+  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are still a download of their own,
+  `lookup-sources.zip`. What you installed before keeps working.
 
 ### ✨ New features
 
@@ -43,6 +46,7 @@
 - **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
   ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
+- You can turn each lookup source off under **Plugins**. The app then no longer asks that site.
 
 ### 🔧 Smaller changes
 
@@ -122,6 +126,8 @@
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
+  person, you can still pass its check in the small window.
 
 ### 🐛 Fixes
 

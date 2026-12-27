@@ -35,11 +35,12 @@ def _people(editions, role, language):
 
 class RanobeDB(Source):
     name = "RanobeDB"
-    version = 5
+    version = 6
     needs = 1
     update_url = ("https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/"
                   "sources/ranobedb.py")
-    about = "Light novels, with their narrators and series"
+    about = ("Light novels, with their narrators and series. The data is from RanobeDB, under the Open Database License "
+             "(ODbL)")
     icon = "https://ranobedb.org/favicon.png"
     gives = ("title", "author", "narrator", "series", "part", "GENRE", "DATE", "PUBLISHER", "LANGUAGE", "ISBN",
              "DESCRIPTION", "cover")

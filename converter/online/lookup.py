@@ -24,9 +24,11 @@ from statistics import median
 
 from converter import journal
 from converter.audio import durations
-from converter.audio.engine import chapter_problem
+from converter.audio.engine import VERSION, chapter_problem
 
 TIMEOUT, TRIES, LONGEST_WAIT = 10, 3, 30    # seconds, times, seconds
+# Says honestly who asks, so that a site can tell the app from others and knows where to complain.
+AGENT = f"Audiothecary/{VERSION} (+https://github.com/Rinkerbel/Audiothecary)"
 # In a file name only what looks like B0099RKI5W counts. In a tag it can also be a number.
 # What a source can use of the app. It goes up when a source could need something new.
 INTERFACE = 2
@@ -417,7 +419,7 @@ class Web:
             asked_for = journal.address(address)
             try:
                 request = urllib.request.Request(
-                    address, body, {"User-Agent": "Mozilla/5.0", **headers})
+                    address, body, {"User-Agent": AGENT, **headers})
                 with opener.open(request, timeout=TIMEOUT) as answer:
                     if answer.status == 202:        # a page that wants to see a person
                         raise NeedsPerson(f"{name} wants to see that you are a person.", address)
