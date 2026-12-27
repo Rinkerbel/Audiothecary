@@ -19,6 +19,9 @@ _PART = re.compile(r"part:\d", re.ASCII)
 PARTS = "{part:0} gives 1, {part:1} gives 01, {part:2} gives 001"
 FILE_NAMES = ["{series} {part} - {title}", "{title}", "{author} - {title}", "{author} - {series} {part} - {title}",
               "{part} - {title}"]
+# For the output folder. A book without a series or a part gets nothing for it, so its folder is right below the author.
+FOLDERS = {"A folder for each book": "{author}/{series}/{part} - {title}",
+           "A folder for each series": "{author}/{series}", "A folder for each author": "{author}"}
 UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _PLACE = re.compile(r"\{(\w+(?::[^{}]*)?)\}")       # the second part is only for {part:1}
 _NUMBER = re.compile(r"0*([0-9]+)([.,][0-9]+)?")

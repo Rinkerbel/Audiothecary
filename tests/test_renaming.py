@@ -299,6 +299,25 @@ def test_the_output_folder(window, folder):  # noqa: F811
     assert window.result.note == "(first book in the list)"
 
 
+def test_ready_made_folders(window, folder):  # noqa: F811
+    """They take the place of the tags that are there, and the folder that was chosen stays."""
+    choices = {action.text().split("\t")[0]: action for action in window.insert_place.menu().actions()}
+    choices["A folder for each series"].trigger()
+    assert window.output.text() == str(Path("{author}", "{series}")) and window.result.full == "Choose an output folder."
+    window.output.setText(str(folder / "Converted" / "{title}"))
+    choices["A folder for each book"].trigger()
+    assert window.output.text() == str(folder / "Converted" / "{author}" / "{series}" / "{part} - {title}")
+    assert window.store.value("Conversion/output_folder") == Path(window.output.text()).as_posix()
+    drop(window, folder)
+    row = window.rows[0]
+    window.table.select_rows([row])
+    edit(window, row, author="Ann Example", series="Harbour", part="2", title="The Lamp")
+    assert window.result.full == str(folder / "Converted" / "Ann Example" / "Harbour" / "02 - The Lamp" / "a.m4b")
+    edit(window, row, series="", part="")
+    assert window.result.full == str(folder / "Converted" / "Ann Example" / "The Lamp" / "a.m4b")
+    assert "A folder for each book" not in [action.text().split("\t")[0] for action in window.insert_name.menu().actions()]
+
+
 def test_the_result_is_where_it_goes(window, folder):  # noqa: F811
     drop(window, folder)
     row = window.rows[0]

@@ -24,6 +24,7 @@ _SITES = {
         "Codeberg", rf"/(?P<owner>{_NAME}/{_NAME})/raw/branch/(?P<branch>{_NAME})/(?P<path>.+)",
         "https://codeberg.org/{owner}/src/branch/{branch}/{path}"),
 }
+NAMES = {name for name, *_ in _SITES.values()}
 LONGEST = 60
 
 
