@@ -76,7 +76,7 @@ class Bubble(QFrame):
 
     def __init__(self, parent, use, add, divide):
         super().__init__(parent)
-        self.use, self.add = Choice("Use as name", True, use), Choice("", False, add)
+        self.use, self.add = Choice("Use as title", True, use), Choice("", False, add)
         self.divide = Choice("New chapter", False, divide)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)

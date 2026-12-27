@@ -55,6 +55,7 @@ class EditStore:
         # What listening was not sure about. Older versions did not write it.
         book.unsure = {start: why for start, why in edit.get("unsure", ())}
         book.lost = tuple(edit.get("lost", ("", 0)))
+        book.lock(set(edit.get("locked", ())))
         if edit["cover"] is not None:
             try:
                 book.set_cover(self.pictures.read(edit["cover"]) if edit["cover"] else b"")
@@ -103,7 +104,7 @@ class EditStore:
             self.pictures.release(before)
 
     def _remember(self, book):
-        if not (book.is_edited() or book.doubts or book.not_heard):
+        if not (book.is_edited() or book.doubts or book.not_heard or book.locks):
             self.edits.pop(self.key(book), None)
             return
         before = book.original_tags()
@@ -116,6 +117,7 @@ class EditStore:
                          and book.chapters != book.file_chapters else None),
             "new_chapters": None if same_times else book.chapters,
             "unsure": list(book.doubts.items()), "lost": book.lost if book.not_heard else ("", 0),
+            "locked": sorted(book.locks),
             "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
             "removed": [n for n in before if n not in book.tags]}
 

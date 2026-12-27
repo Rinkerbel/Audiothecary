@@ -20,16 +20,17 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QLineEdit
 
 from converter.audio import engine, graphics, listening, room, speech, speed
-from converter.audio.chapter_compare import Pair, Was, compare, differences, same_name, summary, with_old_names
+from converter.audio.chapter_compare import Pair, Was, compare, differences, same_name, settled, summary, with_old_names
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
 from converter.books import checks, settings
 from converter.books.edits import EditStore
+from converter.books.history import State
 from converter.window import chapter_editor, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.listen_books import ListenToBooks
-from converter.window.listen_dialog import ListenDialog
+from converter.window.listen_dialog import ListenDialog, ONLY_NAMES, OWN_TITLES
 from converter.window.snap_dialog import SnapReview
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
@@ -1007,7 +1008,7 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
     monkeypatch.setattr(listen_dialog.QFileDialog, "getOpenFileName", lambda *_: (str(file), ""))
     listener.names.setCurrentIndex(listener.names.count() - 1)
     listener._chose_names(listener.names.currentIndex())
-    assert listener.names.currentText() == "Use the 4 names in names.txt"
+    assert listener.names.currentText() == "Look for the 4 titles in names.txt"
     choose(listener, "groq")
     listener.key.setText("made-up")
     listener.words.setText("Letter")
@@ -1019,7 +1020,16 @@ def test_window_with_names(listener, tmp_path, monkeypatch):
 
 def test_names_of_the_book(listener):
     dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (20, "Two"), (40, "Three")])
-    assert dialog.names.itemData(1) == ["One", "Two", "Three"] and listener.names.count() == 2
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [False, OWN_TITLES, True, ONLY_NAMES]
+    dialog.shows_more = True
+    assert dialog.titles == [] and dialog.keeps_names and not dialog.which_one.isHidden()
+    dialog.what.setCurrentIndex(1)
+    assert dialog.titles == ["One", "Two", "Three"] and not dialog.keeps_names and dialog.finds and not dialog.checks
+    assert dialog.names.isHidden() and not dialog.missing.isHidden()        # its titles are chosen already
+    dialog.what.setCurrentIndex(2)
+    assert dialog.titles == [] and dialog.keeps_names and dialog.checks is True
+    assert listener.what.findData(OWN_TITLES) < 0 and listener.which_one.isHidden()
+    assert dialog.names.count() == listener.names.count() == 2
 
 
 @pytest.mark.parametrize("spent, share, text", [
@@ -1119,11 +1129,11 @@ def test_own_price_and_limit(listener):
     assert "Cost: Free" in listener.told()
 
 
-def test_the_first_chapter_is_locked(window, tmp_path):  # noqa: F811
+def test_the_first_chapter_can_be_locked_too(window, tmp_path):  # noqa: F811
     editor = ChapterEditor(Book(tmp_path / "a.m4b", duration=1000, chapters=[(0, "One"), (500, "Two")]), TOOLS)
     first, second = editor.table.item(0, chapter_editor.LOCK), editor.table.item(1, chapter_editor.LOCK)
-    assert first.checkState() == Qt.Checked and not first.flags() & Qt.ItemIsEnabled
-    assert second.checkState() == Qt.Unchecked and second.flags() & Qt.ItemIsUserCheckable
+    for item in (first, second):            # its title can be wrong, although its start cannot
+        assert item.checkState() == Qt.Unchecked and item.flags() & Qt.ItemIsUserCheckable
 
 
 def test_editor_shows_what_was_found(window, tmp_path, monkeypatch):  # noqa: F811
@@ -1155,11 +1165,16 @@ def test_what_was_not_sure_stays_with_the_book(window, tmp_path):  # noqa: F811
     assert not editor.is_changed and "Not heard: 3." in editor.note.text()
     assert "Chapter 3 was not heard" in " ".join(editor.table.item(3, chapter_editor.START).toolTip().split())
     editor.table.item(3, chapter_editor.LOCK).setCheckState(Qt.Checked)
-    assert not editor.is_changed and editor.doubtful        # a lock is only for snapping
+    assert editor.is_changed and not editor.doubtful        # a locked chapter is right
     editor._with_start(3, 301)
-    assert editor.is_changed
     editor.apply(again)
-    assert not again.doubts
+    assert not again.doubts and again.locks == {301}
+    store.remember([again])
+    later = book()
+    EditStore(tmp_path / "data").apply(later)
+    assert later.locks == {301} and State.of(later).locked == again.locked
+    later.chapters[3] = (301, "Another title")
+    assert not later.locks
     again.chapters = [*again.chapters[:3], (250, "Chapter 3"), *again.chapters[3:]]
     assert not again.not_heard
     heard.undo_edits()
@@ -1175,7 +1190,7 @@ def test_compare_chapters():
     was, gone = differences(old, new, {900: "Quiet."})
     assert was == {100.2: Was(100), 230: Was(200), 501: Was(500, "", "Three"), 700: Was(None), 2300: Was(2000, "", "Late")}
     assert gone == {900: ("Extra", "Quiet.")}
-    assert summary(pairs) == "2 the same, 3 moved, 2 with another name, 1 new, 1 gone."
+    assert summary(pairs) == "2 the same, 3 moved, 2 with another title, 1 new, 1 gone."
     assert compare([], new)[0] == Pair(None, new[0]) and compare(old, [])[0] == Pair(old[0], None)
 
 
@@ -1204,7 +1219,44 @@ def test_a_name_that_says_the_same_stays():
     assert with_old_names(old, new) == new
 
 
-BEFORE = [(0, "All"), (290, "Four"), (600, "Five")]
+def test_titles_that_nobody_says_stay():
+    for name in ("Intro - Opening Credits", "Outro - Ending Credits ☕", "End credits", "Abspann", ""):
+        assert listening.never_said(name)
+    for name in ("Introduction", "The End of the Road", "Chapter 1", "Credits 2"):
+        assert not listening.never_said(name)
+    old = [(0, "Intro - Opening Credits ☕"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 3"), (900, "Outro - Ending Credits")]
+    result = result_of(hits(1, 2, 3), 1000)
+    assert result.made_up == {0} and result.chapters[0] == (0, "Opening")
+    assert settled(result, old).chapters == old             # also the last one, that was not found
+    result.chapters.append((903, "End credits"))
+    result.made_up.add(903)
+    assert settled(result, old).chapters == [*old[:4], (903, "Outro - Ending Credits")]
+    # A made-up title is still better than what a file was called, or the title of a chapter that was found elsewhere.
+    for name in ("Track 01", "Chapter 1"):
+        assert settled(result, [(0, name), *old[1:]]).chapters[0] == (0, "Opening")
+    assert settled(result, [(0, "Alice in Wonderland")]).chapters[0] == (0, "Opening")
+
+
+def test_credits_in_a_list_of_titles():
+    reader = Reader(book(), 4000)
+    names = ["Intro - Opening Credits", *(f"Chapter {n}" for n in range(1, 11)), "Outro - Ending Credits"]
+    result = listening.find(reader.pauses, 4000, reader.hear, names=names)
+    assert not result.missing and not result.doubtful and [name for _, name in result.chapters][:1] in (names[:1], names[1:2])
+    assert set(name for _, name in result.chapters) >= set(names[1:-1]) and "Not heard" not in result.note
+
+
+def test_locked_chapters_stay():
+    old = [(0, "Opening"), (105, "My own title"), (200, "Chapter 2"), (290, "Lost"), (400, "Other")]
+    result = result_of(hits(1, 2, 4), 1000)     # at 100, 200 and 300
+    result.right = [100, 200, 300]
+    found = settled(result, old, {105, 290, 400})
+    assert found.chapters == [(0, "Opening"), (105, "My own title"), (200, "Chapter 2"), (290, "Lost"), (400, "Other")]
+    assert found.right == [105, 200, 290, 400] and "3 were locked and stayed" in found.note
+    assert not {105, 290, 400} & found.doubtful.keys()
+    assert settled(result, old).right == [200]          # heard, and what it was before
+
+
+BEFORE = [(0, "Chapter 1"), (290, "Four"), (600, "Five")]
 
 
 @pytest.fixture
@@ -1222,11 +1274,11 @@ def compared(window, tmp_path, monkeypatch):  # noqa: F811
 def test_what_was_found_beside_the_chapters_before(compared):
     editor, review = compared, compared.review
     assert editor.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4")]
-    assert "Beside the chapters before: 1 moved, 2 with another name, 2 new, 1 gone." in editor.note.text()
+    assert "Beside the chapters before: 1 moved, 2 with another title, 2 new, 1 gone." in editor.note.text()
     assert not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)
     assert [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)] == [
-        "was “All”", "New", "New", "10.0 s later, was “Four”"]
-    assert review.text.text() == "“Opening” was called “All”." and review.next_button.text() == "Next (4)"
+        "was “Chapter 1”", "New", "New", "10.0 s later, was “Four”"]
+    assert review.text.text() == "“Opening” was called “Chapter 1”." and review.next_button.text() == "Next (4)"
     assert review.back_button.isHidden() and not review.name_button.isHidden()
     review.right_button.click()
     assert editor._row() == 1 and review.text.text() == "“Chapter 1” is new." and review.back_button.text() == "Leave it out"
@@ -1673,6 +1725,7 @@ def test_all_ticks_at_once(several):
 def test_the_descriptions_keep_their_room(listener):
     chapters = [(0, "One"), (9, "Two"), (18, "Three")]
     dialog = ListenDialog(listener.book, TOOLS, chapters=chapters)
+    dialog._add_names("Use the 3 titles in a file", ["One", "Two", "Three"], "Only listens for these titles, in the whole book.", 1)
     dialog.shows_more = True
     dialog._refresh()
     dialog.show()
@@ -1799,15 +1852,20 @@ def test_check_in_the_editor(listener, monkeypatch):
         assert dialog.what.currentData() is False and not dialog.what.isHidden()
         choose(dialog, "groq")
         dialog.key.setText("made-up")
-        dialog.what.setCurrentIndex(1)
-        assert dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
+        dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
+        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
         dialog.start()
         wait(lambda: not dialog.work.busy, 20)
         return dialog.result()
     monkeypatch.setattr(ListenDialog, "exec", run)
     editor.find_by_listening()
     starts = [start for start, _ in editor.chapters]
-    assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= set(starts[1:])
+    assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= {65, 87}
+    assert starts[1] not in editor.locked and "locked now" in editor.note.text()           # it waits for the user
+    editor.next_to_check()
+    editor.review.right_button.click()
+    assert starts[1] in editor.locked
+    editor.go_back()
     editor.go_back()
     assert editor.chapters[1][0] == 24.5
 

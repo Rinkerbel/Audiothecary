@@ -15,9 +15,9 @@ from converter.window.widgets import MessageBox, OkCancel, WholeRows, line_up, w
 ORDERS = {"both": "Before or after the word", "word first": "After the word, as in “Chapter three”",
           "number first": "Before the word, as in “Third chapter”", "around": "Inside the word, where N is"}
 TIPS = {"part": "Of a book in parts. They have numbers too, but do not count along with the chapters.",
-        "read_by": "What the reader says around the book. Such a text is no name of a chapter.",
+        "read_by": "What the reader says around the book. Such a text is no title of a chapter.",
         "the_end": "What is said after the last chapter.",
-        "other": "Other names of chapters without a number, such as Dedication."}
+        "other": "Other titles of chapters without a number, such as Dedication."}
 
 
 class Line(QWidget):

@@ -16,7 +16,7 @@ from converter.audio.word_lists import LISTS
 KINDS = {"chapter": "Chapter", "part": "Part", "prologue": "Prologue", "epilogue": "Epilogue", "interlude": "Interlude",
          "foreword": "Foreword", "introduction": "Introduction", "afterword": "Afterword", "thanks": "Thanks",
          "note": "Author’s note", "appendix": "Appendix", "opening": "Opening credits", "closing": "End credits",
-         "read_by": "Read by", "the_end": "The end", "other": "Other names"}
+         "read_by": "Read by", "the_end": "The end", "other": "Other titles"}
 # These are no names of chapters.
 CREDITS, ENDINGS = ("read_by",), ("closing", "the_end")
 COUNTED = [*range(1, 21), *range(30, 100, 10)]      # the numbers that a list has

@@ -24,12 +24,14 @@ UNCLEAR = "There is no clear pause."
 class Snapped:
     chapters: list
     doubts: dict        # start: why, for those to listen to
+    locked: set | None = None       # the starts of those that are locked, or None for those that were locked before
 
 
 def snapped(book, found):
     """(Snapped, how many moved, the farthest move, what to look at, whether it is fine without looking)."""
     starts = [start for start, _ in book.chapters]
-    result = chapter_fit.snap(starts, found, book.duration)
+    locks = book.locks
+    result = chapter_fit.snap(starts, found, book.duration, {row: start for row, start in enumerate(starts) if start in locks})
     moves = [new - old for old, new in zip(starts, result.starts)]
     doubts = {new: why for old, new in zip(starts, result.starts)
               if (why := chapter_fit.without_these(book.doubts.get(old, "")))}
@@ -66,7 +68,7 @@ class SnapReview(QDialog):
         starts, new = ([start for start, _ in chapters] for chapters in (book.chapters, found.chapters))
         if was is None:
             was = self.editor.moved_from(starts, new) if len(starts) == len(new) else {}
-        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone)
+        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked)
         if at in new:
             self.editor._go_to_chapter(new.index(at))
         else:
@@ -166,7 +168,7 @@ class SnapDialog(ManyBooks):
         book, found = self.books[row], self.results[row]
         dialog = SnapReview(book, found, self.tools, self)
         if dialog.exec():
-            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful))
+            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful), set(dialog.editor.locked))
             self.table.item(row, TICK).setCheckState(Qt.Checked)
 
     def apply(self):
@@ -174,5 +176,7 @@ class SnapDialog(ManyBooks):
         for row, found in self.taken().items():
             self.books[row].set_chapters(found.chapters)
             self.books[row].unsure = dict(found.doubts)
+            if found.locked is not None:
+                self.books[row].lock(found.locked)
             journal.say(f"  {title_of(self.books[row])}: chapters snapped to pauses", True)
         return list(self.taken())

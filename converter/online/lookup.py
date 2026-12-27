@@ -649,7 +649,7 @@ def chapters(source, found, book, stopped=None):
     if found.parts:
         return source.chapters_of(found, book, stopped)
     if not source.has_chapters:
-        return Chapters(note=f"{source.name} has no chapter names.")
+        return Chapters(note=f"{source.name} has no chapter titles.")
     theirs = _checked_chapters(source, source.chapters(found, Web(source, stopped)))
     if not theirs or not theirs.names:
         return Chapters(note=f"{source.name} has no chapters for this book.")

@@ -23,7 +23,7 @@ class ChangeNames(QDialog):
 
     def __init__(self, names, rows=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Change names")
+        self.setWindowTitle("Change titles")
         self.before = list(names)
         self.rows = sorted(rows) if rows else list(range(len(names)))
         self.after = list(names)
@@ -95,14 +95,14 @@ class ChangeNames(QDialog):
 
     def _move_part(self):
         self.step = QSpinBox(minimum=-999, maximum=999)
-        self._part("Move names", ("Chapters down:", self.step,
-                                  "Gives every name to a later chapter, or to an earlier one with a number below 0. "
+        self._part("Move titles", ("Chapters down:", self.step,
+                                  "Gives every title to a later chapter, or to an earlier one with a number below 0. "
                                   "The times stay."))
 
     def _replace_part(self):
         self.old, self.new = QLineEdit(), QLineEdit()
         self.match_case, self.expression = QCheckBox("Match upper and lower case"), QCheckBox("Regular expression")
-        counter = ("${} counts the names in which something is found: 1, 2, 3. "
+        counter = ("${} counts the titles in which something is found: 1, 2, 3. "
                    "${start=10,increment=5,padding=3} gives 010, 015, 020.")
         self._part("Find and replace", ("Find:", self.old), ("Replace with:", self.new, counter), ("", self.match_case),
                    ("", self.expression, "In Replace with, $1 is what the first group between ( and ) found, and $0 "
@@ -136,15 +136,15 @@ class ChangeNames(QDialog):
         self.end.setCurrentIndex(self.end.count() - 1)
         self.skip.setPlaceholderText("Such as 3, 7-9")
         self._part("Numbers",
-                   ("Add to numbers:", self.shift, "Adds this to the first number in every name. With 1, Chapter 4 becomes "
+                   ("Add to numbers:", self.shift, "Adds this to the first number in every title. With 1, Chapter 4 becomes "
                                                    "Chapter 5. With -1, it becomes Chapter 3."),
                    ("", self.numbered),
-                   ("Pattern:", self.pattern, "{n} is the number, and {title} the name after the changes above."),
+                   ("Pattern:", self.pattern, "{n} is the number, and {title} the title after the changes above."),
                    ("Written as:", self.style_of),
                    ("First number:", self.first),
-                   ("From chapter:", self.begin, "The chapters before this one keep their names, such as an introduction."),
-                   ("To chapter:", self.end, "The chapters after this one keep their names, such as an afterword."),
-                   ("Skip chapters:", self.skip, "The numbers of chapters in between that keep their names, such as an "
+                   ("From chapter:", self.begin, "The chapters before this one keep their titles, such as an introduction."),
+                   ("To chapter:", self.end, "The chapters after this one keep their titles, such as an afterword."),
+                   ("Skip chapters:", self.skip, "The numbers of chapters in between that keep their titles, such as an "
                                                  "interlude. The next chapter gets the number that they would have had."))
         self.needs_number = (self.pattern, self.style_of, self.first, self.begin, self.end, self.skip)
 
@@ -190,7 +190,7 @@ class ChangeNames(QDialog):
                 item.setFont(font)
                 self.table.setItem(number, column, item)
         changed = sum(a != b for a, b in zip(old, new))
-        self.note.setText(problem or f"{changed} of {len(old)} names change.")
+        self.note.setText(problem or f"{changed} of {len(old)} titles change.")
         self.box.button(OkCancel.Ok).setEnabled(bool(changed))
 
     def names(self):

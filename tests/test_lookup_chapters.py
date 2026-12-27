@@ -87,7 +87,7 @@ def test_a_book_with_other_chapters(server, pictures, own):  # noqa: F811
     answers(server)
     dialog = looked_up(book_of(THEIRS + 192, own))
     assert dialog.chapters.text() == "Replace the chapters and their times"
-    assert dialog.tabs.tabText(1) == "Chapter names (4)" and not dialog.chapters.isChecked()
+    assert dialog.tabs.tabText(1) == "Chapter titles (4)" and not dialog.chapters.isChecked()
     note = dialog.names_note.text()
     assert f"take the place of the {len(own)} chapters" in note and "estimates" in note
     dialog.reject()

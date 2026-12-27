@@ -2,16 +2,17 @@
 
 import re
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import NamedTuple
 
 from converter.audio import chapter_words
-from converter.audio.listening import usual_words
+from converter.audio.listening import has_no_title, never_said, usual_words
 
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
 SAME = 0.5          # seconds that nobody would hear
+CLOSE = 1           # seconds. Two chapters are never that near to each other
 ALIKE = 0.86        # how much two titles must be alike to be one that was misheard. Daniel and Danielle are less
 SAME_KIND = 0.7     # the same for two words for one thing, such as Epilogue and Epilog
 SHORTEST = 5        # letters. In a shorter word, one other letter often makes another word
@@ -118,6 +119,53 @@ def with_old_names(old, new):
     return [(start, names.get(start, name)) for start, name in new]
 
 
+def _with_own_titles(old, new, made_up):
+    """The same for titles that nobody said, such as "Opening": that of the book is better, unless it belongs to another chapter."""
+    version, names = chapter_words.version, {}
+    after = [_parts(name, version) for _, name in new]
+    for pair in compare(old, new):
+        if not pair.old or not pair.new or pair.new[0] not in made_up or has_no_title(pair.old[1]):
+            continue
+        mine = _parts(pair.old[1], version)
+        elsewhere = any(mine == other[place:place + len(mine)] for other in after for place in range(len(other)))
+        # The credits can be near a last chapter that was not heard, so only the first chapter keeps any title.
+        if never_said(pair.old[1]) or pair.new[0] == 0 and not elsewhere:
+            names[pair.new[0]] = pair.old[1]
+    return [(start, names.get(start, name)) for start, name in new]
+
+
+def settled(result, old, locks=(), keeps_names=True):
+    """A listening.Result beside the chapters that the book has. What is locked stays as it is, and so do titles that nobody says.
+    Afterwards right has those that are locked from now on: they were heard, and are what they were before."""
+    if not result.chapters:
+        return result
+    new, back, locks = result.chapters, set(), set(locks)
+    if len(old) > 1:            # a single one often only has the title of the book
+        new = _with_own_titles(old, new, result.made_up)
+    if keeps_names:
+        new = with_old_names(old, new)
+    chapters = []
+    for pair in compare(old, new):
+        if pair.old and (pair.old[0] in locks or not pair.new and len(old) > 1 and pair.old[1].strip() and never_said(pair.old[1])):
+            chapters.append(pair.old)
+            back.add(pair.old[0])
+        elif pair.new:
+            chapters.append(pair.new)
+    chapters = sorted(chapter for chapter in chapters
+                      if chapter[0] in back or not any(abs(chapter[0] - start) < CLOSE for start in back))
+    heard = set(result.right)
+    right = [pair.new[0] for pair in compare(old, chapters) if pair.is_same and pair.new[0] in heard or pair.new and pair.new[0] in locks]
+    stayed = sum(start in locks for start, _ in chapters)
+    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} locked and stayed." if stayed else "")
+    missing = result.missing
+    if keeps_names:             # with a list, these are places in it
+        numbers = {head.number for start, name in chapters if start in back and (head := usual_words().heading(name + "."))}
+        if missing and not (missing := [number for number in missing if number not in numbers]):
+            note = re.sub(r" Not heard: [^.]*\.", "", note)
+    return replace(result, chapters=chapters, right=right, note=note, missing=missing,
+                   doubtful={start: why for start, why in result.doubtful.items() if start not in back})
+
+
 # ---- the lists
 
 def _nearest(starts, at):
@@ -151,7 +199,7 @@ def compare(old, new):
 def summary(pairs):
     counts = ((sum(pair.is_same for pair in pairs), "the same"),
               (sum(bool(pair.moved) for pair in pairs), "moved"),
-              (sum(pair.renamed for pair in pairs), "with another name"),
+              (sum(pair.renamed for pair in pairs), "with another title"),
               (sum(not pair.old for pair in pairs), "new"),
               (sum(not pair.new for pair in pairs), "gone"))
     return ", ".join(f"{count} {what}" for count, what in counts if count) + "."

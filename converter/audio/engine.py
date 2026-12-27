@@ -591,6 +591,7 @@ class Book:
     # What is left to look at after finding chapters by listening, see doubts and not_heard.
     unsure: dict = field(default_factory=dict)          # start of a chapter: why
     lost: tuple = ("", 0)                               # the chapters that are missing, and how many there would be
+    locked: frozenset = frozenset()     # (start, title) of the chapters that are right for sure, see locks
     # Only for a book of several files, which joining.py makes. Its path is only a name in their folder.
     files: list = field(default_factory=list)           # a Book for each, in order
     cover_file: Path | None = None                      # a picture next to them
@@ -801,6 +802,15 @@ class Book:
         return {start: self.unsure[start] for start, _ in self.chapters if start in self.unsure}
 
     @property
+    def locks(self):
+        """The starts of the chapters whose start and title are both right. One that was changed since then is not locked."""
+        return {chapter[0] for chapter in self.chapters if tuple(chapter) in self.locked}
+
+    def lock(self, starts):
+        """Only the chapters with these starts."""
+        self.locked = frozenset(tuple(chapter) for chapter in self.chapters if chapter[0] in starts)
+
+    @property
     def not_heard(self):
         """Which chapters are missing, until there are as many as there should be."""
         text, count = self.lost
@@ -810,6 +820,7 @@ class Book:
         """The chapters of a listening.Result, and what it was not sure about."""
         self.chapters, self.unsure = list(result.chapters), dict(result.doubtful)
         self.lost = result.not_heard, len(result.chapters) + len(result.missing)
+        self.lock(set(result.right))
 
     def original_tags(self):
         return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
@@ -822,7 +833,7 @@ class Book:
         self.tags = self.original_tags()
         self.has_cover, self.new_cover = self.file_has_cover, None
         self.chapters = list(self.file_chapters)
-        self.unsure, self.lost = {}, ("", 0)
+        self.unsure, self.lost, self.locked = {}, ("", 0), frozenset()
 
 
 def chapter_problem(chapters, duration):

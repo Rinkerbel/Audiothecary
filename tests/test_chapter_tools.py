@@ -512,7 +512,7 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
         return 1
     monkeypatch.setattr(NamesDialog, "exec", accept)
     editor.read_file(tmp_path / "a.epub")
-    assert "3 names for 8 chapters" in shown[0].note.text() and editor.chapters[1][1] == "Part Two"
+    assert "3 titles for 8 chapters" in shown[0].note.text() and editor.chapters[1][1] == "Part Two"
     (tmp_path / "x.csv").write_text("0:01,One\n1:00,Two\n")
     editor.read_file(tmp_path / "x.csv")
     assert editor.chapters == [(0, "One"), (60, "Two")] and "2 chapters" in editor.note.text()
@@ -521,7 +521,7 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     assert "do not fit" in editor.note.text() and len(editor.chapters) == 2
     editor.show_chapters([])
     editor.read_file(tmp_path / "a.epub")
-    assert "only has names" in editor.note.text()
+    assert "only has titles" in editor.note.text()
 
 
 def test_chapters_that_moved_a_lot():

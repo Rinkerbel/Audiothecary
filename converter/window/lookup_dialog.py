@@ -371,14 +371,14 @@ class LookupDialog(QDialog):
         inside.addWidget(self.names_note)
         self.tabs = QTabWidget()
         self.tabs.addTab(tags, "Tags")
-        self.tabs.addTab(page, "Chapter names")
+        self.tabs.addTab(page, "Chapter titles")
         self.now, self.new = Picture(), Picture()
         self.cover = QCheckBox("Replace the cover")
         self.cover.toggled.connect(self._ticks_changed)
         self.options = CoverOptions(show_before=False)
         self.options.touched.connect(lambda: self.cover.setChecked(True))
         self.options.changed.connect(lambda: self.new.show_picture(self.options.data))
-        self.chapters = QCheckBox("Replace the chapter names")
+        self.chapters = QCheckBox("Replace the chapter titles")
         self.chapters.clicked.connect(lambda on: self._tick_names(on))
         self.cover_from = QComboBox()
         self.cover_from.activated.connect(lambda _: self._other_cover())
@@ -1061,7 +1061,7 @@ class LookupDialog(QDialog):
                     self._put_text(row, text, ticked)
                     self._show_site(row, self.values.item(row, FROM).data(Qt.UserRole), site)
             self.values.blockSignals(False)
-        self._show_names(lookup.Chapters(note="Looking for the names of the chapters…"))
+        self._show_names(lookup.Chapters(note="Looking for the titles of the chapters…"))
         self.cover.setEnabled(bool(result.cover))
         self.cover.setChecked(bool(result.cover) and (self.covers_only or bool(view and view.cover)))
         self.waiting = True
@@ -1094,8 +1094,8 @@ class LookupDialog(QDialog):
         def show(names, problem):
             if result is self.selected() and wanted is self.named:
                 self._show_names(names or lookup.Chapters(
-                    note=f"The chapter names could not be read. {self._explain(problem)}"))
-        self._show_names(lookup.Chapters(note="Looking for the names of the chapters…"))
+                    note=f"The chapter titles could not be read. {self._explain(problem)}"))
+        self._show_names(lookup.Chapters(note="Looking for the titles of the chapters…"))
         self.waiting = True
         self._ticks_changed()
         self._start(lambda stopped: lookup.chapters(source, wanted, book, stopped), show)
@@ -1292,7 +1292,7 @@ class LookupDialog(QDialog):
             note += " A chapter without a tick is left out, and the one before it goes on until the next one."
         self.names_note.setText(note)
         self.names_note.setVisible(bool(note))
-        tab = "Chapter names" if self.book.chapters else "Chapters"
+        tab = "Chapter titles" if self.book.chapters else "Chapters"
         self.tabs.setTabText(1, f"{tab} ({len(names.names)})" if names.names else tab)
         self.names_table.blockSignals(True)
         self.names_table.setRowCount(len(names.names))
@@ -1309,7 +1309,7 @@ class LookupDialog(QDialog):
         self.names_table.blockSignals(False)
         self.chapters.setText("Add these chapters" if not self.book.chapters else
                               "Replace the chapters and their times" if names.starts
-                              else "Replace the chapter names")
+                              else "Replace the chapter titles")
         self._names_ticked()
 
     def _tickable_names(self):

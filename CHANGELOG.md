@@ -27,11 +27,19 @@
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
+- A locked chapter now means that its start and its title are right. Finding chapters by listening leaves it alone too, also
+  for several books, as **Snap all to pauses** does. Locks are kept with the book, the first chapter can have one, and
+  **Lock all** is above the other buttons. **It is right** locks a chapter, and so does listening if it hears the title where
+  the chapter already is.
+- Every way of finding or checking chapters shows its changes in the same way: each one has a warning sign, and the bar
+  below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
 - For edited books that are not converted yet, **Update files** asks whether to make a copy with the new tags or to write
   them into the file itself.
 
 ### 🔧 Smaller changes
 
+- The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
+- What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.
 - A long description gets more room in the details below the table: it is as wide as the other details allow. In the
   library, the cover beside the list is as large as there is room for. Drag the line beside or above the description for
   another size, and double-click that line to go back.
@@ -69,7 +77,7 @@
   guesses for the others follow from it better. Very long books got a guess that was too high.
   ([`6d4ee7a`](https://github.com/Rinkerbel/Audiothecary/commit/6d4ee7a))
 - The window for finding chapters by listening is calmer: every drop-down list keeps its length, whatever is chosen.
-  **Keep the starts, and only listen for the names** is now called **Listen for chapter names**, and your own ears are
+  **Keep the starts, and only listen for the names** is now called **Only listen for the titles**, and your own ears are
   called **BYOE, free**.
   ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
@@ -80,9 +88,10 @@
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
 - Testing the speed of one model shows how far it is, in a place of its own, so the list of models is no longer squeezed.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
-- The window for finding chapters by listening says below **What to do** and **Chapter names** what each choice does.
-  **Check the chapters that the book has** is now **Check the times of the chapters**, and **Match with the names that
-  the book has now** is **Use the names that the book has now**.
+- The window for finding chapters by listening says below **What to do** and **Chapter titles** where each choice listens, what
+  it can change and when to use it. The choices have clearer names: **Search the whole book for chapters**, or
+  for the titles that it has now, **Check the chapters where they are now** and **Only listen for the titles**. A link below
+  them opens a flowchart that shows which one to choose.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
 - After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
   "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
@@ -102,6 +111,8 @@
 
 ### 🐛 Fixes
 
+- Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
+  Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
