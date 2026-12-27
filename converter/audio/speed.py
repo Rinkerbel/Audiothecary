@@ -54,18 +54,17 @@ class Speed:
 
 
 def guess(model, card):
-    """Seconds for a place without a test, from what was measured with 12 cores and with an RTX 4090. Other computers are
-    not measured yet, so what it says about models compared to each other is better than the number itself."""
+    """Seconds for a place without a test. The numbers fit two computers: one with 12 cores and an RTX 4090, and a laptop with
+    8 cores, an RTX 3050 and the graphics in its processor."""
     if card:
-        # A part of it is not for the card. A weak card is not slower by as much as it is weaker, because a strong one is
-        # never busy all the time.
-        power = graphics.power(card)
-        weaker = (85 / power) ** 0.6 if power else 6 if card.built_in else 2.5
-        return (0.06 if model.is_parakeet else 0.1) + 0.12 * (model.on_card or 1) * weaker
+        # Listening is work for the card, so a weak one takes long. For writing, which goes word by word, it hardly matters.
+        weaker = 85 / (graphics.power(card) or (0.4 if card.built_in else 8))
+        listens, writes = model.on_card
+        return listens * weaker ** 0.6 + writes * weaker ** 0.2
     count = cores()
-    # Only the large models are quicker when every core does two things.
-    twice = 1.4 if model.effort >= speech.LARGE and processors() > count else 1
-    return 2.6 * model.effort / count ** 0.7 / twice
+    # Only the large models are sometimes quicker when every core does two things: much if nothing else runs, or not at all.
+    twice = 1.2 if model.effort >= speech.LARGE and processors() > count else 1
+    return 2.2 * model.effort / count ** 0.7 / twice
 
 
 def guess_reading():
@@ -120,6 +119,10 @@ def test(engine, book, tools, tell=lambda share: None, expected=LONGEST):
             done = share
             tell(share)
         return tools.stopped() or count >= FEWEST and len(told) > 1 and time.monotonic() - began > LONGEST
+    if getattr(engine, "card", None):
+        # The first start with a card can take many seconds longer, because the driver prepares it. Later ones do not.
+        engine.hear(book, spots[:1], tools)
+        began = time.monotonic()
     engine.tell_heard = heard
     try:
         engine.hear(book, spots, replace(tools, stopped=enough))
