@@ -85,8 +85,8 @@ def can_look_up(online, parent):
     if not any(source.finds_books for source in online.sources.values()):
         box = MessageBox(MessageBox.Information, "Online lookup",
                           "There are no sites to look books up at yet.", MessageBox.Close, parent)
-        box.setInformativeText("Put the files of the lookup sources that you want in the folder "
-                               "“sources”, and open the lookup again.")
+        box.setInformativeText("Turn one on under Plugins, or put the files of others in the folder “sources”. Then open "
+                               "the lookup again.")
         opened = box.addButton("Open sources folder", MessageBox.ActionRole)
         opened.setEnabled(online.folder is not None)
         box.exec()

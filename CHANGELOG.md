@@ -18,6 +18,10 @@
   something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
+  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are now in
+  [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources). If you have them already, they keep
+  working. Get their new versions there once, so that the app finds later updates at the new place.
 
 ### ✨ New features
 
@@ -43,6 +47,7 @@
 - **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
   ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
+- You can turn each lookup source off under **Plugins**. The app then no longer asks that site.
 
 ### 🔧 Smaller changes
 
@@ -122,6 +127,8 @@
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
+  person, you can still pass its check in the small window.
 
 ### 🐛 Fixes
 
@@ -135,6 +142,8 @@
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The warning about a swapped author and narrator is no longer missing for books with more than one year in their copyright,
+  such as "©2006; 2010". The button that swaps them now also shows when such a book is among the selected ones.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
