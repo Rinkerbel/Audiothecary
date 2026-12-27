@@ -29,23 +29,25 @@ def _same(one, other):
     return " ".join(one.split()).casefold() == " ".join(other.split()).casefold()
 
 
-def guessed(books):
+def guessed(books, known=((), ())):
     """What the names of these books say without a pattern, by the id of the book. Who wrote one of them is known in the
-    names of the others."""
+    names of the others. known has (the authors, the series) of other books, as Library.names gives them."""
     people = {name for book in books for name in (book.author,) if name}
-    return {id(book): values for book, values in zip(books, name_parser.guess_all(books, people))}
+    series = {name for book in books for name in (book.series,) if name}
+    return {id(book): values
+            for book, values in zip(books, name_parser.guess_all(books, people | set(known[0]), series | set(known[1])))}
 
 
-def offers(books, pattern="", beside=None, by_name=(), read=None):
+def offers(books, pattern="", beside=None, by_name=(), read=None, known=((), ())):
     """Everything that differs from what the books have. Without a pattern, the names are guessed.
 
-    beside has what side_files.read gave before, by the id of the book, and read what guessed gave. For the fields in by_name,
-    the name of the file counts more than a file next to it. Raises ValueError for a pattern that cannot be used.
+    beside has what side_files.read gave before, by the id of the book, and read what guessed gave, which is asked with known
+    if not. For the fields in by_name, the name of the file counts more than a file next to it. Raises ValueError for a pattern that cannot be used.
     """
     if pattern:
         name_parser.check(pattern, books)
     elif read is None:
-        read = guessed(books)
+        read = guessed(books, known)
     found, before = [], {}
     for book in books:
         side = beside[id(book)] if beside else side_files.read(book, before)

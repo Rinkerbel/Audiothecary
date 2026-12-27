@@ -9,6 +9,7 @@ from PySide6.QtTest import QTest
 
 from converter.audio.engine import Book
 from converter.books import fill, name_parser
+from converter.books.library import Library, Record
 from converter.window.fill_dialog import FillDialog
 from test_app import window     # noqa: F401  (a fixture)
 
@@ -103,3 +104,78 @@ def test_a_double_click_takes_a_whole_part_that_was_not_read(window):
     QTest.mouseDClick(path, Qt.LeftButton, pos=middle("Shelf"))      # not read as anything: the whole folder
     assert path.selectedText() == "Old Shelf Seven"
     dialog.reject()
+
+
+# ---------------------------------------------------------------- names that are known
+
+PEOPLE, SERIES = ["Zorath", "Maren Holt", "J. R. Halloway"], ["Harbour Lanterns", "Room", "Salt Road", "Jack Stone"]
+
+
+@pytest.mark.parametrize("name, folders, wanted", [
+    ("Zorath - Before the Gate", "", {"author": "Zorath", "title": "Before the Gate"}),
+    ("Before the Gate - Zorath", "", {"author": "Zorath", "title": "Before the Gate"}),
+    ("Holt, Maren - Low Water", "", {"author": "Holt, Maren", "title": "Low Water"}),
+    ("Low Water - J.R. Halloway", "", {"author": "J.R. Halloway", "title": "Low Water"}),
+    # A series that looks like a person, or like nothing.
+    ("Jack Stone - Low Water", "", {"series": "Jack Stone", "title": "Low Water"}),
+    ("Low Water - Harbour Lanterns", "", {"series": "Harbour Lanterns", "title": "Low Water"}),
+    ("The Harbour Lanterns - Low Water - Maren Holt", "",
+     {"series": "The Harbour Lanterns", "title": "Low Water", "author": "Maren Holt"}),
+    ("Low Water (Harbour Lanterns)", "", {"series": "Harbour Lanterns", "title": "Low Water"}),
+    ("Low Water", "Harbour Lanterns", {"series": "Harbour Lanterns", "title": "Low Water"}),
+    ("Room 9", "Sam Ortega", {"author": "Sam Ortega", "series": "Room", "part": "9", "title": "Room 9"}),
+    # Its first book is called the same, so alone or with only who wrote it, it is the title.
+    ("Salt Road", "", {"title": "Salt Road"}),
+    ("Maren Holt - Salt Road", "", {"author": "Maren Holt", "title": "Salt Road"}),
+    ("Salt Road - A Novel", "", {"title": "Salt Road - A Novel"}),
+    ("Maren Holt - Salt Road 2 - Low Water", "", {"author": "Maren Holt", "series": "Salt Road", "part": "2", "title": "Low Water"}),
+    # One slip in a long name, and never a digit.
+    ("Low Water - Maren Hotl", "", {"author": "Maren Hotl", "title": "Low Water"}),
+    ("Harbor Lanterns - Low Water", "", {"series": "Harbor Lanterns", "title": "Low Water"}),
+    ("Zorat - Before the Gate", "", {"title": "Before the Gate"}),
+])
+def test_names_that_are_known(name, folders, wanted):
+    book = named(name, folders)
+    assert name_parser.guess(book, PEOPLE, SERIES) == wanted
+    assert name_parser.guess_all([book], PEOPLE, SERIES) == [wanted]
+
+
+def test_one_slip():
+    slip = name_parser._one_slip
+    for one, other in [("maren holt", "maren hotl"), ("maren holt", "marn holt"), ("maren holt", "maron holt")]:
+        assert slip(one, other) and slip(other, one)
+    for one, other in [("tales 2", "tales 3"), ("tales", "tales 2"), ("maren holt", "maren holt"), ("maren holt", "moran holt")]:
+        assert not slip(one, other) and not slip(other, one)
+
+
+def test_the_library_says_who_wrote_books_and_what_their_series_are(tmp_path):
+    def record(place, author, **tags):
+        book = Book(tmp_path / place, duration=1000, tags={"ALBUM": ["Tale"], "ARTIST": [author]})
+        for name, text in tags.items():
+            book.set(name, text)
+        return Record.of(book)
+    known = Library(tmp_path / "data")
+    assert known.names() == (set(), set())
+    known.put([record("a.m4b", "Maren Holt", series="Harbour Lanterns", part="1")])
+    known.see([(record("b.m4b", "Zorath & Wren Marsh"), False, 10, False), (record("c.m4b", "Jack Stone", series="Room"), False, 10, False),
+               (record("d.m4b", "Someone", series="Jack Stone"), False, 10, False)])
+    people, series = known.names()         # also before it is written
+    assert people == {"Maren Holt", "Zorath & Wren Marsh", "Zorath", "Wren Marsh", "Someone"}
+    assert series == {"Harbour Lanterns", "Room"}       # Jack Stone is both, so it says nothing
+    known.flush()
+    assert Library(tmp_path / "data").names() == (people, series)
+
+
+def test_the_window_asks_the_library(window, tmp_path):
+    seen = Book(tmp_path / "seen.m4b", duration=1000, tags={"ALBUM": ["Low Water"], "ARTIST": ["Zorath"]})
+    seen.set("series", "Harbour Lanterns")
+    window.library.see([(Record.of(seen), False, 10, False)])
+    people, series = window._known_names()
+    assert (people, series) == ({"Zorath"}, {"Harbour Lanterns"})
+    books = [named("Zorath - Before the Gate"), named("Harbour Lanterns - Salt Line")]
+    dialog = FillDialog(books, window, known=(people, series))
+    assert dialog.guessed[id(books[0])] == {"author": "Zorath", "title": "Before the Gate"}
+    assert dialog.guessed[id(books[1])] == {"series": "Harbour Lanterns", "title": "Salt Line"}
+    dialog.reject()
+    assert [offer.fills for offer in fill.offers(books, known=(people, series))] == [
+        offer.fills for offer in fill.offers(books, read=fill.guessed(books, (people, series)))]

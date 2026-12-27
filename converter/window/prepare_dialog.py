@@ -63,6 +63,7 @@ class Plan:
     rules: dict
     taste: object
     cover: tuple        # the format, the quality and the largest size
+    known: tuple = ((), ())         # the authors and the series that the library knows, for reading names
 
 
 def _copy(book):
@@ -92,7 +93,7 @@ def _go_on(stopped):
 
 
 def _names(result, plan, tools, stopped, tell):
-    offers = [offer for offer in fill.offers(result.books, plan.pattern) if offer.fills]
+    offers = [offer for offer in fill.offers(result.books, plan.pattern, known=plan.known) if offer.fills]
     numbers = {id(book): number for number, book in enumerate(result.books)}
     for offer in offers:
         _go_on(stopped)
@@ -221,10 +222,11 @@ class PrepareDialog(QDialog):
 
     told = Signal(int, str, int, float)     # the number of the work, a step, how many books are done, and the share
 
-    def __init__(self, books, fields, online, tools, parent=None):
+    def __init__(self, books, fields, online, tools, parent=None, known=((), ())):
         super().__init__(parent)
         self.setWindowTitle(f"Prepare {journal.books(len(books))}")
         self.books, self.fields, self.online, self.tools = list(books), all_fields(fields), online, tools
+        self.known = known
         self.places, self.result_of, self.remarks, self.said = places(online), None, [], ""
         self.work = Work(self)
         self.told.connect(self._told)
@@ -324,7 +326,7 @@ class PrepareDialog(QDialog):
             return False
 
     def change_names(self):
-        dialog = FillDialog(self.books, self, True, self.pattern)
+        dialog = FillDialog(self.books, self, True, self.pattern, known=self.known)
         if dialog.exec():
             self.pattern = dialog.read_as
         self._show_notes()
@@ -375,7 +377,7 @@ class PrepareDialog(QDialog):
         plan = Plan(steps, self.pattern, source,
                     self.online.region if self.online.region in region else next(iter(region), ""),
                     self.fields, dict(self.online.rules), copy.deepcopy(self.online.taste),
-                    CoverOptions(False, False, USUAL).choice())
+                    CoverOptions(False, False, USUAL).choice(), self.known)
         self.before = [State.of(book) for book in self.books]
         self.progress = {}          # step: (books done, share)
         self.began, self.shows_left = {}, set()
