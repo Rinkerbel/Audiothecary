@@ -10,7 +10,7 @@ from PySide6.QtGui import QActionGroup, QFont, QFontMetrics, QKeySequence, QPain
 from PySide6.QtWidgets import QAbstractScrollArea, QMenu, QToolTip
 
 from converter.audio import durations, engine
-from converter.books.fields import as_shown
+from converter.books.fields import as_listed
 from converter.window import look
 from converter.window.look import faint, halves, paint_icon, paint_lines, paint_text
 from converter.window.table import EMPTY, RED, ROW_BRUSHES, ROW_COLORS, by_date, by_number, natural, sizes
@@ -268,7 +268,7 @@ class SeriesView(QAbstractScrollArea):
     @staticmethod
     def detail(column, row):
         """The text of a detail. A bare number needs the name of what it is."""
-        text = " ".join(as_shown(column.edits, column.text(row)).split())
+        text = " ".join(as_listed(column.edits, column.text(row)).split())
         if text and column.key == "channels":
             return f"{text} channel{'' if text == '1' else 's'}"
         return f"{column.label} {text}" if text and column.key not in DETAILS and text.isdigit() else text
@@ -707,7 +707,7 @@ class SeriesView(QAbstractScrollArea):
             return ""
         for column, _, place in self._spots_of_details(self.rect_of(row)):
             if place.contains(QPointF(point)):
-                text = as_shown(column.edits, column.text(row)).strip()
+                text = as_listed(column.edits, column.text(row)).strip()
                 return wrap(f"{column.label}: {text}") if text else ""
         if point.x() >= self._columns(self.viewport().width())[2]:
             tells = ROW_COLORS.get(row.status) == RED or row.running or look.needs_attention(row)

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import engine
-from converter.books.fields import INFO, STORED_AS, as_shown, default_columns, info_column
+from converter.books.fields import INFO, STORED_AS, as_listed, default_columns, info_column
 from converter.books.history import State
 from converter.books.sizes import size_text
 from converter.window import look, widgets
@@ -182,7 +182,7 @@ def make_column(field):
     order = {"number": by_number, "date": by_date}.get(field.kind, natural)
     return Column(field.label, WIDTHS.get(field.name, 90 if field.kind == "date" else 120),
                   lambda row: row.book.get(field.name), shown, field.name,
-                  lambda row: order(row.book.get(field.name)), False,
+                  lambda row: order(as_listed(field.name, row.book.get(field.name))), False,
                   field.kind == "number", key)
 
 
@@ -281,7 +281,7 @@ class BookModel(QAbstractTableModel):
             original = engine.Book(book.path, tags=written) if written != book.tags else None
         for column in self.columns:
             text = column.text(row)
-            shown = " ".join(as_shown(column.edits, text).split())[:300]
+            shown = " ".join(as_listed(column.edits, text).split())[:300]
             empty = not shown
             if empty and column.key == "title":
                 shown = book.path.stem      # players also show it for a book without a title
@@ -318,7 +318,7 @@ class BookModel(QAbstractTableModel):
 
     def _tooltip(self, index, row, column):
         if not self.is_empty(index):
-            return column.key == "status" and look.status_tip(row) or as_shown(column.edits, column.text(row))
+            return column.key == "status" and look.status_tip(row) or as_listed(column.edits, column.text(row))
         if column.key == "title":
             return "No title. This is the file name, which players usually show then."
         if column.key == "files":
