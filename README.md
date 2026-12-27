@@ -50,7 +50,7 @@ Your originals stay as they are, unless you choose to replace them. Every new fi
 
 The code, tests and texts of this app were written with Claude, an AI model by Anthropic. I decide what the app does and how it should work, and I try it out myself.
 
-The app itself does not need AI. Only finding chapters by listening and asking a model for chapter names use it, and only when you start them. Listening can run entirely on your own computer.
+The app itself does not need AI. Only finding chapters by listening and asking a model for chapter titles use it, and only when you start them. Listening can run entirely on your own computer.
 
 ## Thanks to
 

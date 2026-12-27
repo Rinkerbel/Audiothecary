@@ -131,7 +131,7 @@ def test_chapter_names(server, pictures):
     wait(dialog.use.isEnabled)
     assert rows(dialog.names_table) == [["", "0:00:00", "Chapter 1", "Prologue"],
                                         ["", "0:01:00", "Chapter 2", "The Road"]]
-    assert dialog.chapters.isChecked() and dialog.tabs.tabText(1) == "Chapter names (2)"
+    assert dialog.chapters.isChecked() and dialog.tabs.tabText(1) == "Chapter titles (2)"
     dialog.use.click()
     assert dialog.chosen[0].chapters == names
 

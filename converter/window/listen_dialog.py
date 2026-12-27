@@ -362,8 +362,8 @@ class _Task:
             result.note += " It could not look for a jingle, because that needs a model on this computer."
             return
         moved = listening.at_jingle(starts, parts, found, self.jingle == "before")
-        result.chapters = [(moved.get(start, start), name) for start, name in result.chapters]
-        result.doubtful = {moved.get(start, start): why for start, why in result.doubtful.items()}
+        new = result.with_starts(moved)
+        result.chapters, result.doubtful, result.right, result.made_up = new.chapters, new.doubtful, new.right, new.made_up
         result.note += (f" {len(moved)} start {self.jingle} their jingle now." if moved else
                         " No start had to move because of a jingle.")
 
@@ -460,7 +460,8 @@ class _About(QLabel):
 
 class ListenDialog(QDialog):
     """After exec(), result_ has the chapters and pauses those of the whole book. memory is a dict with what was
-    heard in this book before, for the next time that this window opens. chapters are those that the book has now."""
+    heard in this book before, for the next time that this window opens. chapters are those that the book has now, and
+    locked how many of them are locked."""
 
     stage = Signal(str, float)
     one_heard = Signal(int, float, str, float, bool)     # which book, where, what was heard, seconds of sound, begins a chapter
@@ -468,7 +469,7 @@ class ListenDialog(QDialog):
     HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
 
-    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=()):
+    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=0):
         super().__init__(parent)
         self.setWindowTitle("Find chapters by listening")
         self.book, self.tools, self.pauses = book, tools, known
@@ -477,6 +478,7 @@ class ListenDialog(QDialog):
         self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
         self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
+        self.locked = locked
         self.tried = {}             # what the window with the models found out about the programs
         self.row = 0                # of the book that it works on
         self.looking_back = Work(self)      # for those chapters
@@ -487,17 +489,20 @@ class ListenDialog(QDialog):
         self.settings = QWidget()
         self.what = QComboBox()
         for text, checks, about in (
-                ("Find the chapters", False,
-                 "Searches the whole book, and makes a chapter wherever the reader announces one. It does not need the chapters that "
-                 "the book has now."),
-                (f"Check the times of the {len(chapters)} chapters", True,
-                 "For times that are almost right. Listens whether each name is said at its start, and moves those that are up to "
-                 f"{listening.NEAR} seconds off. The names stay."),
-                ("Listen for chapter names", ONLY_NAMES,
-                 "For chapters without good names. They stay where they are, and only get the names that the reader says.")):
+                ("Search the whole book for chapters", False,
+                 "Listens after the long pauses of the whole book. Chapters can move, be added or go away. "
+                 "For a book without chapters, or with wrong ones."),
+                (f"Check the {len(chapters)} chapters where they are now", True,
+                 f"Only listens at the start of each chapter, and up to {listening.NEAR} seconds around it if the title is not said there. "
+                 "Chapters can move, but titles stay, and none are added or go away. For times that are almost right. Much quicker."),
+                ("Only listen for the titles", ONLY_NAMES,
+                 "Only listens at the start of each chapter, and writes down the title that the reader says. No chapter moves, is added or "
+                 "goes away. For chapters without good titles.")):
             self.what.addItem(text, checks)
             self.what.setItemData(self.what.count() - 1, about, ABOUT)
         self.about_what = _About(self.what)
+        self.about_locks = QLabel(wordWrap=True)
+        self.about_locks.setForegroundRole(QPalette.PlaceholderText)
         self.where = QComboBox()
         self.where.addItem("This computer, free", None)
         for service in speech.SERVICES:
@@ -524,6 +529,7 @@ class ListenDialog(QDialog):
         self.form = _Form()
         self.form.add("What to do:", self.what)
         self.form.add_wide(self.about_what, _Form.FIELD)
+        self.form.add_wide(self.about_locks, _Form.FIELD)
         self.form.add("Listen with:", self.where)
         self.form.add("Address:", self.address)
         self.form.add("Model:", self.model, self.get_list)
@@ -547,14 +553,14 @@ class ListenDialog(QDialog):
         self.form.add("Also listen for:", self.words)
         self.openings = {}          # {the names of an e-book: the first words of its chapters}
         self.names = QComboBox()
-        self._add_names("As the reader says them", [], "Such as “Chapter 5” or “Epilogue”, with the title if the reader says one.")
+        self._add_names("As the reader says them", [], "Such as “Chapter 5” or “Epilogue”, or “Chapter 5: The Lake” if the reader says that.")
         if len(names) >= listening.FEWEST:
-            self._add_names(f"Use the {len(names)} names that the book has now", list(names),
-                            "For good names with wrong times. Searches the whole book for each of these names, wherever its chapter starts "
-                            "now.")
-        self._add_names("Use names from a file… (e-book, list, CSV)", None, "")
+            self._add_names(f"Look for the {len(names)} titles that the book has now", list(names),
+                            "Listens for these titles in the whole book and ignores the times of now. For good titles with very wrong times. If the "
+                            f"times are at most {listening.NEAR} seconds off, “{self.what.itemText(1)}” is quicker.")
+        self._add_names("Use titles from a file… (e-book, list, CSV)", None, "")
         self.names.activated.connect(self._chose_names)
-        self.form.add("Chapter names:", self.names)
+        self.form.add("Chapter titles:", self.names)
         self.about_names = _About(self.names)
         self.form.add_wide(self.about_names, _Form.FIELD)
         self.missing = QComboBox()
@@ -698,6 +704,12 @@ class ListenDialog(QDialog):
         self.missing.setCurrentIndex(keys.index(chosen) if chosen in keys else 1)
         self.missing.blockSignals(False)
 
+    def _about_locks(self):
+        if not self.locked:
+            return ""
+        return ("All chapters are locked and stay as they are, so this can only add others." if self.locked == len(self.chapters) and self.finds else
+                f"{self.locked} locked chapter{' stays as it is.' if self.locked == 1 else 's stay as they are.'}")
+
     @property
     def can_check(self):
         return len(self.chapters) > 1
@@ -747,7 +759,7 @@ class ListenDialog(QDialog):
             return
         self.names.setCurrentIndex(0)
         kinds = " ".join("*" + kind for kind in chapter_import.KINDS)
-        path, _ = QFileDialog.getOpenFileName(self, "Chapter names from a file", str(self.book.originals[0].parent),
+        path, _ = QFileDialog.getOpenFileName(self, "Chapter titles from a file", str(self.book.originals[0].parent),
                                               f"Files with chapters ({kinds})")
         if path:
             try:
@@ -757,12 +769,12 @@ class ListenDialog(QDialog):
                 self._tell(str(error))
                 return
             if len(names) < listening.FEWEST:
-                self._tell(f"{Path(path).name} has too few names.")
+                self._tell(f"{Path(path).name} has too few titles.")
                 return
             if len(found.openings) == len(names):
                 self.openings[tuple(names)] = found.openings
-            self._add_names(f"Use the {len(names)} names in {Path(path).name}", names,
-                            "Searches the whole book for each of these names, and writes them as they are in the file."
+            self._add_names(f"Look for the {len(names)} titles in {Path(path).name}", names,
+                            "Searches the whole book for each of these titles, and writes them as they are in the file."
                             + (" It also knows chapters by their first words." if tuple(names) in self.openings else ""), row)
             self.names.setCurrentIndex(row)
 
@@ -1170,7 +1182,7 @@ class ListenDialog(QDialog):
         if words := self.words.text().strip():
             changed.append(f"also {words}")
         if self.names.currentIndex() and self.finds:
-            changed.append("names from a list")
+            changed.append("titles from a list")
         if self.finds and self.jingle.currentData():
             changed.append(f"start {self.jingle.currentData()} the jingle")
         if self.better:
@@ -1221,6 +1233,8 @@ class ListenDialog(QDialog):
         self._fill_missing()
         for part in (self.what, self.about_what):
             self.form.show_row(part, self.can_check)
+        self.about_locks.setText(self._about_locks())
+        self.form.show_row(self.about_locks, bool(self.about_locks.text()))
         self.settings.setVisible(not listening_now and not self.likely)
         self.settings.setEnabled(not busy)
         for field in (self.local_model, self.runs_on):

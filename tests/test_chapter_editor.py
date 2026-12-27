@@ -77,11 +77,11 @@ def test_editing(window):  # noqa: F811
 
 def test_list_of_names(window):  # noqa: F811
     dialog = NamesDialog(["a", "b", "c"])
-    assert dialog.names() == ["a", "b", "c"] and "3 names for 3" in dialog.note.text()
+    assert dialog.names() == ["a", "b", "c"] and "3 titles for 3" in dialog.note.text()
     dialog.edit.setPlainText(" x \n\ny\n\n")
     assert dialog.names() == ["x", "", "y"]
     dialog.edit.setPlainText("x")
-    assert "keep their names" in dialog.note.text()
+    assert "keep their titles" in dialog.note.text()
     dialog.edit.setPlainText("1\n2\n3\n4")
     assert "not used" in dialog.note.text()
 

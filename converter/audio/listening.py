@@ -93,7 +93,7 @@ _SMALL = {"a", "an", "the", "of", "and", "in", "on", "at", "to", "for", "from", 
           "een", "van", "en", "der", "die", "das", "und", "le", "la", "les", "du", "des", "et", "el", "los", "y"}
 
 
-ESTIMATED = "The name was heard, but not its exact start, so this time is an estimate."
+ESTIMATED = "The title was heard, but not its exact start, so this time is an estimate."
 
 
 @dataclass(frozen=True)
@@ -145,13 +145,17 @@ class Result:
     missing: list           # numbers that were not heard
     note: str = ""
     heard: list = field(default_factory=list)   # (time, text) of every place
-    right: list = field(default_factory=list)   # after a check: the starts where the name was heard
+    right: list = field(default_factory=list)   # the starts where the title was heard for sure
+    made_up: set = field(default_factory=set)   # those whose title nobody said, such as an opening
     places: list = field(default_factory=list)  # every Place, if no chapters with a number were heard
 
-    def with_chapters(self, chapters, doubtful):
-        """The same after the user changed something about the chapters."""
-        starts = {start for start, _ in chapters}
-        return replace(self, chapters=chapters, doubtful=doubtful, right=[start for start in self.right if start in starts])
+    def with_starts(self, moved):
+        """The same after chapters got other starts, as {old: new}."""
+        def new(start):
+            return moved.get(start, start)
+        return replace(self, chapters=[(new(start), name) for start, name in self.chapters],
+                       doubtful={new(start): why for start, why in self.doubtful.items()},
+                       right=[new(start) for start in self.right], made_up={new(start) for start in self.made_up})
 
     @property
     def not_heard(self):
@@ -422,6 +426,22 @@ def _usual_words(version):
 def usual_words():
     """Those of all languages. They are made once, because that takes a moment, and again after the user changed some."""
     return _usual_words(chapter_words.version)
+
+
+_AROUND_THE_BOOK = {"opening", "intro", "outro", "end", "ending", "closing", "credit", "credits"}
+
+
+@lru_cache(1024)
+def _never_said(name, version):
+    words = [chapter_words.folded(word) for word in re.findall(r"[^\W_]+", name)]
+    known = {chapter_words.folded(word) for language in chapter_words.languages().values() for word in language.has("opening", "closing")}
+    return all(word in _AROUND_THE_BOOK for word in words) or " ".join(words) in known
+
+
+def never_said(name):
+    """Whether a title is only what somebody wrote for the start or the end of a book, such as "Intro - Opening Credits". The
+    reader does not announce those, so it means nothing that they are not heard. The same goes for an empty title."""
+    return _never_said(name, chapter_words.version)
 
 
 def heading(text):
@@ -829,7 +849,7 @@ def titled(heads):
 def _unsure_title(head, name):
     """What to say about a title that may be the first sentence of the chapter, or the other way around."""
     if head.bare and head.bare == name:
-        return f"“{head.name.removeprefix(head.bare).strip(' :')}” was left out of the name, because most chapters have no title."
+        return f"“{head.name.removeprefix(head.bare).strip(' :')}” was left out of the title, because most chapters have no title."
     if head.short and name.endswith(f": {head.short}") and (len(head.short.split()) > FIRST_WORDS or _PRONOUN.match(head.short)):
         return "The title may also be the first sentence of the chapter."
     return ""
@@ -862,12 +882,13 @@ def result_of(hits, duration, names=()):
         for (start, head), name in zip(found, given):
             if title := _unsure_title(head, name):
                 doubtful[start] = f"{doubtful.get(start, '')} {title}".strip()
-    chapters = [(start, name) for (start, _), name in zip(found, given)]
+    chapters, made_up = [(start, name) for (start, _), name in zip(found, given)], set()
     if chapters[0][0] <= OPENING:
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
         chapters[0] = (0, chapters[0][1])
     else:
         chapters.insert(0, (0, "Opening"))
+        made_up = {0}
     missing = [number for _, _, numbers in gaps(chain, duration) for number in numbers]
     if names:
         missing += range(chain[-1][1].number + 1, len(names) + 1)
@@ -878,7 +899,7 @@ def result_of(hits, duration, names=()):
     if missing:
         told = [names[number - 1] if names else str(number) for number in missing]
         note += f" Not heard: {', '.join(told[:12])}" + (" and more." if len(told) > 12 else ".")
-    return Result(chapters, doubtful, missing, note)
+    return Result(chapters, doubtful, missing, note, made_up=made_up)
 
 
 def end_spots(pauses, last, duration):
@@ -1033,7 +1054,7 @@ class _Search:
                     any(begin + 5 < pause.mark < end - 5 for begin, end, _ in parts)
                     or any(0 < start - pause.mark < LED_WITHIN for start in starts)):
                 places[pause.mark] = Spot(max(0, pause.end - BEFORE), pause.mark, WITH_TITLE)
-        said = self.ask(places.values(), f"Listening for longer names in {len(places)} places")
+        said = self.ask(places.values(), f"Listening for longer titles in {len(places)} places")
         for spot, text in said:
             if self.by(text):
                 self.texts = [(mark, old) for mark, old in self.texts if mark != spot.mark] + [(spot.mark, text)]
@@ -1250,6 +1271,11 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
     openings the first words of each, if they are known.
     language is that of the book, such as "de", if it is known. With thorough, it does not give up on chapters that are missing.
     """
+    # Such titles would only be missing, and make the chapters beside them look doubtful.
+    said = [place for place, name in enumerate(names) if not never_said(name)]
+    first, last = (said[0], said[-1] + 1) if said else (0, 0)
+    before, after = names[:first], names[last:] if said else ()
+    names, openings = names[first:last], openings[first:last]
     search = _Search(pauses, duration, hear, progress, words, names, language, openings)
     # The pauses between chapters are among the longest, so usually the first rounds are enough.
     search.rounds(first_spots(pauses, duration), "Listening after the longest pauses")
@@ -1271,7 +1297,7 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
     search.end()
     result = result_of(search.hits(search.by), duration, search.listed.names if search.with_list else ())
     if result.chapters and not search.with_list:
-        more = {start: (name, "Only this name was heard here, without a word such as “chapter”.")
+        more = {start: (name, "Only this title was heard here, without a word such as “chapter”.")
                 for start, name in search.only_names().items()}
         starts = [start for start, name in result.chapters if start > OPENING]
         if starts and not any(name.startswith("Epigraph") for _, name in result.chapters) and (
@@ -1281,18 +1307,22 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
             result.chapters = sorted([*result.chapters, *((start, name) for start, (name, _) in more.items())])
             result.doubtful |= {start: why for start, (_, why) in more.items()}
             result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
+    if search.with_list and before and 0 in result.made_up:
+        result.chapters[0] = (0, before[0])
     result.doubtful |= {start: search.guesses[start] for start, _ in result.chapters if start in search.guesses}
     result.doubtful |= {start: f"{result.doubtful.get(start, '')} {ESTIMATED}".strip()
                         for start, _ in result.chapters if start in search.unsure}
     if search.listed and not search.with_list and result.chapters:
-        result.note += " They did not match the list of names, so these are as they were heard."
+        result.note += " They did not match the list of titles, so these are as they were heard."
     if result.chapters:
         last = result.chapters[-1][0]
         end = next((mark for mark, text in sorted(search.texts)
                     if mark > max(last + 20, duration - THE_END) and search.words.is_ending(text)), None)
         if end is not None:
-            result.chapters.append((end, "End credits"))
+            result.chapters.append((end, after[0] if search.with_list and after else "End credits"))
+            result.made_up.add(end)
             result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
+        result.right = [start for start, _ in result.chapters if start not in result.doubtful and start not in result.made_up]
     else:
         result.places = search.places()
         if likely := sum(place.weight >= usual_weight(result.places, duration) > 0 for place in result.places):
@@ -1307,6 +1337,11 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
 # ---------------------------------------------------------------- the chapters that a book has
 
 _NO_NAME = re.compile(r"\W*(?:track|chapter|section|part|file|dis[ck]|cd|kapitel|hoofdstuk|chapitre|titel|title)?[\W\d_]*", re.IGNORECASE)
+
+
+def has_no_title(name):
+    """Whether it is only a number, or what a file was called."""
+    return bool(_NO_NAME.fullmatch(name))
 
 
 def _short_sentence(text):
@@ -1341,27 +1376,30 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
     sure = [head for head in heads if head and head.sure]
     given = {id(head): name for head, name in zip(sure, titled(sure)[0])}
     length, new, doubtful = {pause.mark: pause.length for pause in pauses}, [], {}
+    right = []
     for (start, old), text, head in zip(chapters, texts, heads):
         place = place_of(start, length.get(start, 0), text, words, duration)
         name = given.get(id(head)) or place.name
+        if head is None and old.strip() and never_said(old):       # what is said there is no title
+            new.append((start, old))
+            continue
         if not (id(head) in given or place.sure or place.credits and _NO_NAME.fullmatch(old)):
             name = old
             if _NO_NAME.fullmatch(old) and (first := _short_sentence(text)):
                 name, doubtful[start] = first, "This can also be the first sentence of the chapter."
             elif _NO_NAME.fullmatch(old):
-                doubtful[start] = f"No name was heard here, but “{_shown(text)[:100]}”." if _shown(text) else "Nothing was heard here."
+                doubtful[start] = f"No title was heard here, but “{_shown(text)[:100]}”." if _shown(text) else "Nothing was heard here."
+        else:
+            right.append(start)
         new.append((start, name))
     heard = [(start, _shown(text)) for (start, _), text in zip(chapters, texts)]
     changed = sum(one != two for one, two in zip(new, chapters))
     if not changed:
-        return Result([], {}, [], "No other names were heard. The reader may not say them.", heard)
-    note = f"{changed} chapter{'' if changed == 1 else 's'} got another name."
+        return Result([], {}, [], "No other titles were heard. The reader may not say them.", heard)
+    note = f"{changed} chapter{'' if changed == 1 else 's'} got another title."
     if doubtful:
         note += f" Look at {'the one that is' if len(doubtful) == 1 else f'the {len(doubtful)} that are'} not sure."
-    return Result(new, doubtful, [], note, heard)
-
-
-_NOT_SAID = re.compile(r"\W*(?:opening|intro|end|closing)?\W*(?:credits?)?\W*", re.IGNORECASE)
+    return Result(new, doubtful, [], note, heard, right)
 
 
 def check(pauses, duration, chapters, hear, progress=lambda text, share: None, words=(), language=""):
@@ -1369,7 +1407,7 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
     words = Words(words, language)
     listed = Names([name for _, name in chapters], words)
     own = [words.heading(name + ".") for _, name in chapters]
-    said_by = [not _NOT_SAID.fullmatch(name) for _, name in chapters]
+    said_by = [not never_said(name) for _, name in chapters]
     texts, moved = [], {}
 
     def ask(places, text):
@@ -1424,5 +1462,7 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         note += f" {len(moved)} got a better start."
     if lost:
         note += f" {len(lost)} could not be heard."
-    return Result(new, {new[row][0]: "This name was not heard here." for row in lost}, [], note, sorted(texts),
+    if silent := sum(bool(name.strip()) and not said for (_, name), said in zip(chapters, said_by)):
+        note += f" {silent} {'is' if silent == 1 else 'are'} an opening or credits, which nobody announces, so {'it' if silent == 1 else 'they'} stayed."
+    return Result(new, {new[row][0]: "This title was not heard here." for row in lost}, [], note, sorted(texts),
                   [new[row][0] for row in rows if row not in lost])

@@ -208,7 +208,7 @@ def test_a_name_that_is_not_heard_stays():
     result = names_at(reader.pauses, reader.duration, list(zip(starts, ["Track 1", "Track 2", "Track 3"])), reader.hear)
     assert [name for _, name in result.chapters] == ["The Harbour", "Track 2", "Rain"] and list(result.doubtful) == [starts[1]]
     result = names_at(reader.pauses, reader.duration, list(zip(starts, ["The Harbour", "The Storm", "Rain"])), reader.hear)
-    assert not result.chapters and "No other names" in result.note
+    assert not result.chapters and "No other titles" in result.note
 
 
 def test_a_title_that_only_a_short_piece_has():

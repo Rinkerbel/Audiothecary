@@ -7,8 +7,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem
 
 from converter import journal
-from converter.audio import speech
-from converter.audio.chapter_compare import differences, with_old_names
+from converter.audio import listening, speech
+from converter.audio.chapter_compare import differences, settled
 from converter.books import settings, transcripts
 from converter.window.likely_dialog import LikelyDialog
 from converter.window.listen_dialog import ABOUT, ListenDialog
@@ -40,15 +40,15 @@ class ListenToBooks(ListenDialog):
         self.setWindowTitle(f"Find the chapters of {len(books)} books by listening")
         self.listened.connect(self._show_book)
         for place, (text, about) in enumerate((
-                ("Find the chapters of all books",
-                 "Searches every book from start to end, and makes new chapters where the reader announces one. Books that have "
-                 "chapters only get the new ones if you tick them."),
-                ("Check the times in books that have chapters, find those of the others",
-                 "Listens whether each name is said at the start of its chapter, and moves those that are a little off. Books without "
-                 "chapters are searched from start to end."),
-                ("Listen for the chapter names of books that have chapters",
-                 "The chapters stay where they are, and only get the names that the reader says. Books without chapters are searched "
-                 "from start to end."))):
+                ("Search all books for chapters",
+                 "Listens after the long pauses of every whole book. Chapters can move, be added or go away. Books that have chapters "
+                 "already only get the new ones if you tick them."),
+                ("Check the chapters where they are now, search books without any",
+                 f"Only listens at the start of each chapter, and up to {listening.NEAR} seconds around it. Chapters can move, but titles stay, "
+                 "and none are added or go away. Books without chapters are searched as a whole."),
+                ("Only listen for the titles, search books without chapters",
+                 "Only listens at the start of each chapter, and writes down the title that the reader says. No chapter moves. Books "
+                 "without chapters are searched as a whole."))):
             self.what.setItemText(place, text)
             self.what.setItemData(place, about, ABOUT)
         self.about_what.show_choice()
@@ -123,11 +123,11 @@ class ListenToBooks(ListenDialog):
         first place to look at. With OK it is used."""
         book, result = self.books[row], self.results[row]
         was, gone = self.left.get(row) or (differences(book.chapters, result.chapters, book.doubts) if _has_chapters(book) else ({}, None))
-        dialog = SnapReview(book, Snapped(result.chapters, result.doubtful), self.tools, self, "chapters found by listening", start,
+        dialog = SnapReview(book, Snapped(result.chapters, result.doubtful, set(result.right)), self.tools, self, "chapters found by listening", start,
                             was, gone)
         if dialog.exec():
             editor = dialog.editor
-            self.results[row] = result.with_chapters(list(editor.chapters), dict(editor.doubtful))
+            self.results[row] = replace(result, chapters=list(editor.chapters), doubtful=dict(editor.doubtful), right=sorted(editor.locked))
             self.left[row] = dict(editor.was), editor.gone
             self.table.item(row, FOUND).setText(str(len(editor.chapters)))
             self.table.item(row, TICK).setCheckState(Qt.Checked if editor.chapters and editor.chapters != book.chapters else Qt.Unchecked)
@@ -164,6 +164,9 @@ class ListenToBooks(ListenDialog):
 
     def _chapters_of(self, book):
         return book.chapters
+
+    def _about_locks(self):
+        return "Locked chapters stay as they are." if any(book.locks for book in self.books) else ""
 
     @property
     def can_check(self):
@@ -279,11 +282,11 @@ class ListenToBooks(ListenDialog):
             return
         self.left.pop(row, None)
         if result.chapters:
-            result = result.with_chapters(with_old_names(self.books[row].chapters, result.chapters), result.doubtful)
+            result = settled(result, self.books[row].chapters, self.books[row].locks)
         self.results[row] = result
         if result.chapters:
             unsure = [name for start, name in result.chapters if start in result.doubtful]
-            checked, now = bool(result.right), list(self.books[row].chapters)
+            checked, now = bool(self.checks) and _has_chapters(self.books[row]), list(self.books[row].chapters)
             remark = result.note if checked else result.note.partition(". ")[2]
             if unsure:
                 more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""

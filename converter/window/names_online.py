@@ -38,7 +38,7 @@ class NamesOnline(QDialog):
 
     def __init__(self, book, sources, parent=None, region=""):
         super().__init__(parent)
-        self.setWindowTitle("Look online for chapter names")
+        self.setWindowTitle("Look online for chapter titles")
         self.count, self.region = len(book.chapters), region
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
@@ -147,7 +147,7 @@ class NamesOnline(QDialog):
                                      "copied, so that you can paste it there."))
         self.browser.clicked.connect(self.ask_in_browser)
         self.paste = QPushButton("Paste the answer")
-        self.paste.setToolTip(wrap("Takes the list of names that you copied, with a name on every line"))
+        self.paste.setToolTip(wrap("Takes the list of titles that you copied, with a title on every line"))
         self.paste.clicked.connect(self.paste_answer)
         self.browsing = QHBoxLayout()
         self.browsing.addWidget(QLabel("Or without a key:"))
@@ -203,9 +203,9 @@ class NamesOnline(QDialog):
                 journal.say(said)
                 self.status.setText(said)
             else:
-                journal.say(f"{name} gave {len(answer.names)} names, with {len(answer.sources)} sources")
+                journal.say(f"{name} gave {len(answer.names)} titles, with {len(answer.sources)} sources")
                 self._add(answer)
-                self.status.setText("Compare these names with a source before you use them, because a model can be wrong.")
+                self.status.setText("Compare these titles with a source before you use them, because a model can be wrong.")
             self._can_ask()
         self.status.setText(f"{name} searches the web. This can take a minute.")
         self.work.start(lambda stopped, _: ask_names.ask(one, key, model, title, author, stopped), then)
@@ -218,17 +218,17 @@ class NamesOnline(QDialog):
         QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
         QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, title, author)))
         self.status.setText(("" if place == "Google" else "The question is copied, so paste it there. ")
-                            + "Copy the list of names in the browser, and then press Paste the answer.")
+                            + "Copy the list of titles in the browser, and then press Paste the answer.")
 
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
         asked = ask_names.question(*self._typed())
         names = [] if text.startswith(asked) else ask_names.names_in_text(text)
         if not names:
-            self.status.setText("There is no list of names on the clipboard. Copy it in the browser first.")
+            self.status.setText("There is no list of titles on the clipboard. Copy it in the browser first.")
             return
         self._add(ask_names.Answer("Pasted answer", names))
-        self.status.setText("Look at these names before you use them. Lines that are not a chapter can be removed after OK.")
+        self.status.setText("Look at these titles before you use them. Lines that are not a chapter can be removed after OK.")
 
     def _add(self, answer):
         """Put an answer on top of the list and show it."""
@@ -248,7 +248,7 @@ class NamesOnline(QDialog):
         if not isinstance(one, ask_names.Answer) or one.about == "Pasted answer":
             return ""
         said = f"Sources: {links(one.sources)}" if one.sources else (
-            "<b>It named no source, so these names may be made up.</b>")
+            "<b>It named no source, so these titles may be made up.</b>")
         return said + (f"<br>Google Search: {links(one.searches)}" if one.searches else "")
 
     # ---- the sites
@@ -278,7 +278,7 @@ class NamesOnline(QDialog):
         self.stopped = stopped = threading.Event()
         number, book, region = self.number, self.book, self.region
         self.waiting, self.said = [source.name for source in sources], {}
-        journal.say(f"Looking for chapter names of {title} {author} on {', '.join(self.waiting)}")
+        journal.say(f"Looking for chapter titles of {title} {author} on {', '.join(self.waiting)}")
         # What a model said or the user pasted stays.
         self._fill([one for one in self.lists if isinstance(one, ask_names.Answer)])
         self._say_sites()
@@ -319,8 +319,8 @@ class NamesOnline(QDialog):
         said = [f"Searching {', '.join(self.waiting)}…"] if self.waiting else [text] if text else []
         said += [one if one.endswith(".") else one + "." for one in self.said.values()]
         if not self.waiting and not text:
-            said.append(f"Your book has {self.count or 'no'} chapters. Names are filled in from the first chapter on."
-                        if any(one.site for one in self.lists) else "A model that searches the web may find the names.")
+            said.append(f"Your book has {self.count or 'no'} chapters. Titles are filled in from the first chapter on."
+                        if any(one.site for one in self.lists) else "A model that searches the web may find the titles.")
         self.about_sites.setText(" ".join(said))
 
     def _fill(self, lists):

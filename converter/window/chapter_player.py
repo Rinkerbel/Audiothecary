@@ -965,7 +965,7 @@ class ChapterLabel(QWidget):
         paint_icon(painter, "flag", QRectF(0, middle - 8, 16, 16), tone(palette, "odd"), 1.8)
         time = exact(self.start)
         wide = metrics.horizontalAdvance(time)
-        name = metrics.elidedText(self.name or "Without a name", Qt.ElideRight, self.width() - 22 - wide - 10)
+        name = metrics.elidedText(self.name or "Without a title", Qt.ElideRight, self.width() - 22 - wide - 10)
         base = middle + metrics.capHeight() / 2
         painter.setPen(palette.color(QPalette.WindowText))
         painter.drawText(QPointF(22, base), name)

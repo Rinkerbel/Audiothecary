@@ -3226,10 +3226,12 @@ class Window(QMainWindow):
             doubts = row.book.doubts
             book.unsure = {new: doubts[old] for (old, _), (new, _) in zip(row.book.chapters, book.chapters) if old in doubts}
             book.lost = row.book.lost
+            locks = row.book.locks
+            book.lock({new for (old, _), (new, _) in zip(row.book.chapters, book.chapters) if old in locks})
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
-        if book.doubts or book.not_heard:
+        if book.doubts or book.not_heard or book.locks:
             self.edits.remember([book])
         self.covers.forget()
         if row.book.files:

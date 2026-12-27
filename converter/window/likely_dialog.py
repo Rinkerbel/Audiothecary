@@ -22,7 +22,7 @@ MOST = 60               # places that it listens to at a time
 
 TICK, START, PAUSE, HEARD, NAME = range(5)
 LISTEN = 20             # seconds that are played
-UNSURE = "The reader says no numbers. This name is only the first words that were heard, so look if it is right."
+UNSURE = "The reader says no numbers. This title is only the first words that were heard, so look if it is right."
 NO_NUMBER = "The reader says no numbers, so only the pause before it says that a chapter begins here."
 
 
@@ -80,7 +80,7 @@ class LikelyList(QWidget):
         choice.addWidget(self.only)
         self.strip = Strip()
         self.table = QTableWidget(len(places), 5)
-        self.table.setHorizontalHeaderLabels(["", "Start", "Pause", "What was heard", "Name"])
+        self.table.setHorizontalHeaderLabels(["", "Start", "Pause", "What was heard", "Title"])
         line_up(self.table, START, PAUSE)
         for column, width in ((TICK, 34), (START, 80), (PAUSE, 65), (NAME, 220)):
             self.table.setColumnWidth(column, width)
@@ -205,8 +205,8 @@ class LikelyList(QWidget):
         ticked = len(self.rows())
         if self.whole:
             self.about.setText(f"The reader says no numbers. {ticked} of {len(self.places)} places with a long pause before them "
-                               f"{'is' if ticked == 1 else 'are'} ticked as chapters. Names in grey are only the first words, so "
-                               "look at those. Double-click a name to change it.")
+                               f"{'is' if ticked == 1 else 'are'} ticked as chapters. Titles in grey are only the first words, so "
+                               "look at those. Double-click a title to change it.")
         self._show_strip()
         self.changed.emit()
 
@@ -304,7 +304,7 @@ class MissingDialog(QDialog):
         self.about, self.note = QLabel(wordWrap=True), QLabel(wordWrap=True)
         name = chapter[1] or "this chapter"
         self.about.setText(f"These are the places with a pause between {clock(self.begin)} and {clock(end)}, in “{name}”. Tick "
-                           "where a new chapter begins. Double-click its name to change it.")
+                           "where a new chapter begins. Double-click its title to change it.")
         self.more = QPushButton()
         self.more.clicked.connect(self.listen)
         box = QDialogButtonBox(QDialogButtonBox.Cancel)

@@ -25,7 +25,7 @@ SITES = 4           # the first column of a site in the table with the changes
 NEVER, EMPTY, ALWAYS = "never", "empty", "always"       # when something that was found is used
 RULES = {NEVER: "Never", EMPTY: "If empty", ALWAYS: "Always"}
 COVER, CHAPTERS = "cover", "chapters"       # these have rules too
-LABELS = {COVER: "Cover", CHAPTERS: "Chapter names"}
+LABELS = {COVER: "Cover", CHAPTERS: "Chapter titles"}
 AT_ONCE = 3         # so many books are looked up at the same time
 
 

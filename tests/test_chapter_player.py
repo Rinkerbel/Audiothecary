@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QPushButton
 
 from converter.audio import chapter_fit, durations, pauses, transcript
 from converter.audio.engine import Book
@@ -22,7 +22,7 @@ from converter.audio.stream import Stream
 from converter.audio.transcript import Run, Transcript, timed
 from converter.books import transcripts
 from converter.books.checks import Remark
-from converter.window import listen_dialog, sound, widgets
+from converter.window import chapter_editor, listen_dialog, sound, widgets
 from converter.window.chapter_editor import LOCK, ChapterEditor
 from converter.window.chapter_player import BookBar, CloseUp
 from converter.window.check_dialog import CheckDialog
@@ -1564,7 +1564,7 @@ def test_the_old_start_beside_the_new_one(editor, played):  # noqa: F811
     assert editor.chapters == new and editor.doubtful and 3 in [row for row, _ in view.olds]
     editor.table.selectRow(3)
     review.right_button.click()
-    assert editor.chapters == new and not editor.doubtful and 3 not in [row for row, _ in view.olds] and not editor.locked
+    assert editor.chapters == new and not editor.doubtful and 3 not in [row for row, _ in view.olds] and editor.locked == {new[3][0]}
     assert editor._row() == 4 and "moved 2.0 seconds later" in review.text.text() and review.next_button.text() == "Next (4)"
     editor.go_back()
     assert editor.doubtful
@@ -1590,6 +1590,41 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
     wait(lambda: not editor.work.busy, 30)
     assert editor.note.text().startswith("6 chapters moved to a pause. 1 other moved less than half a second.")
     assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
+
+
+def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
+    old, new = snapped_far(editor)
+    sign = lambda row: not editor.table.item(row, chapter_editor.START).icon().isNull()     # noqa: E731
+    assert sign(3) and not sign(1)          # those that the bar goes through, first the doubtful ones
+    editor.table.item(3, LOCK).setCheckState(Qt.Checked)
+    assert editor.locked == {new[3][0]} and not editor.doubtful and not sign(3) and sign(1)
+    editor.table.selectRow(1)
+    editor.review.back_button.click()
+    assert editor.chapters[1] == old[1] and old[1][0] in editor.locked and not sign(1)
+    assert editor.lock_button.text() == "Lock all"
+    editor.lock_button.click()
+    assert len(editor.locked) == 8 and not editor.was and editor.review.isHidden() and editor.lock_button.text() == "Unlock all"
+    editor.apply(editor.book)
+    assert editor.book.locks == editor.locked
+    editor.lock_button.click()
+    assert not editor.locked
+    editor.go_back()
+    assert len(editor.locked) == 8
+
+
+def test_what_the_buttons_in_the_bar_say(editor):  # noqa: F811
+    old, new = snapped_far(editor)
+    review = editor.review
+    editor.table.selectRow(3)
+    assert chapter_editor.time_text(old[3][0]) in review.back_button.toolTip() and chapter_editor.time_text(new[3][0]) in review.right_button.toolTip()
+    assert "1 with" not in review.all_back_button.toolTip() and "moved" in review.all_back_button.toolTip()
+    # One that was not heard has nothing to go back to.
+    editor.show_chapters(old, doubtful={old[2][0]: "This title was not heard here."}, was={})
+    editor.table.selectRow(2)
+    assert review.back_button.isHidden() and not review.change_button.isHidden() and all(
+        button.toolTip() for button in review.findChildren(QPushButton) if not button.isHidden())
+    review.delete_button.click()
+    assert old[2] not in editor.chapters and review.isHidden()
 
 
 def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811

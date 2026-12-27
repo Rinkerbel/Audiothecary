@@ -17,6 +17,7 @@ class Choices(NamedTuple):
     back: str = ""              # and that for how it was before, if that was something else
     name: str = ""              # the same for its old name
     start: bool = False         # whether it had another start
+    change: bool = False        # whether nothing can go back, so that it can only be changed or deleted
 
 
 class ReviewBar(QWidget):
@@ -24,6 +25,8 @@ class ReviewBar(QWidget):
     put_back = Signal()         # it goes back to where it started, or one that is new goes away, or one that is gone comes back
     old_name = Signal()
     other_start = Signal()      # to its old start, or from there to the new one
+    change_title = Signal()
+    delete = Signal()
     next_one = Signal()
     all_right = Signal()
     all_back = Signal()
@@ -32,16 +35,19 @@ class ReviewBar(QWidget):
         super().__init__()
         self.said = None
         self.text = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.right_button = self._button("It is right", self.right, "Nothing about it changes, and it is done")
-        self.back_button = self._button("Put it back", self.put_back, "As it was before")
-        self.name_button = self._button("Use the old name", self.old_name, "What it was called before")
+        self.right_button = self._button("It is right", self.right)
+        self.back_button = self._button("Put it back", self.put_back)
+        self.name_button = self._button("Use the old title", self.old_name)
         self.other_button = self._button("Go to the old start", self.other_start)
+        self.change_button = self._button("Change the title", self.change_title)
+        self.delete_button = self._button("Delete it", self.delete)
         self.next_button = self._button("Next", self.next_one)
-        self.all_right_button = self._button("All are right", self.all_right, "For every chapter that is left")
-        self.all_back_button = self._button("Put all back", self.all_back, "Every chapter that is left goes back to how it was before")
+        self.all_right_button = self._button("All are right", self.all_right)
+        self.all_back_button = self._button("Put all back", self.all_back)
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        for button in (self.right_button, self.back_button, self.name_button, self.other_button):
+        for button in (self.right_button, self.back_button, self.name_button, self.other_button, self.change_button,
+                       self.delete_button):
             buttons.addWidget(button)
         buttons.addStretch()
         for button in (self.next_button, self.all_right_button, self.all_back_button):
@@ -54,17 +60,17 @@ class ReviewBar(QWidget):
         self.hide()
 
     @staticmethod
-    def _button(text, signal, tip=""):
+    def _button(text, signal):
         button = QPushButton(text)
         button.setAutoDefault(False)
         button.setFocusPolicy(Qt.TabFocus)      # after a click, the keys still belong to the player
-        button.setToolTip(wrap(tip))
         button.clicked.connect(lambda: signal.emit())
         return button
 
-    def show_chapter(self, text, choices, at_old=False, others=0, all_back=False, ready=False):
-        """others is how many more there are to look at, and all_back whether any of them was different before."""
-        said = text, choices, at_old, others, all_back, ready
+    def show_chapter(self, text, choices, at_old=False, others=0, all_back=False, ready=False, tips=None):
+        """others is how many more there are to look at, and all_back whether any of them was different before.
+        tips has what each button does to this chapter: right, back, name, start, change, delete, next, all_right and all_back."""
+        said = text, choices, at_old, others, all_back, ready, tips
         if said == self.said:
             return
         self.said = said
@@ -74,6 +80,12 @@ class ReviewBar(QWidget):
             button.setVisible(bool(label))
         self.other_button.setVisible(choices.start)
         self.other_button.setText("Go to the new start" if at_old else "Go to the old start")
+        for button in (self.change_button, self.delete_button):
+            button.setVisible(choices.change)
+        for key, button in (("right", self.right_button), ("back", self.back_button), ("name", self.name_button),
+                            ("start", self.other_button), ("change", self.change_button), ("delete", self.delete_button),
+                            ("next", self.next_button), ("all_right", self.all_right_button), ("all_back", self.all_back_button)):
+            button.setToolTip(wrap((tips or {}).get(key, "")))
         self.next_button.setText(f"Next ({others})")
         self.next_button.setVisible(others > 0)
         self.all_back_button.setVisible(all_back)
