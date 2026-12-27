@@ -62,8 +62,9 @@ def write(folder, command, picture):
 def add(icon):
     """icon is the path of the picture of the app. The entry has to be there before the first window. Gives what did not work,
     or an empty text."""
-    QGuiApplication.setDesktopFileName(ID)
-    if not QGuiApplication.platformName().startswith("wayland"):
+    flatpak = os.environ.get("FLATPAK_ID")      # which gives the entry its own name
+    QGuiApplication.setDesktopFileName(flatpak or ID)
+    if flatpak or not QGuiApplication.platformName().startswith("wayland"):
         return ""
     home = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
     places = map(Path, QStandardPaths.standardLocations(QStandardPaths.GenericDataLocation))

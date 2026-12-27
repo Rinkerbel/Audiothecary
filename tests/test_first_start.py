@@ -31,14 +31,13 @@ def folder(tmp_path):
 
 @pytest.mark.parametrize("writable", [True, False])
 def test_only_the_first_start(folder, monkeypatch, writable):
-    """The settings have another name where the app may not write next to itself."""
     monkeypatch.delenv("AUDIOTHECARY_DATA", raising=False)
     monkeypatch.delenv("VOICE_CONVERTER_DATA", raising=False)
-    place, user = folder / "app", folder / "user/other.ini"
+    place, user = folder / "app", folder / "user/settings.ini"
     place.mkdir()
     if not writable:
-        (place / data_folder.NAME).touch()            # a file, so there can be no such folder
-    store, _ = app.open_store(place, QSettings(str(user), QSettings.IniFormat))
+        (place / data_folder.NAME).touch()          # a file, so there can be no such folder
+    store, _ = app.open_store(place, QSettings(str(folder / "old/other.ini"), QSettings.IniFormat), user.parent)
     assert (Path(store.fileName()) == user) != writable
     assert data_folder.is_new(store.fileName())
     store.setValue("x", 1)
