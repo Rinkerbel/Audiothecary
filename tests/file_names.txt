@@ -432,3 +432,17 @@ Sermons of the Coast (Sermons I - XXV)  =>  title=Sermons of the Coast (Sermons 
 World of Tides, Volume 2_ Salt (Part 1)  =>  series=World of Tides ; part=2 ; title=Salt (Part 1) | World of Tides, Volume 2: Salt (Part 1) | Salt
 Low Water_ A Modern Fantasy - Arnold Holt  =>  author=Arnold Holt ; title=Low Water: A Modern Fantasy
 Maria Holt - Wir sind - Neue Gedichte  =>  author=Maria Holt ; title=Wir sind - Neue Gedichte
+
+# ---- A collection: (Author)/Series/Volume 04 - More {Reader}/Series, Vol. 04 [GRP]
+
+Collection > (Kugo Tanemura)/Reborn as a Lighthouse Keeper/Volume 04 - The Seventh Lamp {Josef Lind}/Reborn as a Lighthouse Keeper, Vol. 04 [GRP]  =>  author=Kugo Tanemura ; series=Reborn as a Lighthouse Keeper ; part=4 ; narrator=Josef Lind ; title=Reborn as a Lighthouse Keeper, Vol. 04 | The Seventh Lamp
+Collection > (Kugo Tanemura)/Reborn as a Lighthouse Keeper/Volume 02 {Josef Lind} {Hanne Sørensen}/Reborn as a Lighthouse Keeper Vol. 02 [GRP]  =>  author=Kugo Tanemura ; series=Reborn as a Lighthouse Keeper ; part=2 ; narrator=Josef Lind & Hanne Sørensen ; title=Reborn as a Lighthouse Keeper Vol. 02
+Collection > (Kugo Tanemura)(Imre Kovacs)/Salt Road/Volume 01 {Josef Lind}/Salt Road, Vol. 01 [GRP]  =>  author=Kugo Tanemura & Imre Kovacs ; series=Salt Road ; part=1 ; narrator=Josef Lind ; title=Salt Road, Vol. 01
+Collection > (Zorath)/Before the Gate {Hanne Sørensen}/Before the Gate [GRP]  =>  author=Zorath ; narrator=Hanne Sørensen ; title=Before the Gate
+(Zorath) > Before the Gate {Hanne Sørensen}/Before the Gate [GRP]  =>  author=Zorath ; narrator=Hanne Sørensen ; title=Before the Gate
+Collection > (Kugo Tanemura)/Reborn as a Lighthouse Keeper/01 - The First Lamps/Volume 06 {Josef Lind}/Reborn as a Lighthouse Keeper_ The First Lamps, Vol. 06 [GRP]  =>  author=Kugo Tanemura ; series=Reborn as a Lighthouse Keeper | Reborn as a Lighthouse Keeper: The First Lamps ; part=6 ; narrator=Josef Lind ; title=Reborn as a Lighthouse Keeper: The First Lamps, Vol. 06
+Collection > (Kugo Tanemura)/Salt Road/Volume 07 {Josef Lind}/Salt Road, Vol. 07 [GRP  =>  author=Kugo Tanemura ; series=Salt Road ; part=7 ; narrator=Josef Lind ; title=Salt Road, Vol. 07
+Shelf > Kugo Tanemura/Salt Road/03 - Salt Road, Vol. 3 {Josef Lind & Hanne Sørensen}/Salt Road v03 [Tide Audio] [GRP]  =>  author=Kugo Tanemura ; series=Salt Road ; part=3 ; narrator=Josef Lind & Hanne Sørensen ; title=Salt Road v03 | Salt Road, Vol. 3 ; publisher?=Tide Audio
+Shelf > Kugo Tanemura/Salt Road/08 - Salt Road, Vol. 8 - The Town of Tides {Josef Lind}/Salt Road v08 - Town of Tides [Tide Audio] [GRP]  =>  author=Kugo Tanemura ; series=Salt Road ; part=8 ; narrator=Josef Lind ; title=Town of Tides | The Town of Tides ; publisher?=Tide Audio
+Shelf > Kugo Tanemura/Salt Road/01 - Salt Road, Vol. 1 {Josef Lind}/Converted/Salt Road v01 [Tide Audio] [GRP]  =>  author=Kugo Tanemura ; series=Salt Road ; part=1 ; narrator=Josef Lind ; title=Salt Road v01 | Salt Road, Vol. 1 ; publisher?=Tide Audio
+Harbour of Lanterns > HoL 03 - Low Water/  =>  series=Harbour of Lanterns ; part=3 ; title=Low Water

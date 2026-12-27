@@ -239,7 +239,7 @@ def mark(text, pattern, start, end, name):
 
 # "Part 2" is not among them: that is more often one of the files of a book than a volume.
 _VOLUME_WORD = r"(?:book|bk|vol(?:ume)?|band|bd|deel|boek|buch|tome|libro|livre)"
-_NUMBERED = rf"(?:{_VOLUME_WORD}[\s._#]*|(?:#|n[º°]|no\.|nr\.?)\s*)"
+_NUMBERED = rf"(?:{_VOLUME_WORD}[\s._#]*|(?:#|n[º°]|no\.|nr\.?)\s*|v(?=\d\d\b))"         # also "Tales v03"
 _PART = re.compile(rf"({_NUMBERED})?({_NUMBER})\.?", re.IGNORECASE)
 _WITH_WORD = re.compile(rf"(.+?)[\s,;:(\[-]+{_NUMBERED}({_NUMBER})[)\]]?", re.IGNORECASE)
 _VOLUME = re.compile(rf"(.+?)[\s,(\[-]+({_NUMBERED})({_NUMBER})[)\]]?\s*:\s(.+)", re.IGNORECASE)
@@ -249,6 +249,7 @@ _SERIES = re.compile(r"(.+?)[\s,]+(0?\d{1,2}(?:[.,]\d{1,2})?)")
 # the number, as in "Tales: Nights, Vol. 3".
 _SHOP = re.compile(rf"(.+?): ([^:]+?),? (?:book|buch|boek)\s*({_NUMBER})", re.IGNORECASE)
 _OF_SERIES = re.compile(rf"{_NUMBERED}({_NUMBER}) (?:of|in|von|van|de) (.+?)(?: series)?", re.IGNORECASE)
+_VOLUME_FOLDER = re.compile(rf"{_VOLUME_WORD}[\s._#]*({_NUMBER})(?:\s+[-–—]\s+.+)?", re.IGNORECASE)
 _OWN_VOLUME = re.compile(r"\b(?:vol(?:ume)?s?|band|bd|deel|tome)\b", re.IGNORECASE)
 _YEAR = r"(?:1[5-9]|20)\d\d"
 # What follows a title and is no title of its own: "The Tale - A Novel".
@@ -333,10 +334,13 @@ def take_marks(text, found):
             return " "
         if not re.search(r"\d", match[1]):
             person = _NARRATOR.fullmatch(match[1].strip())
-            found.setdefault("narrator", _tidy(person[1] if person else match[1]))
+            readers.append(_tidy(person[1] if person else match[1]))
             return " "
         return match[0]
+    readers = []            # {Some Reader} {Another Reader}
     text = re.sub(r"\{([^{}]+)\}", curly, text)
+    if readers:
+        found.setdefault("narrator", " & ".join(dict.fromkeys(readers)))
     if match := _READ_BY.search(text):
         found.setdefault("narrator", _tidy(match[1]))
         text = text[:match.start()] + (" - " if match[0].endswith(" - ") else " ") + text[match.end():]
@@ -359,7 +363,7 @@ def take_marks(text, found):
     before = None
     while text != before:       # at the end: who made the file, such as [PZG], and what kind of file it is
         before = text
-        text = _AT_THE_END.sub("", re.sub(r"(?<=\S)\s*\[[^\[\]\d]+\]\s*$", "", text).rstrip(" -,"))
+        text = _AT_THE_END.sub("", re.sub(r"(?<=\S)\s*\[[^\[\]\d]+\]\s*$|(?<=\S)\s*\[[^\W\d]{2,8}\}?$", "", text).rstrip(" -,"))
     return _tidy(text)
 
 
@@ -861,6 +865,11 @@ def _from_folders(folders, levels, who):
 
     Author/Series/Book is how nearly every program keeps audiobooks. levels are those of the book itself.
     """
+    for place, folder in enumerate(folders):
+        # A folder in brackets is who wrote all that is in it, and the one below it the series: (Some Writer)/Tales.
+        if re.fullmatch(r"(?:\([^()]+\)\s*)+", folder):
+            below = _folder_name(folders[place + 1], who) if place + 1 < len(folders) else ""
+            return " & ".join(re.findall(r"\(([^()]+)\)", folder)), below, True
     names = [name for name in (_folder_name(folder, who) for folder in folders) if name]
     said = set().union(*(level.series for level in levels))
     numbered = any(level.has_number for level in levels)
@@ -913,6 +922,8 @@ def _guess(book, who, shared=frozenset(), in_order=False, order=-1):
     while (chain or dropped) and len(own) < 2:
         # The folder of a book often has its name again, with other things around it. Both are read. A folder above that
         # with the same name is the series, whose first book is often called like it.
+        while len(chain) > 1 and _is_shelf(chain[-1]) and not re.search(r"\d", chain[-1]):
+            chain.pop()         # The Tale/Converted/The Tale
         texts.append(chain[-1] if chain else dropped)
         level = _read_level(texts[-1], who, in_order)
         same, shared_title = _same_title(own[0], level, who)
@@ -932,6 +943,13 @@ def _guess(book, who, shared=frozenset(), in_order=False, order=-1):
         own[0].behind = ""
         while len(own[0].pieces) > 1 and own[0].pieces[-1].kind == "part" and not own[0].pieces[-1].worded:
             own[0].pieces.pop()
+    more = {}
+    while chain and (match := _VOLUME_FOLDER.fullmatch(take_marks(chain[-1], volume := {}))):
+        # "Volume 04 - More {Some Reader}" above "Tales, Vol. 04" is the folder of this book again.
+        more = volume | {"part": match[1]} | more
+        chain.pop()
+    if dropped.startswith("("):         # (Some Writer) can be the folder that was dropped
+        chain, dropped = [dropped, *chain], ""
     author, series, sure = _from_folders(chain, own, who)
     if series and not in_order and not any(level.has_number for level in own):
         own = [_read_level(text, who, True) for text in texts]      # in the folder of a series, "12 The Tale" is its part 12
@@ -944,11 +962,21 @@ def _guess(book, who, shared=frozenset(), in_order=False, order=-1):
             if name == "title" and found.get("title", "").islower() and not text.islower():
                 found["title"] = text
             found.setdefault(name, text)
+    for name, text in more.items():
+        found.setdefault(name, text)
+    if sure and author and (bracketed := any(folder.startswith("(") for folder in chain)):
+        found["author"] = author        # the folder (Some Writer) knows it better than a part of the name that looks like one
     sure = sure and "author" not in found or who(found.get("author", "")) > 1
     if author:
         found.setdefault("author", author)
     if series and _simple(series) != _simple(found.get("author", "")):
         found.setdefault("series", series)
+    short = found.get("series", "")
+    if short.isupper() or re.fullmatch(r"(?:[A-Z][a-z]?){2,6}", short):
+        # "SoT 03" in the folder "Sword of Truth": the folder has the series in full
+        for folder in (*chain, dropped):
+            if len(folder.split()) > 1 and "".join(word[0] for word in folder.split()).casefold() == short.casefold():
+                found["series"] = folder
     return _checked(found), sure, {(_simple(text), place) for place, text in enumerate(own[0].names)}, own[0].writer_at
 
 
@@ -959,6 +987,10 @@ def _same_title(one, other, who):
     """
     theirs = {_simple(text) for text in other.names}
     both = [text for text in one.names if _simple(text) in theirs]
+    numbers = [{(_simple(piece.series), piece.part.lstrip("0")) for piece in level.pieces if piece.kind == "series"}
+               for level in (one, other)]
+    if not both and numbers[0] & numbers[1]:
+        return True, ""         # "Tales v03" in "03 - Tales, Vol. 3"
     if not both:
         return False, ""
     if len(both) > 1 or len(one.names) == len(other.names) == 1:
