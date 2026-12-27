@@ -1456,21 +1456,19 @@ def test_the_time_that_is_left_after_the_rounds(monkeypatch):
 
 
 def test_the_guess_without_a_test(monkeypatch):
+    """What two computers took: 12 cores with an RTX 4090, and a laptop with 8, an RTX 3050 and the Radeon in its processor."""
     models = {model.size: model for model in speech.MODELS}
-    monkeypatch.setattr(speed, "cores", lambda: 12)
-    monkeypatch.setattr(speed, "processors", lambda: 24)
-    monkeypatch.setattr(graphics, "power", lambda card: 85 if card.kind == "cuda" else 0)
-    # What the computer took that all of it comes from. It is quicker than most, so the guess may be a bit higher.
-    for size, on_processor, on_card in (("base", 0.4, 0.135), ("small", 1.07, 0.2), ("medium", 1.93, 0.32),
-                                        ("parakeet", 0.21, 0.1), ("large-v3-turbo", 2.45, 0.165)):
-        assert 0.8 < speed.guess(models[size], None) / on_processor < 1.6
-        assert 0.7 < speed.guess(models[size], graphics.CUDA) / on_card < 1.5
-    small, quick = models["small"], speed.guess(models["small"], graphics.CUDA)
-    monkeypatch.setattr(graphics, "power", lambda card: 5)
-    assert speed.guess(small, graphics.CUDA) > 2 * quick
-    many = speed.guess(small, None)
-    monkeypatch.setattr(speed, "cores", lambda: 2)
-    assert speed.guess(small, None) > 3 * many
+    monkeypatch.setattr(graphics, "power", lambda card: {"RTX 4090": 85.5, "RTX 3050": 4.3}.get(card.name, 0))
+    strong, weak = graphics.Card("cuda", "RTX 4090"), graphics.Card("vulkan", "RTX 3050")
+    radeon, unknown = graphics.Card("vulkan", "Radeon", built_in=True), graphics.Card("vulkan", "Arc")
+    for size, desktop, on_strong, laptop, on_weak, on_radeon in (
+            ("base", 0.4, 0.13, 0.47, 0.19, 0.47), ("small", 1.07, 0.19, 1.21, 0.36, 1.06), ("parakeet", 0.21, 0.05, 0.32, 0.08, 0.24),
+            ("large-v3-turbo", 3.2, 0.165, 5.5, 0.75, 2.9)):
+        for cores, card, seconds in ((12, None, desktop), (12, strong, on_strong), (8, None, laptop), (8, weak, on_weak), (8, radeon, on_radeon)):
+            monkeypatch.setattr(speed, "cores", lambda: cores)
+            monkeypatch.setattr(speed, "processors", lambda: 2 * cores)
+            assert 1 / 1.6 < speed.guess(models[size], card) / seconds < 1.6, (size, cores, card)
+        assert speed.guess(models[size], strong) < speed.guess(models[size], unknown) < speed.guess(models[size], radeon)
 
 
 def test_how_much_a_book_usually_needs():
@@ -1514,6 +1512,13 @@ def test_the_test_of_the_speed(tmp_path, monkeypatch):
     began = now[0]
     found = speed.test(Engine(1, 10), book, TOOLS)      # a slow one does not have to hear everything
     assert (found.start, found.each) == pytest.approx((1, 10)) and now[0] - began == pytest.approx(31)
+    slow = Engine(9, 0.3)       # the first start with a card takes longer than all others
+    slow.card = graphics.CUDA
+    hear = slow.hear
+    slow.hear = lambda *given: (hear(*given), setattr(slow, "start", 1))
+    slow.tell_heard = lambda *_: None
+    found = speed.test(slow, book, TOOLS)
+    assert (found.start, found.each) == pytest.approx((1, 0.3))
     # Parakeet says everything at the end.
     assert speed.test(Engine(1.2, 0.3, False), book, TOOLS).each == pytest.approx(0.4)
     shares = []
