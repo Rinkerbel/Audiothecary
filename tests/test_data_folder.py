@@ -128,7 +128,7 @@ def refuse(*_, **__):
 def test_an_installed_app_keeps_nothing_next_to_it(place, tmp_path):
     install(place)
     folder, said, store = start(place, tmp_path / "user")
-    assert folder == tmp_path / "user" / "audiothecary" and len(said) == 1
+    assert folder == tmp_path / "user" / "audiothecary" and len(said) == 1 and folder.is_dir()
     store.setValue("Opus/bitrate", 32)
     store.sync()
     assert (folder / "settings.ini").exists() and [path.name for path in place.iterdir()] == [data_folder.INSTALLED]

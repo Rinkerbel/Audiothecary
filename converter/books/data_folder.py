@@ -129,7 +129,9 @@ def find(app_folder, other, before, packed=hasattr(sys, "_MEIPASS")):
     app_folder, other = Path(app_folder), Path(other)
     folder = beside(app_folder)
     if (app_folder / INSTALLED).is_file() and not folder.is_dir():
-        return _with_old(other, before)
+        other, said = _with_old(other, before)
+        other.mkdir(parents=True, exist_ok=True)        # the log and the lock need it at once
+        return other, said
     try:
         folder.mkdir(exist_ok=True)
         tempfile.TemporaryFile(dir=folder).close()
