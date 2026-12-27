@@ -11,7 +11,7 @@ Audiothecary converts audiobooks to small files, and puts their tags, covers and
 | | |
 |---|---|
 | **Convert** | Makes one Opus or AAC file of every book, also of a book in many files. An hour takes about 15 MB. |
-| **Complete the tags** | Reads them from file names, looks them up online or copies them from another file. |
+| **Complete the tags** | Reads them from the names of files and from other files next to a book, or looks them up online. |
 | **Fix the chapters** | Shows the pauses and the words of the reader, so that every chapter starts in the right place. |
 | **Find the chapters** | Listens for the reader to say "Chapter 5", on your own computer or online. |
 | **Do a whole series** | Looks up, joins and checks many books in one go. |

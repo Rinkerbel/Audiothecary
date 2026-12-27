@@ -4,8 +4,9 @@ import threading
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from converter.audio import graphics, heard_right, room, speech, speed
 from converter.audio.engine import Book, Cancelled
@@ -179,6 +180,24 @@ def test_nothing_moves_from_one_model_to_the_next(models):
     models.show_model()
     models._tell("Testing")
     assert models.bar.isVisible() and models.note.isVisible() and places() == seen[-1]
+
+
+@pytest.mark.parametrize("pixels", [10, 24])
+def test_texts_do_not_overlap_with_a_wide_font(request, pixels):
+    font = QApplication.font()
+    before = QFont(font)
+    font.setPixelSize(pixels)
+    QApplication.setFont(font)
+    try:
+        dialog = request.getfixturevalue("models")
+        QTest.qWait(1)
+        assert dialog.width() >= 980
+        for row in dialog.rows:
+            assert row.width() >= row.minimumSizeHint().width()
+            assert row.wrong.geometry().right() < row.time.geometry().left()
+            assert row.rect().contains(row.time.geometry())
+    finally:
+        QApplication.setFont(before)
 
 
 def test_languages_are_ranked_down_the_columns(models):
