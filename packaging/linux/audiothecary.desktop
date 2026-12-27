@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Audiothecary
+Comment=Prepares audiobooks for any player
+Exec=audiothecary %F
+Icon=audiothecary
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=audiobook;m4b;opus;chapters;tags;
+StartupWMClass=audiothecary
