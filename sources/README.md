@@ -1,9 +1,7 @@
 # Lookup sources
 
-Every file here lets the app look up books on one site. The app comes with those in [index.json](index.json).
-
-`sevenseas.py` and `yenpress.py` moved to [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources),
-which says how to install them. They are only still here because installed copies look here for the update that tells them so.
+Every file here lets the app look up books on one site. The app comes with those in this folder. Others, and
+how to install them, are in [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources).
 
 A site is only asked for a book when you look something up, and hears from the app that it is Audiothecary. You can turn
 each source off under **Plugins**.
@@ -53,6 +51,6 @@ offers the site for those. Without it, the site is offered for everything.
 A source that needs a key or another setting lists it in `options`, and reads it with `self.option("key")`.
 
 `Source` in [lookup.py](../converter/online/lookup.py) lists what else a site can have, such as details from another page or
-chapter names. [yenpress.py](yenpress.py) reads a web page. The app itself sorts the
-results, keeps answers for a week, and waits between requests.
+chapter names. [yenpress.py](https://github.com/Rinkerbel/audiothecary-extra-sources/blob/main/yenpress.py) reads a web page.
+The app itself sorts the results, keeps answers for a week, and waits between requests.
 

@@ -3,7 +3,6 @@
 import json
 import sys
 import threading
-import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -12,7 +11,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from converter.online import lookup, source_files
-from pack_sources import pack
 from converter.online.source_files import INDEX, about, install
 
 OWN = Path(__file__).parents[1] / "sources"
@@ -256,19 +254,9 @@ def test_an_address_that_is_not_public(folder, github, check):
 
 def test_the_sources_of_this_repository():
     files = sorted(path.name for path in OWN.glob("*.py"))
-    included = json.loads((OWN / INDEX).read_text("utf-8"))
-    assert included == [name for name in files if name not in (YEN, "sevenseas.py")] and len(included) == 5
+    assert json.loads((OWN / INDEX).read_text("utf-8")) == files and len(files) == 5
     assert source_files.PLACE.startswith("https://raw.githubusercontent.com/")
-    moved = "https://raw.githubusercontent.com/Rinkerbel/audiothecary-extra-sources/main/"
     for file in files:
         found = about((OWN / file).read_bytes())
-        assert found.update_url == (source_files.PLACE if file in included else moved) + file and found.name and found.version >= 1
+        assert found.update_url == source_files.PLACE + file and found.name and found.version >= 1
         assert found.needs <= lookup.INTERFACE
-
-
-def test_the_zip_has_the_other_sources(tmp_path, own_modules):
-    with zipfile.ZipFile(pack(tmp_path / "x.zip")) as packed:
-        packed.extractall(tmp_path / "sources")
-    log = []
-    assert list(source_files.load(tmp_path / "sources", log.append)) == [
-        "Seven Seas", "Yen Press"], log

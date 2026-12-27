@@ -1859,9 +1859,7 @@ class Window(QMainWindow):
     def _load_sources(self):
         source_files.forget()
         self.source_problems, known = {}, self._stored("known_files")
-        # Who works on the app also has those that it does not come with, except to see it as a new user does.
-        there = source_files.included(everything=bool(NEWEST) and not FRESH)
-        self.newer_sources = source_files.newer(self.sources, there, known, self._log)
+        self.newer_sources = source_files.newer(self.sources, source_files.included(), known, self._log)
         self.store.setValue("Lookup/known_files", json.dumps(known))
         found = source_files.load(self.sources, self._log, self.source_problems, self.newer_sources, self._off_sources())
         for source in found.values():
