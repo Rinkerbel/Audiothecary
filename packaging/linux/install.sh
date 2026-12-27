@@ -10,6 +10,12 @@ app=$to/lib/audiothecary
 mkdir -p "$app/bin" "$to/bin"
 cd "$here/../.."
 cp -r app.py converter LICENSE licenses "$app/"
+# Only the lookup sources that the app may come with. The others in that folder stay out.
+mkdir -p "$app/sources"
+cp sources/index.json "$app/sources/"
+for file in $(grep -o '[a-z0-9_]*\.py' sources/index.json); do
+    cp "sources/$file" "$app/sources/"
+done
 find "$app" -name __pycache__ -prune -exec rm -r {} +
 install -m755 bin/ffmpeg bin/ffprobe "$app/bin/"
 echo "This app was installed, so it keeps its data in the folder of the user and not here." > "$app/installed"
