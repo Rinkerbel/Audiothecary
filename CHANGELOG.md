@@ -70,7 +70,8 @@
 - The marked word in the transcript follows the voice more closely, with every speech model and most of all with Tiny,
   Large and Parakeet. Each model tells the time of a word wrong in its own way, so the app now knows by how much, and it
   looks at the sound around every word to see where it really begins. A word after a pause is marked when it is said: not
-  during the pause, and not late if it begins softly, as with an s or an f. Transcripts that you already have keep their
+  during the pause, and not late if it begins softly, as with an s or an f. While a book plays, the mark moves on at
+  the moment a word begins, not up to a twenty-fifth of a second later. Transcripts that you already have keep their
   times, until you transcribe a part again.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))

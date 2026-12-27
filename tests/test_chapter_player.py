@@ -1125,6 +1125,22 @@ def test_a_word_is_marked_when_it_is_said(editor):  # noqa: F811
     assert editor.place == words.times[row + 1] and words.items[words.now].text == "Bell."
 
 
+def test_the_marked_word_follows_the_clock(editor):  # noqa: F811
+    """The player only tells its place a few times a second. A word that begins in between is marked when it begins."""
+    _, words = with_words(editor)
+    row = next(number for number, word in enumerate(words.words) if words.items[word].text == "Drowned")
+    time_of, now = words.times[row], lambda: words.items[words.now].text
+    place = [time_of - 0.03]
+    words.clock = lambda: place[0]
+    words.show_place(place[0], True)
+    assert words.frames.isActive() and now() != "Drowned"
+    place[0] = time_of - 0.005
+    words._mark_on()
+    assert now() == "Drowned"
+    words.show_place(place[0], False)
+    assert not words.frames.isActive()          # nothing moves while it does not play
+
+
 def test_a_tag_and_its_flag_move_together(editor):  # noqa: F811
     editor.resize(900, 900)
     start, words = with_words(editor)
