@@ -102,8 +102,10 @@ def cached(model, language="en"):
 
         def _read(self, folder, key):
             if model.is_parakeet:
-                text = self._heard(folder / f"{key}.wav.txt")
-                return self._all_heard([text], (folder / f"{key}.log").read_bytes())[0]
+                text, log = self._heard(folder / f"{key}.wav.txt"), (folder / f"{key}.log").read_bytes()
+                if hasattr(speech, "_timed_tokens"):        # the code of the branch looks at the sound too
+                    return self._all_heard([text], log, [folder / f"{key}.wav"])[0]
+                return self._all_heard([text], log)[0]
             exact = self.timed
             if (folder / f"{key}.nodtw").exists():
                 self.timed = None
