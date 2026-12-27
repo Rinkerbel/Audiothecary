@@ -1,0 +1,32 @@
+diff --git a/converter/audio/word_times.py b/converter/audio/word_times.py
+index d411960..e1faa82 100644
+--- a/converter/audio/word_times.py
++++ b/converter/audio/word_times.py
+@@ -19,6 +19,8 @@ FRAME = 80                      # samples: 5 ms
+ STEP = 2                        # frames between two places where a word may begin
+ SLOTS = (-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16)       # frames around a place: the sound is averaged between each two
+ STRETCH = 24                    # frames that a quiet stretch takes at least: 0.12 s
++import os
++LATE = int(os.environ.get("LATE", 0))
+ EDGE = 12                       # frames at the end of a quiet stretch where a word may begin, because many begin softly
+ BEFORE_END = 120                # frames before the end of its first part where a word of unknown start may begin
+ WORD = 10                       # frames that a word takes at least
+@@ -151,6 +153,7 @@ class Sound:
+         self.count = count = len(samples) // FRAME
+         self.bands = _bands(samples, count) if count else []
+         low, quiet = _quiet(samples, count)
++        seen = quiet
+         if spoken:
+             low, quiet = _without_speech(low, spoken, count)
+         self.stretches = _stretches(quiet)
+@@ -162,6 +165,10 @@ class Sound:
+         for first, after in self.stretches:
+             # The end of the piece is no end of a pause.
+             edge = after if after == count else max(first, after - EDGE)
++            if spoken and after < count and LATE:
++                last = next((n + 1 for n in range(after - 1, max(first, after - LATE) - 1, -1) if seen[n]), None)
++                if last is not None:
++                    edge = max(first, min(edge, last - EDGE))
+             self.inner[first:edge] = [True] * (edge - first)
+             self.ending[edge:after] = [True] * (after - edge)
+             self.ending[after:after + 3] = [True] * (min(count, after + 3) - after)
