@@ -18,6 +18,10 @@
   something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
   overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
+  and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are now in
+  [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources). If you have them already, they keep
+  working. Get their new versions there once, so that the app finds later updates at the new place.
 
 ### ✨ New features
 
@@ -43,6 +47,7 @@
 - **Linux:** the app downloads the program for finding chapters by listening itself, for the processor and for graphics cards
   with Vulkan, as on Windows. You no longer have to install whisper.cpp. If you did, it is still used, and only CUDA needs it.
   ([`fa395d1`](https://github.com/Rinkerbel/Audiothecary/commit/fa395d1))
+- You can turn each lookup source off under **Plugins**. The app then no longer asks that site.
 - **Fill in from files** reads many more ways of naming without a pattern: folders such as Author/Series/Book, names
   as shops and other programs write them, with or without the series, its part, the year and who reads it, in English,
   German, Dutch, French and Spanish. All books are read together, so a writer that one name is sure of is found in the
@@ -129,15 +134,26 @@
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
 - The text at the top right says how much smaller all books get. Once all of them are converted, it has the real size.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- A book in several files is also joined on its own if only the names say that it is one, such as "Some Tale 1.mp3" and
+  "Some Tale 2.mp3" in the folder "Series 01 - Some Tale", also if each file is many hours long. The same files in a folder
+  without the number of a volume stay apart, because they can be a series.
+- The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
+  person, you can still pass its check in the small window.
 
 ### 🐛 Fixes
 
+- Finding chapters by listening leaves out what some readers say about the book at every chapter, such as "Chapter 3 of Alice
+  in Wonderland by Lewis Carroll. This LibriVox recording is in the public domain." It ended up in the titles, and the first
+  chapter could be missed because of it. The real title is used, also if it comes after the number is said again.
+- If fewer than three chapters are heard in a book, the app says so, and no longer that no numbers were heard.
 - Finding chapters by listening no longer replaces titles such as "Intro - Opening Credits" with "Opening" or "End credits".
   Nobody says such titles, so those in the book stay, and they get no warning sign for not being heard.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - When the author and the narrator are swapped, **Check books** says so once, and no longer also that the author differs from
   the rest of the series.
   ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+- The warning about a swapped author and narrator is no longer missing for books with more than one year in their copyright,
+  such as "©2006; 2010". The button that swaps them now also shows when such a book is among the selected ones.
 - The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
   that have this already, it goes away when you open the book.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))

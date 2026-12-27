@@ -28,3 +28,10 @@ libraries of Ubuntu 24.04, whose source and licenses are at [Ubuntu](https://pac
   under the MIT license.
 - The model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, made smaller by the makers of
   whisper.cpp, under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license.
+
+## Where the lookup gets its data
+
+- [RanobeDB](https://ranobedb.org), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/) (ODbL). Its
+  API is for non-commercial use.
+- [Audnexus](https://audnex.us), [AudioSilo](https://meta.audiosilo.app), [Open Library](https://openlibrary.org) and
+  [Hardcover](https://hardcover.app), under their own terms.

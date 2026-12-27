@@ -1,6 +1,7 @@
 """Asks every lookup source for a book that it is known to have, and says what no longer works.
 
     python tools/check_sources.py
+    python tools/check_sources.py ../audiothecary-extra-sources checks the files in that folder instead
     python tools/check_sources.py --ask-key also asks you for keys, such as the one of Hardcover
 
 A key that you type is not saved, and only shown if the hidden line stays empty.
@@ -14,7 +15,7 @@ from a computer at home, because some sites refuse those of clouds. For every so
                 source.
     untested    it needs settings, or it knows none of the usual books and has none in BOOKS yet
 
-It takes every file in the folder "sources", so a new source is checked without any change here. One
+It takes every file in the folder "sources", or in the other one, so a new source is checked without any change here. One
 that is also in BOOKS is checked more thoroughly.
 
 It only fails if a source is CHANGED.
@@ -103,7 +104,8 @@ def outcome(name, source):
 
 
 def main():
-    folder, problems = ROOT / "sources", {}
+    others = [text for text in sys.argv[1:] if not text.startswith("--")]
+    folder, problems = Path(others[0]).resolve() if others else ROOT / "sources", {}
     sources = {Path(sys.modules[type(source).__module__].__file__).name: source
                for source in source_files.load(folder, problems=problems).values()}
     if "--ask-key" in sys.argv[1:]:

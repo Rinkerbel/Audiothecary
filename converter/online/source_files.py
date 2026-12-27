@@ -1,7 +1,7 @@
 """The lookup sources: Python files in the folder "sources" of the app, and newer ones for them.
 
-The packed app has none of them inside. Their version and address are read as text, so that a file is
-only run after the user chose it.
+The app comes with those in sources/index.json, and the user can add others. The version and address of a file are read
+as text, so that one from elsewhere is only run after the user chose it.
 """
 
 import ast
@@ -28,7 +28,8 @@ from converter.online import lookup, sites
 
 NOT_PUBLIC = "Newer lookup sources cannot be looked for, because their address is not public"
 PLACE = "https://raw.githubusercontent.com/Rinkerbel/Audiothecary/main/sources/"
-INDEX = "index.json"            # the names of the files there
+INDEX = "index.json"            # the names of the files that come with the app, there and in INCLUDED
+INCLUDED = ROOT / "sources"
 SCHEMES = ("https",)
 NAME = re.compile(r"[a-z][a-z0-9_]{0,60}\.py")
 PATIENCE = 20                   # seconds
@@ -85,15 +86,24 @@ def _read(path):
     return source
 
 
+def included():
+    """The files that come with the app."""
+    try:
+        names = json.loads((INCLUDED / INDEX).read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    return sorted(path for path in INCLUDED.glob("*.py") if path.name in names)
+
+
 def newer(folder, others, known, log=lambda text: None):
-    """The files in the folder others, which came with the app, that are used instead of those in the folder of the
+    """Those of the files others, which came with the app, that are used instead of the ones in the folder of the
     user, as {name: path}. Nothing in either folder changes.
 
     What the user changed, deleted or has in a newer version always counts. known is as in check, and learns which
     files are as their makers wrote them.
     """
     found = {}
-    for path in sorted(Path(others).resolve().glob("*.py")):
+    for path in others:
         mine, name = Path(folder) / path.name, path.name
         if not mine.is_file():
             if name in known:
@@ -112,10 +122,11 @@ def newer(folder, others, known, log=lambda text: None):
     return found
 
 
-def load(folder, log=lambda text: None, problems=None, newer=None):
+def load(folder, log=lambda text: None, problems=None, newer=None, off=()):
     """The sources in the files of a folder, by name. The log says why one is left out.
 
-    problems gets that too, as name of the file: text. newer has files to use instead, see newer().
+    problems gets that too, as name of the file: text. newer has files to use instead, see newer(). off has the names of
+    the files that the user turned off, which are not even run.
     """
     folder, found = Path(folder).resolve(), {}
     if _Finder.newer != (newer or {}):
@@ -125,7 +136,10 @@ def load(folder, log=lambda text: None, problems=None, newer=None):
         forget()
         _Finder.folder = folder
     files = {path.name: path for path in folder.glob("*.py")} | _Finder.newer
-    for _, path in sorted(files.items()):
+    for name, path in sorted(files.items()):
+        if name in off:
+            log(f"The lookup source {name} is turned off")
+            continue
         try:
             source = _read(path)
         except (Exception, SystemExit) as error:
@@ -181,6 +195,7 @@ class State:
     usual: str = ""             # the address in the file itself, also if the user chose another one
     about: str = ""             # both as the file says it
     icon: str = ""
+    off: bool = False           # whether the user turned it off
 
 
 def about(data):
@@ -237,7 +252,7 @@ def _get(address):
     _check(address)
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=lookup._security()), _Redirects)
-    request = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0"})
+    request = urllib.request.Request(address, headers={"User-Agent": lookup.AGENT})
     with opener.open(request, timeout=PATIENCE) as answer:
         data = answer.read(MOST + 1)
     if len(data) > MOST:
@@ -290,10 +305,10 @@ def _is_changed(seen, now, data):
     return bool(seen[1]) and seen[0] == now.version and seen[1] != _sha256(data)
 
 
-def check(folder, known, problems, online=True, debug=lambda text: None, newer=None, addresses=None):
+def check(folder, known, problems, online=True, debug=lambda text: None, newer=None, addresses=None, off=()):
     """The State of every file in the folder and of the default ones that are not there.
 
-    addresses has those that the user chose for updates, as {name of the file: address}.
+    addresses has those that the user chose for updates, as {name of the file: address}. off is as in load().
     known has the version and sha256 of files as their makers wrote them. Gives the states, a remark
     and the new known. If something does not work, that is in the state, and debug hears about it.
     Nothing is changed.
@@ -303,11 +318,12 @@ def check(folder, known, problems, online=True, debug=lambda text: None, newer=N
     def add(file, found, usual, status=""):
         own = addresses.get(file, "")
         states.append(State(file, found.name, found.version, own or usual, "" if own else status, about=found.about,
-                            icon=found.icon, usual=found.update_url))
+                            icon=found.icon, usual=found.update_url, off=file in off))
 
     for name, path in sorted((newer or {}).items()):
         texts[name] = path.read_bytes()
-        add(name, about(texts[name]), "", "Came with this version of the app")
+        found = about(texts[name])
+        add(name, found, found.update_url, "Came with this version of the app")
     for path in sorted(Path(folder).glob("*.py")):
         if path.name in (newer or {}):
             continue
@@ -348,7 +364,8 @@ def check(folder, known, problems, online=True, debug=lambda text: None, newer=N
 
     def complete(state):
         if state.address and online and state.file not in hidden and not state.status.startswith("Cannot be read"):
-            state.status = _look(state, texts.get(state.file), known,
+            # known is about the folder of the user. With a file of the app in it, that would look deleted or changed there.
+            state.status = _look(state, texts.get(state.file), {} if state.file in (newer or {}) else known,
                                  state.version is None and state.file in known, debug)
         elif not state.status:
             state.status = "Not checked" if state.address else "No update address"
@@ -382,7 +399,8 @@ def install(folder, offer, known):
     os.replace(unfinished, path)
     try:
         forget()
-        _Finder.folder, _Finder.newer = path.parent, {}
+        _Finder.folder = path.parent
+        _Finder.newer = {name: other for name, other in _Finder.newer.items() if name != path.name}
         _read(path)
     except (Exception, SystemExit) as error:
         if kept:
