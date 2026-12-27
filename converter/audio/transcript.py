@@ -18,6 +18,7 @@ CLOSE = 0.6         # seconds. The same word at nearly the same time is the same
 SILENCE = 2.5       # seconds. In a pause as long as this, a word that seems to be said was made up
 EDGE = 0.3, 1.2     # seconds. A word that begins so close to the start or the end of a piece can be cut in two
 HOLE = 2            # seconds of sound without a word, after which it is worth to listen there again
+AGAIN = 5           # seconds that a short announcement can be off when it is heard once more
 FEW = 3             # words. If there are less in such a place, it was music, unless they announce a chapter
 QUIET = 0.8         # seconds before and after a short announcement, such as Afterword
 A_WORD = 0.35       # seconds of sound that such a word takes at least
@@ -170,6 +171,34 @@ def _announces(words):
     return bool(head and head.sure)
 
 
+def said_once(words, pauses=()):
+    """(time, word) with a short announcement such as Prologue only once, if it is there several times in a row. Before
+    version 1.7.1, each time that the app listened again could add it. The one that begins right after a pause stays."""
+    found, number = [], 0
+    while number < len(words):
+        size = next((size for size in range(1, FEW) if _announces(words[number:number + size])
+                     and _repeats(words, number, size)), 0)
+        if not size:
+            found.append(words[number])
+            number += 1
+            continue
+        places = [number]
+        while _repeats(words, places[-1], size):
+            places.append(places[-1] + size)
+        ends = [pause.end for pause in pauses or ()]
+        best = min(places, key=lambda place: min((abs(words[place][0] - end) for end in ends), default=0))
+        found += words[best:best + size]
+        number = places[-1] + size
+    return found
+
+
+def _repeats(words, number, size):
+    """Whether these words are said again right after them."""
+    one, two = words[number:number + size], words[number + size:number + 2 * size]
+    return (len(two) == size and [_bare(word) for _, word in one] == [_bare(word) for _, word in two]
+            and two[0][0] - one[0][0] <= AGAIN)
+
+
 def without_music(words, start, end, pauses, until=float("inf")):
     """(time, word) without the word Music that Whisper writes for music. There, nobody speaks for a while after it. If
     somebody in the book says it, there are words or a silence. Without pauses, only a very long time without words counts.
@@ -180,6 +209,28 @@ def without_music(words, start, end, pauses, until=float("inf")):
     return [(time, word) for (time, word), (then, _) in zip(words, [*words[1:], (end, "")])
             if not (_MUSIC.fullmatch(word) and (sound_in(min(time + 0.7, then), min(then, until), pauses) >= MUSIC
                                                 or len(words) == 1 and sound_in(start, end, pauses) >= MUSIC + 1))]
+
+
+def _without_known(words, known):
+    """The words that were heard in a hole, without those that are known right beside it. The time of a word can be so far off
+    that the hole around it still seems to be empty, and then the same word is heard there every time."""
+    if not words or not known:
+        return words
+    said, there = [_bare(word) for *_, word in words], [_bare(word) for *_, word in known]
+    if len(words) < FEW:
+        length = len(said)
+        if any(there[n:n + length] == said and abs(known[n][0] - words[0][0]) <= AGAIN for n in range(len(there))):
+            return []
+    at = sum(word[0] <= words[0][0] for word in known)
+    first = next((n for n in range(min(len(said), at), 0, -1) if there[at - n:at] == said[:n]
+                  and (n >= SAME or words[0][0] - known[at - n][0] <= NEAR)), 0)
+    words, said = words[first:], said[first:]
+    if not words:
+        return words
+    at = sum(word[0] < words[-1][0] for word in known)
+    last = next((n for n in range(min(len(said), len(there) - at), 0, -1) if there[at:at + n] == said[-n:]
+                 and (n >= SAME or known[at][0] - words[-n][0] <= NEAR)), 0)
+    return words[:len(words) - last]
 
 
 def filled(pieces, pauses, hear, times=3):
@@ -199,6 +250,10 @@ def filled(pieces, pauses, hear, times=3):
             words = [(first + one - start, last + one - start, word)
                      for first, last, word in spoken(getattr(again, "words", None) or ()) if one + last < two]
             if len(words) >= FEW or _announces(words):
+                words = _without_known(words, sorted([*texts[number].words, *more.get(number, ())], key=lambda word: word[0]))
+            else:
+                words = []
+            if words:
                 more.setdefault(number, []).extend(words)
         for number, words in more.items():
             words = sorted([*texts[number].words, *words], key=lambda word: word[0])
@@ -365,8 +420,8 @@ class Transcript:
             text = " ".join(word for word, in spoken([(word,) for word in text.split()]))
             new = Run(start, end, timed(text, start, end, pauses), True)
         else:
-            new = Run(start, end, without_music(
-                [word for word in fitted(spoken(words), start, pauses) if word[0] < end], start, end, pauses))
+            new = Run(start, end, said_once(without_music(
+                [word for word in fitted(spoken(words), start, pauses) if word[0] < end], start, end, pauses), pauses))
             if len(new.words) > 2 and new.words[0][0] < start + EDGE[0] and start > 0 and not (
                     begins_well or in_pause(start, pauses)):
                 del new.words[0]

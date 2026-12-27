@@ -26,7 +26,7 @@ from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, h
 from converter.audio.pauses import Pause
 from converter.books import checks, settings
 from converter.books.edits import EditStore
-from converter.window import chapter_editor, listen_dialog, widgets
+from converter.window import chapter_editor, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
@@ -1027,13 +1027,13 @@ def test_names_of_the_book(listener):
     (60, 1, ""), (75, 0.5, "About 1 min left."), (58, 0.5, "About 1 min left."),
     (54, 0.5, "About 55 s left."), (95, 0.5, "About 2 min left."), (4500, 0.5, "About 1 h 15 min left.")])
 def test_time_left(spent, share, text):
-    assert listen_dialog.time_left(spent, share) == text
+    assert progress.time_left(spent, share) == text
 
 
 def test_time_left_at_the_end():
     """Once it is there it stays until the last seconds, but it does not appear for those."""
-    assert listen_dialog.time_left(90, 0.9) == "" and listen_dialog.time_left(90, 0.9, True) == "About 10 s left."
-    assert listen_dialog.time_left(96, 0.96, True) == ""
+    assert progress.time_left(90, 0.9) == "" and progress.time_left(90, 0.9, True) == "About 10 s left."
+    assert progress.time_left(96, 0.96, True) == ""
 
 
 def test_window_gets_the_models(listener, site):

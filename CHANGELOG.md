@@ -82,9 +82,15 @@
 - After listening, a name that says the same as the one in the book is no difference any more, such as "Chapter One" and
   "Chapter 1", or "Epilogue" and a misheard "Epilog". The name in the book stays then.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
+- A right click on **+ 30s from here**, or on the other small buttons in the transcript, lets you choose the speech model. The
+  model that you clicked last there is used from then on, until you search for chapters with another one.
+- While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
+  ten minutes before that. The time for each step does so too.
 
 ### 🐛 Fixes
 
+- The transcript no longer says "Prologue" four times where the reader says it once, after music for example. In transcripts
+  that have this already, it goes away when you open the book.
 - **Update files** no longer fails with "tags differ (ALBUMARTIST)" when it makes a copy of a book from another program
   whose album artist is the same as its author.
   ([`cf392b5`](https://github.com/Rinkerbel/Audiothecary/commit/cf392b5))
