@@ -1,0 +1,39 @@
+diff --git a/converter/audio/word_times.py b/converter/audio/word_times.py
+index 8154edf..3c35308 100644
+--- a/converter/audio/word_times.py
++++ b/converter/audio/word_times.py
+@@ -20,6 +20,7 @@ STEP = 2                        # frames between two places where a word may beg
+ SLOTS = (-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16)       # frames around a place: the sound is averaged between each two
+ STRETCH = 24                    # frames that a quiet stretch takes at least: 0.12 s
+ SEEN = 0.98                     # of the speech finder's pauses: if the loudness shows so much of them, it is left out
++WARM = 50                       # frames before its first speech in a piece that the finder may be late with it
+ EDGE = 12                       # frames at the end of a quiet stretch where a word may begin, because many begin softly
+ BEFORE_END = 120                # frames before the end of its first part where a word of unknown start may begin
+ WORD = 10                       # frames that a word takes at least
+@@ -136,8 +137,11 @@ def _without_speech(low, spoken, count):
+ def _hidden(quiet, spoken, count):
+     """Whether the loudness misses a part of the time in which the speech finder hears nobody, before and between its
+     stretches of speech. Then there is music or noise under the voice, and only the finder knows the pauses. Otherwise the
+-    loudness is the better judge of them: the finder hears a word that begins softly up to a quarter of a second late."""
++    loudness is the better judge of them: the finder hears a word that begins softly up to a quarter of a second late.
++    Before its first speech that quarter of a second does not count: a piece mostly begins in a pause, so the finder is
++    late there more often than anywhere else."""
+     edges = [0, *(min(count, round(time * RATE / FRAME)) for times in spoken for time in times)]
++    edges[1] -= WARM
+     gaps = [(first, after) for first, after in zip(edges[::2], edges[1::2]) if after - first >= STRETCH]
+     return sum(sum(quiet[first:after]) for first, after in gaps) < SEEN * sum(after - first for first, after in gaps)
+ 
+diff --git a/tests/test_word_times.py b/tests/test_word_times.py
+index 373641d..4767f6f 100644
+--- a/tests/test_word_times.py
++++ b/tests/test_word_times.py
+@@ -164,6 +164,9 @@ def test_the_speech_finder_is_left_out_without_music():
+     heard = [(start + 2 * n, end + 2 * n) for n in range(5) for start, end in ((0.28, 1.02), (1.38, 1.97))]
+     heard[3] = heard[3][0] + 0.06, heard[3][1]
+     assert word_times.Sound(several, heard).stretches == word_times.Sound(several).stretches
++    # The first word of a piece is the one that it hears late most often.
++    late = [(heard[0][0] + 0.2, heard[0][1]), *heard[1:]]
++    assert word_times.Sound(several, late).stretches == word_times.Sound(several).stretches
+     # Under music it is all there is, late or not.
+     ends = [after / 200 for _, after in word_times.Sound(voice(music=2500) * 5, heard).stretches]
+     assert ends[:4] == pytest.approx([0.28, 1.38, 2.28, 3.44], abs=0.006)
