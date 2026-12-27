@@ -186,6 +186,7 @@
   ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
 - **Speech models** is wider with a wide font, as some Linux systems have. The texts beside a model were on top of each other
   there, and the time was cut off.
+- **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
 
 ## 1.7
 
