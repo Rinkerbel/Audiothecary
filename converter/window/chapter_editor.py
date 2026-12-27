@@ -40,7 +40,6 @@ JUMP, STEP, TINY = 10, 1, 0.1       # seconds, of the round buttons, of the arro
 FURTHEST = 600              # seconds in which the keys look for another pause
 WORDS_HEIGHT = "Window/height_of_transcript"
 FIT = "Snap all to pauses"
-USED_AGAIN = "Window/model_for_transcribing_again"
 AGAIN = "again"             # what is busy if no button is
 NO_MODEL = "Choose a speech model first, in Find by listening"
 ROOM = 25                   # seconds around what is transcribed in which its pauses are needed
@@ -318,6 +317,7 @@ class ChapterEditor(QWidget):
         self.words.tag_dropped.connect(lambda: self.held and self._drop(*self.held))
         self.words.tag_menu.connect(self._chapter_menu)
         self.words.word_menu.connect(self._word_menu)
+        self.words.pill_menu.connect(self._pill_menu)
         self.about_words = QLabel()
         self.about_words.setForegroundRole(QPalette.PlaceholderText)
         self.note = Note(self.about_words)
@@ -798,29 +798,43 @@ class ChapterEditor(QWidget):
             one = self.words.chosen and self.words.chosen[0] == self.words.chosen[1]
             what = ("what is in view" if not self.words.chosen else f"“{self.words.chosen_text()}”" if one else
                     "the selection").replace("&", "&&")
-            engines = listen_dialog.ready_engines(self.book)
-            usual = widgets.load(USED_AGAIN, "")
-            engines_by_name = {name: engine for engine, name in engines}
-            usual = usual if usual in engines_by_name else engines[0][1] if engines else ""
-
-            def use(name):
-                widgets.save(USED_AGAIN, name)
-                self.transcribe_again(start, end, engines_by_name[name], name)
-            again = menu.addAction(f"Transcribe {what} again" + ("" if one else f" (about {durations.length(end - start)})"),
-                                   lambda: use(usual))
-            again.setEnabled(self.tools is not None and bool(engines))
-            if not engines:
-                menu.addAction(NO_MODEL).setEnabled(False)
-            elif len(engines) > 1:          # a click takes the last one, and beside it are the others
-                others = QMenu(menu)
-                for name in engines_by_name:
-                    choice = others.addAction(name.replace("&", "&&"), lambda name=name: use(name))
-                    choice.setCheckable(True)
-                    choice.setChecked(name == usual)
-                again.setMenu(others)
+            self._add_models(menu, f"Transcribe {what} again" + ("" if one else f" (about {durations.length(end - start)})"),
+                             lambda engine, name: self.transcribe_again(start, end, engine, name))
         clear = menu.addAction("Clear the transcript of this book", self.clear_words)
         clear.setEnabled(bool(self.transcript.runs) and not self.hearing.busy)
         widgets.open_menu(menu, point)
+
+    def _pill_menu(self, kind, at, text, point):
+        """The right button on a small button with this text."""
+        if self.hearing.busy:
+            self._word_menu(point)
+            return
+        menu = widgets.DirectMenu(self)
+        self._add_models(menu, text, lambda engine, name: self.transcribe(kind, at, (engine, name)))
+        widgets.open_menu(menu, point)
+
+    def _add_models(self, menu, text, use):
+        """An entry that calls use(engine, name) with the usual model, and beside it are the others. The one that is clicked
+        is the usual one from then on."""
+        engines = listen_dialog.ready_engines(self.book)
+        usual = listen_dialog.engine_for_words(self.book)
+        usual = next((name for _, name in engines if usual and name == usual[1]), engines[0][1] if engines else "")
+        engines_by_name = {name: engine for engine, name in engines}
+
+        def take(name):
+            widgets.save(listen_dialog.FOR_WORDS, name)
+            use(engines_by_name[name], name)
+        entry = menu.addAction(text, lambda: take(usual))
+        entry.setEnabled(self.tools is not None and bool(engines))
+        if not engines:
+            menu.addAction(NO_MODEL).setEnabled(False)
+        elif len(engines) > 1:
+            others = QMenu(menu)
+            for name in engines_by_name:
+                choice = others.addAction(name.replace("&", "&&"), lambda name=name: take(name))
+                choice.setCheckable(True)
+                choice.setChecked(name == usual)
+            entry.setMenu(others)
 
     # ---- names
 
@@ -1539,13 +1553,13 @@ class ChapterEditor(QWidget):
         one, two = (middle + half, middle - half) if cut is None else (cut, cut)
         return [Spot(start, start, one - start), Spot(two, two, end - two)]
 
-    def transcribe(self, kind, at):
+    def transcribe(self, kind, at, found=None):
         """Half a minute more: BEFORE or after (MORE) what is known at a place, or from there (HERE). While it is
-        busy, it stops."""
+        busy, it stops. found is an (engine, its name), if not the usual one."""
         if self.hearing.busy:
             self._stop_hearing()
             return
-        if not (found := listen_dialog.saved_engine(self.book)):
+        if not (found := found or listen_dialog.engine_for_words(self.book)):
             self.note.setText(f"{NO_MODEL}. If it is not there yet, download it there with Manage….")
             return
         if kind == HERE:            # the player can be a bit further than when the button was drawn
