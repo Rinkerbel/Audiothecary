@@ -11,7 +11,7 @@ import pytest
 
 from converter.audio import engine, joining
 from converter.audio.engine import Book, ConversionError, OpusSettings, convert, read_book, update_tags
-from converter.audio.joining import JoinStore, belong_together, join
+from converter.audio.joining import JoinStore, belong_together, join, part_of_volume
 from test_engine import TOOLS, digest, ffmpeg, sound
 
 CODECS = {"mp3": "libmp3lame", "m4a": "aac", "flac": "flac", "ogg": "libvorbis", "wav": "pcm_s16le"}
@@ -251,6 +251,54 @@ def part(number, folder="C:/x/Some Tale", seconds=600, ending="mp3", chapters=()
     ([part(1, ending="m4b"), part(2, ending="m4b")], False)])
 def test_belong_together(books, together):
     assert belong_together(books) == together
+
+
+@pytest.mark.parametrize("folder, name, found", [
+    ("ST 01 - The Tales Start", "The Tales Start 2", ("the tales start", 2)),
+    ("Some Tales, Vol. 3 - Its End (Unabridged)", "Its End - Part 02", ("its end", 2)),
+    ("A B - Some Tales 1.5 - Its Middle", "Its Middle (1 of 3)", ("its middle", 1)),
+    ("02. Tale's End [2012]", "Tale’s End CD 1", ("tales end", 1)),
+    ("ST 02 - Area 51", "Area 51 1", ("area 51", 1)), ("ST 02 - Area 51", "Area 51", None),
+    ("ST 01 - Its End", "ST 01 - Its End 2", ("its end", 2)),
+    # The files can be the volumes of a series here.
+    ("Some Tales", "Some Tales 1", None), ("Some Tales 1-3 - All of It", "All of It 1", None),
+    ("2012 - Some Tales", "Some Tales 1", None), ("Some Tales 01", "Some Tales 1", None),
+    ("ST 01 - Its End", "Another 1", None), ("ST 01 - Its End", "Its End", None), ("ST 01 - Its End", "01", None)])
+def test_part_of_a_volume(folder, name, found):
+    assert part_of_volume(Path("C:/x", folder, f"{name}.mp3")) == (found and (tuple(found[0].split()), found[1]))
+    assert part_of_volume(Path("C:/x", folder, f"{name}.m4b")) is None
+
+
+def volume(numbers, folder="C:/x/Some Tales/ST 01 - Its End", hours=11, each=lambda n: {}, **more):
+    """Long parts of one book, without tags."""
+    return [part(n, folder, hours * 3600, name=f"Its End {n}", **{"ALBUM": "", "ARTIST": "", "TRACKNUMBER": "", **each(n)},
+                 **more) for n in numbers]
+
+
+@pytest.mark.parametrize("books, together", [
+    (volume([1, 2, 3]), True), (volume([1, 2], each=lambda n: {"TRACKNUMBER": "1", "ALBUM": f"Its End {n}"}), True),
+    (volume([1, 2], each=lambda n: {"TRACKNUMBER": str(n), "ALBUM": "Its End"}), True),
+    (volume([1]), False), (volume([1, 3]), False), (volume([2, 3]), False),
+    (volume([1, 2], "C:/x/Its End"), False), (volume([1, 2], ending="m4b"), False),
+    (volume([1, 2], each=lambda n: {"ALBUM": ("One", "Other")[n - 1]}), False),
+    (volume([1, 2], each=lambda n: {"SERIES": "S", "SERIES-PART": str(n)}), False),
+    (volume([1, 2], each=lambda n: {"ASIN": f"B00000000{n}"}), False)])
+def test_long_parts_of_a_volume(tmp_path, books, together):
+    """Three files of 11 hours in the folder of volume 1 are its parts, also without any tags."""
+    store = JoinStore(tmp_path)
+    found = store.arrange(books[::-1])
+    assert len(found) == (1 if together else len(books))
+    if together:
+        assert all(map(store.waits, books))
+        assert found[0].originals == [book.path for book in books]
+        assert found[0].title == "Its End" and found[0].chapters == []
+        store.separate(found[0])
+        assert len(JoinStore(tmp_path).arrange(books)) == len(books)
+
+
+def test_a_file_beside_the_parts_of_a_volume(tmp_path):
+    parts, other = volume([1, 2, 3]), part(1, "C:/x/Some Tales/ST 01 - Its End", name="About it", ALBUM="", TRACKNUMBER="")
+    assert sorted(len(book.originals) for book in JoinStore(tmp_path).arrange([other, *parts])) == [1, 3]
 
 
 def test_order():
