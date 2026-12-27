@@ -33,7 +33,7 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     (f"Chapter 3, The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
     (f"Chapter 3. The Sleepy Harbour by Louise Carter {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
     (f"Chapter 3 of The Old Lighthouse. The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
-    (f"Kapitel 3 von The Old Lighthouse von Louise Carter. Diese LibriVox-Aufnahme ist in der Public Domain. Der Hafen. Es war",
+    ("Kapitel 3 von The Old Lighthouse von Louise Carter. Diese LibriVox-Aufnahme ist in der Public Domain. Der Hafen. Es war",
      "Kapitel 3: Der Hafen")])
 def test_what_is_said_about_the_book_is_no_title(text, name):
     assert Words(about=ABOUT).heading(text).name == name
