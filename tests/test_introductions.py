@@ -29,6 +29,10 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     ("the old lighthouse by louise carter chapter one ‖ the letter ‖ it was dark", "Chapter 1: the letter"),
     ("chapter i of the old lighthouse this is a librivox recording", "Chapter 1"),
     ("Chapter 3 of The Old Lighthouse, a story of the North, by Louise Carter. The Sleepy Harbour. Of course the first", "Chapter 3: The Sleepy Harbour"),
+    # With full stops in the middle, and the number more than once.
+    ("CHAPTER IX. CHAPTER IX. CHAPTER IX. THE OLD LIGHTHOUSE. BY LOUISE CARTR. THIS LIBRIVOX. RECORDING IS IN THE PUBLIC DOMAIN.", "Chapter 9"),
+    ("CHAPTER IX. THE OLD LIGHTHOUSE. BY LOUISE CARTR. THIS LIBRIVOX. RECORDING IS IN THE PUBLIC DOMAIN. SHAKING. She took her",
+     "Chapter 9: Shaking"),
     # The title can also come before the sentence about the recording.
     (f"Chapter 3, The Sleepy Harbour. {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
     (f"Chapter 3. The Sleepy Harbour by Louise Carter {DOMAIN}. Of course the first", "Chapter 3: The Sleepy Harbour"),
@@ -53,6 +57,12 @@ def test_also_if_the_book_has_no_tags():
     ("Chapter 3. The Old Lighthouse Keeper. He was there and", "Chapter 3: The Old Lighthouse Keeper")])
 def test_real_titles_stay(text, name):
     assert Words(about=ABOUT).heading(text).name == name
+
+
+def test_capitals_of_one_word():
+    assert Words().heading("CHAPTER X. SHAKING She took her. And").name == "Chapter 10"       # nobody knows where it ends
+    assert Words().heading("CHAPTER X. SHAKING. She took her").name == "Chapter 10: Shaking"
+    assert Words().heading("Chapter 10. NASA. She took her").name == "Chapter 10: NASA"
 
 
 def test_a_book_that_begins_with_of():

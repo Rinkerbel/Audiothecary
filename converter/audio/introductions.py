@@ -15,7 +15,7 @@ _LIBRIVOX = r"\blib\w{1,3}[ -]?[vbf]ox\w*(?:\.(?:org|com)\b)?"
 _DOMAIN = r"recordings? (?:is|are) in the public domain\b"
 _STATEMENT = re.compile(
     rf"(?:\b(?:this|these|all|it|for (?:more|further) information|diese[rs]?|alle|dit|deze|cette|tou[ts]e?s?|esta|todas|questa|tutte)\b[^.!?;…{SILENT}]{{0,70}}?)?"
-    rf"(?:{_LIBRIVOX}(?:[^.!?;…{SILENT}]{{0,40}}?\bpublic domain\b|[^.!?;…{SILENT}]*)|{_DOMAIN})", re.IGNORECASE)
+    rf"(?:{_LIBRIVOX}(?:\W{{1,3}}{_DOMAIN}|[^.!?;…{SILENT}]{{0,40}}?\bpublic domain\b|[^.!?;…{SILENT}]*)|{_DOMAIN})", re.IGNORECASE)
 _READ_BY = re.compile(rf"(?:this )?(?:recording|recorded|read|narrated|translated)(?: for you)? by\b[^.!?;…{SILENT}]*", re.IGNORECASE)
 _LINK = re.compile(r"\s*(?:of|from|von|aus|van|uit|de|du|di|del|della)\s+(?=\w)", re.IGNORECASE)
 _BY = r"[\s,]*\b(?:by|von|door|van|par|de|di|por)\s+"
@@ -78,6 +78,10 @@ class Introductions:
                 return end + by.start() + author
             if author := self._begins_with(after, self.authors, AUTHOR_ALIKE):
                 return end + by.end() + author
+        # Some models write a full stop between the two.
+        if known and (stop := re.match(rf"(?:{_STOP}|\s)+(?={_BY})", text[end:], re.IGNORECASE)) and (
+                author := self._author(text[end + stop.end():])):
+            return end + stop.end() + author
         return end if known and link else 0
 
     def _after(self, text):

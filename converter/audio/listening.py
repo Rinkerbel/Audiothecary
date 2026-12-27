@@ -396,10 +396,13 @@ class Words:
             name = chapter.written(number or None)
             if part and part.end <= chapter.start:
                 name = f"{part.written()}, {name}"
-            rest, introduced = self.introductions.after_number(text[chapter.end:])
-            if introduced and (again := self.chapters.search(rest)) and not rest[:again.start].strip() and again.number == chapter.number:
-                rest = rest[again.end:]
-            return replace(self._with_title(name, number or chapter.number, True, rest, led), introduced=introduced)
+            rest, introduced = self.introductions.after_number(self._after_same(text[chapter.end:], chapter))
+            head = self._with_title(name, number or chapter.number, True, self._after_same(rest, chapter), led)
+            # Beside CHAPTER in capitals, the capitals of a single word mean nothing. Alone, it could be NASA.
+            title = head.name.removeprefix(f"{head.bare}: ") if head.bare and chapter.name.isupper() else ""
+            if title.isupper() and len(title.split()) == 1:
+                head = replace(head, name=f"{head.bare}: {title.capitalize()}")
+            return replace(head, introduced=introduced)
         if after := _AFTERWORD.match(start):
             title = _ended(text[after.end():]) if after[0].lower() != "afterword" else ""
             return Heading(f"Afterword: {title}" if title else "Afterword", bare="Afterword" if title else "")
@@ -417,6 +420,12 @@ class Words:
                     led := _led(text, named.start(), named.end(1), self.is_part)):
                 return Heading(named[1].capitalize(), led=led)
         return None
+
+    def _after_same(self, text, chapter):
+        """What follows the number of this chapter, if that is said or written again right after it."""
+        while (again := self.chapters.search(text)) and again.number == chapter.number and not re.search(r"\w", text[:again.start]):
+            text = text[again.end:]
+        return text
 
     @staticmethod
     def _with_title(name, number, sure, rest, led=""):
