@@ -402,3 +402,14 @@ Marguerite Dufour - Les Heures Salées (lu par Alain Petit)  =>  author=Margueri
 Inbox > Livres audio/Marguerite Dufour/Les Heures Salées/Piste 03  =>  author=Marguerite Dufour ; title=Les Heures Salées
 Carlos Mendoza - La Casa de Sal - Libro 2 - El Faro  =>  author=Carlos Mendoza ; series=La Casa de Sal ; part=2 ; title=El Faro
 El Faro (La Casa de Sal nº 2)  =>  title=El Faro ; series?=La Casa de Sal ; part?=2
+
+# ---- LibriVox: short names with underscores, when the book was made, and sections with names of their own
+
+low_water_librivox_64kb_mp3  =>  title=low water
+low_water_0709_librivox  =>  title=low water
+Downloads > low_water_0709_librivox/lowwater_01_holt_64kb  =>  title=low water
+Downloads > Maren Holt/low_water_librivox/lowwater_02_holt  =>  author=Maren Holt ; title=low water
+Low Water (Version 2)  =>  title=Low Water
+Low Water (version 3) (Dramatic Reading)  =>  title=Low Water
+Short Tale Collection Vol. 014  =>  series=Short Tale Collection ; part=14 ; title=Short Tale Collection Vol. 014
+Chronicles of the Coast Volume 02 - Low Water꞉ A Chronicle of the Tides  =>  series=Chronicles of the Coast ; part=2 ; title=Low Water: A Chronicle of the Tides
