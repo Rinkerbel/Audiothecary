@@ -40,6 +40,9 @@ LONG = ("This is a LibriVox recording. All LibriVox recordings are in the public
     # The number is said again without the word, or the piece ends after the word.
     (f"Chapter 12 of The Old Lighthouse by Louise Carter. {DOMAIN} XII. Mr. A. B. Smith, C. D. ‖ Then", "Chapter 12: Mr. A. B. Smith, C. D"),
     (f"Chapter 12 of The Old Lighthouse by Louise Carter. {DOMAIN}. Twelve. The Harbour. Then he", "Chapter 12: The Harbour"),
+    (f"Chapter 2 of The Old Lighthouse by Louise Carter. {DOMAIN}. II The Harbour ‖ Then he", "Chapter 2: The Harbour"),
+    ("CHAPTER XVI. XVI. THE HARBOUR\nThen he went", "Chapter 16: THE HARBOUR"),
+    ("XVI. THE HARBOUR\nThen he went", "Chapter 16: THE HARBOUR"),
     ("Chapter 2 of The Old Lighthouse by Louise Carter. This is the public domain. CHAPTER ‖", "Chapter 2"),
     ("Chapter 13 A Highly Made-up History CHAPTER ‖ Then", "Chapter 13: A Highly Made-up History"),
     # The title can also come before the sentence about the recording.
@@ -65,6 +68,7 @@ def test_also_if_the_book_has_no_tags():
     ("Chapter 3. The Old Lighthouse by the Sea. He was there and", "Chapter 3: The Old Lighthouse by the Sea"),
     ("Chapter 3. The Last Chapter. He was there and", "Chapter 3: The Last Chapter"),
     ("CHAPTER 3. THE LAST CHAPTER. HE WAS THERE AND", "Chapter 3: THE LAST CHAPTER"),
+    ("Chapter 10. X Marks the Spot. He was there and", "Chapter 10: X Marks the Spot"),
     ("Chapter 3. The Public Library. He was there and", "Chapter 3: The Public Library"),
     ("Chapter 3. The Old Lighthouse Keeper. He was there and", "Chapter 3: The Old Lighthouse Keeper")])
 def test_real_titles_stay(text, name):
@@ -91,7 +95,8 @@ TITLES = ["The Letter", "The Sleepy Harbour", "A Light at Night", "The Storm", "
 class Reader:
     """Says it as the readers of LibriVox do, and is heard without capitals and full stops."""
 
-    def __init__(self, titles=TITLES, again=True):
+    def __init__(self, titles=TITLES, again=True, short=()):
+        self.short = short      # the chapters of which the model only hears the number, if the piece begins there
         self.words, self.pauses, self.starts, at = [], [], [], 0.0
         luck = random.Random(3)
         for number, title in enumerate(titles, 1):
@@ -118,6 +123,9 @@ class Reader:
     def hear(self, spots, progress):
         found = []
         for spot in spots:
+            if number := next((n for n in self.short if abs(spot.listen + listening.BEFORE - self.starts[n - 1]) < 0.5), 0):
+                found.append(Heard(f"CHAPTER {number}.\n"))
+                continue
             inside = [(at - spot.listen, at + 0.4 - spot.listen, word) for at, word in self.words
                       if spot.listen <= at < spot.listen + spot.length]
             found.append(Heard.of(" ".join(word for *_, word in inside), inside))
@@ -132,6 +140,19 @@ def test_a_whole_book(again, about):
     assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(TITLES, 1)]
     assert all(abs(start - real) < 3.1 for (start, _), real in zip(result.chapters, reader.starts)) and result.chapters[0][0] == 0
     assert not result.doubtful and not result.missing
+
+
+@pytest.mark.parametrize("short", [(2,), (4, 5)])
+def test_a_model_that_leaves_the_introduction_out(short):
+    """The other chapters show that there is one, so the title is looked for behind it."""
+    titles = [*TITLES, "The Way Home"]
+    reader = Reader(titles, short=short)
+    result = listening.find(reader.pauses, reader.duration, reader.hear, about=ABOUT)
+    assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(titles, 1)]
+    assert all(abs(start - real) < 3.1 for (start, _), real in zip(result.chapters, reader.starts)) and not result.doubtful
+    old = [(start, f"Track {n}") for n, start in enumerate(reader.starts, 1)]
+    result = names_at(reader.pauses, reader.duration, old, reader.hear, about=ABOUT)
+    assert [name.lower() for _, name in result.chapters] == [f"chapter {n}: {title.lower()}" for n, title in enumerate(titles, 1)]
 
 
 def test_two_chapters_are_heard_but_not_enough():

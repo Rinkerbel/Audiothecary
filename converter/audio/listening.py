@@ -90,6 +90,8 @@ _CREDITS = re.compile(r"\b(?:(?:narrated|read|performed|translated|translation|w
 # "Eighth" after a number is the date on which the chapter begins, not its title.
 _ORDINAL = re.compile(r"(?:the )?(?:\d+(?:st|nd|rd|th)|(?:(?:twen|thir)ty[- ])?(?:first|second|third|fourth|fifth|sixth|seventh|"
                       r"eighth|ninth|tenth|eleventh|twelfth|\w+teenth|twentieth|thirtieth))", re.IGNORECASE)
+# A number as models write it above a chapter. A single letter also begins titles such as X Marks the Spot, so a stop must follow it.
+_ROMAN = re.compile(rf"[IVXLC]{{2,8}}\b|[IVXLC](?=\s*[{END}{SILENT}])")
 _SMALL = {"a", "an", "the", "of", "and", "in", "on", "at", "to", "for", "from", "with", "or", "by", "as", "de", "het",
           "een", "van", "en", "der", "die", "das", "und", "le", "la", "les", "du", "des", "et", "el", "los", "y"}
 
@@ -353,11 +355,11 @@ class Words:
         alone = self._number_alone(name + ".")
         return name[alone[1]:] if alone else name
 
-    def _number_alone(self, text, romans=False):
+    def _number_alone(self, text):
         """(number, where it ends) if a text begins with only a number."""
-        if romans and (letters := re.match(r"[IVXLC]{1,8}(?!\w)", text)) and (value := chapter_words.roman(letters[0])):
-            return (value, letters.end()) if re.match(rf"\s*(?:[{END}{SILENT}]|$)", text[letters.end():]) else None
         digits = re.match(r"\d{1,3}(?!\w)", text)
+        if (letters := _ROMAN.match(text)) and letters.end() > 1 and (value := chapter_words.roman(letters[0])):
+            return (value, letters.end()) if re.match(rf"\s*(?:[{END}{SILENT}]|$)", text[letters.end():]) else None
         found = (int(digits[0]), digits.end()) if digits else chapter_words.number_at(text, 0, self.numbers)
         return found if found and re.match(rf"\s*(?:[{END}{SILENT}]|$)", text[found[1]:]) else None
 
@@ -401,8 +403,11 @@ class Words:
             rest, introduced = self.introductions.after_number(self._after_same(text[chapter.end:], chapter))
             if introduced:
                 rest = self._after_same(rest, chapter)
-                if (alone := self._number_alone(rest.lstrip(), romans=True)) and alone[0] == chapter.number:
-                    rest = rest.lstrip()[alone[1]:]
+            signs = len(rest) - len(rest.lstrip(f" .:,{SILENT}{_LINE}"))
+            if (alone := self._number_alone(rest[signs:]) if introduced else None) and alone[0] == chapter.number:
+                rest = rest[signs + alone[1]:]
+            elif (letters := _ROMAN.match(rest, signs)) and chapter_words.roman(letters[0]) == chapter.number:
+                rest = rest[letters.end():]
             head = self._with_title(name, number or chapter.number, True, rest, led)
             # Beside CHAPTER in capitals, the capitals of a single word mean nothing. Alone, it could be NASA.
             title = head.name.removeprefix(f"{head.bare}: ") if head.bare and chapter.name.isupper() else ""
@@ -825,14 +830,15 @@ def names_first(heads):
 def _said_twice(hits):
     """Without the second "Chapter 3" after "Chapter 3 of The Lake by Ann Smith". The chapter begins at the first, but its title can
     follow the second."""
-    found = []
+    found, introduced = [], introduces([head for _, head in hits])
     for start, head in hits:
-        before = next((n for n in range(len(found) - 1, max(-1, len(found) - 5), -1) if found[n][1].introduced
-                       and found[n][1].number == head.number and start - found[n][0] < LONG), None) if head.number else None
+        before = next((n for n in range(len(found) - 1, max(-1, len(found) - 5), -1)
+                       if found[n][1].number == head.number and start - found[n][0] < LONG
+                       and (found[n][1].introduced or introduced and start - found[n][0] >= CLIP)), None) if head.number else None
         if before is None:
             found.append((start, head))
         elif head.bare and not found[before][1].bare:
-            found[before] = found[before][0], replace(head, introduced=True)
+            found[before] = found[before][0], replace(head, introduced=True, sure=head.sure or found[before][1].sure)
     return found
 
 
@@ -958,6 +964,24 @@ def last_spots(pauses, chain, duration):
         return []
     inside = [pause for pause in pauses if last + 20 < pause.mark < duration - 5 and pause.length >= SHORT_PAUSE]
     return [_spot(pause) for pause in sorted(inside, key=lambda pause: -pause.length)[:LAST_SPOTS]]
+
+
+def introduces(heads):
+    """Whether this reader says something about the book at the chapters. Models leave that out in some of them."""
+    return sum(head.introduced for head in heads) >= FEWEST
+
+
+def with_title(by, text, others):
+    """The one of these other texts of the same place that has a title, or else this text. by finds the Heading of a text."""
+    old, introduced = by(text), ""
+    for other in others if old else ():
+        new = by(other)
+        if new and new.number == old.number:
+            if new.bare or new.short:
+                return other if new.sure or not old.sure else f"{old.bare or old.name}. {other}"
+            if new.introduced and not old.introduced:
+                introduced = other
+    return introduced or text
 
 
 def introduced_spots(pauses, begin, mark):
@@ -1148,14 +1172,15 @@ class _Search:
             return
         starts = {pause.mark: pause.end for pause in self.pauses}
         asked = set()
-        for again in (False, True):         # what is said about the book may only show in the longer piece
+        for _ in range(2):          # the longer pieces can show that most have a title, or that something is said about the book
             special = [(mark, head) for mark, head in self.hits(self.by) if not head.number]
-            places, titled = [], share_of_titles([head for _, head in self.links]) >= TITLED
+            heads = [head for _, head in self.links]
+            places, titled, introduced = [], share_of_titles(heads) >= TITLED, introduces([*heads, *(head for _, head in special)])
             for mark, head in [*self.links, *special] if self.links else ():
-                if head.bare or again and not head.introduced:
+                if head.bare:
                     continue
                 begin = max(0, starts.get(mark, mark) - BEFORE)
-                if head.introduced:
+                if head.introduced or introduced and head.number:
                     places += introduced_spots(self.pauses, begin, mark)
                     continue
                 # The first silence can be that between the number and the title.
@@ -1172,20 +1197,8 @@ class _Search:
             said = {}
             for spot, text in self.ask(places, "Listening longer for the titles"):
                 said.setdefault(spot.mark, []).append(text)
-            self.texts = [(mark, self._with_title(text, said.get(mark, ()))) for mark, text in self.texts]
+            self.texts = [(mark, with_title(self.by, text, said.get(mark, ()))) for mark, text in self.texts]
             self.look()
-
-    def _with_title(self, text, others):
-        """The one of these other texts of the same place that has a title, or else this text."""
-        old, introduced = self.by(text), ""
-        for other in others if old else ():
-            new = self.by(other)
-            if new and new.number == old.number:
-                if new.bare or new.short:
-                    return other
-                if new.introduced and not old.introduced:
-                    introduced = other
-        return introduced or text
 
     def places(self):
         """Every Place that was listened to. Where nothing was heard after a long pause, it listens again with more sound,
@@ -1446,13 +1459,17 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
         if name and not old.casefold().startswith(name.casefold()):     # it can also be the first half of a long title
             texts[row] = text
     heads = [words.heading(text) for text in texts]
-    longer = [(row, spot) for row, head in enumerate(heads) if head and head.introduced and not head.bare
+    introduced = introduces([head for head in heads if head])
+    longer = [(row, spot) for row, head in enumerate(heads)
+              if head and not head.bare and (head.introduced or introduced and head.number)
               for spot in introduced_spots(pauses, spots[row].listen, spots[row].mark)]
     said = hear([spot for _, spot in longer], lambda share: progress("Listening longer for the titles", share)) if longer else []
+    others = {}
     for (row, spot), text in zip(longer, said):
-        head = words.heading(with_silences(spot, text, pauses))
-        if not heads[row].bare and head and head.bare and head.number == heads[row].number:
-            heads[row], texts[row] = head, with_silences(spot, text, pauses)
+        others.setdefault(row, []).append(with_silences(spot, text, pauses))
+    for row, some in others.items():
+        texts[row] = with_title(words.heading, texts[row], some)
+        heads[row] = words.heading(texts[row])
     sure = [head for head in heads if head and head.sure]
     given = {id(head): name for head, name in zip(sure, titled(sure)[0])}
     length, new, doubtful = {pause.mark: pause.length for pause in pauses}, [], {}
