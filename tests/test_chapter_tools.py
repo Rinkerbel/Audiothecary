@@ -196,7 +196,6 @@ def test_fit_in_the_editor(editor):
     editor.table.item(3, LOCK).setCheckState(Qt.Checked)
     locked = editor.chapters[3][0]
     editor.fit_button.click()
-    assert editor.fit_button.text() == "Stop" and not editor.add_button.isEnabled()
     ready(editor)
     starts = [start for start, _ in editor.chapters]
     assert starts[3] == locked and editor.locked == {locked}
@@ -231,6 +230,7 @@ def test_a_warning_for_a_chapter_that_moved_a_lot(window, tmp_path, monkeypatch)
     book.chapters = [(0, "One"), (true[1] + 1, "Two"), (true[2] + 9, "Three"), (true[3] + 1, "Four")]
     editor = ChapterEditor(book, TOOLS)
     editor.fit()
+    editor.began -= 60
     editor._show_share(editor.work.number, 0.4)
     assert editor.reading.isVisibleTo(editor) and editor.reading.share() == 0.4 and "40%" in editor.note.text()
     ready(editor)

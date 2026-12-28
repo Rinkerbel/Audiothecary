@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import NamedTuple
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
@@ -37,6 +37,8 @@ from converter.window.widgets import Handle, OkCancel, OneLine, WholeRows, line_
 from converter.window.work import Work
 
 START, LENGTH, NAME, LOCK, DIFFERENCE = range(5)
+INPUT = {QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.KeyPress, QEvent.Shortcut, QEvent.ContextMenu, QEvent.Drop}
+LONG_ENOUGH = 2         # seconds that reading the book must still take before the editor looks busy
 JUMP, STEP, TINY = 10, 1, 0.1       # seconds, of the round buttons, of the arrow keys, and of , and .
 FURTHEST = 600              # seconds in which the keys look for another pause
 WORDS_HEIGHT = "Window/height_of_transcript"
@@ -372,8 +374,9 @@ class ChapterEditor(QWidget):
         self.reading = ProgressBar(12)          # while the whole book is read
         self.reading.setFixedWidth(160)
         self.reading.hide()
-        self.still = QTimer(self, singleShot=True, interval=1000)      # see _hold_still
-        self.still.timeout.connect(self._draw_again)
+        self.quiet, self.began = False, 0       # see _keep_quiet
+        self.wait_shown = QTimer(self, singleShot=True, interval=1000)
+        self.wait_shown.timeout.connect(lambda: self._looks_busy or not self.work.busy or self.setCursor(Qt.BusyCursor))
         line = QHBoxLayout()
         line.setSpacing(10)
         line.addWidget(self.reading)
@@ -580,7 +583,7 @@ class ChapterEditor(QWidget):
         return rows.pop() if len(rows) == 1 else -1
 
     def _refresh(self):
-        some, row, busy = bool(self.chapters), self._row(), self.work.busy
+        some, row, busy = bool(self.chapters), self._row(), self._looks_busy
         sound = self.tools is not None and not busy
         fitting = busy and self.fit_button.text() == "Stop"
         self.about_chapter.show_chapter(*(self.chapters[row] if row >= 0 else (None, "")))
@@ -1014,6 +1017,7 @@ class ChapterEditor(QWidget):
     def _begin(self, job, then):
         """Run job(tools, progress) in the background, with tools that stop with it."""
         def answer(result, problem):
+            self._end_quiet()
             self.reading.hide()
             self.fit_button.setText(FIT)
             self._refresh()
@@ -1021,20 +1025,40 @@ class ChapterEditor(QWidget):
                 self._failed(f"The sound could not be read. {problem}")
             else:
                 then(result)
-            self._draw_again()
         self.work.start(lambda stopped, progress: job(self.tools.until(stopped), progress), answer)
         self._refresh()
 
-    def _hold_still(self):
-        """Draw nothing until the work is done, because everything would be gray for a moment only. If it takes longer, that is
-        drawn after all."""
-        self.setUpdatesEnabled(False)
-        self.still.start()
+    @property
+    def _looks_busy(self):
+        return self.work.busy and not self.quiet
 
-    def _draw_again(self):
-        if self.still.isActive() or not self.updatesEnabled():
-            self.still.stop()
-            self.setUpdatesEnabled(True)
+    def _keep_quiet(self):
+        """Until the work is done, everything looks as it can be used, although it cannot. This often takes a moment only, and
+        would be a flash of gray otherwise. The pointer says it after a while."""
+        self.quiet, self.began = True, time.monotonic()
+        self.wait_shown.start()
+        QApplication.instance().installEventFilter(self)
+
+    def _end_quiet(self):
+        if self.quiet:
+            self.quiet = False
+            self.wait_shown.stop()
+            self.unsetCursor()
+            QApplication.instance().removeEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        """While it is quiet, only the button that stops the work can be used."""
+        if self.quiet and event.type() in INPUT:
+            if not self.work.busy:          # the window was closed, or shows another book
+                self._end_quiet()
+            elif watched is not self.fit_button and (watched is self or isinstance(watched, (QWidget, QShortcut)) and self._has(watched)):
+                return True
+        return super().eventFilter(watched, event)
+
+    def _has(self, thing):
+        while thing is not None and thing is not self:
+            thing = thing.parent()
+        return thing is self
 
     def _failed(self, text):
         self.note.setText(text)
@@ -1081,7 +1105,7 @@ class ChapterEditor(QWidget):
             part.setEnabled(ready)
         self.to_start.setEnabled(ready and bool(self.chapters))
         self.to_next.setEnabled(ready and 0 <= row < len(self.chapters) - 1)
-        self.close_up.show_chapters(self.chapters, row, not self.work.busy,
+        self.close_up.show_chapters(self.chapters, row, not self._looks_busy,
                                     [*self._moved_rows().items()], [(start, name) for start, (name, _) in (self.gone or {}).items()])
         self._show_place()
 
@@ -1098,7 +1122,7 @@ class ChapterEditor(QWidget):
             whole, share = f" of {clock(self.duration)}", f"  ·  {min(1, self.place / self.duration):.0%}"
         self.time_in_book.setText(f"{clock(in_book)}{whole} in the book{share}")
         here = self._nearest
-        self.here_button.setEnabled(self.tools is not None and here > 0 and not self.work.busy)
+        self.here_button.setEnabled(self.tools is not None and here > 0 and not self._looks_busy)
         self.here_button.setToolTip(wrap(
             f"Start “{self.chapters[here][1] or f'Chapter {here + 1}'}” where the player is" if here > 0 else
             "The first chapter always starts with the book"))
@@ -1182,7 +1206,7 @@ class ChapterEditor(QWidget):
         self.ears.show_place(
             going.at.mark, f"Pause {number} of {len(places)}, at {clock(going.at.mark)}, {going.at.length:.1f} seconds long. "
             f"{left} left.", ears.next_name(self.chapters, going.at.mark), None if row is None else self.chapters[row][1],
-            number <= 1, not self.work.busy)
+            number <= 1, not self._looks_busy)
 
     def chapter_heard(self, typed):
         going = self.round
@@ -1310,7 +1334,7 @@ class ChapterEditor(QWidget):
             self.review.show_chapter("", Choices())
             self._show_round()
             return
-        at, moved, waiting, ready = self._checked_place(), self._moved_rows(), self._places_to_check(), not self.work.busy
+        at, moved, waiting, ready = self._checked_place(), self._moved_rows(), self._places_to_check(), not self._looks_busy
         text, choices, row, at_old, tips = "", Choices(), at[1] if at else -1, False, {}
         others, all_back = len([place for place in waiting if place != at]), bool(self.gone or self._different_rows())
         if row >= 0:
@@ -1633,7 +1657,7 @@ class ChapterEditor(QWidget):
         if now != self.drawn:
             self.drawn = now
             self.words.show_items(arrange(runs, chapters, row, self.unknown, self.duration, first, last, busy, ready))
-        self.words.show_name(self.chapters[self._shown][1] if self.chapters and not self.work.busy else None)
+        self.words.show_name(self.chapters[self._shown][1] if self.chapters and not self._looks_busy else None)
         if not self.hearing.busy:
             self.about_words.setText("Select words to use them as a title" if self.words.words else
                                      "Nothing was transcribed around here yet")
@@ -1924,19 +1948,25 @@ class ChapterEditor(QWidget):
 
     def _show_share(self, number, share):
         if number == self.work.number and self.work.busy:
+            if self.quiet:
+                gone = time.monotonic() - self.began
+                if gone < 0.3 or gone * (1 - share) < LONG_ENOUGH * share:
+                    return              # it is done soon
+                self._end_quiet()
+                self.fit_button.setText("Stop")
+                self._refresh()
             self.reading.show_parts([(share, 1)])
             self.reading.show()
             self.note.setText(f"Listening for pauses in the whole book: {share:.0%}")
-            self._draw_again()
 
     def fit(self):
         """Move all chapters that are not locked to the pauses that fit best."""
         if self.work.busy:
             self.work.stop()
+            self._end_quiet()
             self.reading.hide()
             self.fit_button.setText(FIT)
             self._draw("Stopped. Nothing was changed.")
-            self._draw_again()
             return
         self.finish()
         starts = [start for start, _ in self.chapters]
@@ -1976,9 +2006,8 @@ class ChapterEditor(QWidget):
                                say=say, locked=now_locked, doubtful=doubtful, what="snap all to pauses",
                                was=self.moved_from(starts, result.starts), gone=self.gone)
             self._go_to_place()
-        self.fit_button.setText("Stop")
         self.stop_playing()
-        self._hold_still()
+        self._keep_quiet()
         self._begin(job, then)
 
     def moved_from(self, starts, new):
