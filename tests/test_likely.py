@@ -80,7 +80,7 @@ def names(some):
 def test_titles_that_end_in_a_silence(window, tmp_path):  # noqa: F811
     reader = Reader()
     result = reader.find()
-    assert not result.chapters and result.note == "No numbers were heard. Six places look like chapters."
+    assert not result.chapters and result.note == "No numbers were heard. 6 places look like chapters."
     likely = LikelyList(book(reader, tmp_path), result.places, TOOLS)
     assert names(likely) == ["Opening", *TITLES]
     assert all(place.sure for place in result.places if place.name in TITLES)

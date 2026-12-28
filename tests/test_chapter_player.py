@@ -21,7 +21,7 @@ from converter.audio.pauses import Nearby, Pause
 from converter.audio.speech import Heard
 from converter.audio.stream import Stream
 from converter.audio.transcript import Run, Transcript, timed
-from converter.books import transcripts
+from converter.books import checks, transcripts
 from converter.books.checks import Remark
 from converter.window import chapter_editor, listen_dialog, sound, widgets
 from converter.window.chapter_editor import LOCK, ChapterEditor
@@ -1634,18 +1634,18 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
     editor.chapters[2:3] = [(editor.true[2] + 0.3, "Name 3")]
     editor.fit()
     wait(lambda: not editor.work.busy, 30)
-    assert editor.note.text().startswith("Six chapters moved to a pause. One other moved less than half a second.")
+    assert editor.note.text().startswith("6 chapters moved to a pause. 1 other moved less than half a second.")
     assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
 
 
 @pytest.mark.parametrize("numbers, text", [     # chapters, verified, moved, little, unclear, far, whole
     ((9, set(range(1, 9)), 0, 0, 0, [], False), "Nothing moved, because all chapters are verified."),
-    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. Thirteen verified chapters stayed."),
-    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. Two had no pause nearby and stayed. Thirteen verified chapters stayed."),
-    ((9, {3}, 6, 1, 0, [], True), "Six chapters moved to a pause. One other moved less than half a second. One verified chapter stayed."),
-    ((9, set(), 0, 1, 1, [], True), "One chapter moved less than half a second. The pause at one of them is not clear."),
-    ((9, set(), 3, 0, 0, [2, 4], True), "Three chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
-    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. Five moved. One verified chapter stayed."),
+    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. 13 verified chapters stayed."),
+    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. 2 had no pause nearby and stayed. 13 verified chapters stayed."),
+    ((9, {3}, 6, 1, 0, [], True), "6 chapters moved to a pause. 1 other moved less than half a second. 1 verified chapter stayed."),
+    ((9, set(), 0, 1, 1, [], True), "1 chapter moved less than half a second. The pause at 1 of them is not clear."),
+    ((9, set(), 3, 0, 0, [2, 4], True), "3 chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
+    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. 5 moved. 1 verified chapter stayed."),
 ])
 def test_what_snapping_did(numbers, text):
     assert chapter_editor.about_snap(*numbers) == text
@@ -1764,22 +1764,36 @@ def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811
         assert editor.locked == locked
 
 
-def test_remarks_that_are_solved_by_listening(window, tmp_path):  # noqa: F811
+def test_the_editor_shows_what_check_books_says(window, tmp_path):  # noqa: F811
     book, _ = reading(tmp_path / "a.wav", 3)
-    book.chapters = [(0, "One"), (60, "Two"), (120, "Three")]
-    book.unsure = {60: "Unclear."}
-    snap = Remark("snapping", "The chapters were not snapped to pauses.", "snap")
-    dialog = CheckDialog([book], kinds={"chapters", "title"}, more=[(book, snap)])
-    told = []
-    dialog.fixed.connect(told.append)
-    texts = [remark.text for _, remark in dialog.found]
-    assert snap.text in texts and "Not sure about Two." in texts
-    for text in (snap.text, "Not sure about Two."):
-        dialog.select([[remark.text for _, remark in dialog.found].index(text)])
-        assert dialog.fixed_button.isEnabled()
-        dialog.fixed_button.click()
-        assert text not in [remark.text for _, remark in dialog.found]
-    assert not book.unsure and told == [[book]] and len(book.chapters) == 3 and not dialog.hidden
-    if dialog.found:
-        dialog.select([0])
-        assert not dialog.fixed_button.isEnabled()          # such as a missing title
+    book.chapters = [(0, "One"), (60, "Two"), (120, "Three"), (121, "Four")]
+    book.unsure, book.lost = {60: "Unclear."}, ("Not heard: 5.", 5)
+
+    def about():
+        return [remark.text for _, remark in checks.check([book], {"chapters"})]
+    assert len(about()) == 3
+    dialog = TagEditor([book], window, start="chapters", tools=TOOLS)
+    chapters, review = dialog.chapters, dialog.chapters.review
+    assert "“Two”: Unclear." in review.text.text() and not review.isHidden()
+    review.right.emit()
+    assert "“Three”: It is shorter than 3 seconds." in review.text.text()
+    review.right.emit()
+    assert "Not heard: 5." in review.text.text()
+    review.right.emit()
+    assert review.isHidden() and chapters.locked == {60, 120} and not chapters.doubtful
+    dialog.undo()
+    assert "Not heard: 5." in review.text.text()
+    dialog.undo(redo=True)
+    dialog.accept()
+    assert not about() and book.locks == {60, 120} and not book.unsure
+    # Without coming from there, only what nobody was sure about needs a look.
+    book.lock(())
+    plain = TagEditor([book], window, tools=TOOLS)
+    assert len(about()) == 1 and plain.chapters.review.isHidden()
+
+
+def test_a_long_chapter_that_is_right(window):  # noqa: F811
+    chapters = [(0, "One"), (600, "Two"), (1200, "Three"), (1200 + 4 * 3600, "Four")]
+    odd = checks.odd_chapters(chapters, 17000)
+    assert odd.long == (2, 4 * 3600) and list(odd.why(chapters)) == [1200]
+    assert not checks.odd_chapters(chapters, 17000, {1200}).long

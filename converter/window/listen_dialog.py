@@ -435,7 +435,7 @@ class _Task:
         moved = listening.at_jingle(starts, parts, found, self.jingle == "before")
         new = result.with_starts(moved)
         result.chapters, result.doubtful, result.right, result.made_up = new.chapters, new.doubtful, new.right, new.made_up
-        result.note += (f" {counts.spelled_first(len(moved))} start{'s' if len(moved) == 1 else ''} {self.jingle} {'its' if len(moved) == 1 else 'their'} jingle now." if moved else
+        result.note += (f" {len(moved)} start{'s' if len(moved) == 1 else ''} {self.jingle} {'its' if len(moved) == 1 else 'their'} jingle now." if moved else
                         " No start had to move because of a jingle.")
 
     def keep_pace(self):
@@ -808,7 +808,7 @@ class ListenDialog(QDialog):
             return ""
         some = len(self.locked)
         text = ("All chapters are verified and stay as they are, so this can only add others." if some == len(self.chapters) and self.finds else
-                f"{counts.spelled_first(some)} verified chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
+                f"{some} verified chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
         return text + (NOT_BETWEEN if self.finds and self._locked_of(self.book).length else "")
 
     @property

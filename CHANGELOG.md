@@ -77,8 +77,7 @@
 - **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
   chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
   You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
-  **Check books…** has a remark about it, from which you can go on. **Mark as fixed** there drops a search that you do not
-  want to finish.
+  **Check books…** has a remark about it, from which you can go on.
   ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
 - **Learned times…** in the window **Speech models** shows what the app measured on your computer to tell how long listening
   takes, and what it learned from the books that you listened to. You can forget one of them or all, such as after you
@@ -200,10 +199,17 @@
 - While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
   drag the line above them to divide it. The list no longer says which model a book was begun with,
   and the ticks are with the results.
-- **Check books** has a header for every book with its remarks below it, or for every kind of remark with its books, which can
-  be closed like the headers in the library. A selected header stands for everything below it.
-- After listening and after snapping to pauses, counts are words and only the numbers of chapters are digits, such as
-  "Three to look at. Not heard: 18."
+- **Check books** has a header for every book with its remarks below it, and the headers can be closed like in the library. In
+  the other order the headers say what to do: what can be fixed for you comes first, then what needs your check, what is not
+  finished, missing data and missing books. A selected header stands for everything below it.
+- In **Check books**, **Ignore** replaces **Hide**. Ignored remarks are in a closed list at the bottom, where you can take
+  them back. **Mark as fixed** is gone: double-click a remark about chapters to open the chapter editor at the first
+  chapter that needs a look, and **It is right** there solves it. That now also works for one that is very long or very short.
+- **Collapse all** and **Expand all** in **Check books** and in the results of several books. Alt+click or Shift+click on an
+  arrow does the same for all headers like that one.
+- In the results of several books, counts are words, so that they do not look like the numbers of chapters.
+- Menus with checkboxes stay open after a click, such as **What to check** and the columns of the list.
+- The window with only the chapters of a book also has the buttons for undo and redo.
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
 - Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
   done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.

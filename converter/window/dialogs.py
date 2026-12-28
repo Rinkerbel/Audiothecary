@@ -519,7 +519,9 @@ class TagEditor(QDialog):
         settings.keep_size(self, "tag_editor", dividers=self.splitter)
         if start in ("chapters", "listen", "snap") and self.chapters:
             self.tabs.setCurrentIndex(1)
-            if start == "listen":
+            if start == "chapters":
+                self.chapters.show_odd()
+            elif start == "listen":
                 self.when_drawn = self.chapters.find_by_listening
             elif start == "snap" and self.chapters.fit_button.isEnabled():
                 self.when_drawn = self.chapters.fit

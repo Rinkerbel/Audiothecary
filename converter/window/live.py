@@ -250,7 +250,7 @@ class Live(QWidget):
         missing = sum(len(which) for *_, which in self.missing)
         lengths = [two - one for one, two in self.bar.sure]
         return Fact("search", "Chapters", str(len(self.chapters)), "so far",
-                    f"{counts.spelled_first(missing)} between them not heard yet" if missing else
+                    f"{missing:,} between them not heard yet" if missing else
                     f"Mostly about {durations.length(median(lengths), 60)} long" if len(lengths) > 1 else "None is missing between them"
                     if len(self.chapters) > 1 else "They appear below")
 

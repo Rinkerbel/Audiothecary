@@ -3,16 +3,17 @@
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
 from converter.audio import counts
 from converter.audio.engine import Book
 from converter.audio.listening import Result
 from converter.window import heard_books, listen_books
+from converter.window.folding_list import MORE
 from converter.window.heard_books import FOUND, NAME, NOW, REMARK, TICK, Found, HeardBooks
 from converter.window.listen_books import listen_to_books
-from converter.window.snap_dialog import SnapReview
+from converter.window.snap_dialog import Snapped, SnapReview
 from test_app import window  # noqa: F401
 from test_engine import TOOLS
 
@@ -58,29 +59,29 @@ def editor(dialog, monkeypatch, change=lambda editor: None, answer=True):
 
 
 def test_chapters_to_look_at_are_on_top(heard):
-    assert [line[0] for line in lines(heard, 0)] == ["Chapter 3", "Chapter 4", "Three chapters without a remark"]
+    assert [line[0] for line in lines(heard, 0)] == ["Chapter 3", "Chapter 4", "Chapters without a remark"]
     one = lines(heard, 1)
     assert [(line[0], line[3]) for line in one] == [
         ("Chapter 2", "3.2 s later."), ("The end of it", "It was there before, but was not found."), ("Chapter 5", "New."),
-        ("Three chapters without a remark", "")]
+        ("Chapters without a remark", "")]
     assert one[0][1:3] == ("0:01:40", "0:01:43") and not one[1][2] and not one[2][1]
     tree = heard.tree
     assert [tree.topLevelItem(row).isExpanded() for row in range(4)] == [True, True, False, False]
-    assert heard._rest(2).isExpanded() and not heard._rest(0).isExpanded()
-    assert tree.topLevelItem(0).text(REMARK) == "Two to look at. Not heard: 6."
-    assert tree.topLevelItem(2).text(REMARK) == "3 chapters are right." and tree.topLevelItem(3).text(REMARK) == "It cannot be read."
-    assert "All were heard. Five chapters need a look." in heard.about.text()
+    assert not heard._rest(2).isExpanded() and not heard._rest(0).isExpanded()
+    assert tree.topLevelItem(0).text(REMARK) == "Not heard: 6." and tree.topLevelItem(0).data(NAME, MORE) == "2 remarks"
+    assert tree.topLevelItem(2).text(REMARK) == "Three chapters are right." and tree.topLevelItem(3).text(REMARK) == "It cannot be read."
+    assert "All were heard. 5 chapters need a look." in heard.about.text()
 
 
 def test_a_look_updates_the_remarks(heard, monkeypatch):
     assert heard.tree.currentItem().text(NAME) == "Chapter 3"
     opened = editor(heard, monkeypatch, lambda editor: editor.review.right_button.click())
     heard.look_button.click()
-    assert opened == [200] and [line[0] for line in lines(heard, 0)] == ["Chapter 4", "Four chapters without a remark"]
+    assert opened == [200] and [line[0] for line in lines(heard, 0)] == ["Chapter 4", "Chapters without a remark"]
     assert heard.tree.currentItem().text(NAME) == "Chapter 4"           # the next one
-    assert heard.tree.topLevelItem(0).text(REMARK) == "One to look at. Not heard: 6."
+    assert heard.tree.topLevelItem(0).data(NAME, MORE) == "1 remark" and heard.found.remark(0) == "One to look at. Not heard: 6."
     heard.tree.itemDoubleClicked.emit(heard.tree.currentItem(), NAME)
-    assert opened == [200, 300] and [line[0] for line in lines(heard, 0)] == ["Five chapters without a remark"]
+    assert opened == [200, 300] and [line[0] for line in lines(heard, 0)] == ["Chapters without a remark"]
     assert heard.tree.topLevelItem(0).isExpanded() and heard.tree.topLevelItem(0).text(REMARK).startswith("Nothing is left to look at.")
     assert heard.found.results[0].right == [200, 300]
 
@@ -133,7 +134,7 @@ def test_places_without_numbers(window, tmp_path, monkeypatch):  # noqa: F811
             return True
     monkeypatch.setattr(heard_books, "LikelyDialog", Likely)
     dialog.look_button.click()
-    assert len(dialog.taken()) == 1 and [line[0] for line in lines(dialog, 0)] == ["Chapter 2", "Two chapters without a remark"]
+    assert len(dialog.taken()) == 1 and [line[0] for line in lines(dialog, 0)] == ["Chapter 2", "Chapters without a remark"]
     assert dialog.look_button.text() == "Look at it…"       # now a chapter is selected, and not the book
     dialog.close()
 
@@ -168,7 +169,53 @@ def test_a_stopped_book_goes_on_unless_somebody_looked_at_it(window, tmp_path): 
     assert found.is_done(0) and found.taken()
 
 
-@pytest.mark.parametrize("count, text", [(0, "No chapters"), (1, "One chapter"), (13, "Thirteen chapters"), (40, "Forty chapters"),
-                                         (49, "Forty-nine chapters"), (120, "120 chapters")])
-def test_counts_do_not_look_like_the_number_of_a_chapter(count, text):
-    assert counts.chapters(count) == text
+@pytest.mark.parametrize("text, words", [
+    ("3 seemed to have a title. Not heard: 18, 20.", "Three seemed to have a title. Not heard: 18, 20."),
+    ("Not heard: 3. 13 were verified and stayed.", "Not heard: 3. Thirteen were verified and stayed."),
+    ("Only 2 of the 49 chapters were heard. Look at the 40 that are not sure.", "Only two of the forty-nine chapters were heard. Look at the "
+     "forty that are not sure."),
+    ("120 places look like chapters.", "120 places look like chapters."), ("Chapter 3 is new.", "Chapter 3 is new.")])
+def test_counts_do_not_look_like_the_number_of_a_chapter(text, words):
+    assert counts.in_words(text) == words
+
+
+def test_all_books_open_and_close_at_once(heard):
+    tree = heard.tree
+    books = [tree.topLevelItem(row) for row in range(tree.topLevelItemCount())]
+
+    def are_open():
+        return [book.isExpanded() for book in books if book.childCount()]
+    assert True in are_open() and tree.fold_button.text() == "Collapse all"
+    tree.fold_button.click()
+    assert True not in are_open() and tree.fold_button.text() == "Expand all"
+    tree.fold_button.click()
+    assert False not in are_open()
+    # Those that need no look stay closed, until somebody opens them.
+    rest = [heard._rest(row) for row in range(len(books)) if heard._rest(row)]
+    assert rest and not any(item.isExpanded() for item in rest)
+
+    def click(item, keys):
+        place = tree.visualItemRect(item)
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, keys, QPoint(tree.visualRect(tree.indexFromItem(item, NAME)).left() - 8, place.center().y()))
+    heard.show()
+    click(rest[0], Qt.AltModifier)
+    assert all(item.isExpanded() for item in rest) and False not in are_open()
+    tree.scrollToTop()
+    click(books[0], Qt.ShiftModifier)
+    assert True not in are_open()
+
+
+def test_undo_in_the_window_with_only_chapters(heard):
+    book, found = heard.found.books[1], heard.found
+    review = SnapReview(book, Snapped(found.results[1].chapters, found.results[1].doubtful, set(found.results[1].right)), TOOLS, heard, "chapters found by listening", None, *found.compared[1])
+    new = list(review.editor.chapters)
+    assert review.arrows.done[False] == ["chapters found by listening"] and review.arrows.arrows[False].isEnabled()
+    review.editor.remove([2])
+    review.editor.is_right()
+    assert len(review.arrows.done[False]) == 3
+    review.arrows.go(count=2)
+    assert review.editor.chapters == new and len(review.arrows.done[True]) == 2
+    review.arrows.go(redo=True)
+    assert len(review.editor.chapters) == len(new) - 1 and len(review.arrows.done[True]) == 1
+    review.arrows.go(count=9)
+    assert review.editor.chapters == book.chapters and not review.arrows.arrows[False].isEnabled()

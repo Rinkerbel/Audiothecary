@@ -11,7 +11,7 @@ from converter.audio.chapter_compare import difference, differences, settled
 from converter.audio.listening import usual_words
 from converter.books import kept_heard, settings
 from converter.window import look
-from converter.window.folding_list import FoldingList
+from converter.window.folding_list import STAYS_CLOSED, FoldingList
 from converter.window.likely_dialog import LikelyDialog
 from converter.window.many_books import title_of
 from converter.window.snap_dialog import SnapReview, Snapped
@@ -96,15 +96,22 @@ class Found:
         return dict(sorted({**{start: "It was there before, but was not found." for start in gone or ()}, **found}.items()))
 
     def remark(self, row):
+        """What to say about the book in one text, with how many chapters need a look."""
+        left = len(self.to_look(row))
+        return " ".join(filter(None, [counts.in_words(f"{left} to look at.") if left else "", self.note(row)]))
+
+    def note(self, row):
+        """The same without that number, because the list has it behind the title."""
         if row not in self.results:
             return self.problems.get(row, "")
-        result, left = self.results[row], len(self.to_look(row))
+        result = self.results[row]
         if not result.chapters:
             return ("Double-click to choose the chapters yourself. " if result.places else "") + result.note
         # How many there are is in the list already. After a look, the other numbers are no longer right either.
         note = result.not_heard if row in self.looked else result.note if row in self.checked else result.note.partition(". ")[2]
-        about = f"{counts.spelled_first(left)} to look at." if left else "Nothing is left to look at." if row in self.looked else ""
-        return " ".join(filter(None, ["Stopped halfway." if row in self.stopped else "", about, note]))
+        done = row in self.looked and not self.to_look(row)
+        return " ".join(filter(None, ["Stopped halfway." if row in self.stopped else "", "Nothing is left to look at." if done else "",
+                                      counts.in_words(note)]))
 
     def is_done(self, row):
         """Going on in a book that the user looked at would undo that, so it is left alone."""
@@ -144,16 +151,17 @@ class HeardBooks(QDialog):
         for button in (self.go_on_button, self.use, self.cancel):
             bottom.addWidget(button)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.about)
+        top = QHBoxLayout()
+        top.addWidget(self.about, 1)
+        top.addWidget(self.tree.fold_button)
+        layout.addLayout(top)
         layout.addWidget(self.tree, 1)
         layout.addLayout(bottom)
         for row in range(len(found.books)):
             self.tree.addTopLevelItem(QTreeWidgetItem())
             self._show_book(row)
-            left = len(found.to_look(row))
-            self.tree.topLevelItem(row).setExpanded(0 < left <= MANY)
-            if (rest := self._rest(row)) and not left:
-                rest.setExpanded(True)      # opening the book then shows its chapters, and not only a line about them
+            self.tree.topLevelItem(row).setExpanded(0 < len(found.to_look(row)) <= MANY)
+        self.tree.show_fold()
         self.tree.itemChanged.connect(self._ticked)
         self.tree.itemSelectionChanged.connect(self._refresh)
         self.tree.itemDoubleClicked.connect(lambda item, column: self.look_at(*self._about(item)))
@@ -207,27 +215,26 @@ class HeardBooks(QDialog):
         count = str(len(result.chapters) or "None") if result else ""
         if row in found.stopped:
             count = f"{count} so far"
-        remark = found.remark(row)
+        remark, left = found.note(row), len(places)
         if not result and not remark:
             remark = "Not finished yet." if kept_heard.stopped(book) else "Not heard yet."
         self._fill(item, row, None, (title_of(book), str(len(book.chapters) or "None"), count, remark))
-        self.tree.as_heading(item, NAME)
+        self.tree.as_heading(item, NAME, f"{left} remark{'' if left == 1 else 's'}" if left else "")
         item.setForeground(REMARK, look.tone(self.palette(), "bad") if row in found.problems and not result else self.palette().text())
         item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)       # Qt gives it to every line
         if result and result.chapters:
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(TICK, Qt.Checked if row in found.ticked else Qt.Unchecked)
             names, gone = dict(result.chapters), found.compared[row][1] or {}
-            sign = look.icon("attention", look.tone(self.palette(), "odd"))
             for start, why in places.items():
                 is_gone, line = start not in names, QTreeWidgetItem(item)
                 before = start if is_gone else found.before(row, start)
                 self._fill(line, row, start, ((gone[start][0] if is_gone else names[start]) or "No title",
                                               "" if before is None else clock(before), "" if is_gone else clock(start), why))
-                line.setIcon(NAME, sign)
             if others := [chapter for chapter in result.chapters if chapter[0] not in places]:
                 rest = QTreeWidgetItem(item)
-                self._fill(rest, row, REST, (f"{counts.chapters(len(others))} without a remark",), True)
+                self._fill(rest, row, REST, ("Chapters without a remark",), True)
+                rest.setData(0, STAYS_CLOSED, True)
                 for start, name in others:
                     before = found.before(row, start)
                     self._fill(QTreeWidgetItem(rest), row, start,

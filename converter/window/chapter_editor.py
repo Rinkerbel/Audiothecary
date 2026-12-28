@@ -13,12 +13,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, counts, durations, ears, pauses, transcript
+from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
 from converter.audio.chapter_compare import SAME, Was, compare, difference, differences, settled, summary
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
 from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
-from converter.books import kept_heard, kept_pauses, transcripts
+from converter.books import checks, kept_heard, kept_pauses, transcripts
 from converter.window import listen_dialog, look, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.ears_bar import EarsBar
@@ -121,13 +121,13 @@ def about_snap(count, verified, moved, little, unclear, far, whole):
     """What the line at the bottom says after all chapters were snapped. verified has the rows of those chapters, and far those that
     moved a lot. moved, little and unclear say how many moved, moved less than SAME, and have no clear pause."""
     def are(number, one, more):
-        return f"{counts.spelled_first(number)} {one if number == 1 else more}"
+        return f"{number} {one if number == 1 else more}"
     if verified >= set(range(1, count)):        # the first one never moves
         return "Nothing moved, because all chapters are verified."
     if moved:
         say = [f"{are(moved, 'chapter', 'chapters')} moved to a pause."]
         if not whole and not verified - {0} and count >= chapter_fit.FEWEST:
-            say = [f"The times do not seem to be of this recording, so each chapter went to a pause nearby. {counts.spelled_first(moved)} moved."]
+            say = [f"The times do not seem to be of this recording, so each chapter went to a pause nearby. {moved} moved."]
         if little:
             say.append(f"{are(little, 'other', 'others')} moved less than half a second.")
     elif little:
@@ -135,7 +135,7 @@ def about_snap(count, verified, moved, little, unclear, far, whole):
     else:
         say = ["Nothing moved." if unclear else "Nothing moved, because the chapters start at a pause already."]
     if unclear:
-        say.append(f"The pause at {counts.spelled(unclear)} of them is not clear." if whole else f"{counts.spelled_first(unclear)} had no pause nearby and stayed.")
+        say.append(f"The pause at {unclear} of them is not clear." if whole else f"{unclear} had no pause nearby and stayed.")
     if verified:
         say.append(f"{are(len(verified), 'verified chapter', 'verified chapters')} stayed.")
     if far:
@@ -187,6 +187,7 @@ class ChapterEditor(QWidget):
         self.chapters = list(book.chapters)
         # locked are those whose start and title are right. The window calls them verified. doubtful is start: why.
         self.locked, self.doubtful, self.lost = book.locks, book.doubts, book.lost
+        self.shows_odd = False      # whether those with odd times also need a look, see show_odd
         self.exact = {}             # start: the one that the site has, for estimated times
         self.was = {}               # start: Was, for chapters that were snapped or that are different from those before
         self.gone = None            # {start: (name, why it was doubtful)} of those before that were not found. None if nothing
@@ -524,7 +525,7 @@ class ChapterEditor(QWidget):
             elif chapter_fit.MOST_ARE_OFF in off.values():
                 say = f"Most of them do not start at a pause, so they do not fit this recording yet. Try {FIT}."
             else:
-                say = f"{counts.spelled_first(wrong)} of them {'does' if wrong == 1 else 'do'} not start at a pause."
+                say = f"{wrong} of them {'does' if wrong == 1 else 'do'} not start at a pause."
             self.logged.emit(f"Compared {len(waiting)} chapters with the recording: {wrong} not at a pause", True)
             self._draw(f"{before} {say}".strip() if waiting and not self.work.busy else self.note.text())
         self.checking.start(job, then)
@@ -1271,10 +1272,30 @@ class ChapterEditor(QWidget):
         start = self.chapters[row][0]
         return difference(start, self.was.get(start))
 
+    def show_odd(self):
+        """Go to what Check books has remarks about: chapters that nobody is sure about, and those with odd times."""
+        self.shows_odd = True
+        self._draw(self.note.text())
+        self._go_to_place()
+
+    @property
+    def _doubts(self):
+        """start: why, of all that need a look. The odd ones are not kept with the book, because their times say it again."""
+        if not self.shows_odd:
+            return self.doubtful
+        return checks.odd_chapters(self.chapters, self.duration, self.locked).why(self.chapters) | self.doubtful
+
+    @property
+    def _not_heard(self):
+        """Which chapters are missing, as in the book."""
+        text, count = self.lost
+        return text if self.shows_odd and len(self.chapters) < count else ""
+
     def _to_check(self):
         """The rows of those with a warning sign, or if there are none, of those that moved. After two lists were compared, of all
         that are different or have a warning sign."""
-        doubtful, different = [row for row, (start, _) in enumerate(self.chapters) if start in self.doubtful], self._different_rows()
+        doubts = self._doubts
+        doubtful, different = [row for row, (start, _) in enumerate(self.chapters) if start in doubts], self._different_rows()
         return sorted({*doubtful, *different}) if self.gone is not None else doubtful or different
 
     def _places_to_check(self):
@@ -1295,10 +1316,10 @@ class ChapterEditor(QWidget):
         the chapter before it is selected there."""
         if self.missed is not None:
             return -1
-        moved, different = self._moved_rows(), self._different_rows()
+        moved, different, doubts = self._moved_rows(), self._different_rows(), self._doubts
 
         def counts(row):
-            return row >= 0 and (row in different or self.chapters[row][0] in self.doubtful)
+            return row >= 0 and (row in different or self.chapters[row][0] in doubts)
         row = next((row for row, (start, _) in enumerate(self.chapters) if start == self.comparing), -1)
         if counts(row):
             places = self.chapters[row][0], moved.get(row, self.chapters[row][0])
@@ -1311,7 +1332,7 @@ class ChapterEditor(QWidget):
     def _about(self, row, moved):
         """What there is to know about a chapter that the review bar is about."""
         start, name = self.chapters[row]
-        why, was = self.doubtful.get(start, ""), self.was.get(start)
+        why, was = self._doubts.get(start, ""), self.was.get(start)
         about = f"“{name or f'Chapter {row + 1}'}”"
         said = [f"was called “{was.name}”" if was.name else "had no title"] if was and was.name is not None else []
         if was and was.start is None:
@@ -1348,9 +1369,14 @@ class ChapterEditor(QWidget):
             one = len(waiting) == 1
             text = (f"{len(waiting)} {'place is' if one else 'places are'} different from the chapters before, or not sure."
                     if self.gone is not None else
-                    f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self.doubtful else
+                    f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self._doubts else
                     f"{len(waiting)} chapter{'' if one else 's'} moved. The close-up shows where "
                     f"{'it' if one else 'they'} started before.")
+        elif self._not_heard:
+            text, choices = f"{self._not_heard} You can add {'it' if ',' not in self._not_heard else 'them'} below the player.", Choices("It is right")
+            tips = {"right": "Nothing is missing, so Check books no longer says it"}
+        elif self.shows_odd and len(self.chapters) < 2 and self.duration > checks.LONG_BOOK:
+            text = f"This book is {clock(self.duration)} long and has {'one chapter' if self.chapters else 'no chapters'}."
         self.review.show_chapter(text, choices, at_old, others, all_back, ready, tips | self._tips_for_all(waiting, at))
 
     def _tips(self, row, moved, at_old):
@@ -1429,6 +1455,10 @@ class ChapterEditor(QWidget):
 
     def is_right(self):
         if not (at := self._checked_place()):
+            if self._not_heard and not self._places_to_check():
+                self.show_chapters(self.chapters, step=True, what="chapters that were not heard")
+                self.lost = "", 0
+                self._show_review()
             return
         start, row = at
         if row < 0:
@@ -2030,7 +2060,7 @@ class ChapterEditor(QWidget):
                 was, gone = differences(before, result.chapters, self.doubtful)
             say = result.note
             if new := len(set(result.right) - self.locked):
-                say += f" {counts.spelled_first(new)} {'is' if new == 1 else 'are'} verified now."
+                say += f" {new} {'is' if new == 1 else 'are'} verified now."
             if gone is not None:
                 say += f" Compared with before: {summary(compare(before, result.chapters))}"
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,

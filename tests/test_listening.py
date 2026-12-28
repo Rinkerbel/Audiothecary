@@ -22,7 +22,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QLineEdit
 
-from converter.audio import counts, engine, graphics, listening, room, speech, speed
+from converter.audio import engine, graphics, listening, room, speech, speed
 from converter.audio.chapter_compare import Pair, Was, compare, differences, same_name, settled, summary, with_old_names
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
@@ -220,7 +220,7 @@ def test_end_of_the_last_chapter(said, name):
     result = find(pauses, 5200, lambda spots, _: [
         next((text for time, text in said.items() if abs(spot.mark - time) < 2), "Then") for spot in spots])
     assert len(result.chapters) == (6 if name == "End credits" else 5) and result.chapters[-1][1] == name
-    assert result.note.startswith(f"{counts.chapters(len(result.chapters))} were found.")
+    assert result.note.startswith(f"{len(result.chapters)} chapters were found.")
     if name == "End credits":
         assert abs(result.chapters[-1][0] - 5100) < 2
 
@@ -367,7 +367,7 @@ def test_check_right_chapters():
     starts = [n * 400 + 3 for n in range(10)]
     result = checked(starts)
     assert result.chapters == [(start, f"Chapter {n + 1}") for n, start in enumerate(starts)]
-    assert result.right == starts and not result.doubtful and result.note == "Ten chapters are right."
+    assert result.right == starts and not result.doubtful and result.note == "10 chapters are right."
 
 
 def test_check_moves_what_is_near():
@@ -378,7 +378,7 @@ def test_check_moves_what_is_near():
     result = checked(starts)
     assert abs(result.chapters[3][0] - 1203) < 0.5 and abs(result.chapters[5][0] - 2003) < 0.5
     assert list(result.doubtful) == [starts[7]] == [result.chapters[7][0]] and len(result.right) == 9
-    assert result.note == "Seven chapters are right. Two got a better start. One could not be heard."
+    assert result.note == "7 chapters are right. 2 got a better start. 1 could not be heard."
 
 
 def test_check_names_without_numbers():
@@ -1262,7 +1262,7 @@ def test_locked_chapters_stay():
     result.right = [100, 200, 300]
     found = settled(result, old, {105, 290, 400})
     assert found.chapters == [(0, "Opening"), (105, "My own title"), (200, "Chapter 2"), (290, "Lost"), (400, "Other")]
-    assert found.right == [0, 105, 200, 290, 400] and "Three were verified and stayed" in found.note
+    assert found.right == [0, 105, 200, 290, 400] and "3 were verified and stayed" in found.note
     assert not {105, 290, 400} & found.doubtful.keys()
     assert settled(result, old).right == [0, 200]       # heard, and what it was before. Nobody says what the first one is
     # Something was heard at the start now, so the title that was made up gives way.
@@ -1368,7 +1368,7 @@ def test_only_books_with_titles_get_them():
         ["Chapter 1: The Hill", "Chapter 2: The Mill", "Chapter 3: the old road", "Chapter 4: The Boy"], 0)
     found = result_of([(n * 100, heading(f"Chapter {n}. {text}")) for n, text in enumerate(
         ("Darkness. Then a light", plain, plain, plain), 1)], 1000)
-    assert found.chapters[1] == (100, "Chapter 1") and "One seemed to have a title" in found.note
+    assert found.chapters[1] == (100, "Chapter 1") and "1 seemed to have a title" in found.note
 
 
 def test_a_title_that_did_not_end_within_the_clip():
@@ -1840,7 +1840,7 @@ def test_check_in_the_editor(listener, monkeypatch):
     editor.find_by_listening()
     starts = [start for start, _ in editor.chapters]
     assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= {65, 87}
-    assert starts[1] not in editor.locked and "Three are verified now" in editor.note.text()           # it waits for the user
+    assert starts[1] not in editor.locked and "3 are verified now" in editor.note.text()           # it waits for the user
     editor.next_to_check()
     editor.review.right_button.click()
     assert starts[1] in editor.locked

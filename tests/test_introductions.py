@@ -161,7 +161,7 @@ def test_a_model_that_leaves_the_introduction_out(short):
 def test_two_chapters_are_heard_but_not_enough():
     reader = Reader(TITLES[:2])
     result = listening.find(reader.pauses, reader.duration, reader.hear, about=ABOUT)
-    assert not result.chapters and result.note.startswith("Only two chapters with a number were heard")
+    assert not result.chapters and result.note.startswith("Only 2 chapters with a number were heard")
 
 
 def test_a_book_without_titles():
