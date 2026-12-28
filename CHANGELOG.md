@@ -117,6 +117,7 @@
   **Keep the starts, and only listen for the names** is now called **Only listen for the titles**, and your own ears are
   called **BYOE, free**.
   ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
+- While it listens, there is one time left, for everything. The line about the step no longer has a second one.
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
