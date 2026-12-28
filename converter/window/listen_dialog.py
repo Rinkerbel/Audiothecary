@@ -735,8 +735,8 @@ class ListenDialog(QDialog):
     def _about_locks(self):
         if not self.locked:
             return ""
-        return ("All chapters are locked and stay as they are, so this can only add others." if self.locked == len(self.chapters) and self.finds else
-                f"{self.locked} locked chapter{' stays as it is.' if self.locked == 1 else 's stay as they are.'}")
+        return ("All chapters are verified and stay as they are, so this can only add others." if self.locked == len(self.chapters) and self.finds else
+                f"{self.locked} verified chapter{' stays as it is.' if self.locked == 1 else 's stay as they are.'}")
 
     @property
     def can_check(self):

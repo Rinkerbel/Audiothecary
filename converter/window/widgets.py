@@ -377,32 +377,6 @@ class TicksAll(AllBox):
         self.ticked.emit()
 
 
-class CenteredTicks(Ticks):
-    """The same in the middle of the column. A click has to be on the box itself, as in other lists."""
-
-    def _middle(self, option, index):
-        """The option with only the room of the box."""
-        own = QStyleOptionViewItem(option)
-        self.initStyleOption(own, index)
-        style = self.parent().style()
-        wide = style.subElementRect(QStyle.SE_ItemViewItemCheckIndicator, own, self.parent()).width()
-        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.parent()) + 1
-        narrow = QStyleOptionViewItem(option)
-        narrow.rect = option.rect.adjusted((option.rect.width() - wide) // 2 - margin, 0, 0, 0)
-        return narrow
-
-    def paint(self, painter, option, index):
-        back = QStyleOptionViewItem(option)
-        self.initStyleOption(back, index)
-        back.features &= ~QStyleOptionViewItem.HasCheckIndicator
-        style = self.parent().style()
-        style.drawControl(QStyle.CE_ItemViewItem, back, painter, self.parent())
-        super().paint(painter, self._middle(option, index), index)
-
-    def editorEvent(self, event, model, option, index):
-        return super().editorEvent(event, model, self._middle(option, index), index)
-
-
 def _calendar_icon(color):
     def paint(painter):
         painter.setRenderHint(QPainter.Antialiasing, False)
@@ -669,6 +643,10 @@ class Header(QHeaderView):
     def padding(self):
         return PADDING
 
+    def room_before(self, index):
+        """What a heading has before its text, such as a box."""
+        return 0
+
     def room_after(self, index):
         """What a heading has behind its text, besides the padding."""
         return 0
@@ -698,7 +676,7 @@ class Header(QHeaderView):
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
         heading(painter, rect, self.line(), draw_it, self.viewport().width())
         right, inside = self._is_right(index), rect.adjusted(
-            self.padding(), 0, -self.padding() - self.room_after(index), 0)
+            self.padding() + self.room_before(index), 0, -self.padding() - self.room_after(index), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
             painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
@@ -717,12 +695,19 @@ class Header(QHeaderView):
     def sectionSizeFromContents(self, index):
         size = super().sectionSizeFromContents(index)
         size.setWidth(self.fontMetrics().horizontalAdvance(self._text(index)) + 2 * self.padding() + 2
-                      + self.room_after(index))
+                      + self.room_before(index) + self.room_after(index))
         return size
 
 
 class LinedHeader(Header):
-    """The headings of a small table, with the lines of its grid."""
+    """The headings of a small table, with the lines of its grid. boxes has {column: the room for a box before its text}."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.boxes = {}
+
+    def room_before(self, index):
+        return self.boxes.get(index, 0)
 
     def padding(self):
         """As much as the style leaves beside the text of a cell."""

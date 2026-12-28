@@ -166,7 +166,7 @@ class ListenToBooks(ListenDialog):
         return book.chapters
 
     def _about_locks(self):
-        return "Locked chapters stay as they are." if any(book.locks for book in self.books) else ""
+        return "Verified chapters stay as they are." if any(book.locks for book in self.books) else ""
 
     @property
     def can_check(self):
