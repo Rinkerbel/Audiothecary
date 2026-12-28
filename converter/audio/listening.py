@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from statistics import median
 
-from converter.audio import chapter_words, durations
+from converter.audio import chapter_words, counts, durations
 from converter.audio.chapter_words import END, SOUNDS_LIKE, Counted
 from converter.audio.introductions import SILENT, Introductions
 from converter.audio.pauses import BEFORE_SPEECH
@@ -981,9 +981,9 @@ def result_of(hits, duration, names=()):
     missing = [number for _, _, numbers in gaps(chain, duration) for number in numbers]
     if names:
         missing += range(chain[-1][1].number + 1, len(names) + 1)
-    note = f"{len(chapters)} chapters were found."
+    note = f"{counts.chapters(len(chapters))} were found."
     if dropped:
-        note += (f" {dropped} seemed to have a title, but the others have none, so "
+        note += (f" {counts.spelled_first(dropped)} seemed to have a title, but the others have none, so "
                  f"{'that is' if dropped == 1 else 'those are'} probably the first sentence.")
     if missing:
         told = [names[number - 1] if names else str(number) for number in missing]
@@ -1444,7 +1444,7 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if more:
             result.chapters = sorted([*result.chapters, *((start, name) for start, (name, _) in more.items())])
             result.doubtful |= {start: why for start, (_, why) in more.items()}
-            result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
+            result.note = f"{counts.chapters(len(result.chapters))} were found.{result.note.partition('.')[2]}"
     if search.with_list and before and 0 in result.made_up:
         result.chapters[0] = (0, before[0])
     result.doubtful |= {start: search.guesses[start] for start, _ in result.chapters if start in search.guesses}
@@ -1459,15 +1459,15 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
         if end is not None:
             result.chapters.append((end, after[0] if search.with_list and after else "End credits"))
             result.made_up.add(end)
-            result.note = f"{len(result.chapters)} chapters were found.{result.note.partition('.')[2]}"
+            result.note = f"{counts.chapters(len(result.chapters))} were found.{result.note.partition('.')[2]}"
         result.right = [start for start, _ in result.chapters if start not in result.doubtful and start not in result.made_up]
     else:
         result.places = search.places()
         if likely := sum(place.weight >= usual_weight(result.places, duration) > 0 for place in result.places):
             count = len(search.links)
             heard = ("No numbers were heard." if not count else
-                     f"Only {count} chapter{'' if count == 1 else 's'} with a number {'was' if count == 1 else 'were'} heard, which can be chance.")
-            result.note = (f"{heard} {likely} place{' looks' if likely == 1 else 's look'} like "
+                     f"Only {counts.spelled(count)} chapter{'' if count == 1 else 's'} with a number {'was' if count == 1 else 'were'} heard, which can be chance.")
+            result.note = (f"{heard} {counts.spelled_first(likely)} place{' looks' if likely == 1 else 's look'} like "
                            f"{'a chapter' if likely == 1 else 'chapters'}.")
         else:
             result.places = []
@@ -1548,9 +1548,9 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
     changed = sum(one != two for one, two in zip(new, chapters))
     if not changed:
         return Result([], {}, [], "No other titles were heard. The reader may not say them.", heard)
-    note = f"{changed} chapter{'' if changed == 1 else 's'} got another title."
+    note = f"{counts.chapters(changed)} got another title."
     if doubtful:
-        note += f" Look at {'the one that is' if len(doubtful) == 1 else f'the {len(doubtful)} that are'} not sure."
+        note += f" Look at {'the one that is' if len(doubtful) == 1 else f'the {counts.spelled(len(doubtful))} that are'} not sure."
     return Result(new, doubtful, [], note, heard, right)
 
 
@@ -1606,15 +1606,16 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         new[0] = chapters[0]
     lost = [row for row in rows if row not in good and row not in moved]
     if len(good) + len(moved) < max(min(FEWEST, len(rows)), len(rows) * 0.3) or not rows:
-        return Result([], {}, [], f"Only {len(good) + len(moved)} of the {len(chapters)} chapters were heard where they "
+        few = len(good) + len(moved)
+        return Result([], {}, [], f"{f'Only {counts.spelled(few)}' if few else 'None'} of the {counts.spelled(len(chapters))} chapters were heard where they "
                       "should be, so nothing was changed. The reader may not say them, or they belong to another "
                       "reading of the book.", sorted(texts))
-    note = f"{len(good)} chapters are right."
+    note = f"{counts.chapters(len(good))} {'is' if len(good) == 1 else 'are'} right."
     if moved:
-        note += f" {len(moved)} got a better start."
+        note += f" {counts.spelled_first(len(moved))} got a better start."
     if lost:
-        note += f" {len(lost)} could not be heard."
+        note += f" {counts.spelled_first(len(lost))} could not be heard."
     if silent := sum(bool(name.strip()) and not said for (_, name), said in zip(chapters, said_by)):
-        note += f" {silent} {'is' if silent == 1 else 'are'} an opening or credits, which nobody announces, so {'it' if silent == 1 else 'they'} stayed."
+        note += f" {counts.spelled_first(silent)} {'is' if silent == 1 else 'are'} an opening or credits, which nobody announces, so {'it' if silent == 1 else 'they'} stayed."
     return Result(new, {new[row][0]: "This title was not heard here." for row in lost}, [], note, sorted(texts),
                   [new[row][0] for row in rows if row not in lost])

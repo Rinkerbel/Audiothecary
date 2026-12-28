@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
+from converter.audio import chapter_fit, chapter_import, counts, durations, ears, pauses, transcript
 from converter.audio.chapter_compare import SAME, Was, compare, difference, differences, settled, summary
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
@@ -121,13 +121,13 @@ def about_snap(count, verified, moved, little, unclear, far, whole):
     """What the line at the bottom says after all chapters were snapped. verified has the rows of those chapters, and far those that
     moved a lot. moved, little and unclear say how many moved, moved less than SAME, and have no clear pause."""
     def are(number, one, more):
-        return f"{number} {one if number == 1 else more}"
+        return f"{counts.spelled_first(number)} {one if number == 1 else more}"
     if verified >= set(range(1, count)):        # the first one never moves
         return "Nothing moved, because all chapters are verified."
     if moved:
         say = [f"{are(moved, 'chapter', 'chapters')} moved to a pause."]
         if not whole and not verified - {0} and count >= chapter_fit.FEWEST:
-            say = [f"The times do not seem to be of this recording, so each chapter went to a pause nearby. {moved} moved."]
+            say = [f"The times do not seem to be of this recording, so each chapter went to a pause nearby. {counts.spelled_first(moved)} moved."]
         if little:
             say.append(f"{are(little, 'other', 'others')} moved less than half a second.")
     elif little:
@@ -135,7 +135,7 @@ def about_snap(count, verified, moved, little, unclear, far, whole):
     else:
         say = ["Nothing moved." if unclear else "Nothing moved, because the chapters start at a pause already."]
     if unclear:
-        say.append(f"The pause at {unclear} of them is not clear." if whole else f"{unclear} had no pause nearby and stayed.")
+        say.append(f"The pause at {counts.spelled(unclear)} of them is not clear." if whole else f"{counts.spelled_first(unclear)} had no pause nearby and stayed.")
     if verified:
         say.append(f"{are(len(verified), 'verified chapter', 'verified chapters')} stayed.")
     if far:
@@ -524,7 +524,7 @@ class ChapterEditor(QWidget):
             elif chapter_fit.MOST_ARE_OFF in off.values():
                 say = f"Most of them do not start at a pause, so they do not fit this recording yet. Try {FIT}."
             else:
-                say = f"{wrong} of them {'does' if wrong == 1 else 'do'} not start at a pause."
+                say = f"{counts.spelled_first(wrong)} of them {'does' if wrong == 1 else 'do'} not start at a pause."
             self.logged.emit(f"Compared {len(waiting)} chapters with the recording: {wrong} not at a pause", True)
             self._draw(f"{before} {say}".strip() if waiting and not self.work.busy else self.note.text())
         self.checking.start(job, then)
@@ -2030,7 +2030,7 @@ class ChapterEditor(QWidget):
                 was, gone = differences(before, result.chapters, self.doubtful)
             say = result.note
             if new := len(set(result.right) - self.locked):
-                say += f" {new} {'is' if new == 1 else 'are'} verified now."
+                say += f" {counts.spelled_first(new)} {'is' if new == 1 else 'are'} verified now."
             if gone is not None:
                 say += f" Compared with before: {summary(compare(before, result.chapters))}"
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,

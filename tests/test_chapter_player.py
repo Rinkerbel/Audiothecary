@@ -1633,18 +1633,18 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
     editor.chapters[2:3] = [(editor.true[2] + 0.3, "Name 3")]
     editor.fit()
     wait(lambda: not editor.work.busy, 30)
-    assert editor.note.text().startswith("6 chapters moved to a pause. 1 other moved less than half a second.")
+    assert editor.note.text().startswith("Six chapters moved to a pause. One other moved less than half a second.")
     assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
 
 
 @pytest.mark.parametrize("numbers, text", [     # chapters, verified, moved, little, unclear, far, whole
     ((9, set(range(1, 9)), 0, 0, 0, [], False), "Nothing moved, because all chapters are verified."),
-    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. 13 verified chapters stayed."),
-    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. 2 had no pause nearby and stayed. 13 verified chapters stayed."),
-    ((9, {3}, 6, 1, 0, [], True), "6 chapters moved to a pause. 1 other moved less than half a second. 1 verified chapter stayed."),
-    ((9, set(), 0, 1, 1, [], True), "1 chapter moved less than half a second. The pause at 1 of them is not clear."),
-    ((9, set(), 3, 0, 0, [2, 4], True), "3 chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
-    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. 5 moved. 1 verified chapter stayed."),
+    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. Thirteen verified chapters stayed."),
+    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. Two had no pause nearby and stayed. Thirteen verified chapters stayed."),
+    ((9, {3}, 6, 1, 0, [], True), "Six chapters moved to a pause. One other moved less than half a second. One verified chapter stayed."),
+    ((9, set(), 0, 1, 1, [], True), "One chapter moved less than half a second. The pause at one of them is not clear."),
+    ((9, set(), 3, 0, 0, [2, 4], True), "Three chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
+    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. Five moved. One verified chapter stayed."),
 ])
 def test_what_snapping_did(numbers, text):
     assert chapter_editor.about_snap(*numbers) == text

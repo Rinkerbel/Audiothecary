@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
+from converter.audio import counts
 from converter.audio.engine import Book
 from converter.audio.listening import Result
 from converter.window import heard_books, listen_books
@@ -57,29 +58,29 @@ def editor(dialog, monkeypatch, change=lambda editor: None, answer=True):
 
 
 def test_chapters_to_look_at_are_on_top(heard):
-    assert [line[0] for line in lines(heard, 0)] == ["Chapter 3", "Chapter 4", "3 chapters without a remark"]
+    assert [line[0] for line in lines(heard, 0)] == ["Chapter 3", "Chapter 4", "Three chapters without a remark"]
     one = lines(heard, 1)
     assert [(line[0], line[3]) for line in one] == [
         ("Chapter 2", "3.2 s later."), ("The end of it", "It was there before, but was not found."), ("Chapter 5", "New."),
-        ("3 chapters without a remark", "")]
+        ("Three chapters without a remark", "")]
     assert one[0][1:3] == ("0:01:40", "0:01:43") and not one[1][2] and not one[2][1]
     tree = heard.tree
     assert [tree.topLevelItem(row).isExpanded() for row in range(4)] == [True, True, False, False]
     assert heard._rest(2).isExpanded() and not heard._rest(0).isExpanded()
-    assert tree.topLevelItem(0).text(REMARK) == "2 to look at. Not heard: 6."
+    assert tree.topLevelItem(0).text(REMARK) == "Two to look at. Not heard: 6."
     assert tree.topLevelItem(2).text(REMARK) == "3 chapters are right." and tree.topLevelItem(3).text(REMARK) == "It cannot be read."
-    assert "All were heard. 5 chapters need a look." in heard.about.text()
+    assert "All were heard. Five chapters need a look." in heard.about.text()
 
 
 def test_a_look_updates_the_remarks(heard, monkeypatch):
     assert heard.tree.currentItem().text(NAME) == "Chapter 3"
     opened = editor(heard, monkeypatch, lambda editor: editor.review.right_button.click())
     heard.look_button.click()
-    assert opened == [200] and [line[0] for line in lines(heard, 0)] == ["Chapter 4", "4 chapters without a remark"]
+    assert opened == [200] and [line[0] for line in lines(heard, 0)] == ["Chapter 4", "Four chapters without a remark"]
     assert heard.tree.currentItem().text(NAME) == "Chapter 4"           # the next one
-    assert heard.tree.topLevelItem(0).text(REMARK) == "1 to look at. Not heard: 6."
+    assert heard.tree.topLevelItem(0).text(REMARK) == "One to look at. Not heard: 6."
     heard.tree.itemDoubleClicked.emit(heard.tree.currentItem(), NAME)
-    assert opened == [200, 300] and [line[0] for line in lines(heard, 0)] == ["5 chapters without a remark"]
+    assert opened == [200, 300] and [line[0] for line in lines(heard, 0)] == ["Five chapters without a remark"]
     assert heard.tree.topLevelItem(0).isExpanded() and heard.tree.topLevelItem(0).text(REMARK).startswith("Nothing is left to look at.")
     assert heard.found.results[0].right == [200, 300]
 
@@ -132,7 +133,7 @@ def test_places_without_numbers(window, tmp_path, monkeypatch):  # noqa: F811
             return True
     monkeypatch.setattr(heard_books, "LikelyDialog", Likely)
     dialog.look_button.click()
-    assert len(dialog.taken()) == 1 and [line[0] for line in lines(dialog, 0)] == ["Chapter 2", "2 chapters without a remark"]
+    assert len(dialog.taken()) == 1 and [line[0] for line in lines(dialog, 0)] == ["Chapter 2", "Two chapters without a remark"]
     assert dialog.look_button.text() == "Look at it…"       # now a chapter is selected, and not the book
     dialog.close()
 
@@ -165,3 +166,9 @@ def test_a_stopped_book_goes_on_unless_somebody_looked_at_it(window, tmp_path): 
     assert not found.taken() and not found.is_done(0) and found.remark(0).startswith("Stopped halfway.")
     found.look(0, SimpleNamespace(chapters=chapters(3), doubtful={}, locked=set(), was={}, gone=None))
     assert found.is_done(0) and found.taken()
+
+
+@pytest.mark.parametrize("count, text", [(0, "No chapters"), (1, "One chapter"), (13, "Thirteen chapters"), (40, "Forty chapters"),
+                                         (49, "Forty-nine chapters"), (120, "120 chapters")])
+def test_counts_do_not_look_like_the_number_of_a_chapter(count, text):
+    assert counts.chapters(count) == text

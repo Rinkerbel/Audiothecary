@@ -129,7 +129,7 @@ def test_the_choice_moves_all_chapters(folder, monkeypatch, window):  # noqa: F8
     monkeypatch.setattr(speech, "voiceless", voiceless)
     _, result, _ = listen(folder, Engine(), monkeypatch, "after")
     assert [start for start, _ in result.chapters][1:] == [n * 300 + 7.75 for n in range(1, 10)] and len(asked) == 1
-    assert "9 start after their jingle" in result.note
+    assert "Nine start after their jingle" in result.note
     monkeypatch.setattr(speech, "voiceless", lambda *_: None)
     _, result, _ = listen(folder, Engine(), monkeypatch, "before")
     assert "needs a model" in result.note and len(result.chapters) == 10

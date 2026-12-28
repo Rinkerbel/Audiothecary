@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import NamedTuple
 
-from converter.audio import chapter_words, durations
+from converter.audio import chapter_words, counts, durations
 from converter.audio.listening import OPENING_NAME, has_no_title, never_said, usual_words
 
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
@@ -161,7 +161,7 @@ def settled(result, old, locks=(), keeps_names=True):
     if right and right[0] != 0 and chapters[0][0] == 0 and 0 not in result.doubtful and tuple(old[0]) == tuple(chapters[0]):
         right.insert(0, 0)
     stayed = sum(start in locks for start, _ in chapters)
-    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} verified and stayed." if stayed else "")
+    note = result.note + (f" {counts.spelled_first(stayed)} {'was' if stayed == 1 else 'were'} verified and stayed." if stayed else "")
     missing = result.missing
     if keeps_names:             # with a list, these are places in it
         numbers = {head.number for start, name in chapters if start in back and (head := usual_words().heading(name + "."))}

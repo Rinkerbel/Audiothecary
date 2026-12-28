@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.audio import chapter_fit, chapter_import, pauses
+from converter.audio import chapter_fit, chapter_import, counts, pauses
 from converter.audio.chapter_names import (
     Unusable, change_case, chapters_in, cut, move, number_all, replace_text, roman, shift_numbers, words,
 )
@@ -220,7 +220,7 @@ def test_snapping_a_few_chapters(window, tmp_path, count):  # noqa: F811
     editor.fit()
     ready(editor)
     assert [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
-    assert editor.note.text().startswith(f"{count - 1} chapter{'s' * (count > 2)} moved to a pause.")
+    assert editor.note.text().startswith(f"{counts.chapters(count - 1)} moved to a pause.")
     editor.stop()
 
 
@@ -352,7 +352,7 @@ def test_chapters_from_somewhere_else(editor):
     odd = [*right[:2], (right[2][0] + 3, "Odd"), *right[3:]]
     editor.show_new(odd, "From x.")
     wait(lambda: not editor.checking.busy, 20)
-    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 of them does not")
+    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. One of them does not")
     editor.show_new([(0, "0"), *((start + 3, name) for start, name in right[1:])], "")
     wait(lambda: not editor.checking.busy, 20)
     assert set(editor.doubtful.values()) == {chapter_fit.MOST_ARE_OFF} and "do not fit" in editor.note.text()

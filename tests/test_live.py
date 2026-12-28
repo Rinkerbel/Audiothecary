@@ -226,7 +226,7 @@ def test_the_chapters_have_a_list_of_their_own(window):  # noqa: F811
     hear(shown, (100, "Chapter 1. The Hill. He went"), (300, "chapter 2. the boy. He went"), (900, "Chapter 5. The Mill. He went"), (350, "He went"))
     assert listed(shown) == ["0:01:40 Chapter 1: The Hill", "0:05:00 Chapter 2: The Boy", "Chapters 3 and 4 not heard yet",
                              "0:15:00 Chapter 5: The Mill"]
-    assert "2 between them" in named(shown, "Chapters").detail
+    assert "Two between them" in named(shown, "Chapters").detail
     assert shown.bar.sure == [(100, 300)] and [start for start, _ in shown.bar.chapters] == [100, 300, 900]
     hear(shown, (500, "Chapter 3. The Sea. He went"), (700, "Chapter 4. The End of It. He went"))
     assert len(listed(shown)) == 5 and shown.bar.sure == [(100, 300), (300, 500), (500, 700), (700, 900)]

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import durations, room
+from converter.audio import counts, durations, room
 from converter.audio.chapter_names import heard_title
 from converter.audio.listening import CLIP, SoFar
 from converter.window.look import faint, working
@@ -48,7 +48,7 @@ def _count(number, one):
 def _not_heard(which):
     """The row for chapters that are missing. These are numbers, or titles if there is a list of them."""
     if not all(name.isdecimal() for name in which):
-        return f"{which[0]}: not heard yet" if len(which) == 1 else f"{len(which)} chapters not heard yet"
+        return f"{which[0]}: not heard yet" if len(which) == 1 else f"{counts.chapters(len(which))} not heard yet"
     return (f"Chapter {which[0]} not heard yet" if len(which) == 1 else
             f"Chapters {which[0]} {'and' if len(which) == 2 else 'to'} {which[-1]} not heard yet")
 
@@ -249,7 +249,7 @@ class Live(QWidget):
         missing = sum(len(which) for *_, which in self.missing)
         lengths = [two - one for one, two in self.bar.sure]
         return Fact("search", "Chapters", str(len(self.chapters)), "so far",
-                    f"{missing:,} between them not heard yet" if missing else
+                    f"{counts.spelled_first(missing)} between them not heard yet" if missing else
                     f"Mostly about {durations.length(median(lengths), 60)} long" if len(lengths) > 1 else "None is missing between them"
                     if len(self.chapters) > 1 else "They appear below")
 

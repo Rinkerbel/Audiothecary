@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import chapter_import, durations, graphics, heard_right, listening, pauses, room, speech, speed, transcript
+from converter.audio import chapter_import, counts, durations, graphics, heard_right, listening, pauses, room, speech, speed, transcript
 from converter.audio.chapter_names import heard_title
 from converter.audio.engine import audio_language
 from converter.books import kept_heard, kept_pauses, settings
@@ -413,7 +413,7 @@ class _Task:
         moved = listening.at_jingle(starts, parts, found, self.jingle == "before")
         new = result.with_starts(moved)
         result.chapters, result.doubtful, result.right, result.made_up = new.chapters, new.doubtful, new.right, new.made_up
-        result.note += (f" {len(moved)} start {self.jingle} their jingle now." if moved else
+        result.note += (f" {counts.spelled_first(len(moved))} start{'s' if len(moved) == 1 else ''} {self.jingle} {'its' if len(moved) == 1 else 'their'} jingle now." if moved else
                         " No start had to move because of a jingle.")
 
     def keep_pace(self):
@@ -774,7 +774,7 @@ class ListenDialog(QDialog):
             return ""
         some = len(self.locked)
         text = ("All chapters are verified and stay as they are, so this can only add others." if some == len(self.chapters) and self.finds else
-                f"{some} verified chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
+                f"{counts.spelled_first(some)} verified chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
         return text + (NOT_BETWEEN if self.finds and self._locked_of(self.book).length else "")
 
     @property
@@ -1506,7 +1506,7 @@ class ListenDialog(QDialog):
                 self.pauses, result, _ = answer
                 if result.chapters:
                     self.result_ = replace(result, note=f"It was stopped halfway. {result.note}")
-                    self.note.setText(f"{self.STOPPED} {len(result.chapters)} chapters were found until then.")
+                    self.note.setText(f"{self.STOPPED} {counts.chapters(len(result.chapters))} were found until then.")
             self._refresh()
         self.looking_back.start(job, then)
 
@@ -1532,7 +1532,7 @@ class ListenDialog(QDialog):
         """The ticked places become the chapters."""
         chapters, doubtful = self.likely.chapters(), self.likely.doubtful()
         self.result_ = replace(self.result_, chapters=chapters, doubtful=doubtful, places=[],
-                               note=f"{len(chapters)} chapters were chosen by their pauses.")
+                               note=f"{counts.chapters(len(chapters))} were chosen by their pauses.")
         journal.say(f"{len(chapters)} chapters were chosen from places without numbers")
         self.accept()
 

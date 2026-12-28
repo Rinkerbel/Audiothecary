@@ -6,6 +6,7 @@ from dataclasses import replace
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QDialog, QHBoxLayout, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 
+from converter.audio import counts
 from converter.audio.chapter_compare import difference, differences, settled
 from converter.audio.listening import usual_words
 from converter.books import kept_heard, settings
@@ -56,7 +57,7 @@ class Found:
         """The user chose which of the places of a book are chapters. The places stay, so that the choice can be made again."""
         self.looked.discard(row)
         self._keep(row, replace(self.results[row], chapters=chapters, doubtful=doubtful,
-                                note=f"{len(chapters)} chapters were chosen. They were chosen by their pauses, without numbers."), True)
+                                note=f"{counts.chapters(len(chapters))} were chosen. They were chosen by their pauses, without numbers."), True)
 
     def look(self, row, editor):
         """What the user made of them in the chapter editor."""
@@ -101,7 +102,7 @@ class Found:
             return ("Double-click to choose the chapters yourself. " if result.places else "") + result.note
         # How many there are is in the list already. After a look, the other numbers are no longer right either.
         note = result.not_heard if row in self.looked else result.note if row in self.checked else result.note.partition(". ")[2]
-        about = f"{left} to look at." if left else "Nothing is left to look at." if row in self.looked else ""
+        about = f"{counts.spelled_first(left)} to look at." if left else "Nothing is left to look at." if row in self.looked else ""
         return " ".join(filter(None, ["Stopped halfway." if row in self.stopped else "", about, note]))
 
     def is_done(self, row):
@@ -270,7 +271,7 @@ class HeardBooks(QDialog):
                 line.setIcon(NAME, sign)
             if others := [chapter for chapter in result.chapters if chapter[0] not in places]:
                 rest = QTreeWidgetItem(item)
-                self._fill(rest, row, REST, (f"{len(others)} chapter{'' if len(others) == 1 else 's'} without a remark",), True)
+                self._fill(rest, row, REST, (f"{counts.chapters(len(others))} without a remark",), True)
                 for start, name in others:
                     before = found.before(row, start)
                     self._fill(QTreeWidgetItem(rest), row, start,
@@ -307,7 +308,7 @@ class HeardBooks(QDialog):
         found, books = self.found, range(len(self.found.books))
         left = sum(len(found.to_look(row)) for row in books)
         self.about.setText(" ".join(filter(None, [
-            self.said, f"{left} chapter{' needs' if left == 1 else 's need'} a look. Double-click one to hear it in the chapter editor." if left else
+            self.said, f"{counts.chapters(left)} {'needs' if left == 1 else 'need'} a look. Double-click one to hear it in the chapter editor." if left else
             "Nothing is left to look at." if found.looked else ""])))
         self.all.show_state(len(found.taken()), sum(bool(result.chapters) for result in found.results.values()))
         self.use.setEnabled(bool(found.taken()))
