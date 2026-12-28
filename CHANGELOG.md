@@ -38,7 +38,7 @@
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
-- Locked chapters are now called verified, which says that their start and title are right. They have a green box and label,
+- Locked chapters are now called verified, which says that their start and title are right. They have a green box,
   and the box at the top of the column is for all of them at once. Finding chapters by listening leaves them alone too, also for
   several books, as **Snap all to pauses** does, and it is kept with the book. **It is right** verifies a chapter, and so does
   listening if it hears the title where the chapter already is. The first chapter is then verified too.
@@ -79,8 +79,8 @@
 
 ### 🔧 Smaller changes
 
-- The line at the bottom of the chapters only says what happened, and **Snap all to pauses** says there in plain words why
-  chapters did not move.
+- The line at the bottom of the chapters only says what happened and never takes more than one line. **Snap all to pauses**
+  says there in plain words why chapters did not move, and no longer makes the list gray for a moment.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.

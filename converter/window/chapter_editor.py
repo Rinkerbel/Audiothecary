@@ -33,7 +33,7 @@ from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
 from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, arrange
 from converter.window.verified import VerifiedAll, VerifiedTicks
-from converter.window.widgets import Handle, OkCancel, WholeRows, line_up, warning_icon, wrap
+from converter.window.widgets import Handle, OkCancel, OneLine, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
 START, LENGTH, NAME, LOCK, DIFFERENCE = range(5)
@@ -93,11 +93,11 @@ class NamesDialog(QDialog):
         self.note.setText(text)
 
 
-class Note(QLabel):
+class Note(OneLine):
     """What just happened. While it says nothing, there is a hint in its place."""
 
     def __init__(self, hint):
-        super().__init__(wordWrap=True)
+        super().__init__()
         self.hint = hint
         self.hide()
 
@@ -211,14 +211,15 @@ class ChapterEditor(QWidget):
         self.stretch, self.unknown, self.drawn = None, 0, None    # what the transcript shows, see _show_words
         self.following = False      # whether the list itself selects a chapter, and not the user
         self.table = ChapterTable()
-        self.table.setHorizontalHeaderLabels(["Start", "Length", "Title", "Verified", "Difference"])
+        self.table.setHorizontalHeaderLabels(["Start", "Length", "Title", "", "Difference"])
         self.table.setColumnHidden(DIFFERENCE, True)
         self.table.horizontalHeader().setSectionResizeMode(NAME, QHeaderView.Stretch)
-        self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Tick a chapter whose start and title are right. "
+        self.table.horizontalHeaderItem(LOCK).setData(Qt.AccessibleTextRole, "Verified")
+        self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Verified: tick a chapter whose start and title are right. "
                                                          f"{FIT} and Find by listening then leave it as it is."))
         line_up(self.table, START, LENGTH)
         self.table.horizontalHeader().moveSection(DIFFERENCE, LOCK)
-        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 104), (DIFFERENCE, 150)):
+        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 34), (DIFFERENCE, 150)):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -370,6 +371,8 @@ class ChapterEditor(QWidget):
         self.reading = ProgressBar(12)          # while the whole book is read
         self.reading.setFixedWidth(160)
         self.reading.hide()
+        self.still = QTimer(self, singleShot=True, interval=1000)      # see _hold_still
+        self.still.timeout.connect(self._draw_again)
         line = QHBoxLayout()
         line.setSpacing(10)
         line.addWidget(self.reading)
@@ -1017,8 +1020,20 @@ class ChapterEditor(QWidget):
                 self._failed(f"The sound could not be read. {problem}")
             else:
                 then(result)
+            self._draw_again()
         self.work.start(lambda stopped, progress: job(self.tools.until(stopped), progress), answer)
         self._refresh()
+
+    def _hold_still(self):
+        """Draw nothing until the work is done, because everything would be gray for a moment only. If it takes longer, that is
+        drawn after all."""
+        self.setUpdatesEnabled(False)
+        self.still.start()
+
+    def _draw_again(self):
+        if self.still.isActive() or not self.updatesEnabled():
+            self.still.stop()
+            self.setUpdatesEnabled(True)
 
     def _failed(self, text):
         self.note.setText(text)
@@ -1907,6 +1922,7 @@ class ChapterEditor(QWidget):
             self.reading.show_parts([(share, 1)])
             self.reading.show()
             self.note.setText(f"Listening for pauses in the whole book: {share:.0%}")
+            self._draw_again()
 
     def fit(self):
         """Move all chapters that are not locked to the pauses that fit best."""
@@ -1915,10 +1931,14 @@ class ChapterEditor(QWidget):
             self.reading.hide()
             self.fit_button.setText(FIT)
             self._draw("Stopped. Nothing was changed.")
+            self._draw_again()
             return
         self.finish()
         starts = [start for start, _ in self.chapters]
         locked = {row: start for row, start in enumerate(starts) if start in self.locked}
+        if set(locked) >= set(range(1, len(starts))):
+            self._draw(about_snap(len(starts), set(locked), 0, 0, 0, [], True))
+            return
         others = [[self.exact[start] for start in starts]] if all(s in self.exact for s in starts) else []
         known = self.pauses
 
@@ -1953,6 +1973,7 @@ class ChapterEditor(QWidget):
             self._go_to_place()
         self.fit_button.setText("Stop")
         self.stop_playing()
+        self._hold_still()
         self._begin(job, then)
 
     def moved_from(self, starts, new):

@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu, QPushButton, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton
 
 from converter.audio import chapter_fit, durations, pauses, transcript
 from converter.audio.engine import Book
@@ -1503,15 +1503,6 @@ def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
     assert used[-1] == "Small"
 
 
-def tick_box(table, row):
-    option = QStyleOptionViewItem()
-    table.initViewItemOption(option)
-    index = table.model().index(row, LOCK)
-    option.rect = table.visualRect(index)
-    table.itemDelegate(index).initStyleOption(option, index)
-    return table.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, option, table).center()
-
-
 def test_the_box_in_the_heading_stays_there(editor):  # noqa: F811
     editor.show()
     old = list(editor.chapters)
@@ -1519,18 +1510,19 @@ def test_the_box_in_the_heading_stays_there(editor):  # noqa: F811
         editor.show_chapters(old, gone=gone)            # with it, there is a column before that of the box
         QTest.qWait(50)
         header = editor.table.horizontalHeader()
-        left = header.sectionViewportPosition(LOCK)
-        assert left < editor.all_box.x() < left + 12 and editor.all_box.geometry().right() < left + header.sectionSize(LOCK)
+        middle = header.sectionViewportPosition(LOCK) + header.sectionSize(LOCK) / 2
+        assert abs(editor.all_box.geometry().center().x() - middle) <= 2
 
 
-def test_only_the_box_can_be_ticked(editor):  # noqa: F811
+def test_ticks_in_the_middle(editor):  # noqa: F811
     editor.show()
     table = editor.table
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, tick_box(table, 2))
+    room = table.visualRect(table.model().index(2, LOCK))
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, room.center())
     assert editor.locked == {editor.chapters[2][0]}
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, tick_box(table, 2))
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, room.center())
     assert not editor.locked
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualRect(table.model().index(2, LOCK)).center())
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(room.left() + 3, room.center().y()))
     assert not editor.locked
 
 
@@ -1658,6 +1650,42 @@ def test_what_snapping_did(numbers, text):
     assert chapter_editor.about_snap(*numbers) == text
 
 
+def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch):  # noqa: F811
+    editor.show()
+    editor.fit()
+    wait(lambda: not editor.work.busy, 30)
+    assert editor.updatesEnabled() and editor.pauses
+    editor.show_chapters([(0, "One"), *((start + 2, "Name") for start in editor.true[1:])])
+    editor.fit()                    # the pauses are known now
+    assert editor.work.busy and not editor.table.isEnabled() and not editor.updatesEnabled()
+    wait(lambda: not editor.work.busy, 30)
+    assert editor.table.isEnabled() and editor.updatesEnabled()
+    editor.fit()
+    editor.fit()                    # stops it
+    assert editor.updatesEnabled() and "Stopped" in editor.note.text()
+    # If it takes long after all, this is shown.
+    monkeypatch.setattr(chapter_fit, "snap", lambda *_: time.sleep(1.5) or 1 / 0)
+    editor.fit()
+    wait(editor.updatesEnabled, 5)
+    assert editor.work.busy
+    wait(lambda: not editor.work.busy, 5)
+    editor.all_box.click()
+    editor.fit()
+    assert not editor.work.busy and editor.note.text() == "Nothing moved, because all chapters are verified."
+
+
+def test_the_line_at_the_bottom_stays_one_line(editor):  # noqa: F811
+    editor.show()
+    editor.note.setText("Short.")
+    QApplication.processEvents()
+    high = editor.note.height()
+    long = "A long text about what happened. " * 30
+    editor.note.setText(long)
+    QApplication.processEvents()
+    assert editor.note.height() == high and editor.note.text() == long and QLabel.text(editor.note).endswith("…")
+    assert "about what happened" in editor.note.toolTip()
+
+
 def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
     old, new = snapped_far(editor)
     sign = lambda row: not editor.table.item(row, chapter_editor.START).icon().isNull()     # noqa: E731
@@ -1699,7 +1727,8 @@ def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811
     table.selectRow(2)
     for locked in ({editor.chapters[2][0]}, set()):
         QApplication.processEvents()        # the columns can move a little
-        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, tick_box(table, 2))
+        room = table.visualRect(table.model().index(2, LOCK))
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, room.center())
         QTest.qWait(QApplication.doubleClickInterval() + 20)        # else the second one is a double click
         assert editor.locked == locked
 
