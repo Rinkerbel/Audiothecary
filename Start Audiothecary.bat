@@ -19,7 +19,7 @@ if not defined PY (
 echo Setting up for the first time. This is only needed once.
 echo.
 echo Step 1 of 2: making the .venv folder next to this file. Nothing is downloaded yet.
-%PY% -m venv "%HERE%.venv" || goto failed
+if not exist "%HERE%.venv\Scripts\python.exe" %PY% -m venv "%HERE%.venv" || goto failed
 echo.
 echo Step 2 of 2: downloading the parts of the app from pypi.org, about 125 MB in total:
 echo   PySide6 and shiboken6   the window and the sound

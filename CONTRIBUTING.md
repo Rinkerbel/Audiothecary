@@ -41,16 +41,30 @@ Then a menu asks which version to start, with one key for each choice:
 - **Newest**, **Branch**, **Tag** and **Pull request** are what is on GitHub. Their code goes into the folders `.newest`
   and `.branches`, so your own work is not touched. A pull request of somebody else runs their code on your computer.
 - **Local** has your own branches. The one that is checked out runs as it is, with what is not committed yet.
+- **C** shows all commits of main. Next to **Newest** is how many there are since you started it the last time.
+- **L** starts the same version with the same data as the last time, with its newest code.
 - **S** adds a shortcut with the name Audiothecary (dev) to the start menu or to this folder, or removes it.
-- **D** deletes the temp data of the versions that you tried.
+- **E** wipes the dev data, or replaces it with a copy of the real data.
+- **D** deletes the temp data of the versions that you tried. Beside it is how many of them are merged, closed or deleted.
 
-Then it asks for the data, which are the list, the edits and the settings:
+The lists show how many commits a branch is ahead of main and behind it, the lines that it changes, and whether it can be
+merged without conflicts, which needs Git 2.38 or newer. For a local branch, **GitHub**
+compares it to the same branch there. The names, commits and pull requests are links: hold Ctrl and click. **O**
+opens the page of the highlighted row, also if your terminal does not know links.
 
+All lists work the same: a number starts that row, or go to it with the arrows and press Enter. **N** and **B**,
+or the arrows to the right and left, are the next page and the one before. **V** always goes back to the menu before, and
+**0** on the first screen closes it.
+
+After the version, the menu asks for the data, which are the list, the edits and the settings:
+
+- **Temp data** begins empty, and each version has its own. If there is some from the last time, the menu asks whether to
+  keep or wipe it. All data uses the speech models of the real data, but **Temp data no persistent data** has none, as
+  for a new user.
+- **Dev data** begins empty too, but is kept. All versions share it.
 - **Real data** is in the folder whose path is in `data-folder.txt`, a file next to `app.py` that you can make. Without that
   file, it is the data folder next to `app.py` if there is one, or else `%LOCALAPPDATA%\Audiothecary` or
   `~/.config/audiothecary`. Before anything but the newest version uses it, the menu makes a back-up in it.
-- **Dev data** begins empty and is kept. All versions share it.
-- **Temp data** begins empty too, and each version has its own.
 
 Without the menu, `python app.py` uses the data folder next to `app.py`, or the one that the variable `AUDIOTHECARY_DATA`
 names. Only one app at a time can use a data folder. With a new one, the app first shows the window in
