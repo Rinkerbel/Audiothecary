@@ -152,10 +152,11 @@ class HeardBooks(QDialog):
             bottom.addWidget(button)
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
-        top.addWidget(self.about, 1)
+        top.addStretch()
         top.addWidget(self.tree.fold_button)
         layout.addLayout(top)
         layout.addWidget(self.tree, 1)
+        layout.addWidget(self.about)
         layout.addLayout(bottom)
         for row in range(len(found.books)):
             self.tree.addTopLevelItem(QTreeWidgetItem())
@@ -271,7 +272,7 @@ class HeardBooks(QDialog):
         found, books = self.found, range(len(self.found.books))
         left = sum(len(found.to_look(row)) for row in books)
         self.about.setText(" ".join(filter(None, [
-            self.said, f"{counts.chapters(left)} {'needs' if left == 1 else 'need'} a look. Double-click one to hear it in the chapter editor." if left else
+            self.said, f"{counts.chapters(left)} {'needs' if left == 1 else 'need'} a look." if left else
             "Nothing is left to look at." if found.looked else ""])))
         self.all.show_state(len(found.taken()), sum(bool(result.chapters) for result in found.results.values()))
         self.use.setEnabled(bool(found.taken()))

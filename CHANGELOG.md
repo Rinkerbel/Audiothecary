@@ -207,6 +207,7 @@
   chapter that needs a look, and **It is right** there solves it. That now also works for one that is very long or very short.
 - **Collapse all** and **Expand all** in **Check books** and in the results of several books. Alt+click or Shift+click on an
   arrow does the same for all headers like that one.
+- In **Check books** and in the results of several books, the line that sums it up is below the list, as in most windows.
 - In the results of several books, counts are words, so that they do not look like the numbers of chapters.
 - Menus with checkboxes stay open after a click, such as **What to check** and the columns of the list.
 - The window with only the chapters of a book also has the buttons for undo and redo.
