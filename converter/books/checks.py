@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 
 from converter.audio import chapter_fit
 from converter.audio.engine import SEPARATOR
-from converter.books import suggestions
+from converter.books import kept_heard, suggestions
 from converter.books.fields import as_shown
 from converter.online.lookup import volume
 
@@ -48,9 +48,9 @@ _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 class Remark:
     kind: str
     text: str
-    field: str = ""         # the field of the tag editor that it is about, or "chapters"
+    field: str = ""         # the field of the tag editor that it is about, "chapters", or "listen" for finding those
     fix: tuple = ()         # what would solve it, as (field, new value) pairs
-    asks: str = ""          # "unsure" or "lost", what of a book it is about if somebody only has to listen
+    asks: str = ""          # "unsure" or "lost", what of a book it is about if somebody only has to listen, or "stopped"
 
 
 def _clock(seconds):
@@ -117,8 +117,10 @@ def _chapters(book):
             yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters", asks="unsure")
     if book.not_heard:
         yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters", asks="lost")
+    if stopped := kept_heard.stopped(book):
+        yield Remark("chapters", str(stopped), "listen", asks="stopped")
     if len(starts) < 2:
-        if book.duration > LONG_BOOK:
+        if book.duration > LONG_BOOK and not stopped:       # which says enough
             yield Remark("chapters", f"It is {_clock(book.duration)} long and has no chapters.", "chapters")
         return
     lengths = [end - start for start, end in zip(starts, [*starts[1:], book.duration or starts[-1] + 60])]
