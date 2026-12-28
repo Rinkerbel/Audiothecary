@@ -133,7 +133,16 @@ def test_a_card_that_does_not_work(setup, monkeypatch):
     assert "works on the processor" in window.note.text()
 
 
-def test_stop(setup, monkeypatch):
+def test_skip_before_the_download(setup):
+    window = setup(listening=False)
+    assert not window.skip.isVisible()                  # Start does the same then
+    window.listen.setChecked(True)
+    window.skip.click()
+    assert window.result() and not window.shelf.folder.exists()
+
+
+@pytest.mark.parametrize("how", ["skip", "close"])
+def test_skip_during_the_download(setup, monkeypatch, how):
     def get(shelf, model, stopped, progress, card):
         while not stopped():
             time.sleep(0.005)
@@ -141,10 +150,11 @@ def test_stop(setup, monkeypatch):
     monkeypatch.setattr(speech.Shelf, "get", get)
     window = setup()
     window.go.click()
-    window.close()                                      # only stops
-    assert window.work.busy and not window.halt.isEnabled()
+    window.skip.click() if how == "skip" else window.close()
+    # The app must not open its data while something still writes there.
+    assert window.work.busy and window.isVisible() and not window.result() and not window.skip.isEnabled()
     until(lambda: not window.work.busy)
-    assert window.note.text() == "Stopped." and window.go.text().startswith("Download ")
+    assert window.result() and not window.isVisible()
 
 
 def test_a_test_that_fails_keeps_the_model(setup, monkeypatch):
@@ -159,8 +169,11 @@ def test_a_test_that_fails_keeps_the_model(setup, monkeypatch):
 
 def test_with_models_there_is_nothing_to_download(setup, folder):
     put(folder / "speech", {"ggml-small-q5_1.bin": b"model", "program None": b""})
-    window = setup()
-    assert not window.listen.isEnabled() and window.go.text() == "Start"
+    window = setup(listening=False)
+    assert window.listen.isChecked() and not window.listen.isEnabled()
+    assert window.go.text() == "Start" and not window.skip.isVisible()
+    window.go.click()
+    assert window.result()
 
 
 def test_the_sound_for_the_test(tmp_path, monkeypatch):

@@ -39,7 +39,7 @@ class FirstStart(QDialog):
         self.shelf = speech.Shelf(self.folder / "speech")
         self.work, self.looking, self.stop = Work(self), Work(self), threading.Event()
         self.card = self.model = None
-        self.stopping = self.set_up = False
+        self.skipping = self.set_up = False
         try:
             self.tools = tools or engine.find_tools()
         except engine.ConversionError:      # the main window says so
@@ -65,11 +65,11 @@ class FirstStart(QDialog):
         self.bar.hide()
         self.note.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.note.setMinimumHeight(3 * self.note.fontMetrics().lineSpacing())
-        self.go, self.halt = self._button("Start", self._go), self._button("Stop", self.reject)
+        self.go, self.skip = self._button("Start", self._go), self._button("Skip", self.reject)
         self.go.setDefault(True)
         bottom = QHBoxLayout()
         bottom.addStretch()
-        bottom.addWidget(self.halt)
+        bottom.addWidget(self.skip)
         bottom.addWidget(self.go)
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
@@ -154,13 +154,15 @@ class FirstStart(QDialog):
             self.about.setText("This is set up." if self.set_up else
                                "There is a model already, so nothing has to be downloaded." if self._has_models else
                                "The app has no download for this computer. The wiki says how to install whisper.cpp yourself.")
+        if self._has_models:
+            self.listen.setChecked(True)        # grey, because it is done
         self.listen.setEnabled(offered and not busy)
         download = offered and self.listen.isChecked()
         self.go.setText(f"Download {self._size}" if download else "Start")
         self.go.setEnabled(not busy and (not self.listen.isChecked() or not self.looking.busy))
         self.go.setVisible(not busy)
-        self.halt.setVisible(busy)
-        self.halt.setEnabled(not self.stopping)
+        self.skip.setVisible(busy or download)
+        self.skip.setEnabled(not self.skipping)
         self.bar.setVisible(busy)
         self._grow()
 
@@ -176,8 +178,8 @@ class FirstStart(QDialog):
 
     def _run(self, job, then):
         """job(stopped, tell) in the background. It always comes to an end before anything else can start, because the app must
-        not open its data while something still writes there. then(answer) follows, unless it was stopped or failed."""
-        self.stop, self.stopping = threading.Event(), False
+        not open its data while something still writes there. then(answer) follows, unless it was skipped or failed."""
+        self.stop = threading.Event()
         stopped = self.stop
 
         def work(_, tell):
@@ -187,14 +189,14 @@ class FirstStart(QDialog):
                 return []
 
         def ended(answer, problem):
-            self.stopping = False
             if problem:
                 self._tell(str(problem))
             elif answer:
                 then(answer[0])
+            if self.skipping:
+                self.accept()
             else:
-                self._tell("Stopped.")
-            self._refresh()
+                self._refresh()
         self.bar.setValue(0)
         self.work.start(work, ended)
         self._refresh()
@@ -257,10 +259,10 @@ class FirstStart(QDialog):
         self._run(job, then)
 
     def reject(self):
-        """While something goes on, this only stops that."""
+        """Starts the app without the rest. While something goes on, that has to come to its end first."""
         if not self.work.busy:
             self.accept()
             return
-        self.stopping = True
+        self.skipping = True
         self.stop.set()
         self._refresh()
