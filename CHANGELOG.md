@@ -68,6 +68,7 @@
   ([`30897da`](https://github.com/Rinkerbel/Audiothecary/commit/30897da))
 - The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
   recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
+  ([`521b772`](https://github.com/Rinkerbel/Audiothecary/commit/521b772))
 - **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
   chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
   You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
@@ -127,6 +128,7 @@
   called **BYOE, free**.
   ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
 - While it listens, there is one time left, for everything. The line about the step no longer has a second one.
+  ([`1d33af1`](https://github.com/Rinkerbel/Audiothecary/commit/1d33af1))
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
@@ -227,6 +229,9 @@
 - **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
   ([`63d4807`](https://github.com/Rinkerbel/Audiothecary/commit/63d4807))
 - When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
+- The downloaded speech program is whisper.cpp 1.9.6. Without a graphics card, or with Vulkan, the older one could stop at a
+  very short piece while it worked out when each word is said, so those words got less exact times. If you already
+  have the older program, it stays, and works as before.
 
 ## 1.7
 
