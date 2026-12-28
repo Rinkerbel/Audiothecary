@@ -31,17 +31,31 @@ computer, because that lacks some of the Opus options.
 
 Needs Python 3.10 or newer.
 
-- **Windows:** double-click `Start on Windows.bat`.
-- **Linux:** run `"./Start on Linux.sh"`. On Debian and Ubuntu, this needs the package `python3-venv`.
+- **Windows:** double-click `Start Audiothecary.bat`.
+- **Linux:** run `"./Start Audiothecary.sh"` in a terminal. On Debian, Ubuntu and Mint, this needs the package `python3-venv`.
 
-The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
-next to the app.
+The first start downloads PySide6 (the window) and mutagen (tags), about 125 MB, into a `.venv` folder next to the app.
 
-The list, the edits and the settings are in a data folder next to `app.py`. The variable
-`AUDIOTHECARY_DATA` chooses another one. Only one app at a time can use a data folder.
+Then a menu asks which version to start, with one key for each choice:
 
-With a new data folder, the app first shows the window in `converter/window/first_start.py`, but not with a folder from
-`AUDIOTHECARY_DATA`, so that nothing waits for an answer in a script.
+- **Newest**, **Branch**, **Tag** and **Pull request** are what is on GitHub. Their code goes into the folders `.newest`
+  and `.branches`, so your own work is not touched. A pull request of somebody else runs their code on your computer.
+- **Local** has your own branches. The one that is checked out runs as it is, with what is not committed yet.
+- **S** adds a shortcut with the name Audiothecary (dev) to the start menu or to this folder, or removes it.
+- **D** deletes the temp data of the versions that you tried.
+
+Then it asks for the data, which are the list, the edits and the settings:
+
+- **Real data** is in the folder whose path is in `data-folder.txt`, a file next to `app.py` that you can make. Without that
+  file, it is the data folder next to `app.py` if there is one, or else `%LOCALAPPDATA%\Audiothecary` or
+  `~/.config/audiothecary`. Before anything but the newest version uses it, the menu makes a back-up in it.
+- **Dev data** begins empty and is kept. All versions share it.
+- **Temp data** begins empty too, and each version has its own.
+
+Without the menu, `python app.py` uses the data folder next to `app.py`, or the one that the variable `AUDIOTHECARY_DATA`
+names. Only one app at a time can use a data folder. With a new one, the app first shows the window in
+`converter/window/first_start.py`, but not with a folder from `AUDIOTHECARY_DATA`, so that nothing waits for an answer in a
+script. `AUDIOTHECARY_FRESH=1` shows it there too.
 
 ## Run the tests
 
