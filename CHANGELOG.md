@@ -228,10 +228,10 @@
   ([`6cbd012`](https://github.com/Rinkerbel/Audiothecary/commit/6cbd012))
 - **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
   ([`63d4807`](https://github.com/Rinkerbel/Audiothecary/commit/63d4807))
-- When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
 - The downloaded speech program is whisper.cpp 1.9.6. Without a graphics card, or with Vulkan, the older one could stop at a
   very short piece while it worked out when each word is said, so those words got less exact times. If you already
   have the older program, it stays, and works as before.
+- When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
 
 ## 1.7
 
