@@ -207,6 +207,9 @@
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
 - Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
   done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.
+- **For running the app from the code:** `Start Audiothecary` replaces the files `Start on Windows` and `Start on Linux`. It opens
+  a menu that starts the newest version, a branch, a tag, a pull request or your own code, with your real data, data for
+  development or temporary data. It can also add a shortcut. Your list and settings stay where they are.
 
 ### 🐛 Fixes
 
