@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from converter.audio import pauses
+from converter.audio import heard_right, pauses
 from converter.audio.engine import IN_BACKGROUND, Cancelled, ConversionError, _execute, _last_lines, processors
 from converter.audio.listening import CLIP
 from converter.audio.transcript import SHORT
@@ -326,15 +326,25 @@ FORMER = [
           "v3", on_card=(0.071, 0.11))]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
+QUICK = "parakeet-tdt-0.6b-v3-q4_k"
 
 
-def recommended(card=None, memory=None):
+def recommended(card=None, memory=None, languages=()):
     """The Model that is best for most books with this Card, or without one. memory is that of the card in bytes, if it is
-    known. The language is no part of it, because the order of the models is almost the same in every one."""
-    better = next(model for model in MODELS if model.key == BETTER)
-    if card and not card.built_in and (memory is None or memory > 1.5 * (better.graphics << 20)):
-        return better
-    return next(model for model in MODELS if model.key == USUAL)
+    known. languages are those of the books, as two letters, or empty for one that nobody knows.
+
+    Without a good card it is Parakeet, because that hears better than Small in each of its languages and took about a quarter of
+    the time on the processors that were measured, one with 8 cores and one with 12."""
+    known = {model.key: model for model in MODELS}
+    if card and not card.built_in and (memory is None or memory > 1.5 * (known[BETTER].graphics << 20)):
+        return known[BETTER]
+    return known[QUICK if all(heard_right.knows(known[QUICK], language) for language in languages) else USUAL]
+
+
+def quicker(best, languages=()):
+    """The Model that hears nearly as well as the recommended one in much less time, or None."""
+    quick = next(model for model in MODELS if model.key == QUICK)
+    return quick if best.key == BETTER and all(heard_right.knows(quick, language) for language in languages) else None
 
 
 # Its checksum is the one that Scoop uses, https://github.com/ScoopInstaller/Versions (whisper.cpp-cuda).

@@ -57,6 +57,12 @@ def _paint(painter, name, color):
             painter.setBrush(color)
             painter.drawPolygon([QPointF(12 + size * math.sin(n * math.pi / 5), 12.8 - size * math.cos(n * math.pi / 5))
                                  for n in range(10) for size in ((4.2, 9.5)[n % 2 == 0],)])
+        case "half star":           # only the left half is filled
+            points = [QPointF(12 + size * math.sin(n * math.pi / 5), 12.8 - size * math.cos(n * math.pi / 5))
+                      for n in range(10) for size in ((4.2, 9.5)[n % 2 == 0],)]
+            painter.drawPolygon(points)
+            painter.setBrush(color)
+            painter.drawPolygon([points[0], *points[5:]])
         case "check":
             _line(painter, 3.5, 6, 5.5, 8, 9, 4)
             _line(painter, 3.5, 15, 5.5, 17, 9, 13)

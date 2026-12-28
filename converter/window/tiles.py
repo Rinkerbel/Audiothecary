@@ -86,8 +86,11 @@ class _Tile(QFrame):
         text.addWidget(self.name)
         text.addLayout(line)
         text.addWidget(self.bar)
-        text.addWidget(self.detail)
-        text.addWidget(self.link)
+        # Beside each other, so that the tile is as high with a link as without one.
+        below = QHBoxLayout()
+        below.addWidget(self.detail, 1, Qt.AlignTop)
+        below.addWidget(self.link, 0, Qt.AlignTop)
+        text.addLayout(below)
         text.addStretch()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 12, 8)
@@ -138,9 +141,9 @@ class Tiles(QWidget):
         return self.across - place % self.across if place == self.count - 1 else 1
 
     def keep_room(self, many, width):
-        """Every row gets the height that the highest of these lists of facts needs in it, so that nothing below moves when
-        another list is shown."""
-        rows = {}
+        """Every row gets the height that the highest of these lists of facts needs in it, and every column the width, so that
+        nothing moves when another list is shown."""
+        rows, columns = {}, {}
         for facts in many:
             self.show_facts(facts)
             for place, tile in enumerate(self.tiles[:self.count]):
@@ -149,10 +152,14 @@ class Tiles(QWidget):
                 tile.ensurePolished()
                 tile.layout().activate()    # as long as it is hidden, it would still have the height for other facts
                 height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
-                row = place // self.across
+                row, column = place // self.across, place % self.across
+                if span == 1:
+                    columns[column] = max(columns.get(column, 0), tile.minimumSizeHint().width())
                 rows[row] = max(rows.get(row, 0), height)
         for row in range(self.grid.rowCount()):
             self.grid.setRowMinimumHeight(row, rows.get(row, 0))
+        for column in range(self.columns):
+            self.grid.setColumnMinimumWidth(column, columns.get(column, 0))
 
     def show_facts(self, facts):
         while len(self.tiles) < len(facts):

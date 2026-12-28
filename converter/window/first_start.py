@@ -3,7 +3,7 @@
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLocale, Qt
 from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
 from converter.audio import engine, graphics, room, speech, speed
@@ -129,7 +129,7 @@ class FirstStart(QDialog):
         self._refresh()
 
     def _use(self, card, memory=None):
-        self.card, self.model = card, speech.recommended(card, memory)
+        self.card, self.model = card, speech.recommended(card, memory, [QLocale.system().name()[:2]])
         self._refresh()
 
     @property

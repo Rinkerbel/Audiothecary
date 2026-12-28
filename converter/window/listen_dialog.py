@@ -123,11 +123,13 @@ def chosen_card(cards, shelf):
     return next((card for card in cards if card_name(card) == saved), next(iter(best), None))
 
 
-def chosen_model(shelf, card=None, memory=None):
+def chosen_model(shelf, card=None, memory=None, languages=()):
     """The choice of the last time, and otherwise the recommended one or the best that there is. None if there is none."""
     there = {model.key: model for model in shelf.models() if shelf.model(model)}
-    usual = speech.recommended(card, memory).key
-    return next((there[key] for key in (_saved("model"), usual, *reversed(there)) if key in there), None)
+    usual = speech.recommended(card, memory, languages).key
+    # Without a good card, Small is better than the larger ones, which take very long.
+    small = () if usual == speech.BETTER else (speech.USUAL,)
+    return next((there[key] for key in (_saved("model"), usual, *small, *reversed(there)) if key in there), None)
 
 
 def saved_engine(book):
@@ -148,7 +150,7 @@ def saved_engine(book):
         return speech.Cloud(service, key, language, model, base, per_minute), f"{model} at {service.name}"
     shelf = speech.Shelf(folder)
     card = chosen_card(graphics.cards(), shelf)
-    model = chosen_model(shelf, card)
+    model = chosen_model(shelf, card, languages=[language])
     if not model or shelf.needed(model, card) or not shelf.program(card, model.program):
         return None
     return speech.on_this_computer(shelf, model, language, card), f"{model} on this computer"
@@ -438,6 +440,11 @@ class OwnEars:
              "skip it. Chapters that the book already has stay, and it does not stop at those.")
 
 
+def stars(best, quicker):
+    """[(icon, model, what it says)]"""
+    return [("star", best, "Recommended for this computer"), ("half star", quicker, "Also good, and much quicker")]
+
+
 class _Form(QGridLayout):
     """Names, fields and the buttons that belong to some of them. A field without a button goes on to the right edge. Every
     column is always as wide as its widest part, also if that is hidden, so no field changes its length with what is chosen."""
@@ -684,7 +691,7 @@ class ListenDialog(QDialog):
         for change in (self.runs_on.currentIndexChanged, self.what.currentIndexChanged, self.missing.activated):
             change.connect(self._refresh)
         self.per_minute.valueChanged.connect(self._refresh)
-        self.language.currentIndexChanged.connect(self._refresh)
+        self.language.currentIndexChanged.connect(self._other_language)
         self.words.textChanged.connect(self._refresh)
         for change in (self.key.textChanged, self.model.editTextChanged, self.address.textChanged):
             change.connect(self._refresh)
@@ -700,7 +707,16 @@ class ListenDialog(QDialog):
 
     def recommended(self):
         there = self.rooms.get(self.card)
-        return speech.recommended(self.card, there and there.total)
+        return speech.recommended(self.card, there and there.total, self.languages())
+
+    def quicker(self):
+        """The model that is also good and much quicker than the recommended one, or None."""
+        return speech.quicker(self.recommended(), self.languages())
+
+    def _other_language(self):
+        """Not every model knows it, so another one can be recommended."""
+        self._fill_local(self.local_model.currentData().key)
+        self._refresh()
 
     def _fill_local(self, chosen=""):
         """The models that are there, and the recommended one if there is none."""
@@ -710,12 +726,13 @@ class ListenDialog(QDialog):
         self.local_model.clear()
         for model in there or [best]:
             self.local_model.addItem(str(model) if there else f"{model} (not downloaded yet)", model)
-            if model == best:
-                row = self.local_model.count() - 1
-                self.local_model.setItemIcon(row, look.icon("star", look.tone(self.palette(), "odd")))
-                self.local_model.setItemData(row, "Recommended for this computer", Qt.ToolTipRole)
+            for star, one, tip in stars(best, self.quicker()):
+                if model == one:
+                    row = self.local_model.count() - 1
+                    self.local_model.setItemIcon(row, look.icon(star, look.tone(self.palette(), "odd")))
+                    self.local_model.setItemData(row, tip, Qt.ToolTipRole)
         keys = [self.local_model.itemData(n).key for n in range(self.local_model.count())]
-        usual = chosen_model(self.shelf, self.card)
+        usual = chosen_model(self.shelf, self.card, languages=self.languages())
         self.local_model.setCurrentIndex(
             next((keys.index(key) for key in (chosen, usual and usual.key) if key in keys), 0))
         self.local_model.blockSignals(False)
@@ -997,10 +1014,6 @@ class ListenDialog(QDialog):
         """[(book, whether its pauses are known, whether only its chapters are checked)] of all that Start would do."""
         return [(self.book, self.pauses is not None, bool(self.checks))]
 
-    def _to_read(self):
-        """Seconds of sound in which the pauses are not known yet."""
-        return sum(book.duration for book, known, _ in self._to_do() if not known)
-
     def _places(self):
         """How many places it listens to: the fewest and the most, about."""
         few = most = 0
@@ -1094,17 +1107,13 @@ class ListenDialog(QDialog):
 
     def _time_fact(self, model=None):
         usual, most, about = self._time(model)
-        few, places = self._places()
-        tip = (f"It listens to {few} to {places} places of {listening.CLIP} seconds."
-               + (" If chapters seem to be missing, it also searches the hours where they should be, which can take much "
-                  "longer." if self.way else "")
-               + (" Before that it reads all of the sound once to find the pauses." if self._to_read() else ""))
         if not most:
-            return Fact("waiting", "Time", about, tip=tip)
+            return Fact("waiting", "Time", about)
         low, high, chosen = speed.how_long(usual), speed.how_long(most, True), model or self.local_model.currentData()
         link = ("Test speed", self.test_speed) if self.is_local and not self._measured(chosen) and self.can_test(chosen) else ()
         return Fact("waiting", "Time", f"About {low}", f"seldom over {high}" if high != low else "", about,
-                    ((SOFT, 0, 1), (FULL, 0, usual / most)), tip, link)
+                    ((SOFT, 0, 1), (FULL, 0, usual / most)),
+                    "It keeps learning from the books that you listen to, so this gets more exact.", link)
 
     def can_test(self, model):
         """Whether the speed of a model can be measured now."""
@@ -1142,8 +1151,7 @@ class ListenDialog(QDialog):
         yield self._time_fact()
         missing = self._if_missing()
         searching = missing and Fact(
-            "search", "If chapters are missing", missing[0], missing[1], "Only for the hours where they should be",
-            tip="If it finds no chapters at all, it looks for music between them.")
+            "search", "If chapters are missing", missing[0], missing[1], "Only for the hours where they should be")
         if self.is_local:
             yield self._memory_fact(self.local_model.currentData(), self.better)
             if not self.must_install and self._needed():

@@ -991,7 +991,7 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     # Without a model, each of them gets the recommended one.
     assert "Get the model" in listener.told() and "Large v3 turbo" in listener.local_model.currentText()
     listener.runs_on.setCurrentIndex(1)
-    assert "Small" in listener.local_model.currentText()
+    assert "Parakeet" in listener.local_model.currentText()
     assert "The processor" in listener.told()
 
 
@@ -1830,7 +1830,7 @@ def test_check_in_the_editor(listener, monkeypatch):
         choose(dialog, "groq")
         dialog.key.setText("made-up")
         dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
-        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
+        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and dialog._places() == (4, 20)
         dialog.start()
         wait(lambda: not dialog.work.busy, 20)
         return dialog.result()
@@ -2034,7 +2034,7 @@ def test_models_that_are_deleted_by_hand(listener):
     small.unlink()
     listener._refresh()             # before the window knows
     listener.event(QEvent(QEvent.WindowActivate))
-    assert listener.local_model.currentText() == "Whisper Small (not downloaded yet)"
+    assert listener.local_model.currentText() == "Parakeet v3 (not downloaded yet)"
     assert "No longer in the folder: small-q5_1, mine." in listener.note.text()
     listener.look_again()
 

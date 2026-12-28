@@ -80,9 +80,17 @@
   **Check books…** has a remark about it, from which you can go on. **Mark as fixed** there drops a search that you do not
   want to finish.
   ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
+- **Learned times…** in the window **Speech models** shows what the app measured on your computer to tell how long listening
+  takes, and what it learned from the books that you listened to. You can forget one of them or all, such as after you
+  changed something in your computer.
 
 ### 🔧 Smaller changes
 
+- Without a graphics card, or with only the one in the processor, **Parakeet** is now the recommended speech model instead of
+  Small: it is several times as quick and makes fewer mistakes. For languages that it does not know, that is still Small. With a
+  good graphics card it has half a star, because it is much quicker than Large turbo and hears nearly as well.
+- **Speech models** has one line for each kind of program. If several graphics cards can do the work, you choose one below it.
+- **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size.
 - The line at the bottom of the chapters only says what happened and never takes more than one line. **Snap all to pauses**
   says there in plain words why chapters did not move, and the list no longer turns gray for a moment.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.

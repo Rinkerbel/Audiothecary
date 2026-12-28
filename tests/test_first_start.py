@@ -6,7 +6,7 @@ import wave
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QLocale, QSettings
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import graphics, pauses, room, speech, speed
@@ -98,9 +98,12 @@ def until(ready):
         time.sleep(0.005)
 
 
-@pytest.mark.parametrize("cards, name, saved", [((CARD,), "Large", "pace_vulkan_nvidia-geforce-rtx-4090_large-v3-turbo-q5_0"),
-                                                ((), "Small", "pace_small-q5_1")])
-def test_the_recommended_model(setup, cards, name, saved):
+@pytest.mark.parametrize("cards, language, name, saved", [
+    ((CARD,), "en_US", "Large", "pace_vulkan_nvidia-geforce-rtx-4090_large-v3-turbo-q5_0"),
+    ((), "nl_NL", "Parakeet", "pace_parakeet-tdt-0.6b-v3-q4_k"), ((), "ja_JP", "Small", "pace_small-q5_1")])
+def test_the_recommended_model(setup, monkeypatch, cards, language, name, saved):
+    """Parakeet does not know every language, so that of the computer counts as long as there are no books."""
+    monkeypatch.setattr(first_start.QLocale, "system", lambda: QLocale(language))
     window = setup(*cards)
     assert name in window.about.text() and window.go.text().startswith("Download ") and window.go.text()[9:] in window.about.text()
     assert not window.shelf.model(window.model)         # nothing before the click
