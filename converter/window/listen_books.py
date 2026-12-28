@@ -212,7 +212,10 @@ class ListenToBooks(ListenDialog):
         self.about.setVisible(not self.results)
         self._show_unsure()
         self.all.look()
-        self.use.setVisible(bool(self.results) and not self.work.busy)
+        choosing = bool(self.results) and not self.work.busy
+        self.table.setColumnHidden(TICK, not choosing)
+        self.all.setVisible(choosing)
+        self.use.setVisible(choosing)
         self.use.setEnabled(bool(self.taken()))
         likely = self._likely()
         self.compare_button.setText("Look at it…" if likely is None else "Look at the places…")

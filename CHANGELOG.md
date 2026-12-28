@@ -173,7 +173,8 @@
   person, you can still pass its check in the small window.
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 - While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
-  drag the line above them to divide it. The list no longer says which model a book was begun with.
+  drag the line above them to divide it. The list no longer says which model a book was begun with,
+  and only has a column with ticks once there are results to choose from.
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
 
 ### 🐛 Fixes

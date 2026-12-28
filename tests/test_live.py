@@ -338,6 +338,7 @@ def test_the_live_view_grows_with_the_window(listener, monkeypatch):  # noqa: F8
     dialog.show()
     dialog.start()
     wait(lambda: not dialog.live.isHidden())
+    assert dialog.table.isColumnHidden(0) and dialog.all.isHidden()     # nothing to choose from yet
     table, shown = dialog.table.height(), dialog.live.height()
     dialog.resize(dialog.width(), dialog.height() + 200)
     QApplication.processEvents()

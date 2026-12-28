@@ -1681,6 +1681,7 @@ def test_several_books(several):
     wait(lambda: not several.work.busy, 20)
     assert cells(several, 3) == ["4", "", "4"] and cells(several, 4)[1]
     assert "in 2 of 3 books" in several.note.text() and not several.go.isHidden()
+    assert not several.table.isColumnHidden(0) and not several.all.isHidden()
     assert [book for book, _ in several.taken()] == [several.books[0]]
     several.table.item(2, 0).setCheckState(Qt.Checked)
     assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
