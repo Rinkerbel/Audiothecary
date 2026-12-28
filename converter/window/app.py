@@ -47,7 +47,7 @@ from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
 from converter.window import check_window, cover_menu, desktop_entry, garbage, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, PathValue, Value
-from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
+from converter.window.check_dialog import LISTEN, ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
 from converter.window.covers_dialog import CoversDialog
 from converter.window.cover_menu import CoverMenu
@@ -1651,6 +1651,8 @@ class Window(QMainWindow):
         if rows:
             editor, by_book = self._editor(rows, start)
             editor.exec()
+            self.model.refresh()        # a search for chapters can be stopped or finished without an edit
+            self.look_again.start()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
             self._remember_lookup()
@@ -1781,6 +1783,9 @@ class Window(QMainWindow):
                 if id(row.book) in taken:
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
+        elif dialog:
+            self.model.refresh()        # what was stopped shows how many chapters there are so far
+            self.look_again.start()
 
     def check_books(self, only=None, more=(), said=""):
         """What may need attention before converting. Every remark opens the window where it can be solved."""
@@ -1795,7 +1800,8 @@ class Window(QMainWindow):
                 self.show_row(by_book[id(books[0])])
             else:
                 self.table.select_rows([by_book[id(book)] for book in books])
-            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters}.get(field)
+            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters,
+                     LISTEN: self.find_chapters}.get(field)
             solve() if solve else self.edit_tags(field)
         dialog.edit.connect(edit)
         dialog.fixed.connect(lambda books: self._edited([by_book[id(book)] for book in books], "Fixed by the check"))

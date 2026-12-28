@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidg
 from converter import journal
 from converter.audio import listening, speech
 from converter.audio.chapter_compare import differences, settled
-from converter.books import settings, transcripts
+from converter.books import kept_heard, settings, transcripts
 from converter.window.likely_dialog import LikelyDialog
 from converter.window.listen_dialog import ABOUT, ListenDialog
 from converter.window.snap_dialog import SnapReview, Snapped
@@ -57,7 +57,7 @@ class ListenToBooks(ListenDialog):
         self.table = QTableWidget(len(books), 5)
         self.table.setHorizontalHeaderLabels(["", "Book", "Chapters now", "Found", "Remark"])
         line_up(self.table)
-        for column, width in ((TICK, 34), (BOOK, 230), (NOW, 95), (FOUND, 70)):
+        for column, width in ((TICK, 34), (BOOK, 230), (NOW, 95), (FOUND, 90)):
             self.table.setColumnWidth(column, width)
         self.table.horizontalHeader().setSectionResizeMode(REMARK, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
@@ -71,7 +71,7 @@ class ListenToBooks(ListenDialog):
         self.all = TicksAll(self.table, TICK)
         self.all.ticked.connect(self._refresh)
         for row in range(len(books)):
-            self._fill(row)
+            self._fill_waiting(row)
         self.table.itemSelectionChanged.connect(self._refresh)
         self.table.doubleClicked.connect(lambda _: self.compare())
         self.places = []            # (row of the book, start, name, why it is not sure)
@@ -149,6 +149,11 @@ class ListenToBooks(ListenDialog):
             self.table.setItem(row, column, item)
         self.table.blockSignals(False)
 
+    def _fill_waiting(self, row, remark=""):
+        """A book without a result, of which an earlier search can have found something."""
+        stopped = kept_heard.stopped(self.books[row])
+        self._fill(row, f"{stopped.found} so far" if stopped and stopped.found else "", remark or (f"Not finished yet, with {stopped.model}." if stopped else ""))
+
     # ---- what it takes
 
     def _books(self):
@@ -160,7 +165,7 @@ class ListenToBooks(ListenDialog):
     def _to_do(self):
         """Without the books that are done, for when it goes on after a stop."""
         return [(book, self.known.get(row) is not None, bool(self.checks) and _has_chapters(book))
-                for row, book in enumerate(self.books) if row not in self.results]
+                for row, book in enumerate(self.books) if row not in self.results or row in self.stopped_in]
 
     def _chapters_of(self, book):
         return book.chapters
@@ -220,7 +225,8 @@ class ListenToBooks(ListenDialog):
         def listen(stopped):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             for row, book in to_do:
-                self.row, task.tell_heard = row, self._hearer(stopped, row)
+                self.row, task.tell_asked = row, self._planner(stopped, row)
+                task.tell_heard, task.tell_known = self._hearer(stopped, row), self._hearer(stopped, row, True)
                 def about(text, share, row=row):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:
@@ -265,7 +271,10 @@ class ListenToBooks(ListenDialog):
                 self._show_book(row, (answer[0], replace(answer[1], note=f"Stopped. {answer[1].note}"), None))
                 self.stopped_in.add(row)
                 self.table.item(row, TICK).setCheckState(Qt.Unchecked)
+                self.table.item(row, FOUND).setText(f"{len(answer[1].chapters)} so far")
                 self.table.item(row, REMARK).setText(f"Stopped halfway. {self.table.item(row, REMARK).text()}")
+            else:
+                self._fill_waiting(row)
             self._refresh()
         self.looking_back.start(job, then)
 
@@ -278,7 +287,7 @@ class ListenToBooks(ListenDialog):
                     + (str(problem) if problem else f"{len(result.chapters)} chapters"), not problem)
         self.stopped_in.discard(row)
         if problem:
-            self._fill(row, "", str(problem))
+            self._fill_waiting(row, str(problem))
             return
         self.left.pop(row, None)
         if result.chapters:

@@ -2131,3 +2131,52 @@ def test_a_long_stretch_goes_through_a_file(tmp_path, monkeypatch):
     (tmp_path / "a.wav").write_text("no sound")
     with pytest.raises(speech.ConversionError):
         speech.pauses.sound(book, 0, book.duration, TOOLS)
+
+
+def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monkeypatch, tmp_path):
+    from converter.books import kept_heard
+    from converter.window.chapter_editor import ChapterEditor
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    hear, asked, book = speech.Cloud.hear, [], listener.book
+    monkeypatch.setattr(listening, "ROUND", 4)
+
+    def slow(self, book, spots, tools, progress):
+        asked.append(spots)
+        while len(asked) == 2 and not listener.work.stopped.is_set():
+            time.sleep(0.02)
+        if len(asked) == 2:
+            raise Cancelled
+        said = hear(self, book, spots, tools, progress)
+        for spot, text in zip(spots, said):
+            self.tell_heard(spot, text)
+        return said
+    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    monkeypatch.setattr(speech.Cloud, "together", 4, raising=False)
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    assert listener.go.text() == "Start" and listener.take_over.isHidden()
+    listener.start()
+    wait(lambda: len(asked) > 1, 20)
+    listener.reject()
+    wait(lambda: not listener.looking_back.busy, 20)
+    assert listener.go.text() == "Go on with the search" and listener.take_over.isHidden()
+    found = len(listener.result_.chapters)
+    assert kept_heard.stopped(book).found == found >= 3
+    books = ListenToBooks([book, book], TOOLS)
+    assert cells(books, 3) == [f"{found} so far"] * 2 and "Not finished" in cells(books, 4)[0]
+    editor = ChapterEditor(book, TOOLS)
+    assert editor.listen_button.text().startswith("Go on") and f"{found} chapters" in editor.listen_button.toolTip()
+    again = ListenDialog(book, TOOLS)
+    choose(again, "openai")
+    again.key.setText("made-up")
+    assert f"It found {found} chapters" in again.about_stopped.text() and again.go.text() == "Go on with the search"
+    assert not again.take_over.isHidden() and "at Groq" in again.take_over.text()
+    again.take_over.setChecked(False)
+    assert again.go.text() == "Start"
+    again.take_over.setChecked(True)
+    counts, end = [], again.live.end
+    monkeypatch.setattr(again.live, "end", lambda: (again.live._show(), counts.append(len(again.live.chapters)), end()))
+    again.start()
+    wait(lambda: not again.work.busy, 20)
+    assert len(again.result_.chapters) == 4 and max(counts) == 4 and not {*asked[0]} & {spot for some in asked[2:] for spot in some}
+    assert kept_heard.stopped(book) is None
