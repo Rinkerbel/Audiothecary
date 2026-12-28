@@ -26,21 +26,15 @@ def sections(parts, width):
     return found
 
 
-def seconds_left(spent, share, shown=False):
-    """What is left of this step, going by what it took so far. None if it is too early to say, or almost done.
+def time_left(spent, share, shown=False):
+    """What is left of this step as a text, going by what it took so far. Empty if it is too early to say, or almost done.
 
     shown says whether there is a time already. If not, a step that ends soon does not get one any more.
     """
     if spent < 3 or not 0.05 <= share < 1:
-        return None
+        return ""
     left = spent * (1 - share) / share
-    return None if left < (5 if shown else 15) else left
-
-
-def time_left(spent, share, shown=False):
-    """The same as a text, for what is only drawn when there is progress."""
-    left = seconds_left(spent, share, shown)
-    return "" if left is None else f"About {durations.length(5 * round(left / 5), 60)} left."
+    return "" if left < (5 if shown else 15) else f"About {durations.length(5 * round(left / 5), 60)} left."
 
 
 class Countdown:
