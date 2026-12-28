@@ -80,8 +80,8 @@
 
 ### 🔧 Smaller changes
 
-- The line at the bottom of the chapters only says what happened, and **Snap all to pauses** says there in plain words why
-  chapters did not move.
+- The line at the bottom of the chapters only says what happened and never takes more than one line. **Snap all to pauses**
+  says there in plain words why chapters did not move, and the list no longer turns gray for a moment.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.

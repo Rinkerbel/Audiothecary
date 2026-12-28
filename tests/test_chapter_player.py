@@ -8,10 +8,10 @@ from array import array
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton
 
 from converter.audio import chapter_fit, durations, pauses, transcript
 from converter.audio.engine import Book
@@ -1648,6 +1648,71 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
 ])
 def test_what_snapping_did(numbers, text):
     assert chapter_editor.about_snap(*numbers) == text
+
+
+@pytest.mark.parametrize("seconds", [0, 1.1])
+def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, seconds):  # noqa: F811
+    editor.show()
+    snap = chapter_fit.snap
+    monkeypatch.setattr(chapter_fit, "snap", lambda *values: time.sleep(seconds) or snap(*values))
+    old, turned_gray = list(editor.chapters), []
+
+    class Watch(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.EnabledChange and not watched.isEnabled():
+                turned_gray.append(watched)
+            return False
+    watch = Watch()
+    for thing in (editor.table, editor.fit_button, editor.listen_button, editor.names_button, editor.add_button, editor.all_box):
+        thing.installEventFilter(watch)
+    editor.fit()
+    assert editor.work.busy
+    # It cannot be used meanwhile, although it looks so.
+    table = editor.table
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualRect(table.model().index(2, LOCK)).center())
+    editor.names_button.setFocus()
+    QTest.keyClick(editor.names_button, Qt.Key_Space)
+    assert not editor.locked and editor.chapters == old
+    if seconds:
+        QTest.qWait(1030)
+        assert editor.work.busy and editor.cursor().shape() == Qt.BusyCursor
+    wait(lambda: not editor.work.busy, 30)
+    assert not turned_gray and editor.fit_button.text() == chapter_editor.FIT and editor.chapters != old
+    assert editor.cursor().shape() == Qt.ArrowCursor
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualRect(table.model().index(2, LOCK)).center())
+    assert len(editor.locked) == 1
+
+
+def test_reading_a_long_book_can_be_seen_and_stopped(editor, monkeypatch):  # noqa: F811
+    def slow(book, tools, progress):
+        for part in range(1000):
+            tools.go_on()
+            time.sleep(0.02)
+            progress(part / 1000)
+    monkeypatch.setattr(pauses, "everywhere", slow)
+    editor.fit()
+    wait(lambda: editor.fit_button.text() == "Stop", 10)
+    assert not editor.table.isEnabled() and editor.reading.isVisibleTo(editor)
+    editor.fit_button.click()
+    assert editor.table.isEnabled() and "Stopped" in editor.note.text() and editor.fit_button.text() == chapter_editor.FIT
+    editor.fit()
+    QTest.mouseClick(editor.fit_button, Qt.LeftButton)          # also before it can be seen
+    assert not editor.work.busy and "Stopped" in editor.note.text()
+    editor.all_box.click()
+    editor.fit()
+    assert not editor.work.busy and editor.note.text() == "Nothing moved, because all chapters are verified."
+
+
+def test_the_line_at_the_bottom_stays_one_line(editor):  # noqa: F811
+    editor.show()
+    editor.note.setText("Short.")
+    QApplication.processEvents()
+    high = editor.note.height()
+    long = "A long text about what happened. " * 30
+    editor.note.setText(long)
+    QApplication.processEvents()
+    assert editor.note.height() == high and editor.note.text() == long and QLabel.text(editor.note).endswith("…")
+    assert "about what happened" in editor.note.toolTip()
 
 
 def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
