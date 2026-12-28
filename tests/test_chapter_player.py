@@ -2,6 +2,7 @@
 
 import math
 import subprocess
+import threading
 import time
 import wave
 from array import array
@@ -1650,11 +1651,11 @@ def test_what_snapping_did(numbers, text):
     assert chapter_editor.about_snap(*numbers) == text
 
 
-@pytest.mark.parametrize("seconds", [0, 1.1])
-def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, seconds):  # noqa: F811
+@pytest.mark.parametrize("long", [False, True])
+def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, long):  # noqa: F811
     editor.show()
-    snap = chapter_fit.snap
-    monkeypatch.setattr(chapter_fit, "snap", lambda *values: time.sleep(seconds) or snap(*values))
+    snap, go_on = chapter_fit.snap, threading.Event()
+    monkeypatch.setattr(chapter_fit, "snap", lambda *values: go_on.wait(30) and snap(*values))
     old, turned_gray = list(editor.chapters), []
 
     class Watch(QObject):
@@ -1673,9 +1674,10 @@ def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, 
     editor.names_button.setFocus()
     QTest.keyClick(editor.names_button, Qt.Key_Space)
     assert not editor.locked and editor.chapters == old
-    if seconds:
-        QTest.qWait(1030)
-        assert editor.work.busy and editor.cursor().shape() == Qt.BusyCursor
+    if long:
+        wait(lambda: editor.cursor().shape() == Qt.BusyCursor, 20)
+        assert editor.work.busy
+    go_on.set()
     wait(lambda: not editor.work.busy, 30)
     assert not turned_gray and editor.fit_button.text() == chapter_editor.FIT and editor.chapters != old
     assert editor.cursor().shape() == Qt.ArrowCursor
