@@ -151,10 +151,6 @@ class HeardBooks(QDialog):
         for button in (self.go_on_button, self.use, self.cancel):
             bottom.addWidget(button)
         layout = QVBoxLayout(self)
-        top = QHBoxLayout()
-        top.addStretch()
-        top.addWidget(self.tree.fold_button)
-        layout.addLayout(top)
         layout.addWidget(self.tree, 1)
         layout.addWidget(self.about)
         layout.addLayout(bottom)
@@ -172,6 +168,7 @@ class HeardBooks(QDialog):
         self._select(first, next(iter(found.to_look(first)), None))
         self.resize(940, 640)
         settings.keep_size(self, "heard_books")
+        self.tree.setFocus()
         self._refresh()
 
     @staticmethod

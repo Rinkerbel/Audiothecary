@@ -205,6 +205,16 @@ def test_all_books_open_and_close_at_once(heard):
     assert True not in are_open()
 
 
+def test_the_arrow_in_the_heading_is_above_those_of_the_books(heard):
+    tree, arrow = heard.tree, heard.tree.fold_button
+    row = tree.visualRect(tree.model().index(0, NAME))
+    assert arrow.geometry().right() < row.left() <= arrow.geometry().right() + 2
+    assert heard.focusWidget() is tree and tree.header().childAt(arrow.geometry().center()) is arrow
+    was_open = tree.any_open()
+    QTest.mouseClick(arrow, Qt.LeftButton)
+    assert tree.any_open() is not was_open
+
+
 def test_undo_in_the_window_with_only_chapters(heard):
     book, found = heard.found.books[1], heard.found
     review = SnapReview(book, Snapped(found.results[1].chapters, found.results[1].doubtful, set(found.results[1].right)), TOOLS, heard, "chapters found by listening", None, *found.compared[1])

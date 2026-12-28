@@ -78,21 +78,18 @@ class CheckDialog(QDialog):
         for button in (self.fix, self.choose_fixes, self.open, self.ignore, self.what):
             button.setAutoDefault(False)
             bottom.addWidget(button)
+        bottom.addWidget(self.order)
         bottom.addStretch()
         bottom.addWidget(self.close_button)
-        top = QHBoxLayout()
-        top.addStretch()
-        top.addWidget(self.list.fold_button)
-        top.addWidget(self.order)
         layout = QVBoxLayout(self)
         if said:
             layout.addWidget(QLabel(said, wordWrap=True, textFormat=Qt.PlainText))
-        layout.addLayout(top)
         layout.addWidget(self.list, 1)
         layout.addWidget(self.count)
         layout.addLayout(bottom)
         self.resize(1000, 560)
         settings.keep_size(self, "check_books")
+        self.list.setFocus()
         self.refresh()
 
     @staticmethod

@@ -703,6 +703,10 @@ class Header(QHeaderView):
     def padding(self):
         return PADDING
 
+    def room_before(self, index):
+        """What a heading has in front of its text, besides the padding."""
+        return 0
+
     def room_after(self, index):
         """What a heading has behind its text, besides the padding."""
         return 0
@@ -732,7 +736,7 @@ class Header(QHeaderView):
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
         heading(painter, rect, self.line(), draw_it, self.viewport().width())
         right, inside = self._is_right(index), rect.adjusted(
-            self.padding(), 0, -self.padding() - self.room_after(index), 0)
+            self.padding() + self.room_before(index), 0, -self.padding() - self.room_after(index), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
             painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
