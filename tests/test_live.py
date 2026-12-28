@@ -34,11 +34,15 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     now = [100.0]
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
     shown = Live()
-    assert "Not known" in str(shown.facts()[0]) and "Measuring" in str(shown.facts()[1]) and lines(shown) == []
-    shown.read(0, 3600, 6)
-    assert (named(shown, "Speed").value, named(shown, "Sound").value) == ("600 times", "1 h")
+    assert "Not known" in str(shown.facts()[0]) and lines(shown) == []
+    shown.sweep(0, 0.5)
+    shown._show()
+    assert [fact.name for fact in shown.facts()] == ["Time left", "Processor"]      # nothing about a model that does nothing yet
+    shown.plan(0, [0, 60])
+    shown._show()
+    assert "Measuring" in named(shown, "Speed").value and shown.tiles.count == 6
     now[0] += 50                    # was for something else
-    shown.new_step()
+    shown.plan(0, [0, 60, 120, 200])
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
         now[0] += 0.5
         shown.said(0, "", mark, text, 8, shown.begins_chapter(0, mark, text))
@@ -269,8 +273,10 @@ def test_what_a_site_costs(window):  # noqa: F811
     hear(shown, (100, "He went"), (300, "He went"))
     assert (named(shown, "Cost").value, named(shown, "Cost").detail) == ("$0.020", "2 requests sent")
     shown.begin(cost=lambda places: None)
+    shown.plan(0, [100])
     assert named(shown, "Cost").value == "Not known"
     shown.begin(cost=lambda places: 0)
+    shown.plan(0, [100])
     assert named(shown, "Cost").value == "Free"
     shown.end()
 

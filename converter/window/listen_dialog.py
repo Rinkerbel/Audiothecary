@@ -4,7 +4,6 @@ import math
 import re
 import sys
 import threading
-import time
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -1595,7 +1594,7 @@ class ListenDialog(QDialog):
         self.asking, self.result_ = False, None
         self.looking_back.stop()
         self.note.setText("")
-        self.stage_name, self.stage_began = "", 0
+        self.stage_name = ""
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast,
                         [book.duration for book in self._books()], self.card if self.is_local else None, self._cost())
         self.work.start(job, then)
@@ -1604,13 +1603,8 @@ class ListenDialog(QDialog):
 
     def _show_stage(self, text, share):
         if self.work.busy and not self.asking:
-            now = time.monotonic()
-            if text != self.stage_name:
-                self.stage_name, self.stage_began = text, now
-                self.live.new_step()
-            if text.endswith(READING):
-                self.live.read(self.row, share * self._books()[self.row].duration, now - self.stage_began)
-            elif text.endswith(MUSIC):
+            self.stage_name = text
+            if text.endswith((READING, MUSIC)):
                 self.live.sweep(self.row, share)
             self.bar.setValue(round(share * 1000))
             # Without a time, because that for everything is right below, and in the last step both would say the same.
