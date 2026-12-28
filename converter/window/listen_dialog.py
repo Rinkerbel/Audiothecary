@@ -26,7 +26,6 @@ from converter.window import look, widgets
 from converter.window.likely_dialog import LikelyList
 from converter.window.live import Live
 from converter.window.models_window import ModelsWindow
-from converter.window.progress import Countdown, counted, seconds_left
 from converter.window.table import clock
 from converter.window.tiles import FULL, GREY, ODD, SOFT, Fact, Tiles
 from converter.window.widgets import wrap
@@ -621,7 +620,6 @@ class ListenDialog(QDialog):
         self.heard.hide()
         self.likely = None          # the list of places that may be chapters, if no numbers were heard
         self.live = Live()
-        self.live.timer.timeout.connect(self._show_step)
         self.one_heard.connect(self._show_said)
         self.go, self.cancel = QPushButton(), QPushButton("Cancel")
         self.go.clicked.connect(self.start)
@@ -1516,7 +1514,7 @@ class ListenDialog(QDialog):
         self.asking, self.result_ = False, None
         self.looking_back.stop()
         self.note.setText("")
-        self.stage_name, self.stage_began, self.step_left = "", 0, None
+        self.stage_name, self.stage_began = "", 0
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast)
         self.work.start(job, then)
         self._show_stage("Starting", 0)
@@ -1526,25 +1524,13 @@ class ListenDialog(QDialog):
         if self.work.busy and not self.asking:
             now = time.monotonic()
             if text != self.stage_name:
-                self.stage_name, self.stage_began, self.step_left = text, now, None
+                self.stage_name, self.stage_began = text, now
                 self.live.new_step()
             if text.endswith(READING):
                 self.live.read(share * self._books()[self.row].duration, now - self.stage_began)
             self.bar.setValue(round(share * 1000))
-            left = seconds_left(now - self.stage_began, share, self.step_left is not None)
-            if left is None:
-                self.step_left = None
-            else:
-                self.step_left = self.step_left or Countdown()
-                self.step_left.tell(left, now)
-            self._show_step()
-
-    def _show_step(self):
-        """What it does, and how long that still takes. The time for everything is above it."""
-        if self.work.busy and not self.asking:
-            left = self.step_left and self.step_left.left(time.monotonic())
-            # The guess can be too short, and then it says nothing until there is another one.
-            self.note.setText(f"{self.stage_name}…" + (f"  This step: {counted(left).lower()} left." if left and left >= 1 else ""))
+            # Without a time, because that for everything is right below, and in the last step both would say the same.
+            self.note.setText(f"{text}…")
             self.note.show()
 
     def reject(self):
