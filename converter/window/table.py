@@ -10,7 +10,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QHeaderView, QLineEdit, QMenu, QStyle, QStyledItemDelegate,
+    QAbstractItemView, QApplication, QHeaderView, QLineEdit, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QTableView,
 )
 
@@ -22,7 +22,7 @@ from converter.books.sizes import size_text
 from converter.window import look, widgets
 from converter.window.frames import Turning
 from converter.window.widgets import (
-    PADDING, Header, NumberBox, column_line, line_color, paint_sheets, row_line, wrap)
+    PADDING, Header, NumberBox, StayingMenu, column_line, line_color, paint_sheets, row_line, wrap)
 
 
 def clock(seconds):
@@ -985,7 +985,7 @@ class BookTable(CellEditing, QTableView):
         self._fill_view()
 
     def column_menu(self):
-        menu = QMenu(self)
+        menu = StayingMenu(self)
         for index, column in enumerate(self.books.columns):
             action = menu.addAction(column.label)
             action.setCheckable(True)

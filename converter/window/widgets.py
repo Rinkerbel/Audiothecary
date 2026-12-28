@@ -634,6 +634,30 @@ class DirectMenu(QMenu):
             super().keyPressEvent(event)
 
 
+class StayingMenu(QMenu):
+    """Stays open after a click on a checkbox, because the next one is often wanted too."""
+    pressed = False
+
+    def _tick(self, action):
+        if action and action.isEnabled() and action.isCheckable():
+            action.trigger()
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        self.pressed = True         # the button can also be let go here after it opened the menu
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        pressed, self.pressed = self.pressed, False
+        if not (pressed and self._tick(self.actionAt(event.position().toPoint()))):
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() not in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) or not self._tick(self.activeAction()):
+            super().keyPressEvent(event)
+
+
 def open_menu(menu, point):
     """All menus open here, because tests cannot replace QMenu.exec."""
     menu.exec(point)

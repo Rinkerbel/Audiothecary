@@ -14,7 +14,7 @@ from converter.books.fields import as_listed
 from converter.window import look
 from converter.window.look import faint, halves, paint_icon, paint_lines, paint_text
 from converter.window.table import EMPTY, RED, ROW_BRUSHES, ROW_COLORS, by_date, by_number, natural, sizes
-from converter.window.widgets import PADDING, wrap
+from converter.window.widgets import PADDING, StayingMenu, wrap
 
 ARROW = 20      # pixels in front of the name of a group
 TALLEST = 1.6   # how high a cover can be, as a part of its width. Most covers of paper books are lower
@@ -214,7 +214,8 @@ class SeriesView(QAbstractScrollArea):
         self._choices(sort, GROUP_ORDERS, "order", "down")
         sort.menuAction().setEnabled(self.by != "Nothing")
         self._choices(menu.addMenu("Sort books by"), BOOK_ORDERS, "books", "books_down")
-        show = menu.addMenu("Show for each book")
+        show = StayingMenu("Show for each book", menu)
+        menu.addMenu(show)
         for column in self._offered():
             action = show.addAction(column.label.replace("&", "&&"))
             action.setCheckable(True)
