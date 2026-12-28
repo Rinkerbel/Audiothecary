@@ -1773,11 +1773,11 @@ def test_remarks_that_are_solved_by_listening(window, tmp_path):  # noqa: F811
     texts = [remark.text for _, remark in dialog.found]
     assert snap.text in texts and "Not sure about Two." in texts
     for text in (snap.text, "Not sure about Two."):
-        dialog.table.selectRow([remark.text for _, remark in dialog.found].index(text))
+        dialog.select([[remark.text for _, remark in dialog.found].index(text)])
         assert dialog.fixed_button.isEnabled()
         dialog.fixed_button.click()
         assert text not in [remark.text for _, remark in dialog.found]
     assert not book.unsure and told == [[book]] and len(book.chapters) == 3 and not dialog.hidden
     if dialog.found:
-        dialog.table.selectRow(0)
+        dialog.select([0])
         assert not dialog.fixed_button.isEnabled()          # such as a missing title

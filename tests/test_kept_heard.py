@@ -342,10 +342,10 @@ def test_check_books_says_what_is_not_finished(window, m4b, monkeypatch):  # noq
     monkeypatch.setattr(window, "find_chapters", lambda: opened.append(window._editable_rows()))
 
     def use(dialog):
-        dialog.table.selectRow([one for _, one in dialog.found].index(remark))
+        dialog.select([[one for _, one in dialog.found].index(remark)])
         assert dialog.open.text() == "Go on listening…"
         dialog.open_books()
-        dialog.table.selectRow([one for _, one in dialog.found].index(remark))
+        dialog.select([[one for _, one in dialog.found].index(remark)])
         dialog.mark_as_fixed()
         assert remark not in [one for _, one in dialog.found]
     monkeypatch.setattr(CheckDialog, "exec", use)

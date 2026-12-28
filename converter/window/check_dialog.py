@@ -1,22 +1,24 @@
 """The window with what may need attention before books are converted."""
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTreeWidgetItem, QVBoxLayout,
 )
 
 from converter.audio.engine import SEPARATOR
 from converter.books import checks, kept_heard, settings
 from converter.books.fields import as_shown, default_fields
 from converter.books.history import State
-from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
+from converter.window.folding_list import FoldingList
+from converter.window.many_books import title_of
+from converter.window.widgets import wrap
 
-
-BOOK, REMARK, FIX = range(3)
+NAME, REMARK, FIX = range(3)
+MANY = 20           # remarks. A header with more is closed at first, so that the others are not far below it
 LABELS = {field.name: field.label for field in default_fields()}
 
 ONLINE, SNAP, LISTEN = "online", "snap", "listen"       # fields of remarks that another window solves
+KINDS = {**checks.KINDS, "lookup": "Not looked up", "covers": "Cover", "snapping": "Not snapped to pauses", "files": "Files"}   # and those of others
 OTHER = {ONLINE: "Look up…", SNAP: "Snap chapters…", LISTEN: "Go on listening…"}
 
 
@@ -44,22 +46,16 @@ class CheckDialog(QDialog):
         self.order.setAccessibleName("Order")
         self.order.setCurrentIndex(settings.store.value("Check/by_kind", 0, int) if settings.store is not None else 0)
         self.order.currentIndexChanged.connect(self._reorder)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Book", "Remark", "Fix"])
-        line_up(self.table)
-        self.table.setColumnWidth(BOOK, 230)
-        self.table.setColumnWidth(FIX, 270)
-        self.table.horizontalHeader().setSectionResizeMode(REMARK, QHeaderView.Stretch)
-        self.table.verticalHeader().hide()
-        self.table.setWordWrap(False)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setItemDelegate(WholeRows(self.table))
-        for column in (BOOK, FIX):
-            self.table.setItemDelegateForColumn(column, BothEnds(self.table))
-        self.table.doubleClicked.connect(lambda _: self.open_books())
-        self.table.itemSelectionChanged.connect(self._can_do)
-        CutTips(self.table)
+        self.closed = {}            # {a header: whether the user closed or opened it}, for as long as the window is open
+        self.list = FoldingList(["", "Remark", "Fix"])
+        self.list.setAccessibleName("Remarks")
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.header().setStretchLastSection(False)
+        self.list.itemDoubleClicked.connect(self._double_clicked)
+        self.list.entered.connect(self.open_books)
+        self.list.itemSelectionChanged.connect(self._can_do)
+        self.list.itemCollapsed.connect(lambda item: self.closed.update({item.data(NAME, Qt.UserRole): True}))
+        self.list.itemExpanded.connect(lambda item: self.closed.update({item.data(NAME, Qt.UserRole): False}))
         self.count = QLabel()
         self.fix, self.choose_fixes, self.open, self.fixed_button, self.hide_them, self.what = (QPushButton(text) for text in (
             "Fix", "Select all with a fix", "Edit book…", "Mark as fixed", "Hide", "What to check"))
@@ -96,7 +92,7 @@ class CheckDialog(QDialog):
         if said:
             layout.addWidget(QLabel(said, wordWrap=True, textFormat=Qt.PlainText))
         layout.addLayout(top)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(self.list, 1)
         layout.addLayout(bottom)
         self.resize(1000, 560)
         settings.keep_size(self, "check_books")
@@ -108,37 +104,88 @@ class CheckDialog(QDialog):
         return (book.key, remark.kind, remark.text)
 
     def refresh(self):
-        row = self.table.currentRow()
+        place = next(iter(self._selected_numbers()), 0)
         order = {id(book): number for number, book in enumerate(self.books) if self.only is None or id(book) in self.only}
         everything = sorted((entry for entry in (*self.more, *checks.check(self.books, self.kinds)) if id(entry[0]) in order),
                             key=lambda entry: order[id(entry[0])])
         self.found = [(book, remark) for book, remark in everything
                       if self.entry(book, remark) not in self.hidden]
-        self.table.setRowCount(len(self.found))
         if self.order.currentIndex():
             kinds = [*dict.fromkeys(remark.kind for _, remark in self.more), *checks.KINDS]
             self.found.sort(key=lambda entry: kinds.index(entry[1].kind))
-        before = None
-        for number, (book, remark) in enumerate(self.found):
-            name = book.title or book.path.name
-            for column, text in ((BOOK, name if book is not before else ""), (REMARK, remark.text),
-                                 (FIX, self.about_fix(remark))):
-                item = QTableWidgetItem(text)
-                item.setToolTip(wrap(text))
-                self.table.setItem(number, column, item)
-            before = book
+        self._fill()
         books = len({id(book) for book, _ in self.found})
         out = len(everything) - len(self.found)
         text = (f"{len(self.found)} remark{'' if len(self.found) == 1 else 's'} about {books} of "
                 f"{len(order)} books" if self.found else "Nothing needs attention")
         self.count.setText(text + (f", {out} hidden." if out else "."))
         self.show_again.setEnabled(bool(self.hidden))
-        if self.found:
-            self.table.selectRow(min(max(row, 0), len(self.found) - 1))
+        self.select([min(place, len(self.found) - 1)] if self.found else [])
+
+    def _fill(self):
+        """A header for every book with its remarks below it, or for every kind of remark with its books."""
+        by_kind, scrolled = bool(self.order.currentIndex()), self.list.verticalScrollBar().value()
+        self.list.blockSignals(True)
+        self.list.clear()
+        self.lines = []             # that of every remark in self.found
+        # With a header for the book, its remarks have the room of its name too.
+        self.list.setColumnHidden(REMARK, not by_kind)
+        self.list.headerItem().setText(NAME, "Book" if by_kind else "Remark")
+        self.list.header().setSectionResizeMode(NAME, QHeaderView.Interactive if by_kind else QHeaderView.Stretch)
+        self.list.header().setSectionResizeMode(REMARK, QHeaderView.Stretch)
+        self.list.setColumnWidth(FIX, 270)
+        if by_kind:
+            self.list.setColumnWidth(NAME, 300)
+        groups = {}
+        for number, (book, remark) in enumerate(self.found):
+            groups.setdefault(remark.kind if by_kind else str(id(book)), []).append((number, book, remark))
+        for key, entries in groups.items():
+            header, count = QTreeWidgetItem(self.list), len(entries)
+            name = KINDS.get(key, key) if by_kind else title_of(entries[0][1])
+            header.setText(NAME, name)
+            header.setToolTip(NAME, wrap(name))
+            header.setData(NAME, Qt.UserRole, key)
+            header.setFirstColumnSpanned(True)
+            self.list.as_heading(header, NAME, f"{count} {'book' if by_kind else 'remark'}{'' if count == 1 else 's'}")
+            for number, book, remark in entries:
+                line = QTreeWidgetItem(header)
+                line.setData(NAME, Qt.UserRole, number)
+                for column, text in ((NAME, title_of(book) if by_kind else remark.text), (REMARK, remark.text), (FIX, self.about_fix(remark))):
+                    line.setText(column, text)
+                    line.setToolTip(column, wrap(text))
+                self.lines.append(line)
+            header.setExpanded(not self.closed.get(key, count > MANY))
+        self.list.blockSignals(False)
+        self.list.doItemsLayout()           # until then it cannot scroll that far
+        self.list.verticalScrollBar().setValue(scrolled)
+
+    def select(self, numbers):
+        """These of the remarks in self.found. If there is only one and its header is closed, the header is selected."""
+        lines = [self.lines[number] for number in numbers]
+        self.list.blockSignals(True)
+        self.list.clearSelection()
+        if len(lines) > 1:
+            for line in lines:
+                line.parent().setExpanded(True)
+        elif lines and not lines[0].parent().isExpanded():
+            lines = [lines[0].parent()]
+        if lines:
+            self.list.setCurrentItem(lines[0], NAME, QItemSelectionModel.NoUpdate)
+        for line in lines:
+            line.setSelected(True)
+        self.list.blockSignals(False)
         self._can_do()
 
+    def _selected_numbers(self):
+        """Places in self.found. A header stands for everything below it."""
+        numbers = set()
+        for item in self.list.selectedItems():
+            lines = [item] if item.parent() else [item.child(n) for n in range(item.childCount())]
+            numbers.update(line.data(NAME, Qt.UserRole) for line in lines)
+        return sorted(numbers)
+
     def _selected(self):
-        return [self.found[index.row()] for index in self.table.selectionModel().selectedRows()]
+        return [self.found[number] for number in self._selected_numbers()]
 
     @staticmethod
     def about_fix(remark):
@@ -165,12 +212,7 @@ class CheckDialog(QDialog):
         self.refresh()
 
     def select_fixes(self):
-        self.table.clearSelection()
-        chosen = QItemSelection()
-        for row, (_, remark) in enumerate(self.found):
-            if remark.fix:
-                chosen.select(self.table.model().index(row, BOOK), self.table.model().index(row, FIX))
-        self.table.selectionModel().select(chosen, QItemSelectionModel.Select)
+        self.select([number for number, (_, remark) in enumerate(self.found) if remark.fix])
 
     def fix_selected(self):
         if books := checks.fix(self._selected()):
@@ -209,6 +251,13 @@ class CheckDialog(QDialog):
             changed = {number for number, book in books.items() if State.of(book) != before[number]}
             self.more = [entry for entry in self.more if entry not in chosen or id(entry[0]) not in changed]
             self.refresh()
+
+    def _double_clicked(self, item):
+        # Below a kind of remark there can be hundreds of books, which nobody wants to open with a double click.
+        if self.order.currentIndex() and not item.parent():
+            item.setExpanded(not item.isExpanded())
+        else:
+            self.open_books()
 
     def hide_selected(self):
         self.hidden |= {self.entry(book, remark) for book, remark in self._selected()}

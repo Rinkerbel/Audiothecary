@@ -3,19 +3,20 @@
 import re
 from dataclasses import replace
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QDialog, QHBoxLayout, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTreeWidgetItem, QVBoxLayout
 
 from converter.audio import counts
 from converter.audio.chapter_compare import difference, differences, settled
 from converter.audio.listening import usual_words
 from converter.books import kept_heard, settings
 from converter.window import look
+from converter.window.folding_list import FoldingList
 from converter.window.likely_dialog import LikelyDialog
 from converter.window.many_books import title_of
 from converter.window.snap_dialog import SnapReview, Snapped
 from converter.window.table import clock
-from converter.window.widgets import AllBox, CutTips, LinedHeader, Ticks, wrap
+from converter.window.widgets import AllBox, wrap
 
 TICK, NAME, NOW, FOUND, REMARK = range(5)
 ROW, START = Qt.UserRole, Qt.UserRole + 1       # what a line is about: a book, and there a chapter or the ones without a remark
@@ -113,43 +114,6 @@ class Found:
         return [(self.books[row], result) for row, result in sorted(self.results.items()) if result.chapters and row in self.ticked]
 
 
-class _Lines(Ticks):
-    """Lines that are a little higher than their text, without a frame around the current cell."""
-
-    def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        size.setHeight(option.fontMetrics.height() + 10)
-        return size
-
-
-class _Tree(QTreeWidget):
-    """Looks like the library with its collapsible headers. Enter and space are for the window."""
-
-    entered, spaced = Signal(), Signal()
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            self.entered.emit()
-        elif event.key() == Qt.Key_Space:
-            self.spaced.emit()
-        else:
-            super().keyPressEvent(event)
-
-    def drawRow(self, painter, option, index):
-        palette = self.palette()
-        if not index.parent().isValid():
-            painter.fillRect(option.rect, look.faint(palette, 0.06))
-        super().drawRow(painter, option, index)
-        painter.fillRect(option.rect.left(), option.rect.bottom(), self.viewport().width(), 1, look.faint(palette, 0.1))
-
-    def drawBranches(self, painter, rect, index):
-        if self.model().hasChildren(index):
-            side = 14
-            look.paint_icon(painter, "open" if self.isExpanded(index) else "closed",
-                            QRectF(rect.right() - self.indentation() + (self.indentation() - side) / 2 + 1, rect.center().y() - side / 2 + 1, side, side),
-                            look.faint(self.palette(), 0.68))
-
-
 class HeardBooks(QDialog):
     """found has what the user made of it, also after it is closed. If goes_on is True then, the user wants the books that were not
     heard yet. said is a line about how the listening went."""
@@ -159,21 +123,15 @@ class HeardBooks(QDialog):
         self.setWindowTitle(f"Chapters heard in {len(found.books)} books")
         self.found, self.tools, self.said, self.goes_on = found, tools, said, False
         self.about = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.tree = _Tree(columnCount=5, uniformRowHeights=True, expandsOnDoubleClick=False, allColumnsShowFocus=True)
+        self.tree = FoldingList(["", "Book", "Chapters now", "Found", "Remark"])
         self.tree.setAccessibleName("What was heard")
-        self.tree.setHeader(LinedHeader(self.tree))
-        self.tree.setHeaderLabels(["", "Book", "Chapters now", "Found", "Remark"])
         self.tree.setTreePosition(NAME)
         self.tree.header().setStretchLastSection(True)
-        self.tree.header().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         for column in (NOW, FOUND):
             self.tree.headerItem().setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
         self.tree.header().setMinimumSectionSize(20)
         for column, width in ((TICK, 24), (NAME, 300), (NOW, 100), (FOUND, 80)):
             self.tree.setColumnWidth(column, width)
-        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tree.setItemDelegate(_Lines(self.tree))
-        CutTips(self.tree)
         self.all = AllBox(self.tree, TICK)
         self.all.clicked.connect(self._tick_all)
         self.look_button = self._button("Look at it…", self.look_at_selected)
@@ -253,9 +211,7 @@ class HeardBooks(QDialog):
         if not result and not remark:
             remark = "Not finished yet." if kept_heard.stopped(book) else "Not heard yet."
         self._fill(item, row, None, (title_of(book), str(len(book.chapters) or "None"), count, remark))
-        font = self.tree.font()
-        font.setBold(True)
-        item.setFont(NAME, font)
+        self.tree.as_heading(item, NAME)
         item.setForeground(REMARK, look.tone(self.palette(), "bad") if row in found.problems and not result else self.palette().text())
         item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)       # Qt gives it to every line
         if result and result.chapters:

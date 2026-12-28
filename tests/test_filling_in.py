@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QDialogButtonBox
 
 from converter.audio.engine import Book
 from converter.books import checks, fill, library, name_parser, naming, settings, side_files, suggestions
-from converter.window import app, fill_dialog, look
+from converter.window import app, check_dialog, fill_dialog, folding_list, look
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.fill_dialog import FIELDS, LABELS, FillDialog
@@ -849,7 +849,7 @@ def test_fixing_several_books_at_once(window):
     dialog.edit.connect(lambda which, field: opened.append((which, field)))
     dialog.order.setCurrentIndex(1)
     assert [remark.kind for _, remark in dialog.found] == ["cover", "missing", "missing", "missing"]
-    assert dialog.table.item(1, 2).text() == "Publisher: P Ublisher"
+    assert dialog.lines[1].text(2) == "Publisher: P Ublisher"
     dialog.select_fixes()
     assert dialog.fix.text() == "Fix (3)"
     dialog.open_books()
@@ -859,6 +859,42 @@ def test_fixing_several_books_at_once(window):
     assert changed == [books[:3]] and len(dialog.found) == 1 and not dialog.choose_fixes.isEnabled()
     window.undo()       # one step for all
     assert [book.get("PUBLISHER") for book in books[:4]] == ["", "", "", "P Ublisher"]
+
+
+def test_the_check_has_a_header_for_every_book_or_kind_of_remark(window, monkeypatch):
+    books = saga(*range(1, 8))
+    for book in books[:3]:
+        book.set("PUBLISHER", "")
+        book.has_cover = False
+    dialog = CheckDialog(books, None, (), window)
+    opened, tree = [], dialog.list
+    dialog.edit.connect(lambda which, field: opened.append((which, field)))
+    dialog.show()
+
+    def headers():
+        found = [tree.topLevelItem(n) for n in range(tree.topLevelItemCount())]
+        return [(item.text(0), item.data(0, folding_list.MORE), item.isExpanded()) for item in found]
+    assert headers() == [(book.title, "2 remarks", True) for book in books[:3]]
+    assert tree.isColumnHidden(1) and dialog.lines[0].text(0) == dialog.found[0][1].text
+    # A header stands for what is below it, and stays closed when the list is made again.
+    tree.topLevelItem(1).setExpanded(False)
+    dialog.select([2])
+    assert tree.topLevelItem(1).isSelected() and dialog._selected() == dialog.found[2:4]
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)
+    assert opened == [([books[1]], "")] and [there for _, _, there in headers()] == [True, False, True]
+    dialog.select_fixes()
+    assert dialog.fix.text() == "Fix (3)" and tree.topLevelItem(1).isExpanded()
+    # With kinds of remarks, a double click on one only opens or closes it.
+    dialog.order.setCurrentIndex(1)
+    assert headers() == [("Cover", "3 books", True), (checks.KINDS["missing"], "3 books", True)] and not tree.isColumnHidden(1)
+    dialog.select([0])
+    tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)
+    assert len(opened) == 1 and not tree.topLevelItem(0).isExpanded()
+    tree.itemDoubleClicked.emit(dialog.lines[4], 0)
+    monkeypatch.setattr(check_dialog, "MANY", 2)
+    dialog.closed.clear()
+    dialog.refresh()
+    assert not any(there for _, _, there in headers())
 
 
 def test_new_kinds_are_on_for_old_settings(window):
@@ -903,7 +939,7 @@ def test_the_check_opens_the_right_field(window, m4b, monkeypatch):
 
     def run(self):
         row = next(n for n, (_, remark) in enumerate(self.found) if remark.field == "narrator")
-        self.table.selectRow(row)
+        self.select([row])
         self.open_books()
         self.hide_selected()
     monkeypatch.setattr(CheckDialog, "exec", run)
@@ -951,7 +987,7 @@ def test_swapping_from_the_check(window, m4b, monkeypatch):
     book.set("COMMENT", "Read by R Eader")
 
     def run(self):
-        self.table.selectRow(next(n for n, (_, remark) in enumerate(self.found) if remark.kind == "swapped"))
+        self.select([next(n for n, (_, remark) in enumerate(self.found) if remark.kind == "swapped")])
         self.fix.click()
         assert not any(remark.kind == "swapped" for _, remark in self.found)
     monkeypatch.setattr(CheckDialog, "exec", run)
