@@ -7,8 +7,9 @@ from converter.audio import listening, speech
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Spot
 from converter.audio.pauses import Pause
-from converter.books import kept_heard, kept_pauses
+from converter.books import checks, kept_heard, kept_pauses
 from converter.window import listen_dialog
+from converter.window.check_dialog import CheckDialog
 from converter.window.listen_dialog import _Task
 from test_app import cell, drop, window  # noqa: F401
 from test_engine import TOOLS, cover, m4b  # noqa: F401
@@ -328,3 +329,26 @@ def test_the_list_shows_what_a_stopped_search_found(window, m4b):  # noqa: F811
     kept_heard.finished(row.book)
     window.model.refresh()
     assert cell(window, "Chapters").data() == "None"
+
+
+def test_check_books_says_what_is_not_finished(window, m4b, monkeypatch):  # noqa: F811
+    drop(window, m4b)
+    book, opened = window.rows[0].book, []
+    book.chapters, book.duration = [], 9000
+    kept_heard.begins(book, "Whisper Small", "small en")
+    kept_heard.counted(book, 12)
+    (remark,) = [remark for _, remark in checks.check([book]) if remark.kind == "chapters"]
+    assert remark.text == "The search with Whisper Small was not finished. It found 12 chapters until then."
+    monkeypatch.setattr(window, "find_chapters", lambda: opened.append(window._editable_rows()))
+
+    def use(dialog):
+        dialog.table.selectRow([one for _, one in dialog.found].index(remark))
+        assert dialog.open.text() == "Go on listening…"
+        dialog.open_books()
+        dialog.table.selectRow([one for _, one in dialog.found].index(remark))
+        dialog.mark_as_fixed()
+        assert remark not in [one for _, one in dialog.found]
+    monkeypatch.setattr(CheckDialog, "exec", use)
+    window.check_books()
+    assert opened == [[window.rows[0]]] and kept_heard.stopped(book) is None and cell(window, "Chapters").data() == "None"
+    assert any("has no chapters" in one.text for _, one in checks.check([book]))

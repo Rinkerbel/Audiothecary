@@ -67,6 +67,8 @@
 - **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
   chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
   You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
+  **Check books…** has a remark about it, from which you can go on. **Mark as fixed** there drops a search that you do not
+  want to finish.
 
 ### 🔧 Smaller changes
 

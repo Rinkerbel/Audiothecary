@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio.engine import SEPARATOR
-from converter.books import checks, settings
+from converter.books import checks, kept_heard, settings
 from converter.books.fields import as_shown, default_fields
 from converter.books.history import State
 from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
@@ -16,8 +16,8 @@ from converter.window.widgets import BothEnds, CutTips, WholeRows, line_up, wrap
 BOOK, REMARK, FIX = range(3)
 LABELS = {field.name: field.label for field in default_fields()}
 
-ONLINE, SNAP = "online", "snap"     # fields of remarks that another window solves
-OTHER = {ONLINE: "Look up…", SNAP: "Snap chapters…"}
+ONLINE, SNAP, LISTEN = "online", "snap", "listen"       # fields of remarks that another window solves
+OTHER = {ONLINE: "Look up…", SNAP: "Snap chapters…", LISTEN: "Go on listening…"}
 
 
 class CheckDialog(QDialog):
@@ -65,7 +65,8 @@ class CheckDialog(QDialog):
             "Fix", "Select all with a fix", "Edit book…", "Mark as fixed", "Hide", "What to check"))
         self.fix.setToolTip(wrap("Gives the selected books what the column Fix says. The main window can undo it."))
         self.fixed_button.setToolTip(wrap("For remarks about chapters that you listened to and that are right now. Their warning "
-                                          "signs go away too. The main window can undo that."))
+                                          "signs go away too. The main window can undo that. Also for a search for chapters that you do "
+                                          "not want to finish."))
         self.fixed_button.clicked.connect(self.mark_as_fixed)
         self.fix.clicked.connect(self.fix_selected)
         self.choose_fixes.clicked.connect(self.select_fixes)
@@ -191,6 +192,8 @@ class CheckDialog(QDialog):
                 book.unsure = {}
             elif remark.asks == "lost":
                 book.lost = "", 0
+            elif remark.asks == "stopped":
+                kept_heard.finished(book)
             if remark.asks:
                 books[id(book)] = book
         if books:
