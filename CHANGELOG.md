@@ -246,6 +246,8 @@
   than it was.
 - The window for finding chapters no longer changes its size and stays half drawn for a moment if there is nothing left to
   listen to.
+- **Clear the transcript of this book** now also clears what finding chapters by listening kept, so the next search really
+  listens again. Before, the old transcript came back. Undo brings back both.
 
 ## 1.7
 

@@ -2183,3 +2183,27 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     wait(lambda: not again.work.busy, 20)
     assert len(again.result_.chapters) == 4 and max(counts) == 4 and not {*asked[0]} & {spot for some in asked[2:] for spot in some}
     assert kept_heard.stopped(book) is None
+
+
+def test_a_cleared_transcript_is_heard_again(listener, monkeypatch, tmp_path):
+    from converter.books import kept_heard
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    monkeypatch.setattr(ListenDialog, "exec", lambda dialog: False)
+    editor, book = ChapterEditor(listener.book, TOOLS), listener.book
+    editor.heard = {"small en": {Spot(0, 0): speech.Heard.of("Chapter 1", [(0.1, 0.4, "Chapter"), (0.5, 0.6, "1")])}}
+    kept_heard.begins(book, "Whisper Small", "small en")
+    kept_heard.save(book, editor.heard)
+    editor.find_by_listening()
+    assert editor.transcript.runs
+    editor.clear_words()
+    again = {}
+    kept_heard.load(book, again)
+    assert not again and not editor.heard and kept_heard.stopped(book) is None
+    editor.find_by_listening()
+    assert not editor.transcript.runs
+    editor.go_back()
+    kept_heard.load(book, again)
+    assert editor.transcript.runs and again == editor.heard and again["small en"][Spot(0, 0)] == "Chapter 1"
+    assert kept_heard.stopped(book).model == "Whisper Small" and editor.listen_button.text().startswith("Go on")
+    editor.go_on()
+    assert not editor.transcript.runs and not editor.heard and kept_heard.stopped(book) is None
