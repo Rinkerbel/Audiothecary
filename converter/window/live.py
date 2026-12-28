@@ -47,7 +47,7 @@ class Live(QWidget):
         self.forecast, self.left, self.looked = forecast, Countdown(), None
         self.so_far_of = lambda: SoFar(words, names, language)
         self.book, self.so_far, self.waiting = None, self.so_far_of(), []
-        self.heard_in = None
+        self.heard_in, self.uncounted = None, False
         self.places = self.spoken = self.chapters = 0
         self.sound = self.busy = 0          # seconds of what was heard, and how long that took
         self.sound_read, self.reading = 0, 0
@@ -77,7 +77,11 @@ class Live(QWidget):
             self.heard_in = book
         return self.so_far.add(mark, text)
 
-    def said(self, book, name, mark, text, length, is_chapter):
+    def said(self, book, name, mark, text, length, is_chapter, before=False):
+        """before is for a piece that was heard in an earlier search. It has chapters, but says nothing about the speed."""
+        self.uncounted = True
+        if before:
+            return
         now = time.monotonic()
         self.busy, self.last = self.busy + now - self.last, now
         self.sound += length
@@ -118,6 +122,8 @@ class Live(QWidget):
     def _show(self):
         if self.waiting:
             self._write()
+        if self.uncounted:
+            self.uncounted = False
             self.chapters = self.so_far.count()
         self.tiles.show_facts(self.facts())
 

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import engine
+from converter.books import kept_heard
 from converter.books.fields import INFO, STORED_AS, as_listed, default_columns, info_column
 from converter.books.history import State
 from converter.books.sizes import size_text
@@ -136,6 +137,14 @@ def sizes(row):
 
 
 # For the columns about the file: width, text, and what to sort by if that is not the text.
+def _chapters(row):
+    """Also those of a search that was stopped, unless the book has other ones."""
+    now, stopped = len(row.book.chapters), kept_heard.stopped(row.book)
+    if stopped and stopped.found and (now < 2 or now == stopped.found):
+        return f"{stopped.found} so far"
+    return str(now or "None")
+
+
 FILE_COLUMNS = {
     "Cover": (50, lambda r: "Yes" if r.book.has_cover else "No"),
     "File name": (200, lambda r: f"{len(r.book.files)} files, {r.book.files[0].path.name} …"
@@ -152,7 +161,7 @@ FILE_COLUMNS = {
                     lambda r: r.book.sample_rate),
     "Channels": (65, lambda r: str(r.book.channels or ""), lambda r: r.book.channels),
     "Channel layout": (100, lambda r: r.book.channel_layout),
-    "Chapters": (65, lambda r: str(len(r.book.chapters) or "None"), lambda r: len(r.book.chapters)),
+    "Chapters": (65, _chapters, lambda r: len(r.book.chapters)),
     "Length": (70, lambda r: clock(r.book.duration) if r.book.duration else "",
                lambda r: r.book.duration),
     "Size": (140, sizes, lambda r: r.book.size),
@@ -317,6 +326,9 @@ class BookModel(QAbstractTableModel):
             return font
 
     def _tooltip(self, index, row, column):
+        if column.key == "chapters" and (stopped := kept_heard.stopped(row.book)):
+            now = len(row.book.chapters)
+            return f"The book has {now or 'no'} chapter{'' if now == 1 else 's'} now. {stopped}"
         if not self.is_empty(index):
             return column.key == "status" and look.status_tip(row) or as_listed(column.edits, column.text(row))
         if column.key == "title":

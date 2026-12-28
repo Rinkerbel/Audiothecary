@@ -18,8 +18,8 @@ from converter.audio.chapter_compare import SAME, Was, compare, differences, set
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
 from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
-from converter.books import kept_pauses, transcripts
-from converter.window import listen_dialog, widgets
+from converter.books import kept_heard, kept_pauses, transcripts
+from converter.window import listen_dialog, look, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.ears_bar import EarsBar
 from converter.window.likely_dialog import MissingDialog
@@ -41,6 +41,8 @@ FURTHEST = 600              # seconds in which the keys look for another pause
 WORDS_HEIGHT = "Window/height_of_transcript"
 FIT = "Snap all to pauses"
 AGAIN = "again"             # what is busy if no button is
+LISTEN = "Find by listening…"
+ABOUT_LISTENING = "Finds chapters that the reader announces, with speech recognition"
 NO_MODEL = "Choose a speech model first, in Find by listening"
 ROOM = 25                   # seconds around what is transcribed in which its pauses are needed
 PIECE = transcript.LONGEST
@@ -210,8 +212,7 @@ class ChapterEditor(QWidget):
         self.fit_button = self._button(
             FIT, self.fit, "Moves every chapter that is not locked to a pause. For when the times come from a site or "
                            "from another copy of the book, and are a little off.")
-        self.listen_button = self._button("Find by listening…", self.find_by_listening,
-                                          "Finds chapters that the reader announces, with speech recognition")
+        self.listen_button = self._button(LISTEN, self.find_by_listening, ABOUT_LISTENING)
         self.undo_button = self._button("Undo all", self.undo, "Back to the chapters that the file has")
         self.lock_button = self._button("Lock all", self.lock_all)
         side = QVBoxLayout()
@@ -563,6 +564,10 @@ class ChapterEditor(QWidget):
             button.setEnabled(not busy)
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
         self.listen_button.setEnabled(sound and not busy)
+        stopped = kept_heard.stopped(self.book)
+        self.listen_button.setText("Go on listening…" if stopped else LISTEN)
+        self.listen_button.setIcon(look.icon("attention", look.tone(self.palette(), "odd")) if stopped else QIcon())
+        self.listen_button.setToolTip(wrap(f"{stopped} It goes on from there, also with another model." if stopped else ABOUT_LISTENING))
         self.lock_button.setEnabled(some and not busy)
         every = some and self._all_locked
         self.lock_button.setText("Unlock all" if every else "Lock all")
