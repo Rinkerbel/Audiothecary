@@ -145,6 +145,7 @@ class Live(QWidget):
         self.lengths, self.cost = list(lengths), cost
         self.so_far, self.waiting = {}, []          # what was heard, for every book
         self.book, self.told = -1, None             # told is the last book whose name is in the text
+        self.uncounted, self.before = False, 0      # before is how many places were heard in an earlier search
         self.places = self.spoken = 0
         self.sound = self.busy = 0          # seconds of what was heard, and how long that took
         self.sound_read, self.reading = 0, 0
@@ -200,15 +201,20 @@ class Live(QWidget):
             self.so_far[book] = self.so_far_of()
         return self.so_far[book].add(mark, text)
 
-    def said(self, book, name, mark, text, length, is_chapter):
+    def said(self, book, name, mark, text, length, is_chapter, before=False):
+        """before is for a piece that was heard in an earlier search. It has chapters, but says nothing about the speed."""
+        self._turn_to(book)
+        if book == self.book:
+            self.bar.heard(mark, length, text, not before)
+        self.uncounted = self.uncounted or is_chapter
+        if before:
+            self.before += 1
+            return
         now = time.monotonic()
         self.busy, self.last = self.busy + now - self.last, now
         self.sound += length
         self.places += 1
         self.spoken += len(text.split())
-        self._turn_to(book)
-        if book == self.book:
-            self.bar.heard(mark, length, text)
         if book != self.told:
             self.told = book
             if name:
@@ -226,7 +232,7 @@ class Live(QWidget):
             Fact("start", "Speed", f"{quick} times" if quick else "Measuring…", "", "as quick as playing it" if quick else ""),
             self._chapters_fact(),
             Fact("narrator", "Sound", durations.length(sound, 60), "", "Read to find the pauses" if reads else
-                 f"Heard in {_count(self.places, 'place')}"),
+                 f"Heard in {_count(self.places, 'place')}" + (f", and {self.before:,} before" if self.before else "")),
             Fact("text", "Words", f"{self.spoken:,}", "",
                  f"About {self.spoken / self.busy:.0f} every second" if self.busy > 1 and self.spoken >= self.busy else "Heard until now"),
             self._cost_fact() if self.cost else self.gauge.fact()]
@@ -263,15 +269,17 @@ class Live(QWidget):
 
     def _show(self):
         if self.waiting:
-            changed = any(is_chapter for *_, is_chapter in self.waiting)
             self._write()
-            if changed and self.book in self.so_far:
-                self._find()
+        if self.uncounted:
+            self.uncounted = False
+            self._find()
         if self.timer.isActive():
             self.gauge.look()
         self.tiles.show_facts(self.facts())
 
     def _find(self):
+        if self.book not in self.so_far:
+            return
         chapters, missing = self.so_far[self.book].found()
         if self.english:
             chapters = [(start, heard_title(name)) for start, name in chapters]

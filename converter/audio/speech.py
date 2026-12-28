@@ -1229,14 +1229,24 @@ def spoken_language(said):
 
 class Remembering:
     """Asks an engine only for what it did not hear before. memory is a dict that the caller keeps. kept() is called when
-    there is more in it."""
+    there is more in it. others are the names of engines in it whose pieces are as good as its own, and known(spot, text) is
+    called once for every piece that was there already."""
 
-    def __init__(self, engine, memory, kept=lambda: None):
-        self.kept = kept
+    def __init__(self, engine, memory, kept=lambda: None, others=(), known=lambda spot, text: None):
+        self.kept, self.known, self.told = kept, known, set()
         self.engine, self.memory = engine, memory.setdefault(engine.name, {})
+        # Apart from its own, so that a new search with this engine hears everything itself.
+        self.others = {spot: text for name in others for spot, text in memory.get(name, {}).items()}
+
+    def __contains__(self, spot):
+        return spot in self.memory or spot in self.others
 
     def hear(self, book, spots, tools, progress=lambda share: None):
-        new = [spot for spot in spots if spot not in self.memory]
+        new = [spot for spot in spots if spot not in self]
+        for spot in spots:
+            if spot in self and spot not in self.told:
+                self.known(spot, self._text(spot))
+        self.told.update(spots)
         # In small portions, so that not everything is lost if it ends halfway.
         for first in range(0, len(new), self.engine.together):
             some = new[first:first + self.engine.together]
@@ -1252,4 +1262,7 @@ class Remembering:
                 raise
             self.memory.update(zip(some, said))
             self.kept()
-        return [self.memory[spot] for spot in spots]
+        return [self._text(spot) for spot in spots]
+
+    def _text(self, spot):
+        return self.memory[spot] if spot in self.memory else self.others[spot]

@@ -26,6 +26,10 @@
 
 ### ✨ New features
 
+- While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
+  it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
+  heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
+  far. Point at the bar to read what was heard there.
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
@@ -64,6 +68,9 @@
   ([`30897da`](https://github.com/Rinkerbel/Audiothecary/commit/30897da))
 - The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
   recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
+- **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
+  chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
+  You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
 
 ### 🔧 Smaller changes
 
@@ -216,6 +223,7 @@
   ([`6cbd012`](https://github.com/Rinkerbel/Audiothecary/commit/6cbd012))
 - **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
   ([`63d4807`](https://github.com/Rinkerbel/Audiothecary/commit/63d4807))
+- When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
 
 ## 1.7
 

@@ -66,15 +66,18 @@ class ScanBar(QWidget):
         self.planned, self.swept = list(marks), None
         self._go()
 
-    def heard(self, mark, length, text):
-        """The text can be empty."""
+    def heard(self, mark, length, text, now=True):
+        """The text can be empty. now is False for what was heard in an earlier search."""
         if mark in self.planned:
             self.planned.remove(mark)
         known = self.places.get(mark)
         # The same place is sometimes heard again, only its first words or longer.
         self.places[mark] = max(length, known[0] if known else 0), text or (known[1] if known else "")
-        self.swept = None
-        self._go(mark)
+        if now:
+            self.swept = None
+            self._go(mark)
+        else:
+            self.update()
 
     def _go(self, last=None):
         """To the place where it listens now, which is the first one that it has not told about."""
