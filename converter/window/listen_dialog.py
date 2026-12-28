@@ -35,6 +35,7 @@ QWIDGETSIZE_MAX = (1 << 24) - 1     # Qt has this only in C++
 FOR_LANGUAGE = 10       # pieces that decide the language of a book
 ABOUT = Qt.UserRole + 1     # what a choice in a list does, for the text below it
 ONLY_NAMES = "names"        # what it does with the chapters of a book: True is to check them
+PATIENCE = 300      # milliseconds of work before the window changes for it. What was heard before can take less in all
 OWN_TITLES = "own"          # or to look for their titles in the whole book
 WHICH_ONE = "https://github.com/Rinkerbel/Audiothecary/wiki/Finding-chapters-by-listening#which-one-to-choose"
 folder = Path("speech")     # the app says where
@@ -532,6 +533,8 @@ class ListenDialog(QDialog):
         self.half_way = None        # what shows the chapters that were found until it was stopped
         self.asking = False         # whether the work is only the list of models
         self.forecast = self.task = None    # how long the run takes, and what does it
+        self.hears = False          # whether it really reads or listens. If everything is known already, there is nothing to see
+        self.waits = QTimer(self, singleShot=True, interval=PATIENCE, timeout=self._look_busy)
         self.stage.connect(self._show_stage)
         self.settings = QWidget()
         self.what = QComboBox()
@@ -1346,7 +1349,7 @@ class ListenDialog(QDialog):
         self.form.show_row(self.where, True)
         self.form.show_row(self.more, True)
         busy, service, local = self.work.busy, self.service, self.is_local
-        listening_now = busy and not self.asking
+        listening_now = busy and not self.asking and self.hears
         if not self.on_disk and self.local_model.currentData() != self.recommended():
             self._fill_local()
         self._fill_missing()
@@ -1383,7 +1386,7 @@ class ListenDialog(QDialog):
         self._show_facts()
         self.bar.setVisible(listening_now)
         self.live.setVisible(listening_now)
-        if not listening_now:
+        if not busy or self.asking:
             self.live.end()
         self.note.setVisible(bool(self.note.text()))
         self.go.setVisible(not listening_now)
@@ -1422,6 +1425,8 @@ class ListenDialog(QDialog):
     # ---- listening
 
     def start(self):
+        if self.work.busy:          # a second click, before the button is off
+            return
         if self.by_ear:
             self._keep()
             self.accept()
@@ -1579,6 +1584,7 @@ class ListenDialog(QDialog):
 
     def _show_asked(self, row, marks):
         if self.work.busy:
+            self._begins_to_hear()
             self.live.plan(row, marks)
 
     def _show_said(self, row, mark, text, length, is_chapter, before):
@@ -1591,25 +1597,37 @@ class ListenDialog(QDialog):
         return ""
 
     def _begin(self, job, then, names=()):
-        self.asking, self.result_ = False, None
+        self.asking, self.hears, self.result_, self.stage_name = False, False, None, "Starting"
         self.looking_back.stop()
-        self.note.setText("")
-        self.stage_name = ""
+        self.bar.setValue(0)
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast,
                         [book.duration for book in self._books()], self.card if self.is_local else None, self._cost())
         self.work.start(job, then)
-        self._show_stage("Starting", 0)
-        self._refresh()
+        self.waits.start()
+
+    def _begins_to_hear(self):
+        if not self.hears:
+            self.hears = True
+            if not self.waits.isActive():
+                self._look_busy()
+
+    def _look_busy(self):
+        if self.work.busy and not self.asking:
+            self.note.setText(f"{self.stage_name}…" if self.hears else "")
+            self._refresh()
 
     def _show_stage(self, text, share):
+        """Only real work tells about its steps, and nothing that was heard before."""
         if self.work.busy and not self.asking:
+            self._begins_to_hear()
             self.stage_name = text
             if text.endswith((READING, MUSIC)):
                 self.live.sweep(self.row, share)
             self.bar.setValue(round(share * 1000))
             # Without a time, because that for everything is right below, and in the last step both would say the same.
-            self.note.setText(f"{text}…")
-            self.note.show()
+            if not self.waits.isActive():
+                self.note.setText(f"{text}…")
+                self.note.show()
 
     def reject(self):
         """The button stops the work first, and closes the window the next time."""
@@ -1631,6 +1649,7 @@ class ListenDialog(QDialog):
         if self.likely:
             self.likely.stop()
         self.live.end()
+        self.waits.stop()
         self.looking_back.stop()
         self.looking.stop()
         self.pricing.stop()

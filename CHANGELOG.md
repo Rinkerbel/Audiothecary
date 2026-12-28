@@ -172,6 +172,9 @@
 - The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
   person, you can still pass its check in the small window.
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
+- While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
+  drag the line above them to divide it. The list no longer says which model a book was begun with.
+- If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
 
 ### 🐛 Fixes
 
@@ -240,6 +243,8 @@
   ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
 - The speed of the model while it finds chapters no longer counts the time for finding the pauses, which made it look slower
   than it was.
+- The window for finding chapters no longer changes its size and stays half drawn for a moment if there is nothing left to
+  listen to.
 
 ## 1.7
 

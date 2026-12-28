@@ -934,7 +934,7 @@ def test_window(listener):
     assert "$0.0" in listener.told() and "Sent to Groq" in listener.told()
     listener.key.setText(" made-up ")
     listener.start()
-    assert listener.cancel.text() == "Stop"
+    assert listener.work.busy
     wait(lambda: not listener.work.busy, 20)
     assert listener.result() == ListenDialog.Accepted
     assert [name for _, name in listener.result_.chapters] == ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
@@ -997,8 +997,15 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
 def test_the_window_only_grows_with_text(listener):
     listener.show()
     wait(lambda: listener.minimumSize() == listener.maximumSize())
-    listener._begin(lambda stopped, _: stopped.wait(5), lambda *_: None)
-    assert listener.maximumWidth() > 5000
+
+    def job(stopped, _):
+        listener.stage.emit("Listening", 0)
+        stopped.wait(5)
+    size = listener.size()
+    listener._begin(job, lambda *_: None)
+    assert listener.size() == size and listener.live.isHidden()     # it may be done before anybody could see it
+    wait(lambda: listener.maximumWidth() > 5000)
+    assert listener.cancel.text() == "Stop" and not listener.live.isHidden()
     listener.reject()
     wait(lambda: listener.minimumSize() == listener.maximumSize())
 
@@ -2158,7 +2165,7 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     found = len(listener.result_.chapters)
     assert kept_heard.stopped(book).found == found >= 3
     books = ListenToBooks([book, book], TOOLS)
-    assert cells(books, 3) == [f"{found} so far"] * 2 and "Not finished" in cells(books, 4)[0]
+    assert cells(books, 3) == [f"{found} so far"] * 2 and cells(books, 4) == ["", ""]
     editor = ChapterEditor(book, TOOLS)
     assert editor.listen_button.text().startswith("Go on") and f"{found} chapters" in editor.listen_button.toolTip()
     again = ListenDialog(book, TOOLS)
