@@ -331,7 +331,7 @@ def test_nothing_is_shown_if_everything_was_heard_before(listener, monkeypatch):
 
 
 def test_the_live_view_grows_with_the_window(listener, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(speech.Cloud, "hear", lambda self, book, spots, tools, progress: (tools.go_on(), time.sleep(0.05)) and [""] * len(spots))
+    monkeypatch.setattr(speech.Cloud, "hear", lambda self, book, spots, tools, progress: (tools.go_on(), time.sleep(0.5)) and [""] * len(spots))
     dialog = ListenToBooks([listener.book] * 12, TOOLS)
     choose(dialog, "groq")
     dialog.key.setText("made-up")
