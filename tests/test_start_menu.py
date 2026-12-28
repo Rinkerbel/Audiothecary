@@ -31,7 +31,7 @@ def menu(tmp_path, monkeypatch):
     spec.loader.exec_module(module)
     for name in ("LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(tmp_path / "home"))
-    module.known = {"open": [], "closed": []}
+    module.known = {"open": [], "all": []}
     monkeypatch.setattr(module, "pulls_on_github", lambda root, state="open": module.known[state])
     monkeypatch.setattr(module, "install", lambda wanted: None)
     monkeypatch.setattr(module, "about_ffmpeg", lambda root, code: "")
@@ -52,6 +52,11 @@ def root(tmp_path):
     return here
 
 
+def _text(cell):
+    return "".join(text for text, *_ in [(part,) if isinstance(part, str) else part
+                                         for part in (cell if isinstance(cell, list) else [cell])])
+
+
 def _press(module, monkeypatch, keys):
     left = list(keys)
     monkeypatch.setattr(module, "key", lambda: left.pop(0))
@@ -60,19 +65,23 @@ def _press(module, monkeypatch, keys):
 
 def _pull(number, branch, commit="", merged=None, login="writer", foreign=False):
     return {"number": number, "title": f"Pull {number}", "user": {"login": login}, "merged_at": merged,
-            "head": {"ref": branch, "sha": commit, "repo": {"full_name": "other/app" if foreign else "own/app"}},
+            "state": "closed" if merged else "open", "head": {
+                "ref": branch, "sha": commit, "user": {"login": login},
+                "repo": {"full_name": "other/app" if foreign else "own/app"}},
             "base": {"repo": {"full_name": "own/app"}}}
 
 
 def test_every_value_is_at_the_same_place(menu, monkeypatch):
     rows = [("a", {"Branch": "a", "Commit": "1234567", "None": "", "Date": "now"}, "Text"),
             ("b", {"Branch": "a-longer-name-日本", "Commit": "", "None": "", "Date": ("then", menu.GOOD)}, "")]
-    above, (first, second) = menu.table(rows)
-    assert above.index("Date") == first.splitlines()[0].index("now") == second.index("then") + 2      # those two are wide
-    assert "None" not in above and first.endswith("\n     Text")
+    table = menu.Table(rows)
+    first, second = table.lines(0), table.lines(1)
+    assert table.above.index("Date") == first[0].index("now") == second[0].index("then") + 2        # those two are wide
+    assert "None" not in table.above and first[1] == "Text" and len(second) == 1
     monkeypatch.setenv("COLUMNS", "45")
-    above, (first,) = menu.table([("a", {"Branch": "b" * 60, "Commit": "1234567", "Date": "2026-12-28 21:35"}, "word " * 30)])
-    assert "…" in first and "1234567" in first and max(map(len, first.splitlines())) < 45
+    table = menu.Table([("a", {"Branch": "b" * 60, "Commit": "1234567", "Date": "2026-12-28 21:35"}, "word " * 30)])
+    first = table.lines(0, chosen=True)
+    assert "…" in first[0] and "1234567" in first[0] and {len(line) for line in first} == {45 - 6}
 
 
 def test_a_title_cannot_control_the_terminal(menu):
@@ -87,7 +96,7 @@ def test_local_says_how_a_branch_compares_to_github(menu, root, tmp_path):
     _git(root, "push", "-q", "-u", "origin", "gone")
     _git(there, "branch", "-D", "gone")
     _git(root, "checkout", "-q", "asked")
-    menu.known["closed"] = [_pull(3, "asked", _commit(root, "Asked"), "2026"), _pull(4, "alone", foreign=True)]
+    menu.known["all"] = [_pull(3, "asked", _commit(root, "Asked"), "2026"), _pull(4, "alone", foreign=True)]
     _git(root, "checkout", "-q", "work")
     _commit(root, "Ahead")
     (root / "app.py").write_text("changed", encoding="utf-8")
@@ -95,24 +104,23 @@ def test_local_says_how_a_branch_compares_to_github(menu, root, tmp_path):
     _git(root, "fetch", "-q", "--prune")
 
     rows = menu.local(root)
-    found = {version: {name: cell[0] if isinstance(cell, tuple) else cell for name, cell in cells.items()}
-             for version, cells, _ in rows}
+    found = {version: {name: _text(cell) for name, cell in cells.items()} for version, cells, _ in rows}
     assert rows[0][0] == "local work" and rows[0][2] == "Ahead"
-    names = "GitHub", "Main", "Changes", "Open in"
+    names = "GitHub", "Changes", "PR", "Ahead", "Behind", "Lines", "Merge", "Open in"
     assert {version: tuple(cells[name] for name in names) for version, cells in found.items()} == {
-        "local work": ("1 ahead", "1 behind", "1 file", "this folder"),
-        "local main": ("1 behind", "", "", ""),
-        "local gone": ("removed", "merged", "", ""),
-        "local asked": ("removed", "merged", "", ""),
-        "local alone": ("only on this PC", "merged", "", "")}
+        "local work": ("1 ahead", "1 file", "", "1", "1", "+1 -1", "conflicts", "this folder"),
+        "local main": ("1 behind", "", "", "", "", "", "", ""),
+        "local gone": ("deleted", "", "", "", "", "", "merged", ""),
+        "local asked": ("deleted", "", "#3", "", "", "", "merged", ""),
+        "local alone": ("only local", "", "", "", "", "", "merged", "")}
 
 
 def test_the_branch_that_is_checked_out_runs_where_it_is(menu, root, monkeypatch):
     (root / "app.py").write_text("changed", encoding="utf-8")
-    _press(menu, monkeypatch, "513")
+    _press(menu, monkeypatch, "511")
     code, told = menu.menu(root)
     assert code == root and "with changes" in told["AUDIOTHECARY_NEWEST"] and told["AUDIOTHECARY_FRESH"]
-    _press(menu, monkeypatch, "523")
+    _press(menu, monkeypatch, "521")
     code, told = menu.menu(root)
     assert code == root / ".branches" / "local work" / "code" and (code / "app.py").read_text(encoding="utf-8") == "First"
     assert _git(root, "branch", "--show-current") == "main"
@@ -126,14 +134,15 @@ def test_pull_requests_say_who_made_them(menu, root, tmp_path):
     menu.known["open"] = [_pull(7, "work"), _pull(8, "main", login="stranger", foreign=True)]
     rows = {version: cells for version, cells, _ in menu.pulls(root)}
     assert set(rows) == {"pull request 7", "pull request 8"}
-    assert rows["pull request 8"]["By"] == ("stranger", menu.CAREFUL)
-    assert "own copy" in rows["pull request 8"]["Branch"][0]
+    assert rows["pull request 8"]["PR"][:2] == ("#8", menu.OPEN)
+    assert rows["pull request 8"]["Author"] == ("stranger", menu.CAREFUL)
+    assert rows["pull request 8"]["Branch"][0] == "stranger:main" and rows["pull request 7"]["Branch"][0] == "work"
     menu.known["open"].pop()
     assert [version for version, *_ in menu.pulls(root)] == ["pull request 7"]
 
 
 def test_zero_goes_back_and_leaves_nothing(menu, root, monkeypatch):
-    left = _press(menu, monkeypatch, "52000")
+    left = _press(menu, monkeypatch, "52vvv0")
     assert menu.menu(root) is None and not left
     assert list((root / ".branches").iterdir()) == []
 
@@ -143,10 +152,10 @@ def test_deleting_temp_data_keeps_the_shared_models(menu, root, tmp_path, monkey
     (real / "speech").mkdir(parents=True)
     (real / "speech" / "model").write_text("large", encoding="utf-8")
     (root / menu.WHERE).write_text(str(real), encoding="utf-8")
-    _press(menu, monkeypatch, "523")
+    _press(menu, monkeypatch, "521")
     data = Path(menu.menu(root)[1]["AUDIOTHECARY_DATA"])
     assert (data / "speech" / "model").read_text(encoding="utf-8") == "large"
-    _press(menu, monkeypatch, "d1100")
+    _press(menu, monkeypatch, "d11v0")
     assert menu.menu(root) is None
     assert not data.exists() and (real / "speech" / "model").exists()
 
@@ -168,7 +177,7 @@ def test_code_without_git_can_still_start(menu, tmp_path, monkeypatch, capsys):
     root = tmp_path / "download"
     root.mkdir()
     (root / "requirements.txt").write_bytes(b"")
-    _press(menu, monkeypatch, "12")
+    _press(menu, monkeypatch, "13")
     code, told = menu.menu(root)
     assert code == root and told["AUDIOTHECARY_NOTE"] == "This is the code in this folder, with the dev data."
     assert "no other versions" in capsys.readouterr().out
@@ -181,11 +190,205 @@ def test_shortcuts_come_and_go(menu, root, tmp_path, monkeypatch):
     if sys.platform == "win32":
         monkeypatch.setattr(menu, "write_shortcut", write)
     (_, start), (_, here) = menu.shortcut_places(root)
-    _press(menu, monkeypatch, "s1200")
+    _press(menu, monkeypatch, "s12v0")
     menu.menu(root)
     assert start.is_relative_to(tmp_path / "home") and menu.is_shortcut(start) and menu.is_shortcut(here)
     assert here.stem == "Audiothecary (dev)"
     here.write_text("of somebody else", encoding="utf-8")
-    _press(menu, monkeypatch, "s1200")
+    _press(menu, monkeypatch, "s12v0")
     menu.menu(root)
     assert not start.exists() and here.read_text(encoding="utf-8") == "of somebody else"
+
+
+def test_the_last_start_can_be_repeated(menu, root, tmp_path, monkeypatch):
+    _press(menu, monkeypatch, "0")
+    assert menu.menu(root) is None and menu.last_start(root) is None
+    _press(menu, monkeypatch, "521")
+    first = menu.menu(root)
+    (Path(first[1]["AUDIOTHECARY_DATA"]) / "settings.ini").write_text("", encoding="utf-8")
+    left = _press(menu, monkeypatch, "lvl1")            # it still asks whether to keep the temp data
+    assert menu.menu(root) == first and not left
+    menu.known["open"] = [_pull(7, "work")]
+    _git(tmp_path / "there", "update-ref", "refs/pull/7/head", "main")
+    _press(menu, monkeypatch, "413")
+    assert menu.menu(root)[1]["AUDIOTHECARY_NEWEST"].startswith("pull request #7 ")
+    _git(root, "update-ref", "-d", "refs/start-menu/pulls/7")
+    _git(tmp_path / "there", "update-ref", "-d", "refs/pull/7/head")
+    _press(menu, monkeypatch, "l0")
+    assert menu.menu(root) is None                      # it is gone, and that is no reason to stop
+
+
+def test_new_commits_and_the_list_of_all(menu, root, tmp_path, monkeypatch, capsys):
+    assert menu.new_commits(root) == set()
+    _press(menu, monkeypatch, "13")
+    code, _ = menu.menu(root)
+    commits = [_commit(tmp_path / "there", f"Number {number}") for number in range(30)]
+    _git(root, "fetch", "-q")
+    assert menu.new_commits(root) == set(commits)
+    opened = []
+    monkeypatch.setattr(menu, "name_on_github", lambda root: "own/app")
+    monkeypatch.setattr(menu.webbrowser, "open", lambda address: opened.append(address) or True)
+    capsys.readouterr()
+    _press(menu, monkeypatch, ["c", menu.UP, menu.DOWN, menu.DOWN, "o", menu.END, menu.ENTER, "v", "0"])
+    menu.menu(root)
+    page = "https://github.com/own/app/commit/"
+    assert opened == [page + commits[-3], page + _git(code, "rev-parse", "HEAD")]
+    said = capsys.readouterr().out
+    assert "30 new commits" in said and "3 of 31" in said and "31 of 31" in said
+
+
+def test_whether_a_branch_can_go_into_main(menu, root, tmp_path):
+    there = tmp_path / "there"
+    _git(there, "checkout", "-q", "work")
+    (there / "more.txt").write_text("one\ntwo\n", encoding="utf-8")
+    _git(there, "add", ".")
+    _git(there, "commit", "-q", "-m", "More")
+    _git(root, "fetch", "-q")
+    [(_, cells, _)] = menu.branches(root)
+    assert [_text(cells[name]) for name in ("Ahead", "Behind", "Lines", "Merge")] == ["1", "", "+2 -0", "clean"]
+
+
+def test_links_are_only_for_what_is_on_github(menu, root, monkeypatch):
+    _git(root, "remote", "set-url", "origin", "git@github.com:own/app.git")
+    assert menu.link(root, "tree", "a/b c") == "https://github.com/own/app/tree/a/b%20c"
+    _git(root, "checkout", "-q", "-b", "alone")
+    _commit(root, "Only here")
+    rows = {version: cells for version, cells, _ in menu.local(root)}
+    assert not rows["local alone"]["Branch"][2] and len(rows["local alone"]["Commit"]) == 2
+    assert rows["local main"]["Branch"][2].endswith("/tree/main") and "/commit/" in rows["local main"]["Commit"][2]
+    monkeypatch.setattr(menu, "has_colors", lambda: True)
+    assert menu.paint("main", "", "https://a.b") == "\033]8;;https://a.b\033\\main\033]8;;\033\\"
+
+
+def test_every_way_through_a_list(menu, monkeypatch):
+    monkeypatch.setenv("LINES", "60")
+    rows = [(str(number), {"Branch": str(number)}, "Text") for number in range(20)]
+    up, down, enter = [menu.UP], [menu.DOWN], [menu.ENTER]
+    for keys, chosen in (("nn1", 18), ("nb3", 2), ("nnv", None), ("0nv", None), ("b2", 1), (enter, 0),
+                         (up + enter, 0), (down * 9 + ["2"], 10),
+                         (["n"] + up + enter, 8), ([menu.END] + down + enter, 19), ("nn32", 19), ("nnn1", 18),
+                         ([menu.RIGHT, menu.RIGHT, menu.LEFT, "3"], 11)):
+        left = _press(menu, monkeypatch, keys)
+        assert menu.pick("Many", rows) == chosen and not left
+    _press(menu, monkeypatch, enter + ["v"])
+    assert menu.pick("None", []) is None
+
+
+def test_a_page_in_the_middle_fits_in_the_window(menu, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "120")
+    screens = []
+    monkeypatch.setattr(menu, "draw", screens.append)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(menu, "has_colors", lambda: False)
+    rows = [(str(number), {"Branch": str(number)}, "Text") for number in range(300)]
+    plain = [(version, cells, "") for version, cells, _ in rows]
+    for high in range(24, 41):
+        monkeypatch.setenv("LINES", str(high))
+        for given in ({"rows": rows}, {"rows": plain, "apart": False, "numbers": False, "below": lambda place: "word " * 200}):
+            _press(menu, monkeypatch, ["n", menu.END, "b", "v"])
+            menu.pick("Many", pages=["address"] * 300, **given)
+            assert len(screens[-1]) == high
+            # The keys stay where they are on every page and in every list.
+            assert all(screen[-1] == "  V Back   B Previous   N Next   O Open on GitHub " for screen in screens)
+
+
+def test_the_highlight_keeps_the_colors_and_fits_the_theme(menu, monkeypatch):
+    monkeypatch.setattr(menu, "has_colors", lambda: True)
+    table = menu.Table([("a", {"Branch": ("main", menu.NAMES), "Merge": ("clean", menu.GOOD)}, "")])
+    assert "\033[1;36;7mmain" in table.lines(0, chosen=True)[0]
+    for answer, behind in (("]11;rgb:0c0c/0c0c/0c0c\033\\", "48;2;51;51;51"), ("]11;rgb:ff/ff/ff\x07", "48;2;214;214;214")):
+        assert menu.is_whole(answer) and not menu.is_whole(answer[:-1])
+        menu.hear_background(answer)
+        line = table.lines(0, chosen=True)[0]
+        assert f"\033[1;36;{behind}mmain" in line and f"\033[32;{behind}mclean" in line
+        assert behind not in table.lines(0)[0]
+    assert menu.is_whole("[A") and menu.is_whole("[5~") and menu.is_whole("OB") and not menu.is_whole("[5")
+
+
+def test_the_order_of_the_data(menu, root, monkeypatch, capsys):
+    """Real data is the last one, so that a wrong key does the least harm."""
+    for key, name in zip("1234", ("temp data", "temp data no persistent data", "dev data", "real data"), strict=True):
+        _press(menu, monkeypatch, ["5", "1", key, "1"])
+        told = menu.menu(root)[1]
+        assert menu.last_start(root)["data"] == name
+        assert (Path(told["AUDIOTHECARY_DATA"]) / "speech").exists() == (key != "2")
+        assert (told["AUDIOTHECARY_DATA"] == str(menu.real_data(root))) == (key == "4")
+    (root / ".branches" / menu.AGAIN).write_text('{"version": "", "data": "1", "when": "2026-12-28 23:00"}', encoding="utf-8")
+    assert menu.last_start(root) is None                # from when the data had numbers
+
+
+def test_an_answer_of_the_terminal_in_pieces_is_no_key(menu):
+    """The 1 in it would start the newest version."""
+    for cut in range(12):
+        left, waited = list("]11;rgb:0c0c/0c0c/0c0c\033\\1"), []
+
+        def more(seconds, cut=cut, left=left, waited=waited):
+            waited.append(seconds)
+            # The first sign after Escape comes within a moment, and the others can take longer.
+            return bool(left) and seconds >= (0.1 if len(waited) == 1 else 0.5 if len(waited) == cut else 0)
+        assert menu.after_escape(lambda left=left: left.pop(0), more).startswith("]11;") and left == ["1"]
+    assert menu.after_escape(lambda: "", lambda seconds: False) == ""       # only the key Escape
+    left = list("[A1")
+    assert menu.after_escape(lambda: left.pop(0), lambda seconds: bool(left)) == "[A" and left == ["1"]
+
+
+def test_temp_data_of_what_is_finished(menu, root, tmp_path, monkeypatch, capsys):
+    there = tmp_path / "there"
+    _git(there, "branch", "gone")
+    _git(there, "checkout", "-q", "-b", "going")
+    _commit(there, "Going on")
+    _git(there, "checkout", "-q", "main")
+    for name in ("gone", "going"):
+        _git(there, "update-ref", f"refs/pull/{7 if name == 'gone' else 8}/head", name)
+    menu.known["open"] = [_pull(7, "gone"), _pull(8, "going")]
+    menu.pulls(root)
+    menu.fetch(root)
+    for version in ("gone", "going", "work", "pull request 7", "pull request 8", "tag v1", "local work", "local main", ""):
+        menu.temp_data(root, version).mkdir(parents=True)
+        (menu.folder_of(root, version) / menu.MARKER).write_text(menu.MARK, encoding="utf-8")
+    _git(there, "branch", "-D", "gone")
+    menu.known["open"].pop(0)
+    look = menu.look_for_news(root)
+    look.join()
+    assert {version: state for version, (state, _) in menu.finished(root).items()} == {
+        "gone": "deleted", "work": "merged", "pull request 7": "closed", "local work": "merged"}
+    _press(menu, monkeypatch, "df1v0")
+    assert menu.menu(root) is None
+    assert "2 merged, 1 closed, 1 deleted" in capsys.readouterr().out
+    assert {version for version, _ in menu.all_temp(root)} == {"", "going", "pull request 8", "tag v1", "local main"}
+    assert not menu.folder_of(root, "gone").exists() and not menu.finished(root)
+
+
+def test_dev_data_can_be_wiped_and_copied(menu, root, monkeypatch):
+    real, dev = menu.real_data(root), root / ".branches" / menu.DEV
+    _press(menu, monkeypatch, "e2v0")
+    assert menu.menu(root) is None and not dev.exists()         # there is no real data yet
+    for name in ("settings.ini", "library.db-journal", "speech/model", "covers/one.jpg", "backup before work/settings.ini",
+                 "app.lock"):
+        (real / name).parent.mkdir(parents=True, exist_ok=True)
+        (real / name).write_text("real", encoding="utf-8")
+    with menu.closing(menu.sqlite3.connect(real / "library.db")) as base:
+        base.execute("create table books (title)")
+        base.execute("insert into books values ('One')")
+        base.commit()
+
+    def files(folder):
+        return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+    before = files(real)
+    _press(menu, monkeypatch, "e2v0")
+    menu.menu(root)
+    assert files(dev) == {"settings.ini", "library.db", "covers/one.jpg"}
+    with menu.closing(menu.sqlite3.connect(dev / "library.db")) as base:
+        assert base.execute("select title from books").fetchall() == [("One",)]
+    (dev / "settings.ini").write_text("dev", encoding="utf-8")
+    _press(menu, monkeypatch, "e2vv0")                  # 0 at the question keeps it
+    menu.menu(root)
+    assert (dev / "settings.ini").read_text(encoding="utf-8") == "dev"
+    menu.share_models(root, dev)
+    _press(menu, monkeypatch, "e21v0")
+    menu.menu(root)
+    assert (dev / "settings.ini").read_text(encoding="utf-8") == "real"
+    menu.share_models(root, dev)
+    _press(menu, monkeypatch, "e11v0")
+    menu.menu(root)
+    assert not dev.exists() and files(real) == before

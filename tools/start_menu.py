@@ -22,9 +22,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
+import threading
 import time
 import unicodedata
 import urllib.request
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import cache
@@ -42,6 +45,7 @@ NEWEST, BRANCHES = ".newest", ".branches"
 # In .branches, which has everything but the newest version. They have a space, which no branch can have in its name.
 DEV, TEMP, NEWEST_TEMP = "development data", "temporary data", "temporary data of the newest version"
 LAST = "{} was last used by.txt"
+AGAIN = "last start.json"
 REAL = "real data"
 SHORTCUT = "Audiothecary (dev)"
 SCRIPT = "Start Audiothecary.bat" if sys.platform == "win32" else "Start Audiothecary.sh"
@@ -63,10 +67,19 @@ MENU_ENTRY = "X-Audiothecary-Start-Menu=true"
 APP_ENTRY = "X-Audiothecary-Wrote-This=true"        # like in converter/window/desktop_entry.py
 PAGE = 9                    # so that one key is enough
 NAME = 28                   # the least width of the first column, so that the others are at the same place in all lists
-# Colors of the terminal.
+# Colors of the terminal. Only its own 16 and what it makes of them, so that its theme decides how they look. For the row with
+# the highlight, see highlight().
 TITLE, KEYS, GOOD, CAREFUL, BAD = "1", "1;33", "32", "33", "31"
-HEADS, NAMES, COMMITS, DATES, OTHERS, TEXTS = "90", "1;36", "38;5;141", "94", "38;5;173", "38;5;247"
+HEADS, NAMES, COMMITS, DATES, OTHERS, TEXTS = "90", "1;36", "95", "94", "36", "2"
+OPEN, DRAFT, MERGED, CLOSED = "1;32", "90", "1;35", "31"        # pull requests, as on GitHub
+REST = "Description"        # a column with this name takes the room that is left
 QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
+class GitFailed(OSError):
+    def __init__(self, said, code):
+        super().__init__(said)
+        self.code = code
 
 
 class Problem(Exception):
@@ -75,16 +88,33 @@ class Problem(Exception):
 
 # ---------------------------------------------------------------- the screens
 
-def key():
-    """The next key, without Enter."""
+UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
+PAGE_UP, PAGE_DOWN, HOME, END = "page up", "page down", "home", "end"
+ENTER = "enter"
+BACK, CLOSE = ("v", "Back"), ("0", "Close")        # V is beside B and N. It does not close, so it can be pressed often
+CHANGED = "changed"         # no key, but there is something new to show
+WINDOWS_KEYS = {"H": UP, "P": DOWN, "K": LEFT, "M": RIGHT, "I": PAGE_UP, "Q": PAGE_DOWN, "G": HOME, "O": END}
+LINUX_KEYS = {"A": UP, "B": DOWN, "D": LEFT, "C": RIGHT, "5~": PAGE_UP, "6~": PAGE_DOWN,
+              "H": HOME, "F": END, "1~": HOME, "4~": END}
+
+
+def key(news=None):
+    """The next key, without Enter. With a thread as news, it is CHANGED if that ends first."""
     if sys.platform == "win32" and sys.stdin.isatty():
         import msvcrt
+        ask_background()
+        while news and not msvcrt.kbhit():
+            if not news.is_alive():
+                return CHANGED
+            time.sleep(0.03)
         pressed = msvcrt.getwch()
         if pressed in "\0\xe0":         # such as an arrow, which gives two
-            msvcrt.getwch()
+            return WINDOWS_KEYS.get(msvcrt.getwch(), " ")
+        if pressed == "\x1b":
+            after_escape(msvcrt.getwch, lambda seconds: wait_for(msvcrt.kbhit, seconds))
             return " "
     elif sys.stdin.isatty():
-        pressed = linux_key()
+        pressed = linux_key(news)
     else:
         while (pressed := sys.stdin.read(1)) in ("\r", "\n"):
             pass
@@ -92,24 +122,79 @@ def key():
         raise KeyboardInterrupt
     if not pressed:
         raise Problem("Nothing was chosen.")
-    return pressed.casefold()
+    return ENTER if pressed in "\r\n" else pressed.casefold()
 
 
-def linux_key():
+def linux_key(news):
     import termios
     import tty
     screen = sys.stdin.fileno()
     before = termios.tcgetattr(screen)
     try:
         tty.setcbreak(screen, termios.TCSADRAIN)        # keys that were typed ahead stay, and Ctrl+C still works
+        ask_background()
+        while news and not select.select([screen], [], [], 0.03)[0]:
+            if not news.is_alive():
+                return CHANGED
         pressed = os.read(screen, 1)
         if pressed == b"\x1b" or pressed >= b"\x80":     # such as an arrow or an accent, which give several bytes
-            while select.select([screen], [], [], 0.05)[0] and os.read(screen, 1):
-                pass
-            return " "
+            rest = after_escape(lambda: os.read(screen, 1).decode(errors="replace"),
+                                lambda seconds: bool(select.select([screen], [], [], seconds)[0]))
+            return LINUX_KEYS.get(rest[1:], " ") if pressed == b"\x1b" else " "
     finally:
         termios.tcsetattr(screen, termios.TCSADRAIN, before)
     return "" if pressed == b"\x04" else pressed.decode()       # Ctrl+D, the end of the input
+
+
+def wait_for(ready, seconds):
+    end = time.monotonic() + seconds
+    while not (there := ready()) and time.monotonic() < end:
+        time.sleep(0.005)
+    return there
+
+
+def after_escape(read, more):
+    """What came after Escape or an accent: the rest of a key such as an arrow, or an answer of the terminal. It can come in
+    pieces, and none of them may count as a key, because an answer has numbers in it. read gives the next character, and
+    more(seconds) waits for one."""
+    rest = ""
+    while not (rest and is_whole(rest)) and more(1 if rest[:1] == "]" else 0.15):
+        if not (one := read()):
+            break
+        rest += one
+    hear_background(rest)
+    return rest
+
+
+def is_whole(rest):
+    """Whether this is all that comes after Escape, for a key such as an arrow or for an answer of the terminal."""
+    return rest.endswith(("\x07", "\\")) if rest[0] == "]" else rest[0] not in "[O" or len(rest) > 1 and (
+        rest[-1].isalpha() or rest[-1] == "~")
+
+
+background = {}         # "asked", and "color" once the terminal said it
+
+
+def ask_background():
+    """Asks the terminal for the color behind its text. The answer comes like a key, so nothing waits for it, and nothing goes
+    wrong with a terminal that does not know the question."""
+    if "asked" not in background and has_colors():
+        background["asked"] = True
+        print("\033]11;?\033\\", end="", flush=True)
+
+
+def hear_background(rest):
+    if found := re.match(r"\]11;rgb:([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)", rest, re.IGNORECASE):
+        background["color"] = [int(part, 16) / (16 ** len(part) - 1) for part in found.groups()]
+
+
+def highlight():
+    """The color behind the row that the arrows are at: that of the terminal, but a little lighter, or darker in a light theme.
+    So all colors on it stay readable. An empty text if the terminal did not say it."""
+    if not (color := background.get("color")):
+        return ""
+    other = 1 if sum(color) < 1.5 else 0
+    return "48;2;" + ";".join(str(round(255 * (part + (other - part) * 0.16))) for part in color)
 
 
 def forget_keys():
@@ -138,12 +223,18 @@ def has_colors():
     return bool(windows.GetConsoleMode(screen, ctypes.byref(mode)) and windows.SetConsoleMode(screen, mode.value | 4))
 
 
-def paint(text, color):
-    return f"\033[{color}m{text}\033[0m" if text and color and has_colors() else text
+def paint(text, color, link=""):
+    """With a link, a terminal that knows them opens it with Ctrl and a click. Others leave it out."""
+    if not text or not has_colors():
+        return text
+    text = f"\033[{color}m{text}\033[0m" if color else text
+    return f"\033]8;;{link}\033\\{text}\033]8;;\033\\" if link else text
 
 
 def width(text):
     """How many places it takes. Letters such as Japanese ones take two."""
+    if text.isascii():
+        return len(text)
     return sum(0 if unicodedata.combining(letter) else 2 if unicodedata.east_asian_width(letter) in "WF" else 1
                for letter in text)
 
@@ -156,57 +247,125 @@ def shortened(text, places):
     return text.rstrip() + "…"
 
 
-def table(rows):
-    """(the line above it, [text]) for rows of (version, {column: text or (text, color)}, description). The description gets a
-    line of its own, and a column that is empty in all rows is left out."""
-    if not rows:
-        return "", []
-    cells = [{name: cell if isinstance(cell, tuple) else (cell, "") for name, cell in row[1].items()} for row in rows]
-    names = [name for name in cells[0] if any(row[name][0] for row in cells)]
-    widths = [max(width(name), *(width(row[name][0]) for row in cells)) for name in names]
-    room = shutil.get_terminal_size((120, 30)).columns - 6         # after the number, and one place stays free at the end
-    # In a narrow window, the names become shorter first, and then the last columns are left out.
-    while (rest := room - sum(widths[1:]) - 2 * len(widths[1:])) < min(widths[0], 16) and len(widths) > 1:
-        names.pop()
-        widths.pop()
-    widths[0] = min(max(widths[0], NAME), rest)
+def parts_of(cell):
+    """[(text, color, link)] of a cell, which is a text, (text, color), (text, color, link) or a list of those."""
+    parts = cell if isinstance(cell, list) else [cell]
+    return [(*((part,) if isinstance(part, str) else part), "", "")[:3] for part in parts]
 
-    def line(texts):
-        texts = [(shortened(text, places), color, places) for (text, color), places in zip(texts, widths, strict=True)]
-        return "  ".join(paint(text, color) + " " * (places - width(text)) for text, color, places in texts).rstrip()
-    return line([(name, HEADS) for name in names]), [
-        line([row[name] for name in names]) + (f"\n     {paint(shortened(text, room), TEXTS)}" if text else "")
-        for row, (_, _, text) in zip(cells, rows, strict=True)]
+
+class Table:
+    """Rows of (version, {column: cell}, description), with every column at the same place. The description gets a line of its
+    own, and a column that is empty in all rows is left out. above is the line with the names of the columns."""
+
+    def __init__(self, rows, left=5, least=NAME):
+        """left is the room before a row. The first column gets at least least places."""
+        self.texts = [text for _, _, text in rows]
+        self.cells = [{name: parts_of(cell) for name, cell in cells.items()} for _, cells, _ in rows]
+        self.names, self.widths, self.above = [], [], ""
+        self.room = room = shutil.get_terminal_size((120, 30)).columns - left - 1       # one place stays free at the end
+        if not rows:
+            return
+
+        def long(parts):
+            return sum(width(text) for text, _, _ in parts)
+        longest = {name: max(long(row[name]) for row in self.cells) for name in self.cells[0]}
+        self.names = [name for name, places in longest.items() if places]
+        self.widths = [max(width(name), longest[name]) for name in self.names]
+        if self.names[-1] == REST:
+            self.widths[-1] = max(10, room - sum(self.widths[:-1]) - 2 * len(self.widths[1:]))
+        # In a narrow window, the names become shorter first, and then the last columns are left out.
+        while (rest := room - sum(self.widths[1:]) - 2 * len(self.widths[1:])) < min(self.widths[0], 16) and self.widths[1:]:
+            self.names.pop()
+            self.widths.pop()
+        self.widths[0] = min(max(self.widths[0], least), rest)
+        self.above = self._line([[(name, HEADS, "")] for name in self.names], False).rstrip()
+
+    def _line(self, row, chosen):
+        behind = highlight() if chosen else ""
+
+        def colored(text, color, link=""):
+            return paint(text, ";".join(filter(None, (color, behind))), link)
+        texts, free = [], self.room
+        for number, (parts, places) in enumerate(zip(row, self.widths, strict=True)):
+            free -= places + 2
+            for text, color, link in parts:
+                text = shortened(text, places)
+                places -= width(text)
+                # Without a color for the whole row, only the first column shows where the arrows are.
+                turned = chosen and not behind and not number
+                texts.append(colored(text, f"{color};7".lstrip(";") if turned else color, link))
+            texts.append(colored(" " * (places + 2 + min(free, 0)), ""))
+            free = max(free, 0)
+        return "".join(texts) + colored(" " * free, "")
+
+    def lines(self, place, chosen=False):
+        """Those of one row. The chosen one is as wide as the window, for the highlight."""
+        lines = [self._line([self.cells[place][name] for name in self.names], chosen)]
+        if text := shortened(self.texts[place], self.room):
+            behind = highlight() if chosen else ""
+            lines.append(paint(text + " " * (self.room - width(text) if chosen else 0), f"{TEXTS};{behind}".rstrip(";")))
+        return lines
+
+
+def draw(lines):
+    """Replaces the screen. Over the old lines if possible, because to clear it at every key would flicker."""
+    if has_colors():
+        print("\033[H" + "\n".join(line + "\033[K" for line in lines) + "\033[J", end="", flush=True)
+    else:
+        clear_screen()
+        print("\n".join(lines), end="", flush=True)
 
 
 def clear_screen():
-    if sys.stdout.isatty():
+    if has_colors():
+        print("\033[H\033[2J\033[3J", end="")
+    elif sys.stdout.isatty():
         os.system("cls" if sys.platform == "win32" else "clear")
     else:
         print("\n" + "-" * 40)
 
 
-def choose(title, choices, back="Back", said="", above="", apart=False):
-    """The key of one of the choices, which are (key, text), or None for 0. It replaces the screen before. With apart, there is
-    an empty line between the choices."""
+def controls(keys):
+    """The lines with (key, text, whether it does something now), for the bottom of the window. A key that does nothing stays
+    in its place, but gray, so that the others do not move."""
+    room, lines, free = shutil.get_terminal_size((120, 30)).columns - 1, [], 0
+    for name, text, works in keys:
+        long = 2 + width(name + text) + 2
+        if long > free:
+            lines.append("")
+            free = room
+        lines[-1] += f"  {paint(name.upper(), KEYS if works else HEADS)} {paint(text, '' if works else HEADS)} "
+        free -= long
+    return lines
+
+
+def at_the_bottom(lines, below):
+    """The lines of a screen with those below at the bottom of the window."""
+    empty = shutil.get_terminal_size((120, 30)).lines - len(lines) - len(below) if sys.stdout.isatty() else 0
+    return lines + [""] * max(1, empty) + below
+
+
+def choose(title, choices, back=BACK, said="", news=None):
+    """The key of one of the choices, which are (key, text), or None to go back. It replaces the screen before. With a thread as
+    news, it is CHANGED if that ends before a key."""
     clear_screen()
-    print(f"\n {paint(title, TITLE)}\n")
+    lines = ["", f" {paint(title, TITLE)}", ""]
     if said:
-        print(f" {paint(said, CAREFUL)}\n")
-    if above:
-        print(f"     {above}")
+        lines += [*(f" {paint(line, CAREFUL)}" for line in said.splitlines()), ""]
     letters = False
-    for place, (name, text) in enumerate(choices):
-        if name.isalpha() and not letters or apart and place and name.isdecimal():
-            print()
+    for name, text in choices:
+        if name.isalpha() and not letters:
+            lines.append("")
         letters = letters or name.isalpha()
-        print(f"  {paint(name.upper(), KEYS)}  {text}")
-    print(f"\n  {paint('0', KEYS)}  {back}\n\n Type a number: ", end="", flush=True)
-    while (pressed := key()) != "0":
+        lines.append(f"  {paint(name.upper(), KEYS)}  {text}")
+    draw(at_the_bottom([*lines, "", " Type a number"], controls([(*back, True)])))
+    while (pressed := key(news) if news else key()) != back[0]:
+        if pressed == CHANGED:
+            return CHANGED
         if pressed in [name for name, _ in choices]:
-            print(pressed.upper())
+            print()
             return pressed
-    print(0)
+    print()
     return None
 
 
@@ -220,35 +379,65 @@ def git(*args, root, limit=60):
     except subprocess.TimeoutExpired:
         raise OSError("it took too long") from None
     if done.returncode:
-        raise OSError((done.stderr.strip().splitlines() or ["git failed"])[-1])
+        raise GitFailed((done.stderr.strip().splitlines() or ["git failed"])[-1], done.returncode)
     return done.stdout
 
 
-def pick(title, rows, more=(), said=""):
-    """The place of one of the rows of a table, the key of one of the (key, text) in more, or None for 0. It can have several
-    pages."""
-    first = 0
+def pick(title, rows, more=(), said="", at=0, apart=True, numbers=True, pages=(), below=None):
+    """The place of the row that was chosen, the key of one of the (key, text) in more, or None to go back, which always goes
+    to the menu before. The arrows move the highlight, which begins at the row at. With apart, there is an empty line
+    between the rows. pages has the address of each row on GitHub, and below gives a text for the row with the highlight."""
+    clear_screen()
+    size = None
     while True:
-        above, texts = table(rows)
-        lines = 1 + max((text.count("\n") + 1 for text in texts), default=1)        # with an empty one
-        # What is around the list takes up to 12 lines, and all of it has to fit in the window.
-        page = max(3, min(PAGE, (shutil.get_terminal_size((120, 40)).lines - 12) // lines))
-        first -= first % page           # the window can have another size now
-        choices = [(str(number), text) for number, text in enumerate(texts[first:first + page], 1)]
-        if first + page < len(texts):
-            choices.append(("n", "Next page"))
-        pages = f", page {first // page + 1} of {(len(texts) - 1) // page + 1}" if len(texts) > page else ""
-        answer = choose(title + pages, [*choices, *more], said=said or ("" if texts else "There are none."), above=above,
-                        apart=True)
+        if size != (size := shutil.get_terminal_size((120, 40))):
+            table = Table(rows, *(() if numbers else (2, 0)))
+        high = apart + (2 if any(table.texts) else 1)
+        first, last, page = 0, 0, 0
+        # The controls can take two lines in a narrow window, and what is around the rows also has to fit in it.
+        for _ in range(2):
+            below_all = controls([(*BACK, True), ("b", "Previous", first > 0), ("n", "Next", last < len(rows)),
+                                  *[("o", "Open on GitHub", True)] * any(pages), *((name, text, True) for name, text in more)])
+            around = 5 - apart + len(below_all) + (1 + len(said.splitlines())) * bool(said) + (4 if below else 0)
+            page = max(3, min(PAGE if numbers else max(len(rows), 1), (size.lines - around) // high))
+            first = at - at % page
+            last = min(first + page, len(rows))
+        where = f"  {at + 1} of {len(rows)}" if len(rows) > page else ""
+        lines = ["", f" {paint(title, TITLE)}{paint(where, HEADS)}", ""]
+        if text := said or ("" if rows else "There are none."):
+            lines += [*(f" {paint(line, CAREFUL)}" for line in text.splitlines()), ""]
+        if rows:
+            lines.append(" " * (5 if numbers else 2) + table.above)
+        for place in range(first, last):
+            if apart and place > first:
+                lines.append("")
+            chosen = place == at
+            mark = ">" if chosen and not has_colors() else " "
+            top, *others = table.lines(place, chosen)
+            lines.append(f"{mark} {paint(str(place - first + 1), KEYS)}  {top}" if numbers else f"{mark} {top}")
+            lines += [" " * 5 + line for line in others]
+        if below:
+            text = textwrap.wrap(plain(below(at)), max(20, size.columns - 4)) if rows else []
+            text = [*text[:2], text[2] + "…"] if len(text) > 3 else text
+            lines += [""] + [f"  {paint(line, TEXTS)}" for line in text] + [""] * (3 - len(text))
+        draw(at_the_bottom(lines, below_all))
+        pressed = key()
         said = ""
-        if not answer:
-            if not first:
-                return None
-            first = max(0, first - page)
-        elif answer == "n":
-            first += page
-        else:
-            return first + int(answer) - 1 if answer.isdecimal() else answer
+        if pressed == BACK[0]:
+            print()
+            return None
+        if pressed in [name for name, _ in more]:
+            return pressed
+        if pressed == ENTER and rows:
+            return at
+        if numbers and pressed.isdecimal() and 0 < int(pressed) <= last - first:
+            return first + int(pressed) - 1
+        if pressed == "o" and any(pages):
+            said = open_page(pages[at])
+        at = {UP: at - 1, DOWN: at + 1, HOME: 0, END: len(rows) - 1,
+              **dict.fromkeys(("n", RIGHT, PAGE_DOWN), first + page if last < len(rows) else at),
+              **dict.fromkeys(("b", LEFT, PAGE_UP), first - page if first else at)}.get(pressed, at)
+        at = max(0, min(at, len(rows) - 1))
 
 
 # ---------------------------------------------------------------- the data folders
@@ -395,16 +584,28 @@ def last_used(data):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(max(times))) if times else ""
 
 
-def data_for(root, version):
-    """(REAL, DEV or TEMP, its folder), after the question which one, or None to go back."""
+BARE = "temp data no persistent data"       # it has to download a model, like for a new user
+DATA = "temp data", BARE, "dev data", REAL
+
+
+def data_text(name):
+    """With what sets it apart from the one above it muted."""
+    first, more = (name[:9], name[9:]) if name == BARE else (name, "")
+    return first + paint(more, TEXTS)
+
+
+def data_for(root, version, again=""):
+    """(one of DATA, REAL, DEV or TEMP, its folder), after the question which one, or None to go back. again is the one of DATA
+    if it is known already."""
     real, dev, temp, said = real_data(root), root / BRANCHES / DEV, temp_data(root, version), ""
     while True:
-        answer = choose(f"{label(version)}: data", [
-            ("1", paint("Real data", CAREFUL)), ("2", "Dev data"), ("3", "Temp data"),
-            ("4", "Temp data without speech models")], said=said)
+        choices = [(str(number), data_text(text)[:1].upper() + data_text(text)[1:]) for number, text in enumerate(DATA, 1)]
+        answer = again or choose(f"{label(version)}: data", choices, said=said)
+        back, again = bool(again), ""          # then V at the next question goes back to the first screen
         if not answer:
             return None
-        kind, data = {"1": (REAL, real), "2": (DEV, dev)}.get(answer, (TEMP, temp))
+        answer = answer if back else DATA[int(answer) - 1]
+        kind, data = {REAL: (REAL, real), "dev data": (DEV, dev)}.get(answer, (TEMP, temp))
         if in_use(data):
             said = "The app is open with this data already. Close it first, or choose other data."
             continue
@@ -413,6 +614,8 @@ def data_for(root, version):
             chosen = choose(f"{label(version)}: temp data from {when}", [("1", "Keep"), ("2", "Wipe")])
             if not chosen:
                 said = ""
+                if back:
+                    return None
                 continue
             wipe = chosen == "2"
         break
@@ -426,13 +629,13 @@ def data_for(root, version):
             if wipe:
                 clear(root, data)
             data.mkdir(parents=True, exist_ok=True)
-            if answer == "4":
+            if answer == BARE:
                 drop_link(data)
             else:
                 share_models(root, data)
     except (OSError, shutil.Error) as error:
         raise Problem(f"The {kind} could not be made ready: {error}") from None
-    return kind, data
+    return answer, kind, data
 
 
 # ---------------------------------------------------------------- the code
@@ -489,11 +692,11 @@ def code_of_other(root, version, running):
         try:
             install((place / "requirements.txt").read_text(encoding="utf-8"))
         except (OSError, subprocess.CalledProcessError) as error:
-            raise Problem(f"What {version} needs could not be installed: {error}") from None
+            raise Problem(f"What {named(version)} needs could not be installed: {error}") from None
         return place
     code = folder_of(root, version) / "code"
     if not running or not (code / ".git").exists():
-        print(f"Getting {version}...")
+        print(f"Getting {named(version)}...")
         try:
             update(root, code, ref_of(version))
         except (OSError, subprocess.CalledProcessError) as error:
@@ -525,8 +728,13 @@ def kind_of(version):
     return next((kind for kind in (TAG, PULL, LOCAL) if version.startswith(kind)), "")
 
 
+def named(version):
+    """How a version is called in a text."""
+    return version.replace(PULL, PULL + "#", 1) if kind_of(version) == PULL else version
+
+
 def label(version):
-    return version[:1].upper() + version[1:] if kind_of(version) else version or "Newest"
+    return named(version)[:1].upper() + named(version)[1:] if kind_of(version) else version or "Newest"
 
 
 def ref_of(version):
@@ -549,15 +757,41 @@ def plain(text):
     return "".join(letter if letter.isprintable() else " " for letter in text)
 
 
+@cache
+def name_on_github(root):
+    """Such as "someone/thing", or an empty text if the repository comes from somewhere else."""
+    try:
+        address = git("remote", "get-url", "origin", root=root).strip()
+    except OSError:
+        return ""
+    found = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?/?$", address)
+    return found[1] if found else ""
+
+
+def link(root, kind, name, repository=""):
+    """The address of the page on GitHub, or an empty text. kind is tree for a branch, commit, pull or releases/tag."""
+    repository = repository or name_on_github(root)
+    return f"https://github.com/{repository}/{kind}/{quote(name)}" if repository else ""
+
+
 def pulls_on_github(root, state="open"):
     """The newest pull requests, as GitHub describes them."""
+    if not (name := name_on_github(root)):
+        raise OSError("this folder does not come from there")
     try:
-        name = re.search(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$", git("remote", "get-url", "origin", root=root).strip())[1]
         address = f"https://api.github.com/repos/{name}/pulls?state={state}&per_page=100"
         with urllib.request.urlopen(address, timeout=8) as answer:
             return json.load(answer)
     except (ValueError, TypeError) as error:
         raise OSError(f"the list could not be read: {error}") from None
+
+
+def number_of(root, pull):
+    """The number of a pull request for a table, in the color that GitHub gives it."""
+    if not pull:
+        return ""
+    color = MERGED if pull["merged_at"] else CLOSED if pull["state"] == "closed" else DRAFT if pull.get("draft") else OPEN
+    return f"#{pull['number']}", color, link(root, "pull", str(pull["number"]))
 
 
 def is_foreign(pull):
@@ -566,17 +800,24 @@ def is_foreign(pull):
 
 
 def commits(root, refs, *more, order="committerdate"):
-    """[(name, commit, date and time, description)] of everything below refs, the newest first."""
+    """[(name, cell for the commit, date and time, description)] of everything below refs, the newest first."""
     said = git("for-each-ref", f"--sort=-{order}", *more,
-               f"--format=%(refname)%09%(objectname:short)%09%({order}:{WHEN})%09%(contents:subject)", refs, root=root)
+               f"--format=%(refname)%09%(objectname)%09%({order}:{WHEN})%09%(contents:subject)", refs, root=root)
     lines = [line.split("\t", 3) for line in said.splitlines()]
-    return [(ref.removeprefix(refs), commit, when, plain(subject)) for ref, commit, when, subject in lines]
+    return [(ref.removeprefix(refs), (commit[:7], COMMITS, link(root, "commit", commit)), when, plain(subject))
+            for ref, commit, when, subject in lines]
 
 
 def tags(root):
     """The rows of a table, like the three after it."""
-    return [(TAG + name, {"Tag": (name, NAMES), "Commit": (commit, COMMITS), "Date": (when, DATES)}, "")
+    return [(TAG + name, {"Tag": (name, NAMES, link(root, "releases/tag", name)), "Commit": commit, "Date": (when, DATES)}, "")
             for name, commit, when, _ in commits(root, TAGS, order="creatordate")]
+
+
+def together(work, rows):
+    """[work(row)], several at once, because git takes a moment to start and the lists ask it a lot."""
+    with ThreadPoolExecutor(8) as several:
+        return list(several.map(work, rows))
 
 
 def branches(root):
@@ -586,33 +827,43 @@ def branches(root):
         known = {pull["head"]["ref"]: pull for pull in pulls_on_github(root) if not is_foreign(pull)}
     except OSError:
         known = {}              # the list works without
-    found = []
-    for name, commit, when, subject in commits(root, REMOTE, f"--no-merged={REMOTE}main"):
+
+    def row(one):
+        name, commit, when, subject = one
         pull = known.get(name)
-        found.append((name, {"Branch": (name, NAMES), "Commit": (commit, COMMITS), "Date": (when, DATES),
-                             "Pull request": (str(pull["number"]) if pull else "", OTHERS)},
-                      plain(pull["title"]) if pull else subject))
-    return found
+        return name, {"Branch": (name, NAMES, link(root, "tree", name)), "Commit": commit, "Date": (when, DATES),
+                      "PR": number_of(root, pull), **to_main(root, REMOTE + name)}, plain(pull["title"]) if pull else subject
+    return together(row, commits(root, REMOTE, f"--no-merged={REMOTE}main"))
+
+
+def forget_closed(root, known):
+    """Only keeps the open pull requests, whose numbers are in known. GitHub has all that there ever were."""
+    for name, *_ in commits(root, PULLS):
+        if name not in known:
+            git("update-ref", "-d", PULLS + name, root=root)
 
 
 def pulls(root):
     """All open ones, with who made them, because their code runs here."""
     known = {str(pull["number"]): pull for pull in pulls_on_github(root)}
-    # Only the open ones, because GitHub keeps all that there ever were. What is no longer open goes.
-    for name, *_ in commits(root, PULLS):
-        if name not in known:
-            git("update-ref", "-d", PULLS + name, root=root)
+    forget_closed(root, known)
     if known:
         git("fetch", "--quiet", "--no-tags", "origin", *(f"+refs/pull/{name}/head:{PULLS}{name}" for name in known), root=root)
-    found = []
-    for name, commit, when, _ in commits(root, PULLS):
+
+    def row(one):
+        name, commit, when, _ = one
         pull = known[name]
-        foreign = is_foreign(pull)
-        found.append((PULL + name, {
-            "Pull request": (name, NAMES), "Commit": (commit, COMMITS), "Date": (when, DATES),
-            "By": (plain((pull["user"] or {}).get("login", "somebody")), CAREFUL if foreign else OTHERS),
-            "Branch": ("in their own copy", CAREFUL) if foreign else plain(pull["head"]["ref"])}, plain(pull["title"])))
-    return found
+        author, branch = plain((pull["user"] or {}).get("login", "somebody")), plain(pull["head"]["ref"])
+        # One from a fork has its owner in front, as on GitHub.
+        foreign, owner = is_foreign(pull), plain((pull["head"].get("user") or {}).get("login", "unknown"))
+        # Its repository can be deleted already.
+        page = link(root, "tree", pull["head"]["ref"], pull["head"]["repo"]["full_name"]) if pull["head"]["repo"] else ""
+        return PULL + name, {
+            "PR": number_of(root, pull), "Commit": commit, "Date": (when, DATES),
+            "Author": (author, CAREFUL if foreign else OTHERS),
+            "Branch": (f"{owner}:{branch}" if foreign else branch, CAREFUL if foreign else NAMES, page),
+            **to_main(root, PULLS + name), "State": ("draft" if pull.get("draft") else "", HEADS)}, plain(pull["title"])
+    return together(row, commits(root, PULLS))
 
 
 def why_no_git(root):
@@ -655,46 +906,63 @@ def distance(root, ref, other):
     return int(ahead), int(behind)
 
 
-def on_github(root, name, ref, follows, there, closed):
+def on_github(root, name, ref, follows, there, asked):
     """How a local branch compares to the one on GitHub, for the table. follows is the one that git compares it to."""
     if not follows.startswith("refs/remotes/") or follows == REMOTE + "main" and name != "main":
         follows = REMOTE + name         # one that was only made from main follows main, but it is not main
         if follows not in there:
-            if closed is None:
+            if asked is None:
                 return "not there", CAREFUL         # nobody can say whether it ever was
-            return ("removed", BAD) if name in closed else ("only on this PC", CAREFUL)
+            return ("deleted", BAD) if name in asked else ("only local", CAREFUL)
     if follows not in there:
-        return "removed", BAD
+        return "deleted", BAD
     ahead, behind = distance(root, ref, follows)
-    texts = [f"{behind} behind"] * bool(behind) + [f"{ahead} ahead"] * bool(ahead)
-    return (", ".join(texts), CAREFUL) if texts else ("up to date", GOOD)
+    texts = [(f"{ahead} ahead", GOOD)] * bool(ahead) + [(f"{behind} behind", CAREFUL)] * bool(behind)
+    return ([texts[0], ", ", texts[1]] if len(texts) > 1 else texts) or ("up to date", GOOD)
 
 
-def to_main(root, name, ref, closed):
-    """How a local branch compares to main on GitHub, for the table."""
-    if name == "main":
-        return ""
+NOT_COMPARED = {"Ahead": "", "Behind": "", "Lines": "", "Merge": ""}
+
+
+def to_main(root, ref, pull=None):
+    """The columns of a table that compare something to main on GitHub, as its page with the branches does. pull is
+    its newest pull request."""
     ahead, behind = distance(root, ref, REMOTE + "main")
-    pull = (closed or {}).get(name)
     # Main can have the same work as other commits, and then only the pull request knows.
     if not ahead or pull and pull["merged_at"] and pull["head"]["sha"] == git("rev-parse", ref, root=root).strip():
-        return "merged", GOOD
-    return (f"{behind} behind", CAREFUL) if behind else ("up to date", GOOD)
+        return {**NOT_COMPARED, "Merge": ("merged", MERGED)}
+    try:
+        said = git("diff", "--shortstat", f"{REMOTE}main...{ref}", root=root)
+    except GitFailed:           # they have no commit in common, such as when main was written anew
+        return {**NOT_COMPARED, "Merge": ("unrelated", CAREFUL)}
+    more, less = (int(found[1]) if (found := re.search(rf"(\d+) {word}", said)) else 0 for word in ("insertion", "deletion"))
+    return {"Ahead": (str(ahead), GOOD), "Behind": (str(behind) if behind else "", CAREFUL),
+            "Lines": [(f"+{more}", GOOD), " ", (f"-{less}", BAD)], "Merge": merges(root, ref)}
+
+
+def merges(root, ref):
+    """Whether it can go into main, for the table. This changes no branch and no folder."""
+    try:
+        git("merge-tree", "--write-tree", "--name-only", REMOTE + "main", ref, root=root)
+    except GitFailed as error:
+        # Everything else is an error, such as that git is older than 2.38.
+        return ("conflicts", BAD) if error.code == 1 else ""
+    return "clean", GOOD
 
 
 def local(root):
     """All branches of the folder that is worked in. The one that is checked out there comes first."""
     try:
-        closed = {}
-        for pull in pulls_on_github(root, "closed"):
+        asked = {}
+        for pull in pulls_on_github(root, "all"):
             if not is_foreign(pull):
-                closed.setdefault(pull["head"]["ref"], pull)        # the newest one with this name
+                asked.setdefault(pull["head"]["ref"], pull)         # the newest one with this name
     except OSError:
-        closed = None           # the list works without
+        asked = None            # the list works without
     places, found = checked_out(root), commits(root, "refs/heads/")
     if "HEAD" in places:
-        commit, when, subject = git("log", "-1", "--format=%h%x09%cd%x09%s", f"--date={WHEN}", root=root).strip().split("\t", 2)
-        found.insert(0, ("HEAD", commit, when, plain(subject)))
+        commit, when, subject = git("log", "-1", "--format=%H%x09%cd%x09%s", f"--date={WHEN}", root=root).strip().split("\t", 2)
+        found.insert(0, ("HEAD", (commit[:7], COMMITS, link(root, "commit", commit)), when, plain(subject)))
     there = set(git("for-each-ref", "--format=%(refname)", "refs/remotes/", root=root).split())
     follows = dict(line.split("\t") for line in
                    git("for-each-ref", "--format=%(refname)%09%(upstream)", "refs/heads/", root=root).splitlines())
@@ -704,14 +972,18 @@ def local(root):
         place, ref = places.get(name), "HEAD" if name == "HEAD" else f"refs/heads/{name}"
         here = bool(place) and place.resolve() == root.resolve()
         count = changes(place) if place else 0
+        compared = "" if name == "HEAD" else on_github(root, name, ref, follows[ref], there, asked)
+        # Git shows the one that is checked out in green too. Only what is on GitHub has a page there.
+        shown = name, OPEN if here else NAMES, link(root, "tree", name) if REMOTE + name in there else ""
+        known = git("for-each-ref", "--count=1", f"--contains={ref}", "refs/remotes/origin/", PULLS, root=root)
         return not here, (LOCAL + name, {
-            "Branch": (name, NAMES), "Commit": (commit, COMMITS), "Date": (when, DATES),
-            "GitHub": "" if name == "HEAD" else on_github(root, name, ref, follows[ref], there, closed),
+            "Branch": shown, "Commit": commit if known else commit[:2], "Date": (when, DATES), "GitHub": compared,
             "Changes": (f"{count} file{'s' * (count != 1)}" if count else "", CAREFUL),
-            "Main": to_main(root, name, ref, closed) if REMOTE + "main" in there else "",
+            "PR": number_of(root, (asked or {}).get(name)),
+            **(to_main(root, ref, (asked or {}).get(name)) if name != "main" and REMOTE + "main" in there else
+               NOT_COMPARED),
             "Open in": ("this folder", GOOD) if here else (place.name if place else "", OTHERS)}, subject)
-    with ThreadPoolExecutor(8) as several:          # git takes a moment to start, and this asks it a lot
-        return [one for _, one in sorted(several.map(row, found), key=lambda one: one[0])]
+    return [one for _, one in sorted(together(row, found), key=lambda one: one[0])]
 
 
 def left_over(root, kind, names):
@@ -725,7 +997,7 @@ def remove(root, folder):
     """The code of a version and its temp data."""
     version = unquote(folder.name)
     if is_open(root, version):
-        raise Problem(f"The app is still open with {version}. Close it first.")
+        raise Problem(f"The app is still open with {named(version)}. Close it first.")
     try:
         clear(root, folder / TEMP)
         if (folder / "code").exists():
@@ -738,18 +1010,31 @@ def remove(root, folder):
         raise Problem(f"Not everything in {folder} could be deleted: {error}") from None
 
 
+def open_page(address):
+    """In the browser. Gives what did not work, or an empty text."""
+    if not address:
+        return "That is not on GitHub."
+    try:
+        return "" if webbrowser.open(address) else f"No browser was found for {address}"
+    except (OSError, webbrowser.Error) as error:
+        return f"{address} could not be opened: {error}"
+
+
+def fetch(root):
+    """All branches and tags of GitHub. What is gone there goes here too."""
+    git("fetch", "--quiet", "--prune", "--no-tags", "origin", f"+refs/heads/*:{REMOTE}*", f"+refs/tags/*:{TAGS}*", root=root)
+
+
 def choose_other(root, kind):
     """A version of this kind, or None to go back."""
-    title, which, listed = {"": ("Branches", "finished branches", branches), TAG: ("Tags", "all tags", tags),
-                            PULL: ("Pull requests", "closed pull requests", pulls),
-                            LOCAL: ("Local branches", "branches that are gone", local)}[kind]
+    title, which, listed = {"": ("Branches", "finished", branches), TAG: ("Tags", "all", tags),
+                            PULL: ("Pull requests", "closed", pulls), LOCAL: ("Local branches", "gone", local)}[kind]
     clear_screen()
     said, found = "", []
     print("Looking on GitHub...")
     try:
         if kind != PULL:
-            git("fetch", "--quiet", "--prune", "--no-tags", "origin", f"+refs/heads/*:{REMOTE}*", f"+refs/tags/*:{TAGS}*",
-                root=root)
+            fetch(root)
     except OSError as error:
         said = f"GitHub could not be reached ({error}), so " + (
             "GitHub and Main are from the last time." if kind == LOCAL else "this is the list from the last time.")
@@ -760,19 +1045,21 @@ def choose_other(root, kind):
         if kind != PULL:
             raise
         said, offline = f"GitHub could not be reached ({error}), so this is the list from the last time.", True
-        found = [(PULL + name, {"Pull request": (name, NAMES), "Commit": (commit, COMMITS), "Date": (when, DATES)}, subject)
-                 for name, commit, when, subject in commits(root, PULLS)]
+        found = [(PULL + name, {"PR": (f"#{name}", OPEN, link(root, "pull", name)), "Commit": commit, "Date": (when, DATES)},
+                  subject) for name, commit, when, subject in commits(root, PULLS)]
     forget_keys()
     while True:
         old = [] if offline else left_over(root, kind, [name for name, *_ in found])
-        more = [("d", f"Delete the code and temp data of {which} ({len(old)})")] if old else []
-        answer = pick(title, found, more, said)
+        pages = [next((part[2] for part in parts_of(next(iter(cells.values()))) if part[2]), "") for _, cells, _ in found]
+        more = [("d", f"Delete {which} ({len(old)})")] if old else []
+        answer = pick(title, found, more, said, pages=pages)
         said = ""
         if answer is None:
             return None
         if answer != "d":
             return found[answer][0]
-        if choose("Delete these?", [("1", paint("Delete", BAD))], said="\n ".join(unquote(folder.name) for folder in old)):
+        if choose("Delete the code and temp data of these?", [("1", paint("Delete", BAD))],
+                  said="\n".join(label(unquote(one.name)) for one in old)):
             try:
                 for folder in old:
                     remove(root, folder)
@@ -799,38 +1086,109 @@ def all_temp(root):
     return [(version, data) for version in versions if (data := temp_data(root, version)).is_dir()]
 
 
+def finished(root):
+    """{version: why it is finished, for a table} of those that still have temp data. What GitHub said last decides."""
+    def look(version):
+        kind = kind_of(version)
+        if not version or kind == TAG or place_of(root, version):
+            return ""
+        try:
+            git("rev-parse", "--verify", "--quiet", ref_of(version), root=root)
+        except GitFailed:
+            return ("closed", CLOSED) if kind == PULL else ("deleted", BAD)
+        try:
+            return "" if distance(root, ref_of(version), REMOTE + "main")[0] else ("merged", MERGED)
+        except OSError:
+            return ""
+    versions = [] if why_no_git(root) else [version for version, _ in all_temp(root)]
+    return {version: why for version, why in zip(versions, together(look, versions), strict=True) if why}
+
+
 def delete_temp(root):
-    """Only the temp data. The code of a version stays."""
+    """Only the temp data, so that the code of a version stays. F also deletes the code of what is finished."""
     said = ""
     while True:
-        found = all_temp(root)
+        old = finished(root)
+        found = sorted(all_temp(root), key=lambda one: one[0] not in old)
         rows = [(version, {"Temp data of": (label(version), NAMES), "Size": (size_of(data), OTHERS),
-                           "Last used": (last_used(data) or "not yet", DATES)}, "") for version, data in found]
-        answer = pick("Delete temp data", rows, [("d", "Delete all")] if len(found) > 1 else [], said)
+                           "Last used": (last_used(data) or "not yet", DATES), "State": old.get(version, "")}, "")
+                for version, data in found]
+        more = [("f", f"Delete finished ({len(old)})")] * bool(old) + [("d", "Delete all")] * (len(found) > 1)
+        answer = pick("Delete temp data", rows, more, said, apart=False)
         said = ""
         if answer is None:
             return
-        gone = range(len(found)) if answer == "d" else [answer]
-        if not choose("Delete this temp data?", [("1", paint("Delete", BAD))],
-                      said="\n ".join(label(found[one][0]) for one in gone)):
+        gone = found if answer == "d" else [one for one in found if one[0] in old] if answer == "f" else [found[answer]]
+        if not choose("Delete the code and temp data of these?" if answer == "f" else "Delete this temp data?",
+                      [("1", paint("Delete", BAD))], said="\n".join(label(version) for version, _ in gone)):
             continue
         clear_screen()
         print("Deleting...")
         problems = []
-        for version, data in (found[one] for one in gone):
+        for version, data in gone:
             try:
                 if in_use(data):
                     raise Problem(f"The app is still open with the temp data of {label(version)}. Close it first.")
-                clear(root, data)
+                if answer == "f":
+                    remove(root, folder_of(root, version))
+                else:
+                    clear(root, data)
             except (Problem, OSError) as problem:
                 problems.append(str(problem))
-        said = "\n ".join(problems) or "Deleted."
+        said = "\n".join(problems) or "Deleted."
+        forget_keys()
+
+
+# ---------------------------------------------------------------- the dev data
+
+def copy_real(root, dev):
+    """Puts a copy of the real data in place of the dev data. Not the back-ups, and not the speech models, which are shared."""
+    real, unfinished = real_data(root), dev.with_name(dev.name + " unfinished")
+    if not real.is_dir():
+        raise Problem("There is no real data yet.")
+
+    def left_out(folder, names):
+        # What a database keeps beside it while it is open belongs to the original, and would damage the copy.
+        return {name for name in names if name.endswith(("-journal", "-wal", "-shm")) or Path(folder) == real and (
+            name in (*LEFT_OUT, MODELS) or name.startswith(BACKUP))}
+    clear(root, unfinished)
+    shutil.copytree(real, unfinished, ignore=left_out, copy_function=copy_file)
+    clear(root, dev)
+    os.rename(unfinished, dev)
+
+
+def dev_data(root):
+    """Wipes the dev data, or replaces it."""
+    dev, said = root / BRANCHES / DEV, ""
+    while True:
+        there = last_used(dev)
+        state = f"Last used {there}, {size_of(dev)}" if there else "Empty"
+        answer = choose("Dev data", [("1", "Wipe"), ("2", "Copy from real data")], said="\n".join(filter(None, (said, state))))
+        if not answer:
+            return
+        said = ""
+        question = "Wipe the dev data?" if answer == "1" else "Replace the dev data with a copy of the real data?"
+        if there and not choose(question, [("1", paint("Wipe" if answer == "1" else "Replace", BAD))], said=state):
+            continue
+        clear_screen()
+        print("Wiping..." if answer == "1" else "Copying...")
+        try:
+            if in_use(dev):
+                raise Problem("The app is open with the dev data. Close it first.")
+            if answer == "1":
+                clear(root, dev)
+            else:
+                (root / BRANCHES).mkdir(exist_ok=True)
+                copy_real(root, dev)
+            said = "Wiped." if answer == "1" else "Copied."
+        except (Problem, OSError, shutil.Error) as problem:
+            said = str(problem)
         forget_keys()
 
 
 # ---------------------------------------------------------------- the start
 
-def prepare(root, version=""):
+def prepare(root, version="", again=""):
     """(the folder of the code, what the app is told), after the question about the data, or None to go back."""
     running = is_open(root, version)
     if version:
@@ -840,12 +1198,12 @@ def prepare(root, version=""):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / MARKER).write_text(MARK, encoding="utf-8", newline="\n")
     (root / BRANCHES).mkdir(exist_ok=True)
-    if not (chosen := data_for(root, version)):
+    if not (chosen := data_for(root, version, again)):
         # Nothing was started, so there is nothing for D to delete either.
         if version and [path.name for path in folder.iterdir()] == [MARKER]:
             shutil.rmtree(folder)
         return None
-    kind, data = chosen
+    answer, kind, data = chosen
     code, remark = (code_of_other(root, version, running), "") if version else code_of_newest(root, running)
     ffmpeg = about_ffmpeg(root, code)
     # Then the app shows its welcome.
@@ -854,33 +1212,138 @@ def prepare(root, version=""):
         (root / BRANCHES / LAST.format(kind)).write_text(version, encoding="utf-8", newline="\n")
     word = {REAL: "your real data", DEV: "the dev data", TEMP: "temp data"}[kind]
     about = f"This is the code in this folder, with {word}." if version == FOLDER and why_no_git(root) else \
-        f"This is {version if kind_of(version) else f'the branch {version}'}, with {word}." if version else \
+        f"This is {named(version) if kind_of(version) else f'the branch {version}'}, with {word}." if version else \
         f"This is the newest version, with {word}." if kind != REAL else ""
     commit = "" if why_no_git(root) else git("rev-parse", "--short=7", "HEAD", root=code).strip()
     if commit and version.startswith(LOCAL) and changes(code):
         commit += " with changes"
+    (root / BRANCHES / AGAIN).write_text(json.dumps(
+        {"version": version, "data": answer, "when": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf-8")
     return code, {"AUDIOTHECARY_DATA": str(data), "AUDIOTHECARY_BIN": str(root / "bin"),
-                  "AUDIOTHECARY_NEWEST": f"{version} {commit}".strip(), "AUDIOTHECARY_FRESH": "1" if is_new else "",
+                  "AUDIOTHECARY_NEWEST": f"{named(version)} {commit}".strip(), "AUDIOTHECARY_FRESH": "1" if is_new else "",
                   "AUDIOTHECARY_NOTE": " ".join(filter(None, (about, remark, ffmpeg)))}
+
+
+def last_start(root):
+    """What was started last, as prepare() wrote it, or None."""
+    try:
+        last = json.loads((root / BRANCHES / AGAIN).read_text(encoding="utf-8"))
+        return last if last["data"] in DATA and isinstance(last["version"], str) and last["when"] else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def start_again(root, last):
+    """(what to start or None, why not), with the newest code of the same version."""
+    version, kind = last["version"], kind_of(last["version"])
+    if version and not place_of(root, version):
+        clear_screen()
+        if kind != LOCAL:
+            print("Looking on GitHub...")
+            try:
+                if kind == PULL:
+                    git("fetch", "--quiet", "--no-tags", "origin",
+                        f"+refs/pull/{version.removeprefix(PULL)}/head:{ref_of(version)}", root=root)
+                else:
+                    fetch(root)
+            except OSError:
+                pass            # then with what was there the last time
+        try:
+            git("rev-parse", "--verify", "--quiet", ref_of(version), root=root)
+        except OSError:
+            return None, f"{label(version)} is not there any more."
+    return prepare(root, version, last["data"]), ""
+
+
+def look_for_news(root):
+    """A thread that asks GitHub for the newest version and what is finished, while the first screen is there already."""
+    def look():
+        try:
+            fetch(root)
+            if any(kind_of(version) == PULL for version, _ in all_temp(root)):
+                forget_closed(root, {str(pull["number"]) for pull in pulls_on_github(root)})
+        except (OSError, Problem):
+            pass                # then the screen stays as it is
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    return thread
 
 
 def menu(root):
     """What to start, or None to start nothing."""
-    kinds, why = {"2": "", "3": TAG, "4": PULL, "5": LOCAL}, why_no_git(root)
-    versions = [("1", "This folder")] if why else [("1", "Newest"), ("2", "Branch"), ("3", "Tag"), ("4", "Pull request"),
-                                                   ("5", "Local")]
-    while answer := choose("Audiothecary", [*versions, ("s", "Shortcuts"), ("d", "Delete temp data")], back="Close", said=why):
-        if answer in "sd":
-            (shortcuts if answer == "s" else delete_temp)(root)
+    kinds, why, said = {"2": "", "3": TAG, "4": PULL, "5": LOCAL}, why_no_git(root), ""
+    # Without a person at the keys, nothing on the screen would change.
+    news = look_for_news(root) if not why and sys.stdin.isatty() else None
+    while True:
+        count = 0 if why else len(new_commits(root))
+        newest = "Newest" + (paint(f"    {count} new commit{'s' * (count != 1)}", GOOD) if count else "")
+        choices = [("1", "This folder")] if why else [("1", newest), ("2", "Branch"), ("3", "Tag"), ("4", "Pull request"),
+                                                      ("5", "Local"), ("c", "Commits")]
+        if last := last_start(root):
+            choices.append(("l", f"Last: {paint(label(last['version']), NAMES)}, {data_text(last['data'])}, "
+                                 f"{paint(last['when'], DATES)}"))
+        states = [state for state, _ in finished(root).values()]
+        old = ", ".join(f"{states.count(state)} {state}" for state in ("merged", "closed", "deleted") if state in states)
+        choices += [("s", "Shortcuts"), ("e", "Dev data"),
+                    ("d", "Delete temp data" + (f"    {paint(old, CAREFUL)}" if old else ""))]
+        answer = choose("Audiothecary", choices, back=CLOSE,
+                        said=said or why, news=news)
+        said = ""
+        if not answer:
+            return None
+        if news and answer not in "se":
+            if news.is_alive():
+                clear_screen()
+                print("Looking on GitHub...")
+            news.join()         # two at once would be in each other's way
+            news = None
+        if answer == CHANGED:
+            continue
+        if answer in "csed":
+            {"c": show_commits, "s": shortcuts, "e": dev_data, "d": delete_temp}[answer](root)
+            continue
+        if answer == "l":
+            chosen, said = start_again(root, last)
+            if chosen:
+                return chosen
             continue
         only = (FOLDER if why else "") if answer == "1" else None
-        # 0 at the data goes back to the list, and 0 there to the first screen.
+        # V at the data goes back to the list, and V there to the first screen.
         while (version := choose_other(root, kinds[answer]) if only is None else only) is not None:
             if chosen := prepare(root, version):
                 return chosen
             if only is not None:
                 break
-    return None
+
+
+# ---------------------------------------------------------------- the commits
+
+def new_commits(root):
+    """Those of main since the newest version was started here, by their full names."""
+    code = root / NEWEST
+    if not (code / ".git").exists():
+        return set()
+    try:
+        return set(git("rev-list", f"{git('rev-parse', 'HEAD', root=code).strip()}..{REMOTE}main", root=root).split())
+    except OSError:             # such as that main was never fetched
+        return set()
+
+
+def show_commits(root):
+    """All of main, to go through with the arrows. Below them is the whole text of the one that is chosen."""
+    try:
+        said = git("log", "--format=%H%x1f%cd%x1f%s%x1f%b%x1e", f"--date={WHEN}", REMOTE + "main", root=root)
+    except OSError as error:
+        choose("Commits", [], said=str(error))
+        return
+    found, new = [line.strip("\n").split("\x1f") for line in said.split("\x1e") if line.strip()], new_commits(root)
+    rows = [(commit, {"Commit": (commit[:7], COMMITS, link(root, "commit", commit)), "Date": (when, DATES),
+                      "New": ("new" if commit in new else "", GOOD), REST: plain(subject)}, "")
+            for commit, when, subject, _ in found]
+    pages, at, said = [link(root, "commit", commit) for commit, *_ in rows], 0, ""
+    while (at := pick("Commits", rows, said=said, at=at, apart=False, numbers=False, pages=pages,
+                      below=lambda place: found[place][3])) is not None:
+        said = open_page(pages[at])
 
 
 # ---------------------------------------------------------------- the shortcuts
@@ -958,24 +1421,22 @@ def write_shortcut(root, path):
 
 def shortcuts(root):
     """Adds and removes them. Each needs the full path of the script, so after a move of the folder it has to be made again."""
-    said = ""
+    said, answer = "", 0
     while True:
         places = shortcut_places(root)
         rows = [(name, {"Shortcut": (name, NAMES), "State": ("added", GOOD) if is_shortcut(path) else "not added"}, "")
                 for name, path in places]
-        answer = pick(f"Shortcuts: {SHORTCUT}", rows, said=said)
+        answer = pick(f"Shortcuts: {SHORTCUT}", rows, said=said, at=answer, apart=False)
         if answer is None:
             return
-        path = places[answer][1]
+        path, said = places[answer][1], ""
         try:
             if is_shortcut(path):
                 path.unlink()
-                said = "Removed."
             elif path.exists():
                 said = f"{path} was not made by this menu, so it stays as it is."
             else:
                 write_shortcut(root, path)
-                said = "Added."
         except (ImportError, OSError, subprocess.SubprocessError) as error:
             said = f"That did not work: {error}"
 
