@@ -70,6 +70,19 @@ def test_the_last_minute_is_counted_down(window, monkeypatch):  # noqa: F811
     assert all(0 <= one - two <= 2 for one, two in zip(seen, seen[1:])) and len(set(seen)) > 35
 
 
+def test_the_line_about_the_step_has_no_time_of_its_own(listener, monkeypatch):  # noqa: F811
+    now = [100.0]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+    listener.asking, listener.stage_name = False, ""
+    monkeypatch.setattr(type(listener.work), "busy", True)
+    step = "Looking for the end of the last chapter"
+    for share in (0, 0.2, 0.4):
+        listener._show_stage(step, share)
+        now[0] += 20
+    monkeypatch.undo()
+    assert listener.note.text() == f"{step}…" and listener.bar.value() == 400
+
+
 def test_a_very_different_guess_counts_at_once():
     count = progress.Countdown()
     assert count.left(0) is None
