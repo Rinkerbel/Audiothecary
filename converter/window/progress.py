@@ -1,6 +1,9 @@
 """A progress bar that can have a section for every part of a book that is encoded by itself."""
 
+import math
 import time
+from collections import deque
+from statistics import median
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
@@ -38,22 +41,29 @@ def time_left(spent, share, shown=False):
 
 
 class Countdown:
-    """Seconds that are left, which go down with the clock between two guesses. A new guess that is only a little different
-    makes it go faster or slower for a while, so that nobody sees it jump."""
+    """Seconds that are left, which go down with the clock. A new guess does not count at once: a single one that is far off
+    is hardly seen, and when more of them agree, the time glides there."""
 
-    LITTLE, PART = 5, 0.25      # a guess is only a little different by so many seconds, or by this part of what is left
+    LOOKS = 5                   # as many of the last guesses count, and the one in the middle is where it goes
+    QUICK, SLOW = 8, 30         # seconds in which it goes most of the way (63%)
+    PART = 0.05                 # of what is left, which is how long that takes between these two
 
     def __init__(self):
-        self.guess, self.since = None, 0
+        self.ends = deque(maxlen=self.LOOKS)        # when it would be done, for each guess
+        self.goal = self.away = self.since = 0      # where it goes, how far it was from there, and when
+        self.pace = self.QUICK
 
     def tell(self, guess, now):
-        left = self.left(now)
-        if left is not None and abs(guess - left) <= max(self.LITTLE, self.PART * left):
-            guess = left + (guess - left) * self.PART
-        self.guess, self.since = guess, now
+        self.ends.append(now + guess)
+        goal = median(self.ends)
+        self.away = self._end(now) - goal if len(self.ends) > 1 else 0
+        self.goal, self.since, self.pace = goal, now, min(self.SLOW, max(self.QUICK, self.PART * (goal - now)))
+
+    def _end(self, now):
+        return self.goal + self.away * math.exp((self.since - now) / self.pace)
 
     def left(self, now):
-        return None if self.guess is None else max(0, self.guess - (now - self.since))
+        return max(0, self._end(now) - now) if self.ends else None
 
 
 def counted(seconds):

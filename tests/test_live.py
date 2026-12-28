@@ -2,6 +2,8 @@
 
 import threading
 
+import pytest
+
 from converter.audio import listening, room, speech
 from converter.window import live, progress
 from converter.window.live import Live
@@ -98,15 +100,36 @@ def test_the_line_about_the_step_has_no_time_of_its_own(listener, monkeypatch): 
     assert listener.note.text() == f"{step}…" and listener.bar.value() == 400
 
 
-def test_a_very_different_guess_counts_at_once():
+def seconds_shown(guesses):
+    """What a Countdown says every second, with a guess every two seconds."""
+    count, shown = progress.Countdown(), []
+    for number, guess in enumerate(guesses):
+        count.tell(guess, 2 * number)
+        shown += [count.left(2 * number), count.left(2 * number + 1)]
+    return shown
+
+
+def test_the_time_left_counts_from_the_first_guess():
     count = progress.Countdown()
     assert count.left(0) is None
     count.tell(50, 0)
-    assert count.left(10) == 40
-    count.tell(44, 10)
-    assert count.left(10) == 41
-    count.tell(300, 10)
-    assert count.left(10) == 300 and count.left(999) == 0
+    assert count.left(10) == 40 and count.left(999) == 0
+
+
+@pytest.mark.parametrize("wrong", [10, 1500])
+def test_a_short_peak_in_the_guesses_is_not_seen(wrong):
+    guesses = [300 - 2 * number for number in range(40)]
+    guesses[15:17] = wrong, wrong
+    assert seconds_shown(guesses) == pytest.approx([300 - second for second in range(80)])
+
+
+@pytest.mark.parametrize("before, after", [(60, 240), (600, 1500), (1500, 600), (3600, 7200)])
+def test_a_guess_that_stays_different_is_reached_without_a_jump(before, after):
+    shown = seconds_shown([before - 2 * number for number in range(10)] + [after - 2 * number for number in range(75)])
+    steps = [new - old + 1 for old, new in zip(shown, shown[1:])]       # 0 if it only counts down
+    way = after - before + 20
+    assert all(-0.01 <= step / way <= 0.13 for step in steps)
+    assert shown[-1] == pytest.approx(after - 149, rel=0.05)
 
 
 def test_every_book_has_its_own_chapters(window):  # noqa: F811
