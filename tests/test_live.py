@@ -1,5 +1,6 @@
 """What the window for listening shows while it works."""
 
+import re
 import threading
 import time
 
@@ -69,15 +70,17 @@ def test_the_time_for_everything(window):  # noqa: F811
     shown, forecast = Live(), Forecast()
     shown.begin(forecast=forecast)
     fact = shown.facts()[0]
-    assert fact.value == "About 30 min" and fact.detail.startswith("3 books, done around")
+    assert fact.value == "28 min 20 s" and fact.detail.startswith("3 books, done around")
+    assert "estimate" in fact.tip
     forecast.seconds = 10
-    assert shown.facts()[0].value == "About 30 min"         # it does not jump all the time
+    assert shown.facts()[0].value.startswith("28 min")      # it does not jump all the time
     shown.end()
     assert [progress.counted(seconds) for seconds in (0.4, 3, 41, 60, 72, 250, 5700)] == [
-        "Almost done", "About 3 s", "About 41 s", "About 1 min", "About 1 min 10 s", "About 4 min 10 s", "About 1 h 35 min"]
+        "Almost done", "3 s", "41 s", "1 min", "1 min 12 s", "4 min 10 s", "1 h 35 min"]
+    assert progress.counted(5707) == "1 h 35 min 7 s"
 
 
-def test_the_last_minute_is_counted_down(window, monkeypatch):  # noqa: F811
+def test_every_second_is_counted_down(window, monkeypatch):  # noqa: F811
     now = [100.0]
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
 
@@ -90,7 +93,8 @@ def test_the_last_minute_is_counted_down(window, monkeypatch):  # noqa: F811
     shown, seen = Live(), []
     shown.begin(forecast=Forecast())
     for _ in range(45):
-        seen.append(int(shown.facts()[0].value.split()[1]))
+        minutes, seconds = re.fullmatch(r"(?:(\d+) min ?)?(?:(\d+) s)?", shown.facts()[0].value).groups()
+        seen.append(60 * int(minutes or 0) + int(seconds or 0))
         now[0] += 1
     shown.end()
     assert all(0 <= one - two <= 2 for one, two in zip(seen, seen[1:])) and len(set(seen)) > 35
@@ -138,6 +142,9 @@ def test_a_guess_that_stays_different_is_reached_without_a_jump(before, after):
     steps = [new - old + 1 for old, new in zip(shown, shown[1:])]       # 0 if it only counts down
     way = after - before + 20
     assert all(-0.01 <= step / way <= 0.13 for step in steps)
+    moves = [abs(step) for step in steps[19:]]         # slowly at first and at the end, and quickest in between
+    quickest = moves.index(max(moves))
+    assert quickest > 5 and moves[0] < 0.3 * max(moves) and moves[-1] < 0.3 * max(moves)
     assert shown[-1] == pytest.approx(after - 149, rel=0.05)
 
 
@@ -261,13 +268,13 @@ def test_the_bar_goes_to_where_it_listens(window):  # noqa: F811
     assert bar.head.now == 250
     bar.plan([100, 400, 900])
     assert bar.head.now == 100 and bar.swept is None        # it is hidden, so it does not glide
-    bar.heard(100, 8, "He went")
+    bar.heard(100, 8)
     assert bar.head.now == 400 and bar.planned == [400, 900]
-    bar.heard(600, 8, "", now=False)
+    bar.heard(600, 8, now=False)
     assert bar.head.now == 400
     bar.show_chapters([(100, "Chapter 1: The  Hill")], [])
-    assert bar.about(bar.x(103)) == (100, "Chapter 1: The Hill") and bar.about(bar.x(601)) == (600, "(nothing)")
-    assert bar.about(bar.x(800))[1] == ""
+    assert bar.about(bar.x(103)) == (100, "Chapter 1: The Hill")
+    assert bar.about(bar.x(601))[1] == bar.about(bar.x(800))[1] == ""       # only chapters, and not what was heard
     bar.grab()
     bar.end()
     assert not bar.breath.isActive() and not bar.rings.isActive()

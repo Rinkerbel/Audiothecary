@@ -42,40 +42,39 @@ def time_left(spent, share, shown=False):
 
 class Countdown:
     """Seconds that are left, which go down with the clock. A new guess does not count at once: a single one that is far off
-    is hardly seen, and when more of them agree, the time glides there."""
+    is hardly seen, and when more of them agree, the time goes there, slowly at first and at the end."""
 
     LOOKS = 5                   # as many of the last guesses count, and the one in the middle is where it goes
     QUICK, SLOW = 8, 30         # seconds in which it goes most of the way (63%)
     PART = 0.05                 # of what is left, which is how long that takes between these two
+    MOST_OF_IT = 2.146          # how often the time of the spring below fits in that
 
     def __init__(self):
         self.ends = deque(maxlen=self.LOOKS)        # when it would be done, for each guess
         self.goal = self.away = self.since = 0      # where it goes, how far it was from there, and when
-        self.pace = self.QUICK
+        self.speed, self.pace = 0, self.QUICK       # how quick it moved then, which goes on when the goal changes
 
     def tell(self, guess, now):
         self.ends.append(now + guess)
         goal = median(self.ends)
-        self.away = self._end(now) - goal if len(self.ends) > 1 else 0
+        away, self.speed = self._moved(now)
+        self.away = self.goal + away - goal if len(self.ends) > 1 else 0
         self.goal, self.since, self.pace = goal, now, min(self.SLOW, max(self.QUICK, self.PART * (goal - now)))
 
-    def _end(self, now):
-        return self.goal + self.away * math.exp((self.since - now) / self.pace)
+    def _moved(self, now):
+        """(how far it is from the goal, how quick that changes), like a spring that does not swing. With a fixed curve instead,
+        it would start again from standing still with every guess."""
+        stiff, passed = self.MOST_OF_IT / self.pace, now - self.since
+        pull, fades = self.speed + stiff * self.away, math.exp(-stiff * passed)
+        return (self.away + pull * passed) * fades, (self.speed - stiff * pull * passed) * fades
 
     def left(self, now):
-        return max(0, self._end(now) - now) if self.ends else None
+        return max(0, self.goal + self._moved(now)[0] - now) if self.ends else None
 
 
 def counted(seconds):
-    """What is left as a text for a Countdown: every second in the last minute, and in steps before that."""
-    if seconds < 1:
-        return "Almost done"
-    if seconds <= 60:
-        return f"About {durations.length(seconds)}"
-    if seconds < 600:
-        return f"About {durations.length(10 * round(seconds / 10))}"
-    whole = round(seconds / 60)
-    return f"About {durations.minutes(5 * round(whole / 5) if whole > 10 else whole)}"
+    """What is left as a text for a Countdown, with every second."""
+    return "Almost done" if seconds < 1 else durations.length(seconds, math.inf)
 
 
 class ProgressBar(QWidget):

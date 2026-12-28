@@ -46,7 +46,7 @@ class ScanBar(QWidget):
     def begin(self, duration):
         """Another book."""
         self.duration, self.swept = max(0.001, duration), None
-        self.planned, self.places = [], {}          # {where: (seconds, what was heard)}
+        self.planned, self.places = [], {}          # {where it listened: seconds}
         self.chapters, self.sure, self.new = [], [], {}
         self.head.jump(0)
         self.calm, self.listens = is_calm(), False
@@ -66,13 +66,12 @@ class ScanBar(QWidget):
         self.planned, self.swept = list(marks), None
         self._go()
 
-    def heard(self, mark, length, text, now=True):
-        """The text can be empty. now is False for what was heard in an earlier search."""
+    def heard(self, mark, length, now=True):
+        """now is False for what was heard in an earlier search."""
         if mark in self.planned:
             self.planned.remove(mark)
-        known = self.places.get(mark)
         # The same place is sometimes heard again, only its first words or longer.
-        self.places[mark] = max(length, known[0] if known else 0), text or (known[1] if known else "")
+        self.places[mark] = max(length, self.places.get(mark, 0))
         if now:
             self.swept = None
             self._go(mark)
@@ -125,18 +124,12 @@ class ScanBar(QWidget):
         return self.EDGE + min(1, max(0, time / self.duration)) * (self.width() - 2 * self.EDGE)
 
     def about(self, x):
-        """(time, text) of what is at x: a chapter, what was heard, or only the time."""
+        """(time, title) of the chapter at x, or only the time. What was heard is in the text below, so it is not here too."""
         wide = max(1, self.width() - 2 * self.EDGE)
         time = min(1, max(0, (x - self.EDGE) / wide)) * self.duration
-        reach = NEAR / wide * self.duration
-
-        def nearest(places):
-            near = min(places, key=lambda place: abs(place - time), default=None)
-            return near if near is not None and abs(near - time) <= reach else None
-        if (start := nearest(start for start, _ in self.chapters)) is not None:
-            return start, " ".join(dict(self.chapters)[start].split())
-        if (place := nearest(self.places)) is not None:
-            return place, " ".join(self.places[place][1].split()) or "(nothing)"
+        start, name = min(self.chapters, key=lambda chapter: abs(chapter[0] - time), default=(None, ""))
+        if start is not None and abs(start - time) <= NEAR / wide * self.duration:
+            return start, " ".join(name.split())
         return time, ""
 
     def mouseMoveEvent(self, event):
@@ -184,7 +177,7 @@ class ScanBar(QWidget):
         # Not a half transparent one, which would get darker where two pieces overlap.
         grey = mix(palette.color(QPalette.Text), palette.color(QPalette.Window), 0.42)
         scale = line.width() / self.duration
-        for mark, (length, _) in self.places.items():
+        for mark, length in self.places.items():
             painter.fillRect(QRectF(self.x(mark) - 0.5, self.LINE - 7, max(1.2, length * scale), 14), grey)
 
     def _paint_chapters(self, painter, color, high):

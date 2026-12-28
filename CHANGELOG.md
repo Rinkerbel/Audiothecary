@@ -29,7 +29,7 @@
 - While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
   it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
   heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
-  far. Point at the bar to read what was heard there. While it looks for the pauses, it only shows the time that is left and
+  far. Point at a chapter on the bar for its title. While it looks for the pauses, it only shows the time that is left and
   how busy the processor is.
   ([`6911240`](https://github.com/Rinkerbel/Audiothecary/commit/6911240))
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
@@ -149,6 +149,8 @@
 - While it listens, there is one time left, for everything. The line about the step no longer has a second one.
   ([`1d33af1`](https://github.com/Rinkerbel/Audiothecary/commit/1d33af1))
 - The time left no longer jumps up and down while it listens. It ignores a short peak and glides to a new time.
+- While it listens, the time left counts every second, also above a minute. When it has to go up or down, it does that slowly at
+  first and at the end.
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))

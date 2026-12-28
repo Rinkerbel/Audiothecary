@@ -199,7 +199,7 @@ class Live(QWidget):
         self.listens = True
         self._turn_to(book)
         if book == self.book:
-            self.bar.heard(mark, length, text, not before)
+            self.bar.heard(mark, length, not before)
         self.uncounted = self.uncounted or is_chapter
         if before:
             self.before += 1
@@ -243,7 +243,8 @@ class Live(QWidget):
         books, ends = self.forecast.books, QLocale().toString(self.ends.time(), QLocale.ShortFormat)
         return Fact("waiting", "Time left", counted(self.left.left(now)), "",
                     f"{books} books, done around {ends}" if books > 1 else f"Done around {ends}",
-                    tip="It gets more exact with every round. If chapters are missing, the search for them takes longer.")
+                    tip="This is an estimate and not a countdown, so it can also go up. It gets more exact while it listens. If chapters "
+                        "are missing, the search for them takes longer.")
 
     def _chapters_fact(self):
         missing = sum(len(which) for *_, which in self.missing)
