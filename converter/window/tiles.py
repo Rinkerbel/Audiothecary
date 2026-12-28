@@ -120,16 +120,20 @@ class _Tile(QFrame):
 
 
 class Tiles(QWidget):
-    """Two beside each other. If one is left, it gets the whole width."""
+    """Two beside each other, or more. The last one gets all of the width that is left."""
 
-    def __init__(self):
+    def __init__(self, columns=2):
         super().__init__()
-        self.tiles, self.count = [], 0
+        self.tiles, self.count, self.columns = [], 0, columns
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(8)
-        for column in (0, 1):
+        for column in range(columns):
             self.grid.setColumnStretch(column, 1)
+
+    def _span(self, place):
+        """How many columns this one gets."""
+        return self.columns - place % self.columns if place == self.count - 1 else 1
 
     def keep_room(self, many, width):
         """Every row gets the height that the highest of these lists of facts needs in it, so that nothing below moves when
@@ -138,12 +142,13 @@ class Tiles(QWidget):
         for facts in many:
             self.show_facts(facts)
             for place, tile in enumerate(self.tiles[:self.count]):
-                alone = place == self.count - 1 and not place % 2
-                wide = width if alone else (width - self.grid.horizontalSpacing()) // 2
+                gap, span = self.grid.horizontalSpacing(), self._span(place)
+                wide = (width + gap) * span // self.columns - gap
                 tile.ensurePolished()
                 tile.layout().activate()    # as long as it is hidden, it would still have the height for other facts
                 height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
-                rows[place // 2] = max(rows.get(place // 2, 0), height)
+                row = place // self.columns
+                rows[row] = max(rows.get(row, 0), height)
         for row in range(self.grid.rowCount()):
             self.grid.setRowMinimumHeight(row, rows.get(row, 0))
 
@@ -156,7 +161,6 @@ class Tiles(QWidget):
                 self.grid.removeWidget(tile)
                 tile.setVisible(place < self.count)
                 if place < self.count:
-                    wide = 2 if place == self.count - 1 and not place % 2 else 1
-                    self.grid.addWidget(tile, place // 2, place % 2, 1, wide)
+                    self.grid.addWidget(tile, place // self.columns, place % self.columns, 1, self._span(place))
         for tile, fact in zip(self.tiles, facts):
             tile.show_fact(fact)

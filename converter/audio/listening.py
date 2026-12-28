@@ -1341,8 +1341,16 @@ class SoFar:
             self.ours.append((mark, own))
         return bool(head or own)
 
-    def count(self):
-        return len(_links(self.plain, self.ours)[0])
+    def found(self):
+        """(the chapters as (start, name), where some are missing as (from, to, which)). They are named as at the end, as far as
+        that can be known yet."""
+        links, with_list = _links(self.plain, self.ours)
+        names = self.listed.names if with_list else ()
+        missing = [(begin, end, [names[number - 1] if names else str(number) for number in numbers])
+                   for begin, end, numbers in gaps(links, 0)]
+        result = result_of(self.ours if with_list else self.plain, 0, names)
+        chapters = [chapter for chapter in result.chapters if chapter[0] not in result.made_up]
+        return chapters or [(start, head.name) for start, head in links], missing
 
 
 def find(pauses, duration, hear, progress=lambda text, share: None, words=(), names=(), thorough=None,
