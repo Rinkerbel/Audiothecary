@@ -286,11 +286,9 @@ class ModelsWindow(QDialog):
         left.addLayout(self.list)
         hint = QHBoxLayout()
         hint.setSpacing(6)
-        self.hints = []
-        for star, _, tip in listen_dialog.stars(None, None):
-            self.hints.append((_Star(star, tip), _label(tip, small=True)))
-            for part in self.hints[-1]:
-                hint.addWidget(part)
+        star, _, tip = listen_dialog.stars(None, None)[0]
+        hint.addWidget(_Star(star, tip))
+        hint.addWidget(_label(tip, small=True))
         hint.addStretch()
         left.addLayout(hint)
         left.addStretch()
@@ -454,9 +452,6 @@ class ModelsWindow(QDialog):
             measured = about.startswith("Measured")
             row.time.show_value(("" if measured else "maybe ") + speed.how_long(usual) if usual else "Not known",
                                 usual / longest, FULL if measured else SOFT)
-        quicker = self.listener.quicker()
-        for part in self.hints[1]:
-            part.setVisible(quicker in models)
         self._keep_room()
 
     def _star_of(self, model):

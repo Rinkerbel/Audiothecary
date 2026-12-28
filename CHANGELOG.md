@@ -88,7 +88,7 @@
 
 - Without a graphics card, or with only the one in the processor, **Parakeet** is now the recommended speech model instead of
   Small: it is several times as quick and makes fewer mistakes. For languages that it does not know, that is still Small. With a
-  good graphics card it has half a star, because it is much quicker than Large turbo and hears nearly as well.
+  separate graphics card that has more than about 2.3 GB of memory, Large turbo is recommended, and Parakeet has half a star.
 - **Speech models** has one line for each kind of program. If several graphics cards can do the work, you choose one below it.
 - **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size.
 - New books go into the folder `Audiothecary` in your documents, by author and series, and no longer into a folder

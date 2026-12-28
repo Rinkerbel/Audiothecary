@@ -167,7 +167,6 @@ def test_the_window_with_the_models(models):
     assert models.model is PARAKEET and models.keys == list(MODELS)
     assert [row.model.key for row in models.rows if row.star.isVisibleTo(row)] == [PARAKEET.key]
     assert models.about.text().startswith("Recommended") and models.use.text() == "Download 397 MB"
-    assert models.hints[1][0].isHidden()
     pick(models, SMALL.key)
     assert models.use.text() == "Download 363 MB"
     assert models.remove.isHidden() and models.total.text().startswith("No models yet.")
@@ -483,9 +482,9 @@ def test_the_stars(listener, monkeypatch):  # noqa: F811
 
     def stars():
         return {row.model.key: row.star.kind for row in dialog.rows if row.star.kind}
-    assert stars() == {TURBO.key: "star", PARAKEET.key: "half star"} and not dialog.hints[1][0].isHidden()
+    assert stars() == {TURBO.key: "star", PARAKEET.key: "half star"}
     listener.language.setCurrentIndex(listener.language.findData("ja"))
-    assert stars() == {TURBO.key: "star"} and dialog.hints[1][0].isHidden()
+    assert stars() == {TURBO.key: "star"}
     listener.runs_on.setCurrentIndex(1)
     assert stars() == {SMALL.key: "star"}
     pick(dialog, SMALL.key)
