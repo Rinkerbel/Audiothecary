@@ -65,6 +65,9 @@
 - The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
   recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
   ([`521b772`](https://github.com/Rinkerbel/Audiothecary/commit/521b772))
+- **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
+  chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
+  You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
 
 ### 🔧 Smaller changes
 
@@ -222,6 +225,7 @@
 - The downloaded speech program is whisper.cpp 1.9.6. Without a graphics card, or with Vulkan, the older one could stop at a
   very short piece while it worked out when each word is said, so those words got less exact times. If you already
   have the older program, it stays, and works as before.
+- When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
 
 ## 1.7
 

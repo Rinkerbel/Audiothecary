@@ -1651,6 +1651,7 @@ class Window(QMainWindow):
         if rows:
             editor, by_book = self._editor(rows, start)
             editor.exec()
+            self.model.refresh()        # a search for chapters can be stopped or finished without an edit
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
             self._remember_lookup()
@@ -1781,6 +1782,8 @@ class Window(QMainWindow):
                 if id(row.book) in taken:
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
+        elif dialog:
+            self.model.refresh()        # what was stopped shows how many chapters there are so far
 
     def check_books(self, only=None, more=(), said=""):
         """What may need attention before converting. Every remark opens the window where it can be solved."""

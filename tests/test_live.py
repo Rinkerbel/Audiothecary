@@ -156,3 +156,14 @@ def test_a_long_list_of_names_does_not_take_long():
     finally:
         listening.SequenceMatcher.ratio = real
     assert len(compared) < 500
+
+
+def test_what_was_heard_before_only_counts_as_chapters(window):  # noqa: F811
+    shown = Live()
+    shown.begin()
+    for number in range(1, 5):
+        text = f"Chapter {number}."
+        shown.said(0, "", number * 100, text, 8, shown.begins_chapter(0, number * 100, text), before=number < 4)
+    shown._show()
+    assert shown.facts()[3].value == "4" and shown.places == 1 and shown.sound == 8 and len(lines(shown)) == 1
+    shown.end()
