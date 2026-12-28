@@ -29,7 +29,8 @@
 - While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
   it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
   heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
-  far. Point at the bar to read what was heard there.
+  far. Point at the bar to read what was heard there. While it looks for the pauses, it only shows the time that is left and
+  how busy the processor is.
   ([`6911240`](https://github.com/Rinkerbel/Audiothecary/commit/6911240))
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
@@ -173,6 +174,12 @@
 - The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
   person, you can still pass its check in the small window.
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
+- While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
+  drag the line above them to divide it. The list no longer says which model a book was begun with,
+  and only has a column with ticks once there are results to choose from.
+- If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
+- Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
+  done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.
 
 ### 🐛 Fixes
 
@@ -239,6 +246,12 @@
   ([`0d44610`](https://github.com/Rinkerbel/Audiothecary/commit/0d44610))
 - When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
   ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
+- The speed of the model while it finds chapters no longer counts the time for finding the pauses, which made it look slower
+  than it was.
+- The window for finding chapters no longer changes its size and stays half drawn for a moment if there is nothing left to
+  listen to.
+- **Clear the transcript of this book** now also clears what finding chapters by listening kept, so the next search really
+  listens again. Before, the old transcript came back. Undo brings back both.
 
 ## 1.7
 

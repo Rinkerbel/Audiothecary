@@ -81,8 +81,9 @@ class Gauge:
                 self.use, self.silent = use, use is None
             self.asking.start(lambda *_: room.card_use(name), then)
 
-    def fact(self):
-        name, share, memory = (("Graphics card", self.use.share, self.use.memory) if self.use else
+    def fact(self, card=True):
+        """Without card, it is always the processor."""
+        name, share, memory = (("Graphics card", self.use.share, self.use.memory) if self.use and card else
                                ("Processor", self.share, self.memory))
         return Fact("memory", name, "Measuring…" if share is None else f"{share:.0%}", "" if share is None else "busy",
                     f"Memory: {room.text(memory.total - memory.free)} of {room.text(memory.total)}" if memory else "",
@@ -90,8 +91,8 @@ class Gauge:
 
 
 class Live(QWidget):
-    """begin(), then plan() for the places where it will listen, and begins_chapter() and said() for every piece. read() is while
-    the pauses are looked for. All numbers are measured."""
+    """begin(), then plan() for the places where it will listen, and begins_chapter() and said() for every piece. sweep() is
+    while the pauses are looked for. All numbers are measured."""
 
     def __init__(self):
         super().__init__()
@@ -148,7 +149,7 @@ class Live(QWidget):
         self.uncounted, self.before = False, 0      # before is how many places were heard in an earlier search
         self.places = self.spoken = 0
         self.sound = self.busy = 0          # seconds of what was heard, and how long that took
-        self.sound_read, self.reading = 0, 0
+        self.listens = False                # until then, there is nothing to say about the model
         self.last = time.monotonic()
         self.gauge.begin(card)
         self.text.clear()
@@ -172,16 +173,6 @@ class Live(QWidget):
     def _length(self):
         return self.lengths[self.book] if self.book < len(self.lengths) else 0
 
-    def new_step(self):
-        """What it does from here on takes its own time."""
-        self.last = time.monotonic()
-
-    def read(self, book, sound, seconds):
-        """Seconds of the book of which the pauses are known, and how long that took."""
-        self._turn_to(book)
-        self.sound_read, self.reading = sound, seconds
-        self.sweep(book, sound / max(1, self._length()))
-
     def sweep(self, book, share):
         """It goes through the whole book, and this share is done."""
         self._turn_to(book)
@@ -190,6 +181,8 @@ class Live(QWidget):
 
     def plan(self, book, marks):
         """Where it listens next."""
+        self.listens = True
+        self.last = time.monotonic()        # what it did until now, such as finding the pauses, says nothing about the model
         self._turn_to(book)
         if book == self.book:
             self.bar.plan(marks)
@@ -203,6 +196,7 @@ class Live(QWidget):
 
     def said(self, book, name, mark, text, length, is_chapter, before=False):
         """before is for a piece that was heard in an earlier search. It has chapters, but says nothing about the speed."""
+        self.listens = True
         self._turn_to(book)
         if book == self.book:
             self.bar.heard(mark, length, text, not before)
@@ -224,14 +218,14 @@ class Live(QWidget):
     # ---- the numbers
 
     def facts(self):
-        reads = self.sound_read and not self.places
-        sound, seconds = (self.sound_read, self.reading) if reads else (self.sound, self.busy)
-        quick = _times(sound, seconds)
+        if not self.listens:        # finding the pauses is work for the processor
+            return [self._time_fact(), self.gauge.fact(card=False)]
+        quick = _times(self.sound, self.busy)
         return [
             self._time_fact(),
             Fact("start", "Speed", f"{quick} times" if quick else "Measuring…", "", "as quick as playing it" if quick else ""),
             self._chapters_fact(),
-            Fact("narrator", "Sound", durations.length(sound, 60), "", "Read to find the pauses" if reads else
+            Fact("narrator", "Sound", durations.length(self.sound, 60), "",
                  f"Heard in {_count(self.places, 'place')}" + (f", and {self.before:,} before" if self.before else "")),
             Fact("text", "Words", f"{self.spoken:,}", "",
                  f"About {self.spoken / self.busy:.0f} every second" if self.busy > 1 and self.spoken >= self.busy else "Heard until now"),

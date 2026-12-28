@@ -10,13 +10,16 @@ from converter import journal
 from converter.audio import listening, speech
 from converter.audio.chapter_compare import differences, settled
 from converter.books import kept_heard, settings, transcripts
+from converter.window import widgets
 from converter.window.likely_dialog import LikelyDialog
-from converter.window.listen_dialog import ABOUT, ListenDialog
+from converter.window.listen_dialog import ABOUT, NOT_BETWEEN, ListenDialog
 from converter.window.snap_dialog import SnapReview, Snapped
 from converter.window.table import clock
-from converter.window.widgets import CutTips, Ticks, TicksAll, WholeRows, line_up, wrap
+from converter.window.widgets import CutTips, Splitter, Ticks, TicksAll, WholeRows, line_up, wrap
 
 TICK, BOOK, NOW, FOUND, REMARK = range(5)
+BOOKS_HEIGHT = "Window/height_of_books_while_listening"
+MOST_OF_BOOKS = 170         # pixels of the list of books while it listens, until the user changes it
 
 
 def _has_chapters(book):
@@ -92,7 +95,13 @@ class ListenToBooks(ListenDialog):
         self.compare_button = self._button("Look at it…", self.compare)
         self.use = self._button("Use the ticked chapters", self.accept)
         layout = self.layout()
-        for part, share in ((self.table, 1), (self.about_unsure, 0), (self.unsure, 1)):
+        self.parts = Splitter(Qt.Vertical, childrenCollapsible=False)
+        for number, part in enumerate((self.table, self.live)):         # the live view gets what a larger window has more
+            self.parts.addWidget(part)
+            self.parts.setStretchFactor(number, number)
+        self.parts.splitterMoved.connect(lambda *_: widgets.save(BOOKS_HEIGHT, self.table.height()))
+        self.live.setVisible(False)
+        for part, share in ((self.parts, 1), (self.about_unsure, 0), (self.unsure, 1)):
             layout.insertWidget(layout.indexOf(self.heard), part, share)
         bottom = layout.itemAt(layout.count() - 1).layout()
         bottom.insertWidget(0, self.compare_button)
@@ -152,7 +161,7 @@ class ListenToBooks(ListenDialog):
     def _fill_waiting(self, row, remark=""):
         """A book without a result, of which an earlier search can have found something."""
         stopped = kept_heard.stopped(self.books[row])
-        self._fill(row, f"{stopped.found} so far" if stopped and stopped.found else "", remark or (f"Not finished yet, with {stopped.model}." if stopped else ""))
+        self._fill(row, f"{stopped.found} so far" if stopped and stopped.found else "", remark)
 
     # ---- what it takes
 
@@ -171,7 +180,13 @@ class ListenToBooks(ListenDialog):
         return book.chapters
 
     def _about_locks(self):
-        return "Verified chapters stay as they are." if any(book.locks for book in self.books) else ""
+        if not any(book.locks for book in self.books):
+            return ""
+        return "Verified chapters stay as they are." + (
+            NOT_BETWEEN if any(self._locked_of(book).length for book, _, check in self._to_do() if not check) else "")
+
+    def _locked_of(self, book):
+        return listening.Locked.of(book.chapters, book.locks)
 
     @property
     def can_check(self):
@@ -186,14 +201,27 @@ class ListenToBooks(ListenDialog):
         for part in (self.names, self.about_names):     # every book has its own
             self.form.show_row(part, False)
 
+    def _divide(self):
+        """While it listens, the list is as high as its books, or as the user made it."""
+        lines = self.table.horizontalHeader().height() + 2 * self.table.frameWidth() + self.table.verticalHeader().length()
+        high = int(widgets.load(BOOKS_HEIGHT, 0)) or min(lines, MOST_OF_BOOKS)
+        self.parts.setSizes([high, max(1, self.parts.height() - high - self.parts.handleWidth())])
+
     def _refresh(self):
+        was_live = not self.live.isHidden()
         super()._refresh()
         if not hasattr(self, "use"):        # while the window is made
             return
+        if not self.live.isHidden() and not was_live:
+            self.layout().activate()
+            self._divide()
         self.about.setVisible(not self.results)
         self._show_unsure()
         self.all.look()
-        self.use.setVisible(bool(self.results) and not self.work.busy)
+        choosing = bool(self.results) and not self.work.busy
+        self.table.setColumnHidden(TICK, not choosing)
+        self.all.setVisible(choosing)
+        self.use.setVisible(choosing)
         self.use.setEnabled(bool(self.taken()))
         likely = self._likely()
         self.compare_button.setText("Look at it…" if likely is None else "Look at the places…")
@@ -206,6 +234,8 @@ class ListenToBooks(ListenDialog):
     # ---- listening
 
     def start(self):
+        if self.work.busy:          # a second click, before the button is off
+            return
         if self._needed():
             self.manage_models()
             return
@@ -231,7 +261,8 @@ class ListenToBooks(ListenDialog):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:
                     answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, about,
-                                         check=book.chapters if checks and _has_chapters(book) else ())
+                                         check=book.chapters if checks and _has_chapters(book) else (),
+                                         locked=self._locked_of(book))
                 except (speech.ConversionError, OSError) as error:      # a file that cannot be read
                     answer = None, None, error
                 if not stopped.is_set():

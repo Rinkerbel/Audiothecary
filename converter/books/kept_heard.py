@@ -147,6 +147,23 @@ def save(book, memory):
         pass            # it only has to be heard again
 
 
+def swap(book, memory, pieces=({}, None)):
+    """Keeps these pieces instead of what was heard in this book. Without them, the next search hears all of it again. Gives what
+    there was, in memory and in the file, as (memory, Stopped or None), which can be given here to have it back."""
+    load(book, memory)
+    before = memory, stopped(book)
+    memory, search = pieces
+    if memory:
+        save(book, memory)
+    elif folder is not None and book.path is not None:
+        try:
+            (folder / file_name(book)).unlink(missing_ok=True)
+        except OSError:
+            pass            # it is in use
+    _keep_stopped(book, search)
+    return before
+
+
 def clean_up():
     """Removes those that nobody needed for a long time."""
     try:

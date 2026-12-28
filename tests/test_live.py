@@ -1,15 +1,20 @@
 """What the window for listening shows while it works."""
 
 import threading
+import time
 
 import pytest
 
+from PySide6.QtWidgets import QApplication
+
 from converter.audio import listening, room, speech
 from converter.window import live, progress
+from converter.window.listen_books import ListenToBooks
+from converter.window.listen_dialog import ListenDialog
 from converter.window.live import Live
 from converter.window.scan_bar import ScanBar
 from test_app import wait, window  # noqa: F401
-from test_listening import choose, fake, listener, needs_scripts  # noqa: F401
+from test_listening import TOOLS, choose, fake, listener, needs_scripts  # noqa: F401
 
 
 def lines(shown):
@@ -34,11 +39,15 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     now = [100.0]
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
     shown = Live()
-    assert "Not known" in str(shown.facts()[0]) and "Measuring" in str(shown.facts()[1]) and lines(shown) == []
-    shown.read(0, 3600, 6)
-    assert (named(shown, "Speed").value, named(shown, "Sound").value) == ("600 times", "1 h")
+    assert "Not known" in str(shown.facts()[0]) and lines(shown) == []
+    shown.sweep(0, 0.5)
+    shown._show()
+    assert [fact.name for fact in shown.facts()] == ["Time left", "Processor"]      # nothing about a model that does nothing yet
+    shown.plan(0, [0, 60])
+    shown._show()
+    assert "Measuring" in named(shown, "Speed").value and shown.tiles.count == 6
     now[0] += 50                    # was for something else
-    shown.new_step()
+    shown.plan(0, [0, 60, 120, 200])
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
         now[0] += 0.5
         shown.said(0, "", mark, text, 8, shown.begins_chapter(0, mark, text))
@@ -162,7 +171,8 @@ def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F
     listener.key.setText("made-up")
     assert listener.live.isHidden()
     listener.start()
-    assert not listener.live.isHidden() and listener.settings.isHidden()
+    wait(lambda: not listener.live.isHidden())
+    assert listener.settings.isHidden()
     wait(lambda: listener.live.places)
     listener.live._show()
     assert listener.live.bar.duration == listener.book.duration and 0 in listener.live.bar.places
@@ -175,7 +185,7 @@ def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F
 
 @needs_scripts
 def test_every_piece_is_told_once(tmp_path, fake):  # noqa: F811
-    from test_listening import TOOLS, recording
+    from test_listening import recording
     book, told = recording(tmp_path / "a.wav", [20, 2, 20]), []
     engine = speech.Local(fake, speech.MODELS[0])
     engine.tell_heard = lambda spot, text: told.append((spot, text.strip()))
@@ -269,8 +279,10 @@ def test_what_a_site_costs(window):  # noqa: F811
     hear(shown, (100, "He went"), (300, "He went"))
     assert (named(shown, "Cost").value, named(shown, "Cost").detail) == ("$0.020", "2 requests sent")
     shown.begin(cost=lambda places: None)
+    shown.plan(0, [100])
     assert named(shown, "Cost").value == "Not known"
     shown.begin(cost=lambda places: 0)
+    shown.plan(0, [100])
     assert named(shown, "Cost").value == "Free"
     shown.end()
 
@@ -295,3 +307,44 @@ def test_how_busy_a_graphics_card_is():
     use = room.use_of(said, "NVIDIA GeForce RTX 4090")
     assert use.share == 0.93 and use.memory == room.Room(24564 << 20, 20000 << 20)
     assert room.use_of("NVIDIA GeForce RTX 4090, [N/A], 24564, 20000", "NVIDIA GeForce RTX 4090") is None and room.use_of("", "A") is None
+
+
+def test_nothing_is_shown_if_everything_was_heard_before(listener, monkeypatch):  # noqa: F811
+    """With a job that takes longer than the window waits, because working it out can take a while for a long book."""
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.start()
+    wait(lambda: not listener.work.busy)
+    seen, real = [], listening.find
+    monkeypatch.setattr(listening, "find", lambda *given, **more: (time.sleep(0.5), real(*given, **more))[1])
+    for dialog in (ListenDialog(listener.book, TOOLS, listener.pauses, listener.memory), ListenToBooks([listener.book] * 2, TOOLS)):
+        choose(dialog, "groq")
+        dialog.key.setText("made-up")
+        dialog.known = dict.fromkeys(range(2), listener.pauses)
+        dialog.heard_of = {row: listener.memory for row in range(2)}
+        monkeypatch.setattr(dialog, "_refresh", lambda dialog=dialog, refresh=dialog._refresh: (refresh(), seen.append(dialog.live.isHidden())))
+        dialog.show()
+        dialog.start()
+        wait(lambda: not dialog.work.busy)
+        dialog.hide()
+    assert seen and all(seen)
+
+
+def test_the_live_view_grows_with_the_window(listener, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(speech.Cloud, "hear", lambda self, book, spots, tools, progress: (tools.go_on(), time.sleep(0.05)) and [""] * len(spots))
+    dialog = ListenToBooks([listener.book] * 12, TOOLS)
+    choose(dialog, "groq")
+    dialog.key.setText("made-up")
+    dialog.show()
+    dialog.start()
+    wait(lambda: not dialog.live.isHidden())
+    assert dialog.table.isColumnHidden(0) and dialog.all.isHidden()     # nothing to choose from yet
+    table, shown = dialog.table.height(), dialog.live.height()
+    dialog.resize(dialog.width(), dialog.height() + 200)
+    QApplication.processEvents()
+    assert abs(dialog.table.height() - table) < 5 and dialog.live.height() > shown + 190
+    dialog.parts.setSizes([table + 60, dialog.live.height() - 60])
+    assert dialog.table.height() > table + 50
+    dialog.reject()
+    wait(lambda: not dialog.looking_back.busy)
+    dialog.hide()

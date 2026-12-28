@@ -120,7 +120,7 @@ class _Tile(QFrame):
 
 
 class Tiles(QWidget):
-    """Two beside each other, or more. The last one gets all of the width that is left."""
+    """Two beside each other, or more. The last one gets all of the width that is left, and less than a row share it evenly."""
 
     def __init__(self, columns=2):
         super().__init__()
@@ -128,12 +128,14 @@ class Tiles(QWidget):
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(8)
-        for column in range(columns):
-            self.grid.setColumnStretch(column, 1)
+
+    @property
+    def across(self):
+        return max(1, min(self.columns, self.count))
 
     def _span(self, place):
         """How many columns this one gets."""
-        return self.columns - place % self.columns if place == self.count - 1 else 1
+        return self.across - place % self.across if place == self.count - 1 else 1
 
     def keep_room(self, many, width):
         """Every row gets the height that the highest of these lists of facts needs in it, so that nothing below moves when
@@ -143,11 +145,11 @@ class Tiles(QWidget):
             self.show_facts(facts)
             for place, tile in enumerate(self.tiles[:self.count]):
                 gap, span = self.grid.horizontalSpacing(), self._span(place)
-                wide = (width + gap) * span // self.columns - gap
+                wide = (width + gap) * span // self.across - gap
                 tile.ensurePolished()
                 tile.layout().activate()    # as long as it is hidden, it would still have the height for other facts
                 height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
-                row = place // self.columns
+                row = place // self.across
                 rows[row] = max(rows.get(row, 0), height)
         for row in range(self.grid.rowCount()):
             self.grid.setRowMinimumHeight(row, rows.get(row, 0))
@@ -157,10 +159,12 @@ class Tiles(QWidget):
             self.tiles.append(_Tile(self))
         if len(facts) != self.count:
             self.count = len(facts)
+            for column in range(self.columns):      # an empty one would still take its share of the width
+                self.grid.setColumnStretch(column, int(column < self.across))
             for place, tile in enumerate(self.tiles):
                 self.grid.removeWidget(tile)
                 tile.setVisible(place < self.count)
                 if place < self.count:
-                    self.grid.addWidget(tile, place // self.columns, place % self.columns, 1, self._span(place))
+                    self.grid.addWidget(tile, place // self.across, place % self.across, 1, self._span(place))
         for tile, fact in zip(self.tiles, facts):
             tile.show_fact(fact)

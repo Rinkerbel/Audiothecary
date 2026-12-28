@@ -112,6 +112,7 @@ class _Words(NamedTuple):
     start: float
     end: float
     runs: list
+    pieces: tuple | None = None     # for kept_heard.swap(), if the step was about those too
 
 
 def about_snap(count, verified, moved, little, unclear, far, whole):
@@ -191,7 +192,7 @@ class ChapterEditor(QWidget):
         self.comparing = None       # the start of the chapter that the review bar is about
         self.missed = None          # or that of one that is gone
         self.round = None           # the ears.Round while somebody goes through the pauses
-        self.past, self.future = [], []     # what _state gives, or (start, end, runs) in a _Words
+        self.past, self.future = [], []     # what _state gives, or a _Words
         self.pauses = None          # of the whole book, once they were needed
         self.near = pauses.Nearby(book.duration)        # and until then, those of the parts that were looked at
         self.heard = {}             # what speech recognition made of its pieces
@@ -1770,21 +1771,25 @@ class ChapterEditor(QWidget):
         self._show_words()
 
     def clear_words(self):
-        """All words of the book. Undo brings them back."""
+        """All words of the book. Undo brings them back. What finding chapters by listening kept goes with them, because that would
+        otherwise fill the transcript again without listening."""
         if self.transcript.runs and not self.hearing.busy:
-            self._change_words(0, float("inf"), [], "transcript cleared")
+            self._change_words(0, float("inf"), [], "transcript cleared", ({}, None))
             self.logged.emit("Cleared the transcript", False)
 
-    def _change_words(self, start, end, runs, what):
+    def _change_words(self, start, end, runs, what, pieces=None):
         """Other words, as a step that can be undone. The chapters stay as they are."""
         self.finish()
-        self.past.append(self._put_words(start, end, runs))
+        self.past.append(self._put_words(start, end, runs, pieces))
         self.future.clear()
         self.stepped.emit(what)
 
-    def _put_words(self, start, end, runs):
+    def _put_words(self, start, end, runs, pieces=None):
         """Gives what was there."""
-        before = _Words(start, end, self.transcript.taken(start, end))
+        before = _Words(start, end, self.transcript.taken(start, end), pieces and kept_heard.swap(self.book, self.heard, pieces))
+        if pieces:
+            self.heard = pieces[0]
+            self._refresh()         # the button says whether a search was stopped
         self.transcript.put(start, end, runs)
         transcripts.save(self.book, self.transcript)
         self.words.choose(None)
@@ -1985,7 +1990,7 @@ class ChapterEditor(QWidget):
         self.finish()
         self.end_round()
         self.stop_playing()
-        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, len(self.locked))
+        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, self.locked)
         found = dialog.exec()
         self._know(dialog.pauses)
         if found and dialog.by_ear:
