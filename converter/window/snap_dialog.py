@@ -4,8 +4,7 @@ import copy
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from converter import journal
 from converter.audio import chapter_fit, durations
@@ -14,6 +13,7 @@ from converter.audio.engine import ConversionError
 from converter.books import kept_pauses, settings
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.many_books import TICK, ManyBooks, title_of
+from converter.window.undo_buttons import ChapterSteps, step_keys
 from converter.window.widgets import OkCancel
 
 MOVED = 0.05            # seconds. Less is no difference. Up to SAME nobody hears it, so those are not counted
@@ -65,6 +65,7 @@ class SnapReview(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Chapters of {title_of(book)}")
         self.editor = ChapterEditor(copy.copy(book), tools)
+        self.arrows = ChapterSteps(self.editor)
         starts, new = ([start for start, _ in chapters] for chapters in (book.chapters, found.chapters))
         if was is None:
             was = self.editor.moved_from(starts, new) if len(starts) == len(new) else {}
@@ -75,11 +76,13 @@ class SnapReview(QDialog):
             self.editor._go_to_missed(at)
         else:
             self.editor._go_to_place()
-        for key, action in ((QKeySequence.Undo, self.editor.go_back), (QKeySequence.Redo, self.editor.go_on)):
-            QShortcut(key, self, activated=action)
+        step_keys(self, self.arrows.go)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.arrows, 1)
+        bottom.addWidget(OkCancel(self))
         layout = QVBoxLayout(self)
         layout.addWidget(self.editor, 1)
-        layout.addWidget(OkCancel(self))
+        layout.addLayout(bottom)
         self.resize(800, 780)
         settings.keep_size(self, "snap_review")
 
