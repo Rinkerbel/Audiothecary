@@ -188,6 +188,7 @@ def minutes(low, high):
 
 
 READING = "Reading the book to find its pauses"
+MUSIC = "Looking for music between the chapters"
 
 
 def languages_by_name():
@@ -218,6 +219,7 @@ class _Task:
         self.jingle = ""            # "before" or "after", if every chapter has to start there
         self.only_names = False     # whether to listen for the names at the starts that a book has, instead of checking
         self.tell_heard = self.tell_known = speech.Local.tell_heard     # the second one for what was heard before
+        self.tell_asked = lambda spots: None    # is called with the pieces that it listens to next, in this order
         self.goes_on = True         # whether it goes on with a search that another model did not finish
         self.others = ()            # the names of the engines whose pieces it uses for this book
         self.began = None           # the book whose search is not finished yet
@@ -246,6 +248,7 @@ class _Task:
         usual one."""
         sizes = [speed.work(spot, engine.model_of, self.card) for spot in spots]
         self.forecast.begin("hear", sum(sizes), other)
+        self.tell_asked(spots)
 
         def tell(share):
             self.forecast.progress(share)
@@ -508,6 +511,7 @@ class ListenDialog(QDialog):
     stage = Signal(str, float)
     # Which book, where, what was heard, seconds of sound, whether it begins a chapter, and whether it was heard before.
     one_heard = Signal(int, float, str, float, bool, bool)
+    asked = Signal(int, list)       # which book, and where it listens next
     FOR_ONE = True              # whether it is about one book, that somebody can listen to
     HAS_LIST = False            # whether there is always something that needs room
     refreshed = Signal()        # for the window with the models
@@ -647,6 +651,7 @@ class ListenDialog(QDialog):
         self.likely = None          # the list of places that may be chapters, if no numbers were heard
         self.live = Live()
         self.one_heard.connect(self._show_said)
+        self.asked.connect(self._show_asked)
         self.go, self.cancel = QPushButton(), QPushButton("Cancel")
         self.go.clicked.connect(self.start)
         self.cancel.clicked.connect(self.reject)
@@ -975,7 +980,7 @@ class ListenDialog(QDialog):
         return speed.Speed(2 if self.card else 1, guess), speed.Speed(5 if self.card else 3, 2.5 * guess), False
 
     STOPPED = "Stopped."
-    ROOM = QSize(720, 640)      # while it listens, so that the window does not grow along with what it shows
+    ROOM = QSize(840, 700)      # while it listens, so that the window does not grow along with what it shows
 
     def _length(self):
         return self.book.duration
@@ -1197,6 +1202,15 @@ class ListenDialog(QDialog):
             edit.setPlaceholderText(known)
             if not edit.hasFocus():
                 edit.setText(_saved(_name(service, kind, model)))
+
+    def _cost(self):
+        """What tells the dollars for a number of places, or None if this computer does the work."""
+        if self.is_local:
+            return None
+        service, model = self.service, self.model.currentText().strip()
+        own = _number(_name(service, "own_price", model))
+        now = self.prices.get(service.key) if own is None else {model: own}
+        return lambda places: service.price(model, places, now)
 
     def _cost_fact(self, service, model, usual, most):
         now = self.prices.get(service.key)
@@ -1431,6 +1445,7 @@ class ListenDialog(QDialog):
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             task.tell_heard, task.tell_known = self._hearer(stopped), self._hearer(stopped, before=True)
+            task.tell_asked = self._planner(stopped)
             try:
                 return task.listen(book, known, memory, tools, tell, names, check, openings)
             finally:
@@ -1557,6 +1572,16 @@ class ListenDialog(QDialog):
                 self.one_heard.emit(row, spot.mark, text, spot.length, self.live.begins_chapter(row, spot.mark, text), before)
         return heard
 
+    def _planner(self, stopped, row=0):
+        def asked(spots):
+            if not stopped.is_set():
+                self.asked.emit(row, [spot.mark for spot in spots])
+        return asked
+
+    def _show_asked(self, row, marks):
+        if self.work.busy:
+            self.live.plan(row, marks)
+
     def _show_said(self, row, mark, text, length, is_chapter, before):
         if self.work.busy:
             self.live.said(row, self._name_of(row), mark, text, length, is_chapter, before)
@@ -1571,7 +1596,8 @@ class ListenDialog(QDialog):
         self.looking_back.stop()
         self.note.setText("")
         self.stage_name, self.stage_began = "", 0
-        self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast)
+        self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast,
+                        [book.duration for book in self._books()], self.card if self.is_local else None, self._cost())
         self.work.start(job, then)
         self._show_stage("Starting", 0)
         self._refresh()
@@ -1583,7 +1609,9 @@ class ListenDialog(QDialog):
                 self.stage_name, self.stage_began = text, now
                 self.live.new_step()
             if text.endswith(READING):
-                self.live.read(share * self._books()[self.row].duration, now - self.stage_began)
+                self.live.read(self.row, share * self._books()[self.row].duration, now - self.stage_began)
+            elif text.endswith(MUSIC):
+                self.live.sweep(self.row, share)
             self.bar.setValue(round(share * 1000))
             # Without a time, because that for everything is right below, and in the last step both would say the same.
             self.note.setText(f"{text}…")

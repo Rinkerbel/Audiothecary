@@ -26,6 +26,10 @@
 
 ### ✨ New features
 
+- While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
+  it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
+  heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
+  far. Point at the bar to read what was heard there.
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.

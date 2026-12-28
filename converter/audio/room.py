@@ -1,4 +1,4 @@
-"""How much memory and room on the disk this computer has, and how much of it is free. No window code in here."""
+"""How much memory and room on the disk this computer has, how much of it is free, and how busy it is. No window code in here."""
 
 import ctypes
 import re
@@ -69,6 +69,47 @@ def nvidia(said, name=""):
         parts = [part.strip() for part in line.split(",")]
         if len(parts) == 3 and parts[1].isdecimal() and parts[2].isdecimal() and (not name or parts[0] in name):
             return Room(int(parts[1]) << 20, int(parts[2]) << 20)
+    return None
+
+
+def processor_time():
+    """(seconds that all cores were busy, seconds of all cores) since some moment, or None. Only the difference between two of
+    them says something."""
+    try:
+        if sys.platform == "win32":
+            nothing, system, own = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64()
+            if not ctypes.windll.kernel32.GetSystemTimes(*map(ctypes.byref, (nothing, system, own))):
+                return None
+            every = system.value + own.value        # that of the system has the time in which nothing is done
+            return (every - nothing.value) / 1e7, every / 1e7
+        times = [int(part) for part in Path("/proc/stat").read_text().split("\n")[0].split()[1:9]]
+        return (sum(times) - times[3] - times[4]) / 100, sum(times) / 100
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+@dataclass(frozen=True)
+class CardUse:
+    share: float            # of the time in which it is busy
+    memory: Room
+
+
+def card_use(name):
+    """The CardUse of the NVIDIA card with this name, or None. Other cards do not tell it in a way that all of them share."""
+    try:
+        said = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.total,memory.free", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=10, **IN_BACKGROUND).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return use_of(said, name)
+
+
+def use_of(said, name):
+    """The CardUse in what nvidia-smi says."""
+    for line in said.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) == 4 and parts[0] in name and all(part.isdecimal() for part in parts[1:]):
+            return CardUse(int(parts[1]) / 100, Room(int(parts[2]) << 20, int(parts[3]) << 20))
     return None
 
 

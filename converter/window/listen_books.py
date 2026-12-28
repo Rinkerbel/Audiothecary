@@ -225,7 +225,8 @@ class ListenToBooks(ListenDialog):
         def listen(stopped):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
             for row, book in to_do:
-                self.row, task.tell_heard, task.tell_known = row, self._hearer(stopped, row), self._hearer(stopped, row, True)
+                self.row, task.tell_asked = row, self._planner(stopped, row)
+                task.tell_heard, task.tell_known = self._hearer(stopped, row), self._hearer(stopped, row, True)
                 def about(text, share, row=row):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:

@@ -2170,7 +2170,7 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     assert again.go.text() == "Start"
     again.take_over.setChecked(True)
     counts, end = [], again.live.end
-    monkeypatch.setattr(again.live, "end", lambda: (again.live._show(), counts.append(again.live.chapters), end()))
+    monkeypatch.setattr(again.live, "end", lambda: (again.live._show(), counts.append(len(again.live.chapters)), end()))
     again.start()
     wait(lambda: not again.work.busy, 20)
     assert len(again.result_.chapters) == 4 and max(counts) == 4 and not {*asked[0]} & {spot for some in asked[2:] for spot in some}

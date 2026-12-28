@@ -2,9 +2,10 @@
 
 import threading
 
-from converter.audio import listening, speech
+from converter.audio import listening, room, speech
 from converter.window import live, progress
 from converter.window.live import Live
+from converter.window.scan_bar import ScanBar
 from test_app import wait, window  # noqa: F401
 from test_listening import choose, fake, listener, needs_scripts  # noqa: F401
 
@@ -13,22 +14,36 @@ def lines(shown):
     return shown.text.toPlainText().splitlines()
 
 
+def named(shown, name):
+    return next(fact for fact in shown.facts() if fact.name == name)
+
+
+def listed(shown):
+    return [" ".join(shown.list.item(row, column).text() for column in (0, 1)).strip() for row in range(shown.list.rowCount())]
+
+
+def hear(shown, *pieces, book=0):
+    for mark, text in pieces:
+        shown.said(book, "", mark, text, 8, shown.begins_chapter(book, mark, text))
+    shown._show()
+
+
 def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
     now = [100.0]
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
     shown = Live()
     assert "Not known" in str(shown.facts()[0]) and "Measuring" in str(shown.facts()[1]) and lines(shown) == []
-    shown.read(3600, 6)
-    assert [fact.value for fact in shown.facts()][1:3] == ["600 times", "1 h"]
+    shown.read(0, 3600, 6)
+    assert (named(shown, "Speed").value, named(shown, "Sound").value) == ("600 times", "1 h")
     now[0] += 50                    # was for something else
     shown.new_step()
     for mark, text in ((0, "Chapter 1. The Hill"), (60, "Then he"), (120, ""), (200, " Chapter 2.\n")):
         now[0] += 0.5
         shown.said(0, "", mark, text, 8, shown.begins_chapter(0, mark, text))
     shown._show()
-    _, speed, sound, chapters = shown.facts()
-    assert (speed.value, sound.value, sound.more) == ("16 times", "32 s", "in 4 places, 8 words")
-    assert chapters.value == "2"
+    sound, words = named(shown, "Sound"), named(shown, "Words")
+    assert (named(shown, "Speed").value, sound.value, sound.detail) == ("16 times", "32 s", "Heard in 4 places")
+    assert (words.value, words.detail) == ("8", "About 4 every second") and named(shown, "Chapters").value == "2"
     assert [line.split("  ")[1] for line in lines(shown)] == ["Chapter 1. The Hill", "Then he", "(nothing)", "Chapter 2."]
     shown.end()
     assert not shown.timer.isActive()
@@ -43,7 +58,7 @@ def test_the_time_for_everything(window):  # noqa: F811
     shown, forecast = Live(), Forecast()
     shown.begin(forecast=forecast)
     fact = shown.facts()[0]
-    assert (fact.value, fact.more) == ("About 30 min", "for 3 books") and "Done around" in fact.detail
+    assert fact.value == "About 30 min" and fact.detail.startswith("3 books, done around")
     forecast.seconds = 10
     assert shown.facts()[0].value == "About 30 min"         # it does not jump all the time
     shown.end()
@@ -100,7 +115,7 @@ def test_every_book_has_its_own_chapters(window):  # noqa: F811
         for number in (1, 2, 3):
             shown.said(row, name, number * 100, f"Chapter {number}.", 8, shown.begins_chapter(row, number * 100, f"Chapter {number}."))
     shown._show()
-    assert shown.facts()[3].value == "3" and [lines(shown)[0], lines(shown)[4]] == ["One", "Two"]
+    assert named(shown, "Chapters").value == "3" and [lines(shown)[0], lines(shown)[4]] == ["One", "Two"]
     shown.end()
 
 
@@ -108,7 +123,7 @@ def test_it_counts_the_chapters_like_the_search():
     so_far = listening.SoFar(names=["The Hill", "The Boy", "The Mill"])
     assert [so_far.add(mark, text) for mark, text in ((0, "The Hill. It was"), (90, "And then"), (200, "The Boy. He"),
                                                       (300, "The Mill. A"))] == [True, False, True, True]
-    assert so_far.count() == 3
+    assert so_far.found() == ([(0, "The Hill"), (200, "The Boy"), (300, "The Mill")], [])
 
 
 def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F811
@@ -127,6 +142,8 @@ def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F
     assert not listener.live.isHidden() and listener.settings.isHidden()
     wait(lambda: listener.live.places)
     listener.live._show()
+    assert listener.live.bar.duration == listener.book.duration and 0 in listener.live.bar.places
+    assert named(listener.live, "Cost").value.startswith("$")
     assert any("Chapter 1. The Hill" in line for line in lines(listener.live))
     go_on.set()
     wait(lambda: not listener.work.busy)
@@ -165,5 +182,93 @@ def test_what_was_heard_before_only_counts_as_chapters(window):  # noqa: F811
         text = f"Chapter {number}."
         shown.said(0, "", number * 100, text, 8, shown.begins_chapter(0, number * 100, text), before=number < 4)
     shown._show()
-    assert shown.facts()[3].value == "4" and shown.places == 1 and shown.sound == 8 and len(lines(shown)) == 1
+    assert named(shown, "Sound").detail == "Heard in 1 place, and 3 before" and len(shown.bar.places) == 4
+    assert named(shown, "Chapters").value == "4" and shown.places == 1 and shown.sound == 8 and len(lines(shown)) == 1
     shown.end()
+
+
+def test_the_chapters_have_a_list_of_their_own(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000])
+    hear(shown, (100, "Chapter 1. The Hill. He went"), (300, "chapter 2. the boy. He went"), (900, "Chapter 5. The Mill. He went"), (350, "He went"))
+    assert listed(shown) == ["0:01:40 Chapter 1: The Hill", "0:05:00 Chapter 2: The Boy", "Chapters 3 and 4 not heard yet",
+                             "0:15:00 Chapter 5: The Mill"]
+    assert "2 between them" in named(shown, "Chapters").detail
+    assert shown.bar.sure == [(100, 300)] and [start for start, _ in shown.bar.chapters] == [100, 300, 900]
+    hear(shown, (500, "Chapter 3. The Sea. He went"), (700, "Chapter 4. The End of It. He went"))
+    assert len(listed(shown)) == 5 and shown.bar.sure == [(100, 300), (300, 500), (500, 700), (700, 900)]
+    assert "about 3 min long" in named(shown, "Chapters").detail
+    shown.end()
+
+
+def test_missing_titles_of_a_list_have_their_names(window):  # noqa: F811
+    shown = Live()
+    shown.begin(names=["The Hill", "The Boy", "The Mill", "The Sea"], lengths=[1000])
+    hear(shown, (100, "The Hill. It was"), (500, "The Mill. A"), (900, "The Sea. He"))
+    assert listed(shown)[1] == "The Boy: not heard yet"
+    shown.end()
+
+
+def test_what_arrives_late_about_an_earlier_book(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000, 2000])
+    hear(shown, (100, "Chapter 1. The Hill. He went"))
+    shown.plan(1, [0, 50])
+    assert shown.bar.duration == 2000 and listed(shown) == []
+    hear(shown, (300, "Chapter 2. The Boy. He went"))
+    assert shown.bar.places == {} and shown.bar.duration == 2000
+    shown.end()
+
+
+def test_the_bar_goes_to_where_it_listens(window):  # noqa: F811
+    bar = ScanBar()
+    bar.resize(620, bar.height())
+    bar.begin(1000)
+    bar.sweep(0.25)
+    assert bar.head.now == 250
+    bar.plan([100, 400, 900])
+    assert bar.head.now == 100 and bar.swept is None        # it is hidden, so it does not glide
+    bar.heard(100, 8, "He went")
+    assert bar.head.now == 400 and bar.planned == [400, 900]
+    bar.heard(600, 8, "", now=False)
+    assert bar.head.now == 400
+    bar.show_chapters([(100, "Chapter 1: The  Hill")], [])
+    assert bar.about(bar.x(103)) == (100, "Chapter 1: The Hill") and bar.about(bar.x(601)) == (600, "(nothing)")
+    assert bar.about(bar.x(800))[1] == ""
+    bar.grab()
+    bar.end()
+    assert not bar.breath.isActive() and not bar.rings.isActive()
+
+
+def test_what_a_site_costs(window):  # noqa: F811
+    shown = Live()
+    shown.begin(cost=lambda places: places * 0.01)
+    hear(shown, (100, "He went"), (300, "He went"))
+    assert (named(shown, "Cost").value, named(shown, "Cost").detail) == ("$0.020", "2 requests sent")
+    shown.begin(cost=lambda places: None)
+    assert named(shown, "Cost").value == "Not known"
+    shown.begin(cost=lambda places: 0)
+    assert named(shown, "Cost").value == "Free"
+    shown.end()
+
+
+def test_how_busy_the_computer_is(window, monkeypatch):  # noqa: F811
+    first = room.processor_time()
+    assert first is None or 0 <= first[0] <= first[1]
+    now, times = [100.0], [(10, 100)]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(room, "processor_time", lambda: times[0])
+    shown = Live()
+    shown.begin()
+    assert named(shown, "Processor").value == "Measuring…"
+    now[0], times[0] = 103.0, (40, 140)
+    shown._show()
+    assert named(shown, "Processor").value == "75%"
+    shown.end()
+
+
+def test_how_busy_a_graphics_card_is():
+    said = "NVIDIA GeForce RTX 3050, 7, 4096, 4000\nNVIDIA GeForce RTX 4090, 93, 24564, 20000\n"
+    use = room.use_of(said, "NVIDIA GeForce RTX 4090")
+    assert use.share == 0.93 and use.memory == room.Room(24564 << 20, 20000 << 20)
+    assert room.use_of("NVIDIA GeForce RTX 4090, [N/A], 24564, 20000", "NVIDIA GeForce RTX 4090") is None and room.use_of("", "A") is None
