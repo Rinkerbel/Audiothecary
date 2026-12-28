@@ -15,6 +15,7 @@ import threading
 import time
 import zipfile
 from array import array
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -26,10 +27,10 @@ from converter.audio.chapter_compare import Pair, Was, compare, differences, sam
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
-from converter.books import checks, settings
+from converter.books import checks, kept_heard, kept_pauses, settings
 from converter.books.edits import EditStore
 from converter.books.history import State
-from converter.window import chapter_editor, listen_dialog, progress, widgets
+from converter.window import chapter_editor, ears_books, listen_books, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.heard_books import HeardBooks
 from converter.window.listen_books import ListenToBooks
@@ -1000,7 +1001,7 @@ def test_the_window_only_grows_with_text(listener):
     wait(lambda: listener.minimumSize() == listener.maximumSize())
 
     def job(stopped, _):
-        listener.stage.emit("Listening", 0)
+        listener.stage.emit("Listening", 0, 0)
         stopped.wait(5)
     size = listener.size()
     listener._begin(job, lambda *_: None)
@@ -1686,11 +1687,12 @@ def test_several_books(several):
     several.start()
     wait(lambda: not several.work.busy, 20)
     assert several.result() == ListenDialog.Accepted        # the results are in another window
-    assert cells(several, 2) == ["4", "", "4"] and cells(several, 3)[1]
+    assert cells(several, listen_books.FOUND) == ["4", "", "4"] and cells(several, listen_books.REMARK)[1]
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "good"]
     assert "in 2 of 3 books" in several.said and "are not ticked" in several.said
     assert [book for book, _ in several.found.taken()] == [several.books[0]] and "gone" not in several.found.results
     several.go_on()             # the one that could not be read can be tried again
-    assert several._to_do()[0][0] is several.books[1] and several.go.text() == "Go on with the others"
+    assert several._to_do()[0][0] is several.books[1] and several.go.text() == "Listen to the rest"
 
 
 def test_the_descriptions_keep_their_room(listener):
@@ -1858,7 +1860,7 @@ def test_check_several_books(several):
     assert several._if_missing()       # for the books without chapters
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert "One got a better start" in cells(several, 3)[2] and "not ticked" not in several.said
+    assert "One got a better start" in cells(several, listen_books.REMARK)[2] and "not ticked" not in several.said
     assert [len(result.chapters) for _, result in several.found.taken()] == [4, 4]
 
 
@@ -2086,7 +2088,7 @@ def test_a_long_stretch_goes_through_a_file(tmp_path, monkeypatch):
 
 
 def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monkeypatch, tmp_path):
-    from converter.books import kept_heard
+
     from converter.window.chapter_editor import ChapterEditor
     monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
     hear, asked, book = speech.Cloud.hear, [], listener.book
@@ -2115,7 +2117,7 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     found = len(listener.result_.chapters)
     assert kept_heard.stopped(book).found == found >= 3
     books = ListenToBooks([book, book], TOOLS)
-    assert cells(books, 2) == [f"{found} so far"] * 2 and cells(books, 3) == ["", ""]
+    assert cells(books, listen_books.FOUND) == [f"{found} so far"] * 2 and cells(books, listen_books.REMARK) == ["", ""]
     editor = ChapterEditor(book, TOOLS)
     assert editor.listen_button.text().startswith("Go on") and f"{found} chapters" in editor.listen_button.toolTip()
     again = ListenDialog(book, TOOLS)
@@ -2183,7 +2185,7 @@ def test_a_book_with_only_locked_chapters_is_quick(listener):
 
 
 def test_a_cleared_transcript_is_heard_again(listener, monkeypatch, tmp_path):
-    from converter.books import kept_heard
+
     monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
     monkeypatch.setattr(ListenDialog, "exec", lambda dialog: False)
     editor, book = ChapterEditor(listener.book, TOOLS), listener.book
@@ -2204,3 +2206,126 @@ def test_a_cleared_transcript_is_heard_again(listener, monkeypatch, tmp_path):
     assert kept_heard.stopped(book).model == "Whisper Small" and editor.listen_button.text().startswith("Go on")
     editor.go_on()
     assert not editor.transcript.runs and not editor.heard and kept_heard.stopped(book) is None
+
+
+# ---------------------------------------------------------------- several books: what is known, what is done, and your own ears
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    """The folders for what was heard, which the other tests do without."""
+    for module in (kept_heard, kept_pauses):
+        monkeypatch.setattr(module, "folder", tmp_path / module.__name__)
+
+
+def test_what_was_heard_before_is_there_before_it_starts(several, kept, monkeypatch):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    monkeypatch.setattr(speech.Cloud, "hear", lambda *_: pytest.fail("It listens again"))
+    again = ListenToBooks([several.books[0], several.books[2]], TOOLS)
+    again.show()
+    wait(lambda: len(again.ready) == 2)
+    assert cells(again, listen_books.FOUND) == ["4", "4"] and cells(again, listen_books.REMARK) == ["Heard before"] * 2
+    assert not again._to_do() and not again.found.results
+    wait(lambda: "No time" in again.told())
+    again.start()               # and it has nothing to do then, so nothing of this window changes any more
+    assert not again.work.busy and again.result() == ListenDialog.Accepted and sorted(again.found.results) == [0, 1]
+    assert [book for book, _ in again.found.taken()] == [several.books[0]]
+
+
+def test_another_setting_looks_again_at_what_was_heard_before(several, kept):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    again = ListenToBooks(several.books[:1], TOOLS)
+    wait(lambda: again.ready)
+    choose(again, "openai")     # which heard nothing yet
+    assert not again.ready and cells(again, listen_books.FOUND) == [""]
+    wait(lambda: not again.soon.isActive() and not again.ahead.busy)
+    assert not again.ready and len(again._to_do()) == 1
+    again.done(0)
+
+
+def test_only_the_books_that_are_not_known_are_listened_to(several, kept):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    other = recording(several.books[0].path.parent / "new.wav", [20, 2, 20, 1.2, 20, 2, 20, 2, 20])
+    again = ListenToBooks([other, several.books[0]], TOOLS)
+    wait(lambda: again.ready)
+    assert [book for book, *_ in again._to_do()] == [other] and [again._state(row) for row in (0, 1)] == ["", "good"]
+    again.start()
+    assert again.work.busy and 1 in again.found.results         # at once, before the other one is heard
+    wait(lambda: not again.work.busy, 20)
+    assert sorted(again.found.results) == [0, 1]
+
+
+def test_the_list_shows_which_book_it_works_on(several, monkeypatch):
+    go_on = threading.Event()
+    monkeypatch.setattr(listen_dialog, "PATIENCE", 0)
+    hear = speech.Cloud.hear
+
+    def slow(self, book, spots, tools, progress):
+        while book is several.books[2] and not go_on.wait(0.02):
+            tools.go_on()
+        return hear(self, book, spots, tools, progress)
+    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    several.show()
+    small = several.size()
+    several.start()
+    wait(lambda: several.working == 2 and several.large)
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "start"]
+    wait(lambda: "%" in cells(several, listen_books.REMARK)[2])
+    assert several.note.isHidden() and several.bar.isHidden()       # the list says it already
+    assert several.table.item(2, listen_books.BOOK).font().bold() and not several.table.item(0, listen_books.BOOK).font().bold()
+    assert several.width() > small.width()
+    several.reject()
+    wait(lambda: not several.stopping)
+    several.go_on()
+    assert not several.large and several.size() == small and several._state(2) == "stopped" and several.go.text() == "Listen to the rest"
+    go_on.set()
+
+
+def test_the_list_knows_what_was_changed_in_the_results(several):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    several.go_on()
+    chapters = several.found.results[0].chapters
+    several.found.look(0, SimpleNamespace(chapters=chapters[:3], doubtful={}, locked=set(), was={}, gone=None))
+    several.go_on()
+    assert cells(several, listen_books.FOUND)[0] == "3" and cells(several, listen_books.REMARK)[0] == several.found.remark(0) != ""
+
+
+def test_your_own_ears_for_several_books(several, monkeypatch):
+    several.where.setCurrentIndex(several.where.findText(listen_dialog.OwnEars.name))
+    assert several.by_ear and not several.form.shows(several.local_model) and "one after the other" in several.note.text()
+    monkeypatch.setattr(ListenToBooks, "exec", lambda dialog: dialog.where.setCurrentIndex(
+        dialog.where.findText(listen_dialog.OwnEars.name)) or dialog.start() or dialog.result())
+
+    def go_through(window):
+        window.editor.show_chapters([(0, "Opening"), (22, "One")])
+        window.next.click()
+        assert window.at == 1 and not window.editor.isHidden() and window.pages.currentWidget() is window.editor
+        window.editor.show_chapters([(0, "Opening"), (30, "Not this")])
+        window.skip.click()
+        assert not window.next.isEnabled() and not window.skip.isEnabled()
+        window.editor.show_chapters([(0, "Opening"), (50, "Two")])
+        window.arrows.currentWidget().go()
+        window.editor.show_chapters([(0, "Opening"), (60, "Three")])
+        window.finish.click()
+        return window.result()
+    monkeypatch.setattr(ears_books.EarsBooks, "exec", go_through)
+    monkeypatch.setattr(HeardBooks, "exec", lambda _: pytest.fail("There is nothing to look at"))
+    taken = listen_books.listen_to_books(several.books, TOOLS)
+    assert [(book, result.chapters) for book, result in taken] == [
+        (several.books[0], [(0, "Opening"), (22, "One")]), (several.books[2], [(0, "Opening"), (60, "Three")])]
+
+
+def test_a_book_without_an_answer_of_the_ears_stays_as_it_is(several):
+    window = ears_books.EarsBooks(several.books[:1], TOOLS)
+    window.editor.show_chapters([(0, "Opening")])       # which the first pause adds
+    window.finish.click()
+    assert not window.heard and window.result() == ListenDialog.Accepted
+    window = ears_books.EarsBooks([several.books[0], several.books[2]], TOOLS)
+    window.editor.show_chapters([(0, "Opening"), (22, "One")])
+    window.next.click()
+    window.editor.show_chapters([(0, "Opening"), (22, "Two")])
+    window.reject()
+    assert list(window.heard) == [0]        # only what was done in the book that is shown is lost

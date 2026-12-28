@@ -58,6 +58,15 @@ def settle(window):
     window.layout().activate()
 
 
+def keep_on_screen(window, middle):
+    """After it got another size: around the same middle, but not beyond the edges of its screen."""
+    room, frame = window.screen().availableGeometry(), window.frameGeometry()
+    frame.moveCenter(middle)
+    frame.moveLeft(max(room.left(), min(frame.left(), room.right() - frame.width() + 1)))
+    frame.moveTop(max(room.top(), min(frame.top(), room.bottom() - frame.height() + 1)))
+    window.move(frame.topLeft())
+
+
 def picture_info(data):
     """Such as "2400 × 2400, JPEG, 512 kB". Empty if this is no picture.
 

@@ -85,15 +85,17 @@ def _keep_stopped(book, found):
             pass            # it is only shown until the app closes
 
 
-def begins(book, model, engine, goes_on=True):
+def begins(book, model, engine, goes_on=True, keeps=True):
     """A search counts as not finished from its start, because nothing can tell it when the computer goes off. Gives the names
-    of the other engines whose pieces it goes on with: with another model only if goes_on."""
+    of the other engines whose pieces it goes on with: with another model only if goes_on. Without keeps, it only gives those,
+    for a look at what there is."""
     before = stopped(book)
     # The same model under another name has another language now, so what it heard before is not to be trusted.
     if before and (engine != before.engines[-1] if before.model == model else not goes_on):
         before = None
     others = tuple(name for name in before.engines if name != engine) if before else ()
-    _keep_stopped(book, Stopped(model, (*others, engine), before.found if before else None))
+    if keeps:
+        _keep_stopped(book, Stopped(model, (*others, engine), before.found if before else None))
     return others
 
 

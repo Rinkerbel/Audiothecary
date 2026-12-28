@@ -1,7 +1,7 @@
 """The arrows for undo and redo, each with a list of the last steps, as in a word processor."""
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtGui import QKeySequence, QPainter, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QMenu, QSizePolicy, QStyledItemDelegate,
     QToolButton, QVBoxLayout, QWidget, QWidgetAction,
@@ -243,3 +243,37 @@ class UndoButtons(QWidget):
             place.setY(place.y() - menu.sizeHint().height())
         menu.popup(place)
         self.list.setFocus()
+
+
+class ChapterSteps(UndoButtons):
+    """The same for a ChapterEditor that is in a window without other steps."""
+
+    def __init__(self, editor):
+        self.editor, self.done = editor, {False: [], True: []}      # what can be undone and redone, the newest last
+        super().__init__(lambda redo: self.done[redo][:-16:-1], up=True)
+        self.asked.connect(self.go)
+        editor.stepped.connect(self._stepped)
+
+    def _stepped(self, what):
+        self.done[False].append(what)
+        self.done[True].clear()
+        self.refresh()
+
+    def go(self, redo=False, count=1):
+        self.editor.finish()        # what is still being typed is a step too
+        if self.editor.work.busy:
+            self.tell("Wait until the chapters are ready")
+            return
+        said = []
+        while len(said) < count and self.done[redo]:
+            said.append(self.done[redo].pop())
+            self.done[not redo].append(said[-1])
+            self.editor.go_on() if redo else self.editor.go_back()
+        self.refresh()
+        self.told(redo, said)
+
+
+def step_keys(window, go):
+    """The keys for undo and redo in a window. go(redo) does it."""
+    for keys, redo in (("Ctrl+Z", False), ("Ctrl+Y", True), ("Ctrl+Shift+Z", True)):
+        QShortcut(QKeySequence(keys), window, activated=lambda redo=redo: go(redo))

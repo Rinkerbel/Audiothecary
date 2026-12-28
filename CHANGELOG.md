@@ -83,9 +83,16 @@
 - **Learned times…** in the window **Speech models** shows what the app measured on your computer to tell how long listening
   takes, and what it learned from the books that you listened to. You can forget one of them or all, such as after you
   changed something in your computer.
+- **BYOE, free**, your own ears, also works for several books. They come one after the other in one window, and while you listen,
+  the app already finds the pauses of the next ones.
+- The window that listens to several books shows with an icon which book it works on and which are done, also after you stop it.
+  Books of which everything was heard before have their number of chapters before you press **Start**, and take no time.
 
 ### 🔧 Smaller changes
 
+- The window that listens to several books is smaller before it starts, and has a size of its own while it listens. What it
+  does now is in the line of the book. The button after a stop is **Listen to the rest**, and the remarks there
+  change along with what you solved in the results.
 - Without a graphics card, or with only the one in the processor, **Parakeet** is now the recommended speech model instead of
   Small: it is several times as quick and makes fewer mistakes. For languages that it does not know, that is still Small. With a
   separate graphics card that has more than about 2.3 GB of memory, Large turbo is recommended, and Parakeet has half a star.

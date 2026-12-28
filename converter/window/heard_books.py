@@ -135,7 +135,7 @@ class HeardBooks(QDialog):
         self.all = AllBox(self.tree, TICK)
         self.all.clicked.connect(self._tick_all)
         self.look_button = self._button("Look at it…", self.look_at_selected)
-        self.go_on_button = self._button("Go on with the others…", self.go_on)
+        self.go_on_button = self._button("Listen to the rest…", self.go_on)
         self.use = self._button("Use the ticked books", self.accept)
         self.cancel = self._button("Cancel", self.reject)
         bottom = QHBoxLayout()

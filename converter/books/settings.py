@@ -238,6 +238,12 @@ def numbers(name, count):
 
 def keep_size(window, name, **splitters):
     """Give a window the size and the dividers that it had last time, and remember new ones."""
+    restore_size(window, name, **splitters)
+    window.finished.connect(lambda: save_size(window, name, **splitters))
+
+
+def restore_size(window, name, **splitters):
+    """Whether there was a size."""
     size = numbers(name + "_size", 2)
     if size:
         screen = window.screen().availableGeometry()
@@ -247,7 +253,7 @@ def keep_size(window, name, **splitters):
         sizes = numbers(f"{name}_{part}", splitter.count())
         if sizes and all(sizes):
             splitter.setSizes(sizes)
-    window.finished.connect(lambda: save_size(window, name, **splitters))
+    return bool(size)
 
 
 def save_size(window, name, **splitters):
