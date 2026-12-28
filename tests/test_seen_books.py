@@ -101,7 +101,7 @@ def test_from_the_conversion_on(window, m4b, tmp_path, restart, monkeypatch):  #
     window._edited(window.rows)
     window.start_button.click()
     wait(lambda: not window.running)
-    made = m4b.parent / "Converted" / m4b.name
+    made = m4b.parent / "in" / "Converted" / m4b.name
     copy, moved = tmp_path / "phone" / m4b.name, tmp_path / "moved" / m4b.name
     for path in (copy, moved):
         path.parent.mkdir()

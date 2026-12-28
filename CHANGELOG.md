@@ -91,6 +91,9 @@
   good graphics card it has half a star, because it is much quicker than Large turbo and hears nearly as well.
 - **Speech models** has one line for each kind of program. If several graphics cards can do the work, you choose one below it.
 - **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size.
+- New books go into the folder `Audiothecary` in your documents, by author and series, and no longer into a folder
+  `Converted` beside the first book that you added. What a book does not have is left out, so one without a series goes into
+  the folder of its author. A folder that you chose yourself stays, and so do books that are in a folder `Converted` already.
 - The line at the bottom of the chapters only says what happened and never takes more than one line. **Snap all to pauses**
   says there in plain words why chapters did not move, and the list no longer turns gray for a moment.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.

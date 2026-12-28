@@ -92,7 +92,6 @@ def test_drop_a_folder_and_convert(window, m4b):
     folder = m4b.parent
     drop(window, folder)
     assert [r.book.path for r in window.rows] == [m4b]
-    assert window.output.text() == str(folder / "Converted")
     assert cell(window, "Series").data() == "Spice and Wolf"
     assert "J. Michael Tatum" in window.info.text()
     wait(lambda: not window.cover.picture.isNull())     # it is read in the background
@@ -100,7 +99,7 @@ def test_drop_a_folder_and_convert(window, m4b):
     window.start_button.click()
     wait(lambda: not window.running)
     assert window.rows[0].status == "Done", window.rows[0].detail
-    assert engine.read_book(folder / "Converted" / m4b.name, TOOLS).codec == "opus"
+    assert engine.read_book(folder / "in" / "Converted" / m4b.name, TOOLS).codec == "opus"
     assert digest(m4b) == before
 
     drop(window, folder)    # neither the same book nor the converted one is added
@@ -288,7 +287,7 @@ def test_the_new_size(window, m4b):
 
     window.start_button.click()
     assert finish(window) == ["Done"]
-    size = (m4b.parent / "Converted" / m4b.name).stat().st_size
+    size = (m4b.parent / "in" / "Converted" / m4b.name).stat().st_size
     assert row.new_size == size
     window.replace.setChecked(True)
     assert row.new_size == size
@@ -465,7 +464,7 @@ def test_edit_in_the_list_and_update_a_converted_book(window, m4b):
     assert not cell(window, "Title").data(Qt.FontRole)
     window.start_button.click()
     assert finish(window) == ["Done"]
-    target = m4b.parent / "Converted" / m4b.name
+    target = m4b.parent / "in" / "Converted" / m4b.name
     assert engine.read_book(target, TOOLS).author == "Someone"
 
     # After an edit, Update files only renews its tags. Converting does nothing, because the file is there.

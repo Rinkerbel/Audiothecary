@@ -104,6 +104,16 @@ def fewer_questions(monkeypatch):
     monkeypatch.setattr(app.Window, "_ask_where_to_write", lambda *_: set())
 
 
+real_output = app.Window._usual_output
+
+
+@pytest.fixture(autouse=True)
+def usual_output(monkeypatch, tmp_path):
+    """Beside the books of most tests, and never the real documents. test_output_folder.py has the real one."""
+    monkeypatch.setattr(app.Window, "_documents", staticmethod(lambda: str(tmp_path / "Documents")))
+    monkeypatch.setattr(app.Window, "_usual_output", lambda window: str(tmp_path / "in" / "Converted"))
+
+
 @pytest.fixture(autouse=True)
 def silence(monkeypatch):
     """The recordings of the tests are loud noise, which nobody should hear from their speakers."""

@@ -425,7 +425,7 @@ class Window(QMainWindow):
         self.output = QLineEdit()
         self.output.setPlaceholderText("Choose where the converted books go")
         folder = self.store.value("Conversion/output_folder", "", str)
-        self.output.setText(str(Path(folder)) if folder else "")
+        self.output.setText(str(Path(folder)) if folder else self._usual_output())
         self.output.textEdited.connect(self._remember_output)
         self.output.textChanged.connect(self._refresh)
         self.output.textChanged.connect(lambda: self.saying_output.start())
@@ -935,7 +935,7 @@ class Window(QMainWindow):
             if output:
                 self._log(f"The output folder {output} was in the folder for temporary files, so another one is used now. "
                           "Books that were converted there can disappear.")
-            self.output.setText(str(Path(drop.folder) / engine.OUTPUT_FOLDER))
+            self.output.setText(self._usual_output())
         drop.kept = True
 
     def _phone_copied(self, drop):
@@ -1043,6 +1043,8 @@ class Window(QMainWindow):
         stays."""
         if not paths or not self.tools:
             return
+        if not self.output.text().strip():
+            self.output.setText(self._usual_output())
         self._begin_adding()
         self.adding.searching += 1
         journal.say(f"Reading {journal.listed(paths, 5)}", True)
@@ -1085,8 +1087,6 @@ class Window(QMainWindow):
     def _added_news(self, kind, value):
         """What the threads that read files say."""
         adding = self.adding
-        if kind == "output" and not self.output.text().strip():
-            self.output.setText(value)
         if not adding:
             return
         if kind == "copying":
@@ -1201,10 +1201,6 @@ class Window(QMainWindow):
             return book, time.monotonic() - began, max(took, key=took.get)
         books, searched = [], False
         try:
-            if not output:
-                first = Path(paths[0])
-                output = str((first if first.is_dir() else first.parent) / engine.OUTPUT_FOLDER)
-                say("output", output)
             books = engine.find_books(paths, naming.OutputFolder(output).root, tell,
                                       lambda path: self.made.is_beside(path) or self.tagged.is_of(path))
             say("searched", None)
@@ -1309,13 +1305,8 @@ class Window(QMainWindow):
         self.saving.start()
         self.reading -= 1
         if not held and phone.looks_temporary(self.output.text().strip() or "."):
-            self._log(f"The output folder {self.output.text()} is in the folder for temporary files, so choose another one")
-            self.output.setText("")
-        if rows and not self.output.text().strip() and not phone.looks_temporary(rows[0].book.path):
-            # As when the first book was added.
-            book = rows[0].book
-            folder = book.path.parents[min(len(book.subfolder.parts), len(book.path.parents) - 1)]
-            self.output.setText(str(folder / engine.OUTPUT_FOLDER))
+            self._log(f"The output folder {self.output.text()} was in the folder for temporary files, so another one is used now")
+            self.output.setText(self._usual_output())
         if bad:
             self._log("A part of the last list of books could not be read." if books
                       else "The last list of books could not be read.")
@@ -2811,6 +2802,17 @@ class Window(QMainWindow):
 
     # ---- output folder
 
+    @staticmethod
+    def _documents():
+        return QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+
+    def _usual_output(self):
+        """Where books go as long as nobody chose a folder. It is not saved, so that it can still change."""
+        folder = Path(self._documents(), NAME)
+        # Placeholders would take the place of the folder structure that somebody wants to keep.
+        keep = self.store.value("Conversion/keep_folders", False, bool)
+        return str(folder if keep else folder / "{author}" / "{series}")
+
     def _choose_output(self):
         now = naming.OutputFolder(self.output.text())
         folder = QFileDialog.getExistingDirectory(self, "Where should the converted books go?",
@@ -2863,9 +2865,10 @@ class Window(QMainWindow):
                 if row.status != MISSING or self._where() == engine.FOLDER]
         about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
                  self.made, again, place.of if place.levels else None, self.tagged)
+        stay = self.output.text().strip() == self._usual_output()
         pattern = self._pattern()
         name_of = (lambda *given: naming.file_name(pattern, *given, digits)) if pattern and not naming.problem(pattern) else None
-        return rows, lambda copying=None: engine.plan_targets(*about, copying, name_of)
+        return rows, lambda copying=None: engine.plan_targets(*about, copying, name_of, stay)
 
     def convert_selected(self):
         if not self.running:

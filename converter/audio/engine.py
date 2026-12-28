@@ -1107,7 +1107,7 @@ def _as_long_as(book, path):
 
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
                  made=None, again=False, folder_of=None, copies=None, copying=None,
-                 name_of=None):
+                 name_of=None, stay=False):
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
@@ -1121,6 +1121,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
 
     name_of(book, folder, ending) gives the name of a new file from the tags, without its ending, or nothing. A file that is
     there already keeps its name, see renaming.py. With REPLACE it is not used, because that file gets its name at the end.
+
+    With stay, a book that has its file in a folder called Converted keeps it there. Up to 1.7, books went into such a folder
+    beside them if nobody chose another one, and all of them would be converted again otherwise.
     """
     if copying:
         made, others = copies, [made]
@@ -1161,6 +1164,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         if any(key(known) == key(path) for path in places):
             return True
         named = made.gave_name(known) and key(known.suffix) == key(places[0].suffix)       # see renaming.py
+        if (stay and where == FOLDER and key(known.suffix) == key(places[0].suffix)
+                and OUTPUT_FOLDER.lower() in (part.lower() for part in known.parent.parts)):
+            return True
         if where == FOLDER and folder_of:
             inside = key(known).startswith(key(output_dir).rstrip(os.sep) + os.sep)
             return inside and (named or any(key(known.name) == key(path.name) for path in places))
