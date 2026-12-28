@@ -182,7 +182,7 @@ class ListenToBooks(ListenDialog):
     def _about_locks(self):
         if not any(book.locks for book in self.books):
             return ""
-        return "Locked chapters stay as they are." + (
+        return "Verified chapters stay as they are." + (
             NOT_BETWEEN if any(self._locked_of(book).length for book, _, check in self._to_do() if not check) else "")
 
     def _locked_of(self, book):

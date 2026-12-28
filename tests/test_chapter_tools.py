@@ -209,7 +209,7 @@ def test_fit_in_the_editor(editor):
     editor.show_chapters(others, locked=())
     editor.fit()
     ready(editor)
-    assert "as a whole" in editor.note.text()
+    assert "do not seem to be of this recording" in editor.note.text()
     assert all(abs(new - old) <= 20 for (new, _), (old, _) in zip(editor.chapters, others)) and editor.chapters != others
 
 
@@ -235,7 +235,7 @@ def test_a_warning_for_a_chapter_that_moved_a_lot(window, tmp_path, monkeypatch)
     assert editor.reading.isVisibleTo(editor) and editor.reading.share() == 0.4 and "40%" in editor.note.text()
     ready(editor)
     assert not editor.reading.isVisibleTo(editor) and [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
-    assert "Look at chapter 3, which moved a lot" in editor.note.text()
+    assert "Chapter 3 moved a lot, unlike the chapters around it." in editor.note.text()
     assert list(editor.doubtful) == [editor.chapters[2][0]] and "9 s earlier" in editor.doubtful[editor.chapters[2][0]]
     editor.stop()
     # The pauses are there already for the next time.
@@ -352,7 +352,7 @@ def test_chapters_from_somewhere_else(editor):
     odd = [*right[:2], (right[2][0] + 3, "Odd"), *right[3:]]
     editor.show_new(odd, "From x.")
     wait(lambda: not editor.checking.busy, 20)
-    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 does not")
+    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 of them does not")
     editor.show_new([(0, "0"), *((start + 3, name) for start, name in right[1:])], "")
     wait(lambda: not editor.checking.busy, 20)
     assert set(editor.doubtful.values()) == {chapter_fit.MOST_ARE_OFF} and "do not fit" in editor.note.text()

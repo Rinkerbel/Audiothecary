@@ -8,7 +8,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from converter.audio import chapter_words
-from converter.audio.listening import has_no_title, never_said, usual_words
+from converter.audio.listening import OPENING_NAME, has_no_title, never_said, usual_words
 
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
 SAME = 0.5          # seconds that nobody would hear
@@ -144,6 +144,8 @@ def settled(result, old, locks=(), keeps_names=True):
         new = _with_own_titles(old, new, result.made_up)
     if keeps_names:
         new = with_old_names(old, new)
+    if old and old[0] == (0, OPENING_NAME) and 0 not in result.made_up:
+        locks.discard(0)        # it only got that name because nothing was heard there
     chapters = []
     for pair in compare(old, new):
         if pair.old and (pair.old[0] in locks or not pair.new and len(old) > 1 and pair.old[1].strip() and never_said(pair.old[1])):
@@ -155,8 +157,11 @@ def settled(result, old, locks=(), keeps_names=True):
                       if chapter[0] in back or not any(abs(chapter[0] - start) < CLOSE for start in back))
     heard = set(result.right)
     right = [pair.new[0] for pair in compare(old, chapters) if pair.is_same and pair.new[0] in heard or pair.new and pair.new[0] in locks]
+    # The first one always starts with the book. If nobody says its title, there is nothing else that could be checked.
+    if right and right[0] != 0 and chapters[0][0] == 0 and 0 not in result.doubtful and tuple(old[0]) == tuple(chapters[0]):
+        right.insert(0, 0)
     stayed = sum(start in locks for start, _ in chapters)
-    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} locked and stayed." if stayed else "")
+    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} verified and stayed." if stayed else "")
     missing = result.missing
     if keeps_names:             # with a list, these are places in it
         numbers = {head.number for start, name in chapters if start in back and (head := usual_words().heading(name + "."))}

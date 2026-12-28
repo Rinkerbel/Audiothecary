@@ -773,8 +773,8 @@ class ListenDialog(QDialog):
         if not self.locked:
             return ""
         some = len(self.locked)
-        text = ("All chapters are locked and stay as they are, so this can only add others." if some == len(self.chapters) and self.finds else
-                f"{some} locked chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
+        text = ("All chapters are verified and stay as they are, so this can only add others." if some == len(self.chapters) and self.finds else
+                f"{some} verified chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
         return text + (NOT_BETWEEN if self.finds and self._locked_of(self.book).length else "")
 
     @property

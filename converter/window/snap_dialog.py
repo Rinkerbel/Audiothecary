@@ -46,8 +46,8 @@ def snapped(book, found):
         remarks.append(f"{len(result.far)} moved a lot, such as “{book.chapters[first][1] or first + 1}” by "
                        f"{durations.length(abs(moves[first]))}." if len(result.far) > 1 else
                        f"“{book.chapters[first][1] or first + 1}” moved {durations.length(abs(moves[first]))}.")
-    if not result.fits and len(starts) >= chapter_fit.FEWEST:
-        remarks.append("The chapters do not match this recording as a whole.")
+    if not result.fits and len(starts) >= chapter_fit.FEWEST and not locks - {0}:
+        remarks.append("The times do not seem to be of this recording.")
     if unclear := sum(result.doubtful):
         remarks.append(f"{unclear} {'has' if unclear == 1 else 'have'} no clear pause.")
     farthest = max(map(abs, moves), default=0)

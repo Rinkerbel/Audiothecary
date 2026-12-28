@@ -1260,9 +1260,14 @@ def test_locked_chapters_stay():
     result.right = [100, 200, 300]
     found = settled(result, old, {105, 290, 400})
     assert found.chapters == [(0, "Opening"), (105, "My own title"), (200, "Chapter 2"), (290, "Lost"), (400, "Other")]
-    assert found.right == [105, 200, 290, 400] and "3 were locked and stayed" in found.note
+    assert found.right == [0, 105, 200, 290, 400] and "3 were verified and stayed" in found.note
     assert not {105, 290, 400} & found.doubtful.keys()
-    assert settled(result, old).right == [200]          # heard, and what it was before
+    assert settled(result, old).right == [0, 200]       # heard, and what it was before. Nobody says what the first one is
+    # Something was heard at the start now, so the title that was made up gives way.
+    result = result_of(hits(1, 2, 4), 1000)
+    result.chapters, result.made_up = [(0, "Prologue"), *result.chapters[1:]], set()
+    assert settled(result, old, {0}).chapters[0] == (0, "Prologue") and 0 not in settled(result, old, {0}).right
+    assert settled(result, [(0, "My own title"), *old[1:]], {0}).chapters[0] == (0, "My own title")
 
 
 BEFORE = [(0, "Chapter 1"), (290, "Four"), (600, "Five")]
@@ -1283,7 +1288,7 @@ def compared(window, tmp_path, monkeypatch):  # noqa: F811
 def test_what_was_found_beside_the_chapters_before(compared):
     editor, review = compared, compared.review
     assert editor.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4")]
-    assert "Beside the chapters before: 1 moved, 2 with another title, 2 new, 1 gone." in editor.note.text()
+    assert "Compared with before: 1 moved, 2 with another title, 2 new, 1 gone." in editor.note.text()
     assert not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)
     assert [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)] == [
         "was “Chapter 1”", "New", "New", "10.0 s later, was “Four”"]
@@ -1871,7 +1876,7 @@ def test_check_in_the_editor(listener, monkeypatch):
     editor.find_by_listening()
     starts = [start for start, _ in editor.chapters]
     assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= {65, 87}
-    assert starts[1] not in editor.locked and "locked now" in editor.note.text()           # it waits for the user
+    assert starts[1] not in editor.locked and "3 are verified now" in editor.note.text()           # it waits for the user
     editor.next_to_check()
     editor.review.right_button.click()
     assert starts[1] in editor.locked

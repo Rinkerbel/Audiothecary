@@ -39,10 +39,10 @@
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
-- A locked chapter now means that its start and its title are right. Finding chapters by listening leaves it alone too, also
-  for several books, as **Snap all to pauses** does. Locks are kept with the book, the first chapter can have one, and
-  **Lock all** is above the other buttons. **It is right** locks a chapter, and so does listening if it hears the title where
-  the chapter already is.
+- Locked chapters are now called verified, which says that their start and title are right. They have a green box,
+  and the box at the top of the column is for all of them at once. Finding chapters by listening leaves them alone too, also for
+  several books, as **Snap all to pauses** does, and it is kept with the book. **It is right** verifies a chapter, and so does
+  listening if it hears the title where the chapter already is. The first chapter is then verified too.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - Every way of finding or checking chapters shows its changes in the same way: each one has a warning sign, and the bar
   below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
@@ -80,6 +80,8 @@
 
 ### 🔧 Smaller changes
 
+- The line at the bottom of the chapters only says what happened, and **Snap all to pauses** says there in plain words why
+  chapters did not move.
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.
@@ -176,8 +178,8 @@
   drag the line above them to divide it. The list no longer says which model a book was begun with,
   and only has a column with ticks once there are results to choose from.
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
-- Finding chapters by listening no longer listens between locked chapters that follow each other, such as 4 and 5, so it is
-  done sooner. It still looks where a number is missing, before the first locked chapter and after the last one.
+- Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
+  done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.
 
 ### 🐛 Fixes
 

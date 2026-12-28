@@ -1503,6 +1503,17 @@ def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
     assert used[-1] == "Small"
 
 
+def test_the_box_in_the_heading_stays_there(editor):  # noqa: F811
+    editor.show()
+    old = list(editor.chapters)
+    for gone in ({old[1][0]: (old[1], "")}, None, {old[1][0]: (old[1], "")}):
+        editor.show_chapters(old, gone=gone)            # with it, there is a column before that of the box
+        QTest.qWait(50)
+        header = editor.table.horizontalHeader()
+        middle = header.sectionViewportPosition(LOCK) + header.sectionSize(LOCK) / 2
+        assert abs(editor.all_box.geometry().center().x() - middle) <= 2
+
+
 def test_ticks_in_the_middle(editor):  # noqa: F811
     editor.show()
     table = editor.table
@@ -1626,6 +1637,19 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
     assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
 
 
+@pytest.mark.parametrize("numbers, text", [     # chapters, verified, moved, little, unclear, far, whole
+    ((9, set(range(1, 9)), 0, 0, 0, [], False), "Nothing moved, because all chapters are verified."),
+    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. 13 verified chapters stayed."),
+    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. 2 had no pause nearby and stayed. 13 verified chapters stayed."),
+    ((9, {3}, 6, 1, 0, [], True), "6 chapters moved to a pause. 1 other moved less than half a second. 1 verified chapter stayed."),
+    ((9, set(), 0, 1, 1, [], True), "1 chapter moved less than half a second. The pause at 1 of them is not clear."),
+    ((9, set(), 3, 0, 0, [2, 4], True), "3 chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
+    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. 5 moved. 1 verified chapter stayed."),
+])
+def test_what_snapping_did(numbers, text):
+    assert chapter_editor.about_snap(*numbers) == text
+
+
 def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
     old, new = snapped_far(editor)
     sign = lambda row: not editor.table.item(row, chapter_editor.START).icon().isNull()     # noqa: E731
@@ -1635,13 +1659,13 @@ def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
     editor.table.selectRow(1)
     editor.review.back_button.click()
     assert editor.chapters[1] == old[1] and old[1][0] in editor.locked and not sign(1)
-    assert editor.lock_button.text() == "Lock all"
-    editor.lock_button.click()
-    assert len(editor.locked) == 8 and not editor.was and editor.review.isHidden() and editor.lock_button.text() == "Unlock all"
+    assert editor.all_box.checkState() == Qt.PartiallyChecked
+    editor.all_box.click()
+    assert len(editor.locked) == 8 and not editor.was and editor.review.isHidden() and editor.all_box.checkState() == Qt.Checked
     editor.apply(editor.book)
     assert editor.book.locks == editor.locked
-    editor.lock_button.click()
-    assert not editor.locked
+    editor.all_box.click()
+    assert not editor.locked and editor.all_box.checkState() == Qt.Unchecked
     editor.go_back()
     assert len(editor.locked) == 8
 

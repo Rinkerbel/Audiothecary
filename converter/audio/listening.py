@@ -28,6 +28,7 @@ THE_END = 15 * 60       # seconds at the end of the book in which it looks for t
 END_SPOTS = 25
 LAST_SPOTS = 15
 ROOM_FOR_ONE = 1.2      # times the usual length of a chapter, from the start of the last one to the end of the book
+OPENING_NAME = "Opening"    # for what comes before the first chapter, because nobody says what it is
 OPENING = 3             # seconds before the first chapter that are no chapter of their own
 AT_LOCK = 2             # seconds around the start of a locked chapter in which nobody has to listen either
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
@@ -975,7 +976,7 @@ def result_of(hits, duration, names=()):
         doubtful = {0 if start == chapters[0][0] else start: why for start, why in doubtful.items()}
         chapters[0] = (0, chapters[0][1])
     else:
-        chapters.insert(0, (0, "Opening"))
+        chapters.insert(0, (0, OPENING_NAME))
         made_up = {0}
     missing = [number for _, _, numbers in gaps(chain, duration) for number in numbers]
     if names:
