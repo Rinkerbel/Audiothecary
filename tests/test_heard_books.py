@@ -187,7 +187,7 @@ def test_all_books_open_and_close_at_once(heard):
         return [book.isExpanded() for book in books if book.childCount()]
     assert True in are_open() and tree.fold_button.text() == "Collapse all"
     tree.fold_button.click()
-    assert True not in are_open() and tree.fold_button.text() == "Expand all"
+    assert True not in are_open() and tree.fold_button.text() == "Expand all" and "Expand all (Alt+click)" in tree.fold_button.toolTip()
     tree.fold_button.click()
     assert False not in are_open()
     # Those that need no look stay closed, until somebody opens them.

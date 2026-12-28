@@ -42,9 +42,9 @@ class CheckDialog(QDialog):
         self.kinds = set(checks.KINDS) - checks.USUALLY_OFF if kinds is None else set(kinds)
         self.found, self.ignored = [], []
         self.order = QComboBox()
-        self.order.addItems(["By book", "By what to do"])
+        self.order.addItems(["By what to do", "By book"])
         self.order.setAccessibleName("Order")
-        self.order.setCurrentIndex(settings.store.value("Check/by_kind", 0, int) if settings.store is not None else 0)
+        self.order.setCurrentIndex(settings.store.value("Check/by_book", 0, int) if settings.store is not None else 0)
         self.order.currentIndexChanged.connect(self._reorder)
         self.closed = {}            # {a header: whether the user closed or opened it}, for as long as the window is open
         self.list = FoldingList(["", "Remark", "Fix"])
@@ -103,22 +103,22 @@ class CheckDialog(QDialog):
         place = next(iter(self._selected_numbers()), 0)
         order = {id(book): number for number, book in enumerate(self.books) if self.only is None or id(book) in self.only}
         kinds = [*dict.fromkeys(remark.kind for _, remark in self.more), *checks.KINDS]
-        by_kind = bool(self.order.currentIndex())
+        to_do_first = not self.order.currentIndex()
 
         def rank(entry):
             book, kind = order[id(entry[0])], (checks.to_do(entry[1]), kinds.index(entry[1].kind))
-            return (kind, book) if by_kind else (book, kind)
+            return (kind, book) if to_do_first else (book, kind)
         everything = sorted((entry for entry in (*self.more, *checks.check(self.books, self.kinds)) if id(entry[0]) in order), key=rank)
         self.found = [entry for entry in everything if self.entry(*entry) not in self.hidden]
         self.ignored = [entry for entry in everything if self.entry(*entry) in self.hidden]
-        self._fill(by_kind)
+        self._fill(to_do_first)
         books = len({id(book) for book, _ in self.found})
         text = (f"{len(self.found)} remark{'' if len(self.found) == 1 else 's'} about {books} of "
                 f"{len(order)} books" if self.found else "Nothing needs attention")
         self.count.setText(text + (f", {len(self.ignored)} ignored." if self.ignored else "."))
         self.select([min(place, len(self.found) - 1)] if self.found else [])
 
-    def _fill(self, by_kind):
+    def _fill(self, to_do_first):
         """A header for every book with its remarks below it, or for each of checks.TO_DO with its books. The ignored ones have the same
         headers below one of their own."""
         scrolled = self.list.verticalScrollBar().value()
@@ -126,23 +126,23 @@ class CheckDialog(QDialog):
         self.list.clear()
         self.lines, self.headers = [], {}       # the line of every remark, first of those in found and then in ignored
         # With a header for the book, its remarks have the room of its name too.
-        self.list.setColumnHidden(REMARK, not by_kind)
-        self.list.headerItem().setText(NAME, "Book" if by_kind else "Remark")
-        self.list.header().setSectionResizeMode(NAME, QHeaderView.Interactive if by_kind else QHeaderView.Stretch)
+        self.list.setColumnHidden(REMARK, not to_do_first)
+        self.list.headerItem().setText(NAME, "Book" if to_do_first else "Remark")
+        self.list.header().setSectionResizeMode(NAME, QHeaderView.Interactive if to_do_first else QHeaderView.Stretch)
         self.list.header().setSectionResizeMode(REMARK, QHeaderView.Stretch)
         self.list.setColumnWidth(FIX, 270)
-        if by_kind:
+        if to_do_first:
             self.list.setColumnWidth(NAME, 300)
         for number, (book, remark) in enumerate([*self.found, *self.ignored]):
             above = [("ignored", "Ignored")] if number >= len(self.found) else []
-            if by_kind:
+            if to_do_first:
                 to_do = checks.to_do(remark)
                 above.append((str(to_do), checks.TO_DO[to_do]))
             else:
                 above.append((str(id(book)), title_of(book)))
             line = QTreeWidgetItem(self._header(above))
             line.setData(NAME, Qt.UserRole, number)
-            for column, text in ((NAME, title_of(book) if by_kind else remark.text), (REMARK, remark.text), (FIX, self.about_fix(remark))):
+            for column, text in ((NAME, title_of(book) if to_do_first else remark.text), (REMARK, remark.text), (FIX, self.about_fix(remark))):
                 line.setText(column, text)
                 line.setToolTip(column, wrap(text))
                 if number >= len(self.found):
@@ -230,9 +230,9 @@ class CheckDialog(QDialog):
         self.fix.setText(f"Fix ({fixes})" if fixes > 1 else "Fix")
         self.choose_fixes.setEnabled(any(remark.fix for _, remark in self.found))
 
-    def _reorder(self, by_kind):
+    def _reorder(self, by_book):
         if settings.store is not None:
-            settings.store.setValue("Check/by_kind", by_kind)
+            settings.store.setValue("Check/by_book", by_book)
         self.refresh()
 
     def select_fixes(self):
@@ -255,7 +255,7 @@ class CheckDialog(QDialog):
 
     def _double_clicked(self, item):
         # Below other headers than that of a book there can be hundreds of books, which nobody wants to open with a double click.
-        if item.childCount() and (self.order.currentIndex() or item is self.headers.get("ignored")):
+        if item.childCount() and (not self.order.currentIndex() or item is self.headers.get("ignored")):
             item.setExpanded(not item.isExpanded())
         else:
             self.open_books()

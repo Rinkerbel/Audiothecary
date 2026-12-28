@@ -106,7 +106,7 @@ class Found:
             return self.problems.get(row, "")
         result = self.results[row]
         if not result.chapters:
-            return ("Double-click to choose the chapters yourself. " if result.places else "") + result.note
+            return result.note
         # How many there are is in the list already. After a look, the other numbers are no longer right either.
         note = result.not_heard if row in self.looked else result.note if row in self.checked else result.note.partition(". ")[2]
         done = row in self.looked and not self.to_look(row)

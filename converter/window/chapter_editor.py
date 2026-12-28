@@ -1373,7 +1373,7 @@ class ChapterEditor(QWidget):
                     f"{len(waiting)} chapter{'' if one else 's'} moved. The close-up shows where "
                     f"{'it' if one else 'they'} started before.")
         elif self._not_heard:
-            text, choices = f"{self._not_heard} You can add {'it' if ',' not in self._not_heard else 'them'} below the player.", Choices("It is right")
+            text, choices = self._not_heard, Choices("It is right")
             tips = {"right": "Nothing is missing, so Check books no longer says it"}
         elif self.shows_odd and len(self.chapters) < 2 and self.duration > checks.LONG_BOOK:
             text = f"This book is {clock(self.duration)} long and has {'one chapter' if self.chapters else 'no chapters'}."

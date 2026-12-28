@@ -847,7 +847,6 @@ def test_fixing_several_books_at_once(window):
     dialog.fixed.connect(lambda which: (changed.append(which), window._edited(
         [row for row in window.rows if row.book in which], "Fixed by the check")))
     dialog.edit.connect(lambda which, field: opened.append((which, field)))
-    dialog.order.setCurrentIndex(1)
     assert [remark.kind for _, remark in dialog.found] == ["missing", "missing", "missing", "cover"]
     assert dialog.lines[0].text(2) == "Publisher: P Ublisher"
     dialog.select_fixes()
@@ -867,6 +866,8 @@ def test_the_check_has_a_header_for_every_book_or_kind_of_remark(window, monkeyp
         book.set("PUBLISHER", "")
         book.has_cover = False
     dialog = CheckDialog(books, None, (), window)
+    assert dialog.order.currentText() == "By what to do"
+    dialog.order.setCurrentIndex(1)
     opened, tree = [], dialog.list
     dialog.edit.connect(lambda which, field: opened.append((which, field)))
     dialog.show()
@@ -885,7 +886,7 @@ def test_the_check_has_a_header_for_every_book_or_kind_of_remark(window, monkeyp
     dialog.select_fixes()
     assert dialog.fix.text() == "Fix (3)" and tree.topLevelItem(1).isExpanded()
     # In the other order, what the app can fix comes first. A double click on such a header only opens or closes it.
-    dialog.order.setCurrentIndex(1)
+    dialog.order.setCurrentIndex(0)
     assert headers() == [("Can be fixed for you", "3 remarks", True), ("Missing data", "3 remarks", True)] and not tree.isColumnHidden(1)
     tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)
     assert len(opened) == 1 and not tree.topLevelItem(1).isExpanded()
@@ -907,6 +908,7 @@ def test_ignored_remarks_are_at_the_bottom(window):
         book.set("PUBLISHER", "")
         book.has_cover = False
     dialog = CheckDialog(books, None, (), window)
+    dialog.order.setCurrentIndex(1)
     tree = dialog.list
     gone = dialog.found[:3]
     dialog.select([0, 1, 2])

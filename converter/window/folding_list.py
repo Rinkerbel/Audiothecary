@@ -66,7 +66,6 @@ class FoldingList(QTreeWidget):
         self.folding = False
         self.fold_button = QPushButton()
         self.fold_button.setAutoDefault(False)
-        self.fold_button.setToolTip(wrap("Alt+click on an arrow opens or closes all headers like that one"))
         self.fold_button.clicked.connect(self.fold_all)
         self.itemExpanded.connect(self.show_fold)
         self.itemCollapsed.connect(self.show_fold)
@@ -90,7 +89,9 @@ class FoldingList(QTreeWidget):
         """What the button does now."""
         if self.folding:
             return
-        self.fold_button.setText("Collapse all" if self._any_open() else "Expand all")
+        text = "Collapse all" if self._any_open() else "Expand all"
+        self.fold_button.setText(text)
+        self.fold_button.setToolTip(wrap(f"{text} (Alt+click)"))
         self.fold_button.setEnabled(bool(self._headers(0)))
 
     def fold(self, headers, closed):

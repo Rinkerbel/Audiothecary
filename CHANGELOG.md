@@ -199,9 +199,9 @@
 - While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
   drag the line above them to divide it. The list no longer says which model a book was begun with,
   and the ticks are with the results.
-- **Check books** has a header for every book with its remarks below it, and the headers can be closed like in the library. In
-  the other order the headers say what to do: what can be fixed for you comes first, then what needs your check, what is not
-  finished, missing data and missing books. A selected header stands for everything below it.
+- **Check books** has headers that say what to do: what can be fixed for you comes first, then what needs your check, what is
+  not finished, missing data and missing books. In the other order there is a header for every book. The headers can be closed
+  like in the library, and a selected one stands for everything below it.
 - In **Check books**, **Ignore** replaces **Hide**. Ignored remarks are in a closed list at the bottom, where you can take
   them back. **Mark as fixed** is gone: double-click a remark about chapters to open the chapter editor at the first
   chapter that needs a look, and **It is right** there solves it. That now also works for one that is very long or very short.
