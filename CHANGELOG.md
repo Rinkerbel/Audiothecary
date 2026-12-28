@@ -30,6 +30,7 @@
   it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
   heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
   far. Point at the bar to read what was heard there.
+  ([`6911240`](https://github.com/Rinkerbel/Audiothecary/commit/6911240))
 - When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
@@ -74,6 +75,7 @@
   You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
   **Check books…** has a remark about it, from which you can go on. **Mark as fixed** there drops a search that you do not
   want to finish.
+  ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
 
 ### 🔧 Smaller changes
 
@@ -129,6 +131,7 @@
   ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
 - While it listens, there is one time left, for everything. The line about the step no longer has a second one.
   ([`1d33af1`](https://github.com/Rinkerbel/Audiothecary/commit/1d33af1))
+- The time left no longer jumps up and down while it listens. It ignores a short peak and glides to a new time.
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
@@ -231,7 +234,9 @@
 - The downloaded speech program is whisper.cpp 1.9.6. Without a graphics card, or with Vulkan, the older one could stop at a
   very short piece while it worked out when each word is said, so those words got less exact times. If you already
   have the older program, it stays, and works as before.
+  ([`0d44610`](https://github.com/Rinkerbel/Audiothecary/commit/0d44610))
 - When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
+  ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
 
 ## 1.7
 
