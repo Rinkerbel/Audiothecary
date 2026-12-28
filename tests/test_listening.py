@@ -31,6 +31,7 @@ from converter.books.edits import EditStore
 from converter.books.history import State
 from converter.window import chapter_editor, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
+from converter.window.heard_books import HeardBooks
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog, ONLY_NAMES, OWN_TITLES
 from converter.window.snap_dialog import SnapReview
@@ -1615,7 +1616,7 @@ def test_the_estimate_is_for_all_books_that_are_left(several):
     several.where.setCurrentIndex(0)
     whole = several._time()[0]
     assert len(several._plans()) == 3 and whole > ListenDialog(several.books[0], TOOLS)._time()[0]
-    several.results[0] = listening.Result([], {}, [])
+    several.found.results[0] = listening.Result([], {}, [])
     assert len(several._plans()) == 2 and several._time()[0] < whole
 
 
@@ -1681,60 +1682,15 @@ def cells(dialog, column):
 
 
 def test_several_books(several):
-    assert several.use.isHidden() and several.names.isHidden() and "Time" in several.told()
+    assert several.names.isHidden() and "Time" in several.told()
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert cells(several, 3) == ["4", "", "4"] and cells(several, 4)[1]
-    assert "in 2 of 3 books" in several.note.text() and not several.go.isHidden()
-    assert not several.table.isColumnHidden(0) and not several.all.isHidden()
-    assert [book for book, _ in several.taken()] == [several.books[0]]
-    several.table.item(2, 0).setCheckState(Qt.Checked)
-    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
-    several.table.item(0, 0).setCheckState(Qt.Unchecked)
-    several.table.item(2, 0).setCheckState(Qt.Unchecked)
-    assert not several.use.isEnabled()
-    several.use.setEnabled(True)
-    several.accept()
-    assert several.result() == ListenDialog.Accepted
-
-
-def test_look_at_one_of_several(several, monkeypatch):
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    several.table.selectRow(1)
-    assert not several.compare_button.isEnabled()       # nothing was found
-    several.table.selectRow(2)
-    assert several.compare_button.isEnabled() and len(several.taken()) == 1
-    book, seen = several.books[2], []
-
-    def look(*buttons, answer="accept"):
-        def run(review):
-            seen.append(review.editor.review.text.text())
-            for button in buttons:
-                getattr(review.editor.review, button).click()
-            getattr(review, answer)()
-            return review.result()
-        monkeypatch.setattr(SnapReview, "exec", run)
-        several.compare_button.click()
-    look("right_button")
-    assert "was called “One”" in seen[0] and len(several.taken()) == 2
-    look(answer="reject")
-    assert seen[1] and "“One”" not in seen[1]           # what was decided before is not asked again
-    look("all_back_button")
-    assert several.results[2].chapters[1] == book.chapters[1] and book.chapters == [(0, "One"), (30, "Two")]
-
-
-def test_all_ticks_at_once(several):
-    assert not several.all.isEnabled()
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    assert several.all.checkState() == Qt.PartiallyChecked and len(several.taken()) == 1
-    several.all.click()
-    assert len(several.taken()) == 2 and several.all.checkState() == Qt.Checked     # not the one that could not be read
-    several.all.click()
-    assert not several.taken() and several.all.checkState() == Qt.Unchecked and not several.use.isEnabled()
-    several.table.item(0, 0).setCheckState(Qt.Checked)
-    assert several.all.checkState() == Qt.PartiallyChecked and several.use.isEnabled()
+    assert several.result() == ListenDialog.Accepted        # the results are in another window
+    assert cells(several, 2) == ["4", "", "4"] and cells(several, 3)[1]
+    assert "in 2 of 3 books" in several.said and "are not ticked" in several.said
+    assert [book for book, _ in several.found.taken()] == [several.books[0]] and "gone" not in several.found.results
+    several.go_on()             # the one that could not be read can be tried again
+    assert several._to_do()[0][0] is several.books[1] and several.go.text() == "Go on with the others"
 
 
 def test_the_descriptions_keep_their_room(listener):
@@ -1774,7 +1730,7 @@ def test_a_wrong_key_stops_all_books(several, monkeypatch):
     monkeypatch.setattr(speech.Cloud, "hear", hear)
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert len(asked) == 1 and several.note.text() == "The key is wrong." and not several.results
+    assert len(asked) == 1 and several.note.text() == "The key is wrong." and not several.found.results
     assert several.known[0]
 
 
@@ -1790,14 +1746,16 @@ def test_stop_keeps_the_books_that_are_done(several, monkeypatch):
         return hear(self, book, spots, tools, progress)
     monkeypatch.setattr(speech.Cloud, "hear", slow)
     several.start()
-    wait(lambda: 0 in several.results and several.known.get(1, 0) is None, 20)
+    wait(lambda: 0 in several.found.results and several.known.get(1, 0) is None, 20)
     several.reject()
-    assert "are kept" in several.note.text() and not several.use.isHidden() and list(several.results) == [0]
-    wait(lambda: not several.work.busy, 20)
+    several.reject()            # a second click does not close it without the results
+    wait(lambda: not several.stopping, 20)
+    assert several.result() == ListenDialog.Accepted and several.said.startswith("Stopped.") and list(several.found.results) == [0]
     go_on.set()
+    several.go_on()
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert sorted(several.results) == [0, 2]
+    assert sorted(several.found.results) == [0, 2] and not several.said.startswith("Stopped.")
 
 
 def test_every_book_has_its_language(several, monkeypatch):
@@ -1820,8 +1778,12 @@ def test_chapters_of_the_selected_books(window, m4b, tmp_path, monkeypatch):  # 
         books.extend(dialog.books)
         return True
     monkeypatch.setattr(ListenToBooks, "exec", run)
-    monkeypatch.setattr(ListenToBooks, "taken", lambda dialog: [
-        (dialog.books[1], listening.Result([(0, "One"), (5, "Two")], {}, []))])
+
+    def use(heard):
+        heard.found.put(1, listening.Result([(0, "One"), (5, "Two")], {}, []))
+        heard.found.ticked.add(1)
+        return True
+    monkeypatch.setattr(HeardBooks, "exec", use)
     window.find_chapters()
     assert len(books) == 2 and books[1].chapters == [(0, "One"), (5, "Two")] and books[1].is_edited()
     assert not books[0].is_edited()
@@ -1896,8 +1858,8 @@ def test_check_several_books(several):
     assert several._if_missing()       # for the books without chapters
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert "1 got a better start" in cells(several, 4)[2] and "nothing changed" in several.note.text()
-    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
+    assert "1 got a better start" in cells(several, 3)[2] and "not ticked" not in several.said
+    assert [len(result.chapters) for _, result in several.found.taken()] == [4, 4]
 
 
 # ---------------------------------------------------------------- graphics cards
@@ -2101,24 +2063,6 @@ def test_the_chapters_found_until_stop_can_be_used(listener, monkeypatch):
     assert listener.result() == ListenDialog.Accepted and len(listener.result_.chapters) >= 3
 
 
-def test_the_places_to_look_at(several, monkeypatch):
-    listener_said = several.said
-    first = next(mark for mark, text in listener_said.items() if "2" in text or "two" in text.lower())
-    listener_said[first] = "2. And then he went"
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    assert not several.unsure.isHidden() and several.places
-    opened = []
-
-    def look(dialog):
-        opened.append(dialog.editor.place)
-        return True
-    monkeypatch.setattr("converter.window.listen_books.SnapReview.exec", look)
-    several.unsure.doubleClicked.emit(several.unsure.model().index(0, 2))
-    row, start, *_ = several.places[0]
-    assert opened == [start] and several.results[row].chapters
-
-
 def test_a_language_that_the_model_does_not_know(listener, monkeypatch):
     monkeypatch.setattr(ListenDialog, "must_install", False)
     monkeypatch.setattr(ListenDialog, "_needed", lambda *_: [])
@@ -2171,7 +2115,7 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     found = len(listener.result_.chapters)
     assert kept_heard.stopped(book).found == found >= 3
     books = ListenToBooks([book, book], TOOLS)
-    assert cells(books, 3) == [f"{found} so far"] * 2 and cells(books, 4) == ["", ""]
+    assert cells(books, 2) == [f"{found} so far"] * 2 and cells(books, 3) == ["", ""]
     editor = ChapterEditor(book, TOOLS)
     assert editor.listen_button.text().startswith("Go on") and f"{found} chapters" in editor.listen_button.toolTip()
     again = ListenDialog(book, TOOLS)

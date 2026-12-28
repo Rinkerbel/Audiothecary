@@ -36,6 +36,9 @@
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
+- What was heard in several books now has a window of its own. Each book can be opened to see its chapters: those that need a
+  look are on top with the reason, and the others are below a line that you can open. Double-click one to hear it in the
+  chapter editor. Afterwards its remark is gone, and the next one is selected.
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
@@ -176,7 +179,7 @@
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 - While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
   drag the line above them to divide it. The list no longer says which model a book was begun with,
-  and only has a column with ticks once there are results to choose from.
+  and the ticks are with the results.
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
 - Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
   done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.

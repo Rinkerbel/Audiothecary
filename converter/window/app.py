@@ -55,7 +55,7 @@ from converter.window.dialogs import ColumnsDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.first_start import FirstStart
 from converter.window.join_dialog import JoinDialog
-from converter.window.listen_books import ListenToBooks
+from converter.window.listen_books import listen_to_books
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.places import PlacesButton
@@ -1776,14 +1776,14 @@ class Window(QMainWindow):
         if len(rows) == 1:
             self.edit_tags("listen")
             return
-        dialog = ListenToBooks([row.book for row in rows], self.tools, self) if rows else None
-        if dialog and dialog.exec():
-            taken = {id(book): result for book, result in dialog.taken()}
+        if not rows:
+            return
+        if taken := {id(book): result for book, result in listen_to_books([row.book for row in rows], self.tools, self)}:
             for row in rows:
                 if id(row.book) in taken:
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
-        elif dialog:
+        else:
             self.model.refresh()        # what was stopped shows how many chapters there are so far
             self.look_again.start()
 

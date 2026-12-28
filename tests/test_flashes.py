@@ -13,6 +13,7 @@ from converter.window import app, curtain, listen_dialog
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import EncoderDialog, TagEditor
 from converter.window.join_dialog import JoinDialog
+from converter.window.heard_books import Found, HeardBooks
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
 from converter.window.remembered import RememberedBooks
@@ -47,6 +48,7 @@ def book(number=1):
 WINDOWS = {
     "listen": lambda _: ListenDialog(book(), None, chapters=book().chapters),
     "listen to books": lambda _: ListenToBooks([book(1), book(2)], None),
+    "heard books": lambda _: HeardBooks(Found([book(1), book(2)]), None),
     "models": lambda _: ModelsWindow(ListenDialog(book(), None)),
     "chapters": lambda _: ChapterEditor(book()),
     "tags": lambda _: TagEditor([book()]),

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QCheckBox, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QLayout, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
-    QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
+    QToolButton, QToolTip, QTreeView, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from converter.books.sizes import size_text
@@ -314,8 +314,9 @@ class AllBox(QCheckBox):
     """The checkbox in the header of a column with ticks. It lies on the header, so it never sorts."""
 
     def __init__(self, table, column=0):
-        super().__init__(table.horizontalHeader())
-        self.header, self.column = table.horizontalHeader(), column
+        header = table.header() if isinstance(table, QTreeView) else table.horizontalHeader()
+        super().__init__(header)
+        self.header, self.column = header, column
         self.setFocusPolicy(Qt.StrongFocus)
         self.header.sectionResized.connect(self.place)
         self.header.geometriesChanged.connect(self.place)
@@ -876,18 +877,18 @@ class CutTips(QObject):
         self.table = table
         table.viewport().installEventFilter(self)
 
-    def repeats(self, item):
+    def repeats(self, index):
         """Whether the tooltip is the text of the cell, and all of it can be seen."""
-        room = self.table.visualItemRect(item).width() - 8
-        if not item.icon().isNull():
+        room, text = self.table.visualRect(index).width() - 8, index.data() or ""
+        if index.data(Qt.DecorationRole):
             room -= self.table.iconSize().width() + 8
-        return (item.toolTip() == wrap(item.text())
-                and QFontMetrics(item.font()).horizontalAdvance(item.text()) <= room)
+        return (index.data(Qt.ToolTipRole) == wrap(text)
+                and QFontMetrics(index.data(Qt.FontRole) or self.table.font()).horizontalAdvance(text) <= room)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.ToolTip:
-            item = self.table.itemAt(event.pos())
-            if item and self.repeats(item):
+            index = self.table.indexAt(event.pos())
+            if index.isValid() and self.repeats(index):
                 QToolTip.hideText()
                 return True
         return False

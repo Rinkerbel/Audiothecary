@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
-from converter.audio.chapter_compare import SAME, Was, compare, differences, settled, summary
+from converter.audio.chapter_compare import SAME, Was, compare, difference, differences, settled, summary
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
 from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
@@ -1268,14 +1268,8 @@ class ChapterEditor(QWidget):
 
     def _difference(self, row):
         """What is different about a chapter, for the list."""
-        if not (was := self.was.get(self.chapters[row][0])):
-            return ""
-        if was.start is None:
-            return "New"
-        by = self.chapters[row][0] - was.start
-        return ", ".join([*([f"{durations.length(abs(by)) if abs(by) >= 60 else f'{abs(by):.1f} s'} {'later' if by > 0 else 'earlier'}"]
-                            if abs(by) > SAME else []),
-                          *([f"was “{was.name}”" if was.name else "had no title"] if was.name is not None else [])])
+        start = self.chapters[row][0]
+        return difference(start, self.was.get(start))
 
     def _to_check(self):
         """The rows of those with a warning sign, or if there are none, of those that moved. After two lists were compared, of all

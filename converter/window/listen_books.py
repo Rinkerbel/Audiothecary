@@ -1,23 +1,20 @@
 """The window that finds the chapters of several books by listening, one book after another."""
 
 import threading
-from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
 
 from converter import journal
 from converter.audio import listening, speech
-from converter.audio.chapter_compare import differences, settled
 from converter.books import kept_heard, settings, transcripts
 from converter.window import widgets
-from converter.window.likely_dialog import LikelyDialog
+from converter.window.heard_books import Found, HeardBooks
 from converter.window.listen_dialog import ABOUT, NOT_BETWEEN, ListenDialog
-from converter.window.snap_dialog import SnapReview, Snapped
-from converter.window.table import clock
-from converter.window.widgets import CutTips, Splitter, Ticks, TicksAll, WholeRows, line_up, wrap
+from converter.window.many_books import title_of
+from converter.window.widgets import CutTips, Splitter, WholeRows, line_up, wrap
 
-TICK, BOOK, NOW, FOUND, REMARK = range(5)
+BOOK, NOW, FOUND, REMARK = range(4)
 BOOKS_HEIGHT = "Window/height_of_books_while_listening"
 MOST_OF_BOOKS = 170         # pixels of the list of books while it listens, until the user changes it
 
@@ -26,19 +23,31 @@ def _has_chapters(book):
     return len(book.chapters) > 1
 
 
+def listen_to_books(books, tools, parent=None):
+    """Listens to them and shows what was heard. Gives (book, Result) for those whose chapters the user wants."""
+    listening_to = ListenToBooks(books, tools, parent)
+    while listening_to.exec():
+        heard = HeardBooks(listening_to.found, tools, listening_to.said, parent)
+        if heard.exec():
+            return heard.taken()
+        if not heard.goes_on:
+            break
+        listening_to.go_on()
+    return []
+
+
 class ListenToBooks(ListenDialog):
-    """After exec(), taken() has (book, Result) for those that were ticked."""
+    """After exec(), found has what was heard, and said a line about how it went. It can be opened again for the others."""
 
     listened = Signal(int, object)
     HAS_LIST = True
     FOR_ONE = False
-    STOPPED = ("Stopped. The books that were done are kept until you close this window. What was heard is still there the "
-               "next time, so that goes quickly then.")
+    STOPPED = "Stopped. What was heard is still there the next time, so that goes quickly then."
 
     def __init__(self, books, tools, parent=None):
-        self.books, self.results, self.known, self.heard_of = books, {}, {}, {}
-        self.left = {}              # row: the differences that are still to look at, for books that were looked at before
-        self.stopped_in = set()     # the row of the book in which it was stopped, which it goes on with
+        self.books, self.found, self.known, self.heard_of = books, Found(books), {}, {}
+        self.said = ""
+        self.stopping = False       # whether it still puts together what was found until it was stopped
         super().__init__(books[0], tools, parent=parent)
         self.setWindowTitle(f"Find the chapters of {len(books)} books by listening")
         self.listened.connect(self._show_book)
@@ -57,10 +66,10 @@ class ListenToBooks(ListenDialog):
         self.about_what.show_choice()
         self.language.insertItem(0, "That of each book", None)
         self.language.setCurrentIndex(0)
-        self.table = QTableWidget(len(books), 5)
-        self.table.setHorizontalHeaderLabels(["", "Book", "Chapters now", "Found", "Remark"])
+        self.table = QTableWidget(len(books), 4)
+        self.table.setHorizontalHeaderLabels(["Book", "Chapters now", "Found", "Remark"])
         line_up(self.table)
-        for column, width in ((TICK, 34), (BOOK, 230), (NOW, 95), (FOUND, 90)):
+        for column, width in ((BOOK, 264), (NOW, 95), (FOUND, 90)):
             self.table.setColumnWidth(column, width)
         self.table.horizontalHeader().setSectionResizeMode(REMARK, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
@@ -68,32 +77,9 @@ class ListenToBooks(ListenDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setItemDelegate(WholeRows(self.table))
-        self.table.setItemDelegateForColumn(TICK, Ticks(self.table))
-        self.table.itemChanged.connect(self._refresh)
         CutTips(self.table)
-        self.all = TicksAll(self.table, TICK)
-        self.all.ticked.connect(self._refresh)
         for row in range(len(books)):
             self._fill_waiting(row)
-        self.table.itemSelectionChanged.connect(self._refresh)
-        self.table.doubleClicked.connect(lambda _: self.compare())
-        self.places = []            # (row of the book, start, name, why it is not sure)
-        self.about_unsure = QLabel("Places to look at. Double-click one to hear it in the chapter editor.", wordWrap=True)
-        self.unsure = QTableWidget(0, 4)
-        self.unsure.setHorizontalHeaderLabels(["Book", "Start", "Chapter", "Remark"])
-        line_up(self.unsure, 1)
-        for column, width in ((0, 180), (1, 75), (2, 190)):
-            self.unsure.setColumnWidth(column, width)
-        self.unsure.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
-        self.unsure.verticalHeader().hide()
-        self.unsure.setWordWrap(False)
-        self.unsure.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.unsure.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.unsure.setItemDelegate(WholeRows(self.unsure))
-        self.unsure.doubleClicked.connect(lambda index: self.look_at(*self.places[index.row()][:2]))
-        CutTips(self.unsure)
-        self.compare_button = self._button("Look at it…", self.compare)
-        self.use = self._button("Use the ticked chapters", self.accept)
         layout = self.layout()
         self.parts = Splitter(Qt.Vertical, childrenCollapsible=False)
         for number, part in enumerate((self.table, self.live)):         # the live view gets what a larger window has more
@@ -101,62 +87,17 @@ class ListenToBooks(ListenDialog):
             self.parts.setStretchFactor(number, number)
         self.parts.splitterMoved.connect(lambda *_: widgets.save(BOOKS_HEIGHT, self.table.height()))
         self.live.setVisible(False)
-        for part, share in ((self.parts, 1), (self.about_unsure, 0), (self.unsure, 1)):
-            layout.insertWidget(layout.indexOf(self.heard), part, share)
-        bottom = layout.itemAt(layout.count() - 1).layout()
-        bottom.insertWidget(0, self.compare_button)
-        bottom.insertWidget(2, self.use)
+        layout.insertWidget(layout.indexOf(self.heard), self.parts, 1)
         self.resize(820, 680)
         settings.keep_size(self, "listen_to_books")
         self._refresh()
 
-    def _show_unsure(self):
-        """The places to look at in the books that are selected, or in all of them."""
-        rows = sorted({index.row() for index in self.table.selectedIndexes()} & self.results.keys()) or sorted(self.results)
-        self.places = [(row, start, name, self.results[row].doubtful[start]) for row in rows
-                       for start, name in self.results[row].chapters if start in self.results[row].doubtful]
-        self.unsure.setRowCount(len(self.places))
-        for number, (row, start, name, why) in enumerate(self.places):
-            for column, text in enumerate((self._name_of(row), clock(start), name, why)):
-                item = QTableWidgetItem(" ".join(text.split()))
-                item.setToolTip(wrap(text))
-                if column == 1:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                self.unsure.setItem(number, column, item)
-        shown = bool(self.places) and not self.work.busy
-        self.unsure.setVisible(shown)
-        self.about_unsure.setVisible(shown)
-
-    def look_at(self, row, start=None):
-        """The chapter editor with what was found, beside the chapters that the book has now. It begins at this start, or at the
-        first place to look at. With OK it is used."""
-        book, result = self.books[row], self.results[row]
-        was, gone = self.left.get(row) or (differences(book.chapters, result.chapters, book.doubts) if _has_chapters(book) else ({}, None))
-        dialog = SnapReview(book, Snapped(result.chapters, result.doubtful, set(result.right)), self.tools, self, "chapters found by listening", start,
-                            was, gone)
-        if dialog.exec():
-            editor = dialog.editor
-            self.results[row] = replace(result, chapters=list(editor.chapters), doubtful=dict(editor.doubtful), right=sorted(editor.locked))
-            self.left[row] = dict(editor.was), editor.gone
-            self.table.item(row, FOUND).setText(str(len(editor.chapters)))
-            self.table.item(row, TICK).setCheckState(Qt.Checked if editor.chapters and editor.chapters != book.chapters else Qt.Unchecked)
-            self._refresh()
-
-    def _fill(self, row, found="", remark="", ticked=None):
+    def _fill(self, row, found="", remark=""):
         book = self.books[row]
-        tick = QTableWidgetItem()
-        tick.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-        if ticked is not None:
-            tick.setFlags(tick.flags() | Qt.ItemIsUserCheckable)
-            tick.setCheckState(Qt.Checked if ticked else Qt.Unchecked)
-        self.table.blockSignals(True)
-        self.table.setItem(row, TICK, tick)
-        for column, text in ((BOOK, book.title or book.path.name), (NOW, str(len(book.chapters) or "None")),
-                             (FOUND, found), (REMARK, remark)):
+        for column, text in ((BOOK, title_of(book)), (NOW, str(len(book.chapters) or "None")), (FOUND, found), (REMARK, remark)):
             item = QTableWidgetItem(" ".join(text.split()))
             item.setToolTip(wrap(text))
             self.table.setItem(row, column, item)
-        self.table.blockSignals(False)
 
     def _fill_waiting(self, row, remark=""):
         """A book without a result, of which an earlier search can have found something."""
@@ -174,7 +115,7 @@ class ListenToBooks(ListenDialog):
     def _to_do(self):
         """Without the books that are done, for when it goes on after a stop."""
         return [(book, self.known.get(row) is not None, bool(self.checks) and _has_chapters(book))
-                for row, book in enumerate(self.books) if row not in self.results or row in self.stopped_in]
+                for row, book in enumerate(self.books) if not self.found.is_done(row)]
 
     def _chapters_of(self, book):
         return book.chapters
@@ -208,30 +149,24 @@ class ListenToBooks(ListenDialog):
         self.parts.setSizes([high, max(1, self.parts.height() - high - self.parts.handleWidth())])
 
     def _refresh(self):
+        if self.stopping:           # it closes in a moment, so it should not show something else before that
+            return
         was_live = not self.live.isHidden()
         super()._refresh()
-        if not hasattr(self, "use"):        # while the window is made
+        if not hasattr(self, "parts"):      # while the window is made
             return
         if not self.live.isHidden() and not was_live:
             self.layout().activate()
             self._divide()
-        self.about.setVisible(not self.results)
-        self._show_unsure()
-        self.all.look()
-        choosing = bool(self.results) and not self.work.busy
-        self.table.setColumnHidden(TICK, not choosing)
-        self.all.setVisible(choosing)
-        self.use.setVisible(choosing)
-        self.use.setEnabled(bool(self.taken()))
-        likely = self._likely()
-        self.compare_button.setText("Look at it…" if likely is None else "Look at the places…")
-        self.compare_button.setVisible(bool(self.results))
-        self.compare_button.setEnabled(likely is not None or self._found_row() is not None)
-        self.go.setVisible(self.go.isVisibleTo(self) and len(self.results.keys() - self.stopped_in) < len(self.books))
-        if self.results and self.go.text() == "Start":
+        if self.found.results and self.go.text() == "Start":
             self.go.setText("Go on with the others")
 
     # ---- listening
+
+    def go_on(self):
+        """Before it is opened again."""
+        self.note.setText("")
+        self._refresh()
 
     def start(self):
         if self.work.busy:          # a second click, before the button is off
@@ -242,7 +177,7 @@ class ListenToBooks(ListenDialog):
         if not (task := self._task()):
             return
         checks = self.checks
-        to_do = [(row, book) for row, book in enumerate(self.books) if row not in self.results or row in self.stopped_in]
+        to_do = [(row, book) for row, book in enumerate(self.books) if not self.found.is_done(row)]
         ended = threading.Event()
         self.half_way = lambda: self._show_so_far(task, ended, (), ())
 
@@ -274,20 +209,16 @@ class ListenToBooks(ListenDialog):
         def then(_, problem):
             task.keep_pace()
             self._fill_local(self.local_model.currentData().key)
-            self._refresh()
-            found = sum(bool(result.chapters) for result in self.results.values())
-            journal.say(f"Listening failed: {problem}" if problem else
-                        f"Chapters were heard in {found} of {journal.books(len(self.books))}")
-            self._tell(str(problem) if problem else f"Chapters were heard in {found} of {len(self.books)} books. " +
-                       ("Books where nothing changed are not ticked." if checks else
-                        "Books that had chapters already are not ticked."))
+            self._end(str(problem) if problem else "")
+            journal.say(f"Listening failed: {problem}" if problem else self.said or "No book could be heard")
         self._say_start(task, [book for _, book in to_do], checks)
         self._begin(job, then)
 
     def _show_so_far(self, task, ended, names, openings):
         """After Stop: also the chapters of the book that it was busy with, but without a tick."""
         row = self.row
-        if row in self.results and row not in self.stopped_in or self.checks and _has_chapters(self.books[row]):
+        if self.found.is_done(row) or self.checks and _has_chapters(self.books[row]):
+            self._end(self.STOPPED)
             return
         book, memory = self.books[row], self.heard_of.setdefault(row, {})
 
@@ -299,74 +230,48 @@ class ListenToBooks(ListenDialog):
 
         def then(answer, problem):
             if answer and answer[1] and answer[1].chapters:
-                self._show_book(row, (answer[0], replace(answer[1], note=f"Stopped. {answer[1].note}"), None))
-                self.stopped_in.add(row)
-                self.table.item(row, TICK).setCheckState(Qt.Unchecked)
-                self.table.item(row, FOUND).setText(f"{len(answer[1].chapters)} so far")
-                self.table.item(row, REMARK).setText(f"Stopped halfway. {self.table.item(row, REMARK).text()}")
+                self._show_book(row, answer, True)
             else:
                 self._fill_waiting(row)
-            self._refresh()
+            self._end(self.STOPPED)
         self.looking_back.start(job, then)
 
-    def _name_of(self, row):
-        return self.books[row].title or self.books[row].path.name
+    def _end(self, said):
+        """What was heard has a window of its own. If there is nothing to show there, this one stays."""
+        self.stopping = False
+        self.cancel.setEnabled(True)
+        if not self.found.results:
+            self.note.setText(said)
+            self._refresh()
+            return
+        heard = sum(bool(result.chapters) for result in self.found.results.values())
+        not_ticked = any(result.chapters and _has_chapters(self.books[row]) and row not in self.found.ticked
+                         for row, result in self.found.results.items())
+        self.said = " ".join(filter(None, [
+            said, f"Chapters were heard in {heard} of {len(self.books)} books.",
+            not_ticked and ("Books where nothing changed are not ticked." if self.checks else "Books that had chapters already are not ticked.")]))
+        self.accept()
 
-    def _show_book(self, row, answer):
+    def reject(self):
+        if self.stopping:
+            return
+        if self.work.busy and not self.asking:
+            self.stopping = True
+            self.cancel.setEnabled(False)
+            self.live.end()
+        super().reject()
+
+    def _name_of(self, row):
+        return title_of(self.books[row])
+
+    def _show_book(self, row, answer, stopped=False):
         self.known[row], result, problem = answer
         journal.say(f"  {self.books[row].title or self.books[row].path.stem}: "
                     + (str(problem) if problem else f"{len(result.chapters)} chapters"), not problem)
-        self.stopped_in.discard(row)
         if problem:
+            self.found.fail(row, problem)
             self._fill_waiting(row, str(problem))
             return
-        self.left.pop(row, None)
-        if result.chapters:
-            result = settled(result, self.books[row].chapters, self.books[row].locks)
-        self.results[row] = result
-        if result.chapters:
-            unsure = [name for start, name in result.chapters if start in result.doubtful]
-            checked, now = bool(self.checks) and _has_chapters(self.books[row]), list(self.books[row].chapters)
-            remark = result.note if checked else result.note.partition(". ")[2]
-            if unsure:
-                more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
-                remark = f"Not sure about {', '.join(unsure[:6])}{more}. {remark}".strip()
-            self._fill(row, str(len(result.chapters)), remark,
-                       result.chapters != now if checked else len(now) < 2)
-        else:
-            self._fill(row, "None", result.note + (" Click Look at the places." if result.places else ""))
+        self.found.put(row, result, bool(self.checks) and _has_chapters(self.books[row]), stopped)
+        self._fill(row, str(len(self.found.results[row].chapters) or "None") + (" so far" if stopped else ""), self.found.remark(row))
         self.table.scrollToItem(self.table.item(row, BOOK))
-
-    def _likely(self):
-        """The row of the one selected book in which no numbers were heard, but that has places to look at, or None."""
-        rows = [index.row() for index in self.table.selectionModel().selectedRows()]
-        good = len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].places
-        return rows[0] if good else None
-
-    def look_at_places(self, row):
-        """The user chooses which of them are chapters. The places stay, so that the choice can be made again."""
-        book, result = self.books[row], self.results[row]
-        dialog = LikelyDialog(book, result.places, self.tools, self)
-        if dialog.exec():
-            chapters = dialog.list.chapters()
-            self.left.pop(row, None)
-            self.results[row] = replace(result, chapters=chapters, doubtful=dialog.list.doubtful(),
-                                        note=f"{len(chapters)} chapters were chosen by their pauses.")
-            self._fill(row, str(len(chapters)), "Chosen by their pauses, without numbers.", True)
-            self._refresh()
-
-    def _found_row(self):
-        """The row of the one selected book that has new chapters, or None."""
-        rows = [index.row() for index in self.table.selectionModel().selectedRows()]
-        return rows[0] if len(rows) == 1 and rows[0] in self.results and self.results[rows[0]].chapters else None
-
-    def compare(self):
-        """What was found in the selected book."""
-        if (row := self._likely()) is not None:
-            self.look_at_places(row)
-        elif (row := self._found_row()) is not None:
-            self.look_at(row)
-
-    def taken(self):
-        return [(self.books[row], result) for row, result in sorted(self.results.items())
-                if result.chapters and self.table.item(row, TICK).checkState() == Qt.Checked]

@@ -58,8 +58,8 @@ def snapped(book, found):
 
 class SnapReview(QDialog):
     """The chapter editor for one of the books, with the old starts beside the new ones. It begins at the chapter with the
-    start at, or at the first one to look at. was and gone are from chapter_compare.differences(), for chapters that were not
-    only moved."""
+    start at, which can be one of gone, or at the first one to look at. was and gone are from
+    chapter_compare.differences(), for chapters that were not only moved."""
 
     def __init__(self, book, found, tools, parent=None, what="snap all to pauses", at=None, was=None, gone=None):
         super().__init__(parent)
@@ -71,6 +71,8 @@ class SnapReview(QDialog):
         self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked)
         if at in new:
             self.editor._go_to_chapter(new.index(at))
+        elif at in (gone or {}):
+            self.editor._go_to_missed(at)
         else:
             self.editor._go_to_place()
         for key, action in ((QKeySequence.Undo, self.editor.go_back), (QKeySequence.Redo, self.editor.go_on)):

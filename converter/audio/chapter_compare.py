@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import NamedTuple
 
-from converter.audio import chapter_words
+from converter.audio import chapter_words, durations
 from converter.audio.listening import OPENING_NAME, has_no_title, never_said, usual_words
 
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
@@ -229,3 +229,15 @@ def differences(old, new, doubts=None):
         elif pair.old != pair.new:
             was[pair.new[0]] = Was(pair.old[0], doubts.get(pair.old[0], ""), pair.old[1] if pair.renamed else None)
     return was, gone
+
+
+def difference(start, was):
+    """What is different about a chapter with this start and this Was, or an empty text if nobody would notice."""
+    if not was:
+        return ""
+    if was.start is None:
+        return "New"
+    by = start - was.start
+    return ", ".join([*([f"{durations.length(abs(by)) if abs(by) >= 60 else f'{abs(by):.1f} s'} {'later' if by > 0 else 'earlier'}"]
+                        if abs(by) > SAME else []),
+                      *([f"was “{was.name}”" if was.name else "had no title"] if was.name is not None else [])])
