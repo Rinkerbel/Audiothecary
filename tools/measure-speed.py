@@ -30,9 +30,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "audiothecary-speed-test"
 LIMIT = 30 * 60             # seconds, without the downloads
-WHISPER = "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-ubuntu-x64.tar.gz"
-VULKAN = "https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-ubuntu-vulkan-x64.tar.gz"
-SPEECH = "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/samples/jfk.wav"
+WHISPER = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz"
+VULKAN = "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz"
+SPEECH = "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav"
 OLDEST = (2, 34)            # of glibc, for those programs
 # {name: (file, kind of its check, check, MB, how much work it is, what whisper.cpp calls it)}
 NEEDS = {"tiny": 185, "base": 255, "small": 525, "parakeet": 700, "turbo": 1250}       # MB of memory
@@ -420,12 +420,12 @@ def on_cards(program):
         note("There is no Vulkan here (libvulkan.so.1), so the graphics card was not measured.")
         return
     print("\nMeasuring the graphics card with Vulkan. The makers of whisper.cpp have no program for CUDA on Linux.")
-    both = WORK / "program-vulkan"
+    both = WORK / "program-vulkan-1.9.6"
     if not (both / "ready").exists():
-        packed = get(VULKAN, "vulkan.tar.gz", "sha256", "d27b66f21d021435829bb6c70a4e522299f3556cb302a2db0c083778fe46441b", 31)
+        packed = get(VULKAN, "vulkan-1.9.6.tar.gz", "sha256", "19b60f00395a3f4954e46a5037695bc1d843404fc9d3124f82a612ecd8fbe9f0", 34)
         if not packed:
             return
-        unpack(WORK / "program.tar.gz", both)
+        unpack(WORK / "program-1.9.6.tar.gz", both)
         unpack(packed, both, lambda name: name == "libggml-vulkan.so")
     if not model_file("base"):
         return
@@ -474,10 +474,10 @@ def main():
     if shutil.disk_usage(str(WORK)).free < 3 << 30:
         note("There is less than 3 GB free, so some models may fail.")
     sound = get(SPEECH, "jfk.wav", "sha256", "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e", 1)
-    packed = get(WHISPER, "program.tar.gz", "sha256", "46811a3ecf584307480a220b9ef5ff81b7b22dc41577cbc274ce3afc61f753b1", 9)
+    packed = get(WHISPER, "program-1.9.6.tar.gz", "sha256", "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd", 10)
     if not sound or not packed:
         raise Stop("The first files could not be downloaded. Is there an internet connection?")
-    program = WORK / "program"
+    program = WORK / "program-1.9.6"
     if not (program / "ready").exists():
         unpack(packed, program)
     _, code, said, _ = run([program / "whisper-cli", "-h"], 60, {})

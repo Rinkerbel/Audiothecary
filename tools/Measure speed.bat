@@ -193,8 +193,8 @@ function Get-Model($model) {
 
 # ---- the sound: the example that comes with whisper.cpp, cut in pieces
 
-$jfk = Get-File 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/samples/jfk.wav' 'jfk.wav' 'SHA256' '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e' 1
-$program = Get-Program 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip' 'program' '49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a' 8
+$jfk = Get-File 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav' 'jfk.wav' 'SHA256' '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e' 1
+$program = Get-Program 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' 'program-1.9.6' 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b' 9
 if (-not $jfk -or -not $program) { throw 'The first files could not be downloaded. Is there an internet connection?' }
 $bytes = [IO.File]::ReadAllBytes($jfk)
 $speech = New-Object byte[] (11 * 32000 * 4)
@@ -401,9 +401,9 @@ function Card-Steps($exe, $where, $variables) {
 if (Test-Path "$env:SystemRoot\System32\vulkan-1.dll") {
     Say ''
     Say 'Measuring the graphics card with Vulkan.'
-    $vulkan = Join-Path $work 'program-vulkan'
+    $vulkan = Join-Path $work 'program-vulkan-1.9.6'
     if (-not (Test-Path (Join-Path $vulkan 'ready'))) {
-        $zip = Get-File 'https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-win-vulkan-x64.zip' 'vulkan.zip' 'SHA256' 'c70f45e43742ce21e1f58cb3b616ced02468f3bffb3fd029e6c5bfb2589d7959' 33
+        $zip = Get-File 'https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-vulkan-x64.zip' 'vulkan-1.9.6.zip' 'SHA256' 'e8d18c6e4210cca87e7307c2ea78363ac8d158e4e1397358ec96ab70b53a0d5e' 36
         if ($zip) {
             Copy-Item (Split-Path $program) $vulkan -Recurse -Force
             Expand-Archive $zip (Join-Path $work 'vulkan-new') -Force

@@ -341,28 +341,27 @@ def recommended(card=None, memory=None):
 GPU_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/"
                        "whisper-bin-win-cuda-12.4.0-x64.zip", 671 << 20, "sha256",
                        "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039")
-# The part for Vulkan is from llama.cpp, which is made by the same people. This version of it has exactly the same source as
-# the one inside whisper.cpp 1.9.2, so they have to be renewed together. See sync-ggml.last and sync-llama.last there.
-VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-win-vulkan-x64.zip",
-                  34126452, "sha256", "c70f45e43742ce21e1f58cb3b616ced02468f3bffb3fd029e6c5bfb2589d7959")
-# Not every copy of the one for CUDA has parakeet-cli. This is the same version of whisper.cpp for the processor, which has the
-# two files that are missing then.
-PARAKEET_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", 9168428,
-                            "sha256", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b")
-PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip", 8 << 20,
-                   "sha256", "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a")
+# The same version for the processor. b5907 is 1.9.6: the numbered versions themselves have no files. The one for CUDA has to be
+# the same, because not every copy of it has parakeet-cli, and then the two files that are missing come from this one.
+PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", 9168428,
+                   "sha256", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b")
+# The part for Vulkan is from llama.cpp, which is made by the same people. This version of it has the same source as the one
+# inside that whisper.cpp, so they have to be renewed together. See scripts/sync-ggml.last there, and then
+# scripts/sync-llama.last in ggml.
+VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-vulkan-x64.zip",
+                  38090643, "sha256", "e8d18c6e4210cca87e7307c2ea78363ac8d158e4e1397358ec96ab70b53a0d5e")
 
 # The same two for Linux, which need glibc 2.34. There is none for CUDA.
-LINUX_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-ubuntu-x64.tar.gz",
-                         9497583, "sha256", "46811a3ecf584307480a220b9ef5ff81b7b22dc41577cbc274ce3afc61f753b1")
-LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-ubuntu-vulkan-x64.tar.gz",
-                        32491233, "sha256", "d27b66f21d021435829bb6c70a4e522299f3556cb302a2db0c083778fe46441b")
+LINUX_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz",
+                         10413708, "sha256", "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd")
+LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz",
+                        36153377, "sha256", "19b60f00395a3f4954e46a5037695bc1d843404fc9d3124f82a612ecd8fbe9f0")
 
 # Silero VAD, which tells speech from music and silence. It is in the source of whisper.cpp for its own tests.
-VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/models/for-tests-silero-v6.2.0-ggml.bin",
+VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/models/for-tests-silero-v6.2.0-ggml.bin",
                   885098, "sha256", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
 # 11 seconds of a speech of 1961, for a test of the speed when there is no book yet. It is in the public domain.
-SAMPLE = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/samples/jfk.wav", 352078, "sha256",
+SAMPLE = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav", 352078, "sha256",
                   "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e")
 
 
@@ -582,7 +581,7 @@ class Shelf:
         if sys.platform != "win32":
             return [(LINUX_PROGRAM, folder + ".tar.gz"), *([(LINUX_VULKAN, "vulkan.tar.gz")] if card else [])]
         if folder == "program-gpu":
-            return [(PARAKEET_PROGRAM, "parakeet.zip") if self.program(card) else (GPU_PROGRAM, "program-gpu.zip")]
+            return [(PROGRAM, "parakeet.zip") if self.program(card) else (GPU_PROGRAM, "program-gpu.zip")]
         return [(PROGRAM, folder + ".zip"), *([(VULKAN, "vulkan.zip")] if card else [])]
 
     def extras(self, model=None):
@@ -874,8 +873,9 @@ class Local:
             return self._all_heard(said, messages)
 
     def _without_exact_times(self, book, spots, tools, progress):
-        """Whisper breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width). The first of
-        these is such a piece, so it is heard without them, and the others go on as usual."""
+        """whisper.cpp before 1.9.6 breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width),
+        and it can still be on this computer. The first of these is such a piece, so it is heard without them, and the others
+        go on as usual."""
         exact, self.timed = self.timed, None
         try:
             said = self._some(book, spots[:1], tools, progress)
