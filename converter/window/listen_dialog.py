@@ -37,6 +37,7 @@ ABOUT = Qt.UserRole + 1     # what a choice in a list does, for the text below i
 ONLY_NAMES = "names"        # what it does with the chapters of a book: True is to check them
 PATIENCE = 300      # milliseconds of work before the window changes for it. What was heard before can take less in all
 OWN_TITLES = "own"          # or to look for their titles in the whole book
+NOT_BETWEEN = " It does not listen between two of them that follow each other."
 WHICH_ONE = "https://github.com/Rinkerbel/Audiothecary/wiki/Finding-chapters-by-listening#which-one-to-choose"
 folder = Path("speech")     # the app says where
 
@@ -222,6 +223,7 @@ class _Task:
         self.tell_asked = lambda spots: None    # is called with the pieces that it listens to next, in this order
         self.goes_on = True         # whether it goes on with a search that another model did not finish
         self.others = ()            # the names of the engines whose pieces it uses for this book
+        self.locked = listening.Locked()        # of this book
         self.began = None           # the book whose search is not finished yet
         self.pace_names = {None: pace_name}     # and that of the better model
         self.forecast = speed.Forecast()        # which this tells what happens. The window gives a better one
@@ -266,7 +268,7 @@ class _Task:
         if memory.get("language") is None:
             # Those that it listens to anyway, so that this costs no time. The start of the book is often music.
             spots = (listening.start_spots(check, self.only_names) if check else
-                     listening.first_spots(found, book.duration)[1:])[:FOR_LANGUAGE]
+                     listening.first_spots(found, book.duration, self.locked)[1:])[:FOR_LANGUAGE]
             said = self._hear(engine, book, spots, tools, lambda share: tell("Working out the language", share)) if spots else []
             memory["language"] = language = speech.spoken_language(said)
             name = self._engine(book, self.model, language).name
@@ -275,11 +277,13 @@ class _Task:
             kept_heard.save(book, memory)
         return memory["language"]
 
-    def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=()):
+    def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=(), locked=listening.Locked()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
         kept_heard.load(book, memory)
-        self.others, self.began = (), None
+        self.others, self.began, self.locked = (), None, listening.Locked() if check else locked
+        for start, name in self.locked.chapters:        # so that the window has them too
+            self.tell_known(listening.Spot(start, start), name + ".")
         self.forecast.next(book)
         show = tell
 
@@ -352,7 +356,7 @@ class _Task:
                       if check and self.only_names else
                       listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about) if check else
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
-                                     engine.language, openings, about))
+                                     engine.language, openings, about, self.locked))
         except (speech.ConversionError, OSError) as error:
             if not check:
                 self.so_far(book, found, memory, names, openings)       # which keeps how many chapters there are
@@ -386,7 +390,7 @@ class _Task:
         better = heard_by(self._engine(book, self.better, language)) if self.better else None
         thorough = listening.Thorough(better, lambda progress: memory.get("voiceless")) if self.missing else None
         result = listening.find(found, book.duration, heard_by(engine, self.others), words=self.words, names=names, thorough=thorough,
-                                language=engine.language, openings=openings, about=(book.title, book.author))
+                                language=engine.language, openings=openings, about=(book.title, book.author), locked=self.locked)
         if engine.language in ("", "en"):
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         result.heard, result.places = [(mark, text) for mark, text in result.heard if text], []
@@ -506,7 +510,7 @@ class _About(QLabel):
 class ListenDialog(QDialog):
     """After exec(), result_ has the chapters and pauses those of the whole book. memory is a dict with what was
     heard in this book before, for the next time that this window opens. chapters are those that the book has now, and
-    locked how many of them are locked."""
+    locked the starts of those that are right for sure."""
 
     stage = Signal(str, float)
     # Which book, where, what was heard, seconds of sound, whether it begins a chapter, and whether it was heard before.
@@ -517,7 +521,7 @@ class ListenDialog(QDialog):
     refreshed = Signal()        # for the window with the models
     insisted = None             # the size that it last asked for again
 
-    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=0):
+    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=()):
         super().__init__(parent)
         self.setWindowTitle("Find chapters by listening")
         self.book, self.tools, self.pauses = book, tools, known
@@ -526,7 +530,7 @@ class ListenDialog(QDialog):
         self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
         self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
-        self.locked = locked
+        self.locked = set(locked)
         self.tried = {}             # what the window with the models found out about the programs
         self.row = 0                # of the book that it works on
         self.looking_back = Work(self)      # for those chapters
@@ -768,8 +772,10 @@ class ListenDialog(QDialog):
     def _about_locks(self):
         if not self.locked:
             return ""
-        return ("All chapters are locked and stay as they are, so this can only add others." if self.locked == len(self.chapters) and self.finds else
-                f"{self.locked} locked chapter{' stays as it is.' if self.locked == 1 else 's stay as they are.'}")
+        some = len(self.locked)
+        text = ("All chapters are locked and stay as they are, so this can only add others." if some == len(self.chapters) and self.finds else
+                f"{some} locked chapter{' stays as it is.' if some == 1 else 's stay as they are.'}")
+        return text + (NOT_BETWEEN if self.finds and self._locked_of(self.book).length else "")
 
     @property
     def can_check(self):
@@ -1000,12 +1006,19 @@ class ListenDialog(QDialog):
         few = most = 0
         for book, _, check in self._to_do():
             some = len(self._chapters_of(book))
-            one, other = (some, (1 if self.checks == ONLY_NAMES else 5) * some) if check else listening.expected(book.duration)
+            one, other = (some, (1 if self.checks == ONLY_NAMES else 5) * some) if check else listening.expected(self._to_search(book))
             few, most = few + one, most + other
         return few, most
 
     def _chapters_of(self, book):
         return self.chapters
+
+    def _locked_of(self, book):
+        return listening.Locked.of(self.chapters, self.locked)
+
+    def _to_search(self, book):
+        """Seconds of the book in which chapters can be."""
+        return book.duration - self._locked_of(book).length
 
     def _plans(self):
         """What there is to do for every book, as far as anybody knows before."""
@@ -1016,7 +1029,7 @@ class ListenDialog(QDialog):
                 usual, shares, kind = some * self._work_of(listening.WITH_TITLE), [1], ""
             else:
                 kind = "check" if check else "search" if self.way else "plain"
-                usual, shares = (some if check else speed.usual_work(book.duration)), speed.shares_of(_saved(f"needs_{kind}"), kind)
+                usual, shares = (some if check else speed.usual_work(self._to_search(book))), speed.shares_of(_saved(f"needs_{kind}"), kind)
             plans.append(speed.Plan(book, 0 if known else book.duration, usual, shares, kind))
         return plans
 
@@ -1451,7 +1464,7 @@ class ListenDialog(QDialog):
             task.tell_heard, task.tell_known = self._hearer(stopped), self._hearer(stopped, before=True)
             task.tell_asked = self._planner(stopped)
             try:
-                return task.listen(book, known, memory, tools, tell, names, check, openings)
+                return task.listen(book, known, memory, tools, tell, names, check, openings, self._locked_of(book))
             finally:
                 ended.set()
 

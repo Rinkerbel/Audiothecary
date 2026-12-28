@@ -29,6 +29,7 @@ END_SPOTS = 25
 LAST_SPOTS = 15
 ROOM_FOR_ONE = 1.2      # times the usual length of a chapter, from the start of the last one to the end of the book
 OPENING = 3             # seconds before the first chapter that are no chapter of their own
+AT_LOCK = 2             # seconds around the start of a locked chapter in which nobody has to listen either
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
 LONG, STEP = 28, 24     # seconds of a piece when a whole stretch is searched, and from one to the next. They overlap
 TITLED = 0.5            # of the chapters with a number must seem to have a title, otherwise these are first sentences
@@ -672,15 +673,55 @@ def _spot(pause):
     return Spot(max(0, pause.end - BEFORE), pause.mark)
 
 
-def first_spots(pauses, duration):
+@dataclass(frozen=True)
+class Locked:
+    """The chapters of a book that are right for sure, and the stretches between them in which none can be missing."""
+    chapters: tuple = ()        # (start, name)
+    closed: tuple = ()          # (from, to)
+
+    @staticmethod
+    def of(chapters, starts):
+        """chapters are all that the book has, and starts those of the locked ones."""
+        return _locked(tuple(map(tuple, chapters)), frozenset(starts))
+
+    def has(self, mark):
+        """Whether nobody has to listen here, also at the start of a locked chapter itself."""
+        return any(begin - AT_LOCK <= mark <= end + AT_LOCK for begin, end in self.closed)
+
+    @property
+    def length(self):
+        return sum(end - begin for begin, end in self.closed)
+
+
+@lru_cache(maxsize=1000)        # the window asks for it after every change
+def _locked(chapters, starts):
+    if not starts:
+        return Locked()
+    numbers = [head.number if (head := usual_words().heading(name + ".")) else
+               int(first[0]) if (first := re.match(r"\s*\d{1,4}\b", name)) else 0 for _, name in chapters]     # such as 05 - The Lake
+    closed = []
+    for place, ((start, _), (after, _)) in enumerate(zip(chapters, chapters[1:])):
+        if start not in starts or after not in starts:
+            continue
+        # Some have no number, such as an interlude, so the nearest numbers tell whether one is missing.
+        before = next((number for number in reversed(numbers[:place + 1]) if number), 0)
+        later = next((number for number in numbers[place + 1:] if number), 0)
+        if later == before + 1 or not later and not numbers[place]:
+            closed.append((start, after))
+    return Locked(tuple(chapter for chapter in chapters if chapter[0] in starts),
+                  (*closed, *((start, start) for start, _ in chapters if start in starts)))
+
+
+def first_spots(pauses, duration, locked=Locked()):
     """The start of the book and its longest pauses, the longest first."""
-    most = max(FEWEST_SPOTS, round(duration / 3600 * PER_HOUR))
+    most = max(FEWEST_SPOTS, round((duration - locked.length) / 3600 * PER_HOUR))
+    pauses = [pause for pause in pauses if not locked.has(pause.mark)]
     long = sorted((pause for pause in pauses if pause.length >= LONG_PAUSE and pause.end < duration - 5),
                   key=lambda pause: -pause.length)
     spots = [_spot(pause) for pause in long if pause.mark >= 3]
     early = [_spot(pause) for pause in pauses if 3 <= pause.mark < min(BEGINNING, duration - 5)
              and pause.length >= SHORT_PAUSE][:10]
-    return list(dict.fromkeys([Spot(0, 0), *early, *spots]))[:most]
+    return list(dict.fromkeys([*([] if locked.has(0) else [Spot(0, 0)]), *early, *spots]))[:most]
 
 
 def expected(duration):
@@ -1031,7 +1072,9 @@ def _links(plain, ours):
 class _Search:
     """What was heard in one book, and what follows from it."""
 
-    def __init__(self, pauses, duration, hear, progress, words, names, language="", openings=(), about=("", "")):
+    def __init__(self, pauses, duration, hear, progress, words, names, language="", openings=(), about=("", ""),
+                 locked=Locked()):
+        self.locked = locked
         self.pauses, self.duration, self.hear, self.progress = pauses, duration, hear, progress
         self.words, self.listed = Words(words, language, about=about), None
         self.numbers, self.guesses = {}, {}         # what misread() found
@@ -1039,6 +1082,9 @@ class _Search:
             self.listed = Names(names, self.words, openings)
         self.heard, self.texts, self.unsure = set(), [], set()
         self.links, self.with_list, self.heads = [], False, {}
+        if locked.chapters:         # as if they were heard, so that their numbers are not missing
+            self.texts = [(start, name + ".") for start, name in locked.chapters]
+            self.look()
 
     def hits(self, by):
         found = []
@@ -1062,7 +1108,7 @@ class _Search:
 
     def ask(self, places, text, hear=None):
         """[(Spot, what was heard)], without keeping it."""
-        places = sorted(places, key=lambda spot: (spot.mark, spot.listen))      # so that a file is read in order
+        places = sorted((spot for spot in places if not self.locked.has(spot.mark)), key=lambda spot: (spot.mark, spot.listen))      # so that a file is read in order
         said = (hear or self.hear)(places, lambda share: self.progress(text, share)) if places else []
         return [(spot, with_silences(spot, text, self.pauses)) for spot, text in zip(places, said)]
 
@@ -1354,22 +1400,22 @@ class SoFar:
 
 
 def find(pauses, duration, hear, progress=lambda text, share: None, words=(), names=(), thorough=None,
-         language="", openings=(), about=("", "")):
+         language="", openings=(), about=("", ""), locked=Locked()):
     """Listens where it is worth it. hear(spots, progress) gives the text for each of them.
 
     words are more words that announce a chapter. names is a list with the names of all chapters, if there is one, and
     openings the first words of each, if they are known.
     language is that of the book, such as "de", if it is known, and about its title and author. With thorough, it does not give up
-    on chapters that are missing.
+    on chapters that are missing. It does not listen between those that are Locked and follow each other.
     """
     # Such titles would only be missing, and make the chapters beside them look doubtful.
     said = [place for place, name in enumerate(names) if not never_said(name)]
     first, last = (said[0], said[-1] + 1) if said else (0, 0)
     before, after = names[:first], names[last:] if said else ()
     names, openings = names[first:last], openings[first:last]
-    search = _Search(pauses, duration, hear, progress, words, names, language, openings, about)
+    search = _Search(pauses, duration, hear, progress, words, names, language, openings, about, locked)
     # The pauses between chapters are among the longest, so usually the first rounds are enough.
-    search.rounds(first_spots(pauses, duration), "Listening after the longest pauses")
+    search.rounds(first_spots(pauses, duration, locked), "Listening after the longest pauses")
     if thorough and thorough.voiceless and len(search.links) < FEWEST:
         parts = thorough.voiceless(lambda share: progress("Looking for music between the chapters", share))
         search.rounds(music_spots(parts or [], pauses, duration), "Listening after music")

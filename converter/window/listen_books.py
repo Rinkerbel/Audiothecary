@@ -12,7 +12,7 @@ from converter.audio.chapter_compare import differences, settled
 from converter.books import kept_heard, settings, transcripts
 from converter.window import widgets
 from converter.window.likely_dialog import LikelyDialog
-from converter.window.listen_dialog import ABOUT, ListenDialog
+from converter.window.listen_dialog import ABOUT, NOT_BETWEEN, ListenDialog
 from converter.window.snap_dialog import SnapReview, Snapped
 from converter.window.table import clock
 from converter.window.widgets import CutTips, Splitter, Ticks, TicksAll, WholeRows, line_up, wrap
@@ -180,7 +180,13 @@ class ListenToBooks(ListenDialog):
         return book.chapters
 
     def _about_locks(self):
-        return "Locked chapters stay as they are." if any(book.locks for book in self.books) else ""
+        if not any(book.locks for book in self.books):
+            return ""
+        return "Locked chapters stay as they are." + (
+            NOT_BETWEEN if any(self._locked_of(book).length for book, _, check in self._to_do() if not check) else "")
+
+    def _locked_of(self, book):
+        return listening.Locked.of(book.chapters, book.locks)
 
     @property
     def can_check(self):
@@ -255,7 +261,8 @@ class ListenToBooks(ListenDialog):
                     tell(f"Book {row + 1} of {len(self.books)}. {text}", share)
                 try:
                     answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, about,
-                                         check=book.chapters if checks and _has_chapters(book) else ())
+                                         check=book.chapters if checks and _has_chapters(book) else (),
+                                         locked=self._locked_of(book))
                 except (speech.ConversionError, OSError) as error:      # a file that cannot be read
                     answer = None, None, error
                 if not stopped.is_set():

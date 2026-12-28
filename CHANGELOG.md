@@ -176,6 +176,8 @@
   drag the line above them to divide it. The list no longer says which model a book was begun with,
   and only has a column with ticks once there are results to choose from.
 - If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
+- Finding chapters by listening no longer listens between locked chapters that follow each other, such as 4 and 5, so it is
+  done sooner. It still looks where a number is missing, before the first locked chapter and after the last one.
 
 ### 🐛 Fixes
 

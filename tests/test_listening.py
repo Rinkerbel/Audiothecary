@@ -2185,6 +2185,54 @@ def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monk
     assert kept_heard.stopped(book) is None
 
 
+# ---------------------------------------------------------------- locked chapters
+
+def test_between_which_locked_chapters_nothing_is_missing():
+    book = [(0, "Prologue"), (100, "Chapter 1"), (200, "Chapter 2: The Hill"), (300, "Interlude"), (400, "Chapter 3"),
+            (500, "Chapter 6"), (600, "Chapter 7"), (700, "Chapter 8"), (800, "Epilogue"), (900, "End credits")]
+    locked = listening.Locked.of(book, {start for start, _ in book})
+    assert [part for part in locked.closed if part[0] < part[1]] == [
+        (0, 100), (100, 200), (200, 300), (300, 400), (500, 600), (600, 700), (800, 900)]
+    assert locked.has(150) and locked.has(499) and not locked.has(450) and not locked.has(750) and locked.length == 700
+    some = listening.Locked.of(book, {100, 300, 400})
+    assert [part for part in some.closed if part[0] < part[1]] == [(300, 400)] and len(some.chapters) == 3
+    assert listening.Locked.of([(0, "One Day"), (50, "The Boy")], {0, 50}).has(20)       # titles without any numbers
+    assert not listening.Locked.of([(0, "05 - The Lake"), (50, "09 - The Boy")], {0, 50}).has(20)
+    assert not listening.Locked.of(book, ()).closed
+
+
+def test_it_does_not_listen_between_locked_chapters():
+    pauses, asked = [Pause(n * 100 - 3, n * 100) for n in range(1, 40)], []
+    book = [(n * 300 - 300 and n * 300 - 300.25, f"Chapter {n}") for n in range(1, 14)]
+
+    def hear(spots, progress):
+        asked.extend(spot.mark for spot in spots)
+        return [next((f"{name}. It was dark. And" for start, name in book if abs(start - spot.mark) < 1), "Then he") for spot in spots]
+    every = find(pauses, 3900, hear, thorough=Thorough())
+    before = len(asked)
+    asked.clear()
+    # 1 to 6 are right, 7 and 8 are missing, and so is what comes after 10.
+    locked = listening.Locked.of([*book[:6], *book[8:10]], {start for start, _ in book[:6] + book[8:10]})
+    result = find(pauses, 3900, hear, thorough=Thorough(), locked=locked)
+    assert result.chapters == every.chapters and len(result.chapters) == 13 and not result.missing
+    assert asked and len(asked) < before and not [mark for mark in asked if mark < 1499 or 2400 < mark < 2698]
+
+
+def test_a_book_with_only_locked_chapters_is_quick(listener):
+    book = [(0, "Chapter 1"), (21.75, "Chapter 2"), (64.95, "Chapter 3"), (86.95, "Chapter 4")]
+    dialog = ListenDialog(listener.book, TOOLS, chapters=book, locked={start for start, _ in book})
+    assert "does not listen between" in dialog.about_locks.text()
+    assert dialog._to_search(dialog.book) == pytest.approx(dialog.book.duration - 86.95)
+    assert dialog._plans()[0].usual <= listener._plans()[0].usual
+    choose(dialog, "groq")
+    dialog.key.setText("made-up")
+    dialog.start()
+    wait(lambda: not dialog.work.busy, 20)
+    assert len(dialog.result_.chapters) == 4 and all(text for _, text in dialog.result_.heard)
+    dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
+    assert "does not listen between" not in dialog.about_locks.text()
+
+
 def test_a_cleared_transcript_is_heard_again(listener, monkeypatch, tmp_path):
     from converter.books import kept_heard
     monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")

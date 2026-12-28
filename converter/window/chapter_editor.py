@@ -1965,7 +1965,7 @@ class ChapterEditor(QWidget):
         self.finish()
         self.end_round()
         self.stop_playing()
-        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, len(self.locked))
+        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, self.locked)
         found = dialog.exec()
         self._know(dialog.pauses)
         if found and dialog.by_ear:
