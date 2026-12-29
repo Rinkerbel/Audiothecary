@@ -90,6 +90,7 @@ def test_in_the_window(window):
     assert dialog.names.titles() == [*START, "Map", *LIST, *END]
     assert [dialog.names.item(row, 0).text() for row in range(4)] == ["1", "2", "", "3"]
     assert [dialog.names.item(row, 1).text() for row in range(4)] == ["0:00:00.000", "0:01:00.000", "\u2014", "0:02:00.000"]
+    assert [dialog.names.item(row, 3).font().bold() for row in range(4)] == [False, False, True, False]
     assert "stay the same" in dialog.origin.text() and "1 title without a time" in dialog.origin.text()
     dialog._follow_link("#in-order")
     assert dialog.names.titles() == ["Map", *LIST, *OWN[8:]] and "Match them" in dialog.origin.text()

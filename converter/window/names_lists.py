@@ -1,7 +1,7 @@
 """What the window that looks online for chapter titles shows: the lists that were found, and the titles of one of them."""
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt
-from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtGui import QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem, QStyle, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
     QToolTip,
@@ -134,15 +134,18 @@ class TitlesTable(QTableWidget):
         return [self.item(row, NEW).text() for row in range(self.rowCount())]
 
     def _fill(self):
-        weak = look.faint(self.palette(), 0.68)
+        bold, used = QFont(self.font()), False
+        bold.setBold(True)
         self.setRowCount(len(self.lines))
         for row, (number, start, before, title) in enumerate(self.lines):
+            used = used or bool(number)     # nothing can come before the first chapter
             for column, text in enumerate((str(number), NO_TIME if start is None else exact(start), before, title)):
                 item = QTableWidgetItem(text)
                 item.setToolTip(wrap(text))
                 if column in (0, START):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                changes = {START: self.timed, NEW: number and title != before}      # and that stands out
-                if not changes.get(column):
-                    item.setForeground(weak)
+                if not used:
+                    item.setForeground(self.palette().color(QPalette.PlaceholderText))
+                elif column == START and self.timed or column == NEW and title != before:       # what is different
+                    item.setFont(bold)
                 self.setItem(row, column, item)
