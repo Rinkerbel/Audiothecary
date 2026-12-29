@@ -46,7 +46,8 @@ GROQ = {"choices": [{"message": {"content": LIST, "executed_tools": [
 def services(site, monkeypatch):  # noqa: F811
     """All of them are the server on this computer."""
     monkeypatch.setattr(ask_names, "SERVICES", [speech.replace(one, base=site.service.base) for one in speech.SERVICES])
-    monkeypatch.setattr(ask_names, "ANTHROPIC", speech.replace(ask_names.ANTHROPIC, base=site.service.base))
+    for name in ("ANTHROPIC", "GROK"):
+        monkeypatch.setattr(ask_names, name, speech.replace(getattr(ask_names, name), base=site.service.base))
     return site
 
 
@@ -58,6 +59,9 @@ def ask(which, title="The Lamp, Vol. 2"):
 @pytest.mark.parametrize("which, content, path, sources", [
     ("gemini", GEMINI, "/v1/models/gemini-3.8-flash:generateContent", [("x.test", PAGE)]),
     ("openai", OPENAI, "/v1/responses", [("The book", PAGE), ("y.test", "https://y.test/")]),
+    ("grok", {"output": [*OPENAI["output"][:1], {"content": [{"text": LIST, "annotations": [{"url": PAGE, "title": "1"}]}]}]},
+     "/v1/responses", [("x.test", PAGE), ("y.test", "https://y.test/")]),
+    ("deepseek", OPENAI, "/v1/responses", [("The book", PAGE), ("y.test", "https://y.test/")]),
     ("anthropic", CLAUDE, "/v1/messages", [("The book", PAGE), ("Other", "https://y.test/")]),
     ("groq", GROQ, "/v1/chat/completions", [("The book", PAGE)]),
     ("openrouter", ROUTER, "/v1/chat/completions", [("The book", PAGE)])])

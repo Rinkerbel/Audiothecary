@@ -38,13 +38,19 @@ SEARCHERS = [
              "All models in the list can search, but Google only allows it for accounts with billing."),
     Searcher("openai", ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"),
              "https://developers.openai.com/api/docs/models", "All models in the list can search."),
-    Searcher("anthropic", ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),
+    Searcher("anthropic", ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"),
              "https://platform.claude.com/docs/en/models/overview", "All models of Claude can search."),
+    Searcher("grok", ("grok-4.7", "grok-4.3"),
+             "https://docs.x.ai/developers/models", "All models in the list can search."),
+    Searcher("deepseek", ("deepseek-flash",),
+             "https://api-docs.deepseek.com/quick_start/pricing/", "Only the model in the list can search."),
     Searcher("groq", ("openai/gpt-oss-120b", "openai/gpt-oss-20b"),
              "https://console.groq.com/docs/browser-search", "Only the models in the list can search."),
     Searcher("openrouter", ("google/gemini-3.8-flash", "google/gemini-3.5-flash-lite"),
              "https://openrouter.ai/models", "Every model there can search, so you can type the name of any of them.")]
 ANTHROPIC = Service("anthropic", "Claude", "https://api.anthropic.com/v1", "", {}, "https://platform.claude.com/settings/keys")
+# Its maker stands there too, because there is also a service called Groq.
+GROK = Service("grok", "Grok (xAI)", "https://api.grok.com/v1", "", {}, "https://console.x.ai/team/default/api-keys")
 
 
 @dataclass(frozen=True)
@@ -90,7 +96,7 @@ class Answer(NameList):
 
 
 def service_of(searcher):
-    return next(service for service in (*SERVICES, ANTHROPIC) if service.key == searcher.key)
+    return next(service for service in (*SERVICES, ANTHROPIC, GROK) if service.key == searcher.key)
 
 
 def question(title, author):
@@ -150,10 +156,14 @@ class _Asked(Cloud):
             name = urllib.parse.quote(self.model.removeprefix("models/"))
             address = f"{self.base}/models/{name}:generateContent"
             body = {"contents": [{"role": "user", "parts": [{"text": text}]}], "tools": [{"google_search": {}}]}
-        elif kind == "openai":
+        elif kind in ("openai", "grok", "deepseek"):
             address = f"{self.base}/responses"
-            body = {"model": self.model, "input": text, "tools": [{"type": "web_search"}], "store": False,
-                    "include": ["web_search_call.action.sources"]}
+            body = {"model": self.model, "input": text,
+                    "tools": [{"type": "deepseek_web_search" if kind == "deepseek" else "web_search"}]}
+            if kind != "deepseek":
+                body["store"] = False
+            if kind == "openai":
+                body["include"] = ["web_search_call.action.sources"]
         elif kind == "anthropic":
             address = f"{self.base}/messages"
             body = {"model": self.model, "max_tokens": 16000, "messages": [{"role": "user", "content": text}],
@@ -224,7 +234,7 @@ def _read(kind, found):
         searches = [(html.unescape(re.sub(r"<[^>]+>", "", words)).strip(), html.unescape(address)) for address, words in
                     re.findall(r'(?s)<a\b[^>]*href="(https://[^"]+)"[^>]*>(.*?)</a>', shown)]
         searches = [(words, address) for words, address in searches if words]
-    elif kind == "openai":
+    elif kind in ("openai", "grok", "deepseek"):
         more = []
         for part in _dicts(found.get("output")):
             more += _dicts(_dict(part.get("action")).get("sources"))
@@ -252,6 +262,7 @@ def _read(kind, found):
         address = str(page.get("uri") or page.get("url") or "")
         if address.startswith("https://") or address.startswith("http://"):
             title = " ".join(str(page.get("title") or "").split())[:100]
+            title = "" if title.isdecimal() else title      # Grok only gives the number of the source
             sources[address] = sources.get(address) or title or urllib.parse.urlsplit(address).netloc
     return text, [(title, address) for address, title in sources.items()][:12], searches[:5]
 

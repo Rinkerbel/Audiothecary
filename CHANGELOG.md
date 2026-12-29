@@ -42,6 +42,8 @@
   ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
 - The list of what was found says which chatbot an answer is from. If a chatbot did not find the chapters, that is in the list
   too, with the reason. The question now also asks for the numbers of the chapters, and they are always written like “Chapter 3: The Storm”.
+- **Look online for chapter titles** can also ask DeepSeek and Grok with your own key. For DeepSeek, it is the same key as for finding
+  chapters by listening.
 - The window for sites that check for a person also works with Firefox and LibreWolf. On Windows, it uses an installed browser if
   there is no web view.
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
