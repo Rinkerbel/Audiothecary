@@ -691,7 +691,7 @@ def test_what_ok_does_with_the_list(window, monkeypatch):
         editor = after(Timed(), *names)
         assert editor.chapters == [(0, "One"), (1000, "Two"), (2000, "Three")] and ok[-1] and "new chapter" in about[-1]
     editor = after(Timed(), "1", "2")
-    assert editor.chapters == [(0, "One"), (500, "Two")] and about[-1].startswith("2 titles change, 1 title without a time<br>Your chapters keep")
+    assert editor.chapters == [(0, "One"), (500, "Two")] and about[-1].startswith("2 titles change, 1 title without a time")
     assert editor.note.text() == "Filled in 2 titles." and editor.untimed == [(500, "Three")]
     assert after(Timed(), "One", "Two", "Three").note.text() == "The chapters already had these titles."
     Timed.starts = []
@@ -753,9 +753,9 @@ def test_what_each_chapter_gets(window):
     dialog.editions.setCurrentRow(rows["Short"])
     assert dialog.names.titles() == ["One", "2"]                    # the second one keeps its own
     assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
-    dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # the times are shown, but not used
-    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters with times", "It has as many chapters as your book")
-    assert "Your chapters keep their own times" in dialog.origin.text() and not dialog.with_times(dialog.lists[0])
+    dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # but the book has chapters
+    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters", "It has as many chapters as your book")
+    assert not dialog.with_times(dialog.lists[0])
     assert [dialog.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "0:08:20.000"]
     empty = NamesOnline(book(), [], window, chapters=[])
     empty._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))

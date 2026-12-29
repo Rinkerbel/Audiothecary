@@ -84,7 +84,7 @@ class FoundLists(QListWidget):
         self.tips = _Tips(self)
 
     def add(self, one, fits="", times=False):
-        """fits is why it gets a check mark, if it does. times is whether it also says where its chapters start in this recording."""
+        """fits is why it gets a check mark, if it does. times is whether the book gets its times too."""
         first, second = (one.site, one.about) if one.site else one.about.partition(", ")[::2]
         count = f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}{' with times' if times else ''}"
         # The text is not painted. It is for screen readers.

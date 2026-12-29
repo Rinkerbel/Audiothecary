@@ -407,7 +407,7 @@ class NamesOnline(QDialog):
         for one in lists:
             fits = ("It has as many chapters as your book" if len(one.names) == self.count else
                     "Its times fit your book" if self.with_times(one) else "")
-            self.editions.add(one, fits, bool(self._timed(one)))
+            self.editions.add(one, fits, bool(self.with_times(one)))
         self.editions.setCurrentRow(row if lists else -1)
         self.editions.blockSignals(False)
         self._show(row)
@@ -448,11 +448,7 @@ class NamesOnline(QDialog):
     def with_times(self, one):
         """The chapters of a list that brings its own times, or nothing if only its titles can be used. A single chapter is
         the whole book, so nothing is lost if others take its place. More of them may have been put right by the user."""
-        return self._timed(one) if self.count < 2 else []
-
-    def _timed(self, one):
-        """The chapters of a list whose own times fit this recording, or nothing."""
-        if len(one.names) < 2 or len(one.starts) != len(one.names):
+        if self.count > 1 or len(one.names) < 2 or len(one.starts) != len(one.names):
             return []
         chapters = from_the_start(list(zip(one.starts, one.names)))
         return [] if chapter_problem(chapters, self.book.duration) else chapters
@@ -471,8 +467,6 @@ class NamesOnline(QDialog):
             said.append(f"{early} title{' is' if early == 1 else 's are'} not used, because nothing can come before your first chapter.")
         if self.with_times(one) or not self.now:
             return said[0]
-        if self._timed(one):
-            said.append("Your chapters keep their own times.")
         return "<br>".join(said)      # one thing on each line, so that it can be read at a glance
 
     @staticmethod

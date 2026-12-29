@@ -35,8 +35,8 @@
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
   ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
-- The lists in **Look online for chapter titles** say which ones also have the times of the chapters. If your book has no
-  chapters yet, or only one, it gets those times too, and the table shows them. Otherwise only the titles are used.
+- **Look online for chapter titles** is about titles, so the chapters that your book has keep their times. If it has no chapters yet,
+  or only one, it can get those times too. Lists that bring them say so, and the table shows when each chapter starts.
   ([`4148a93`](https://github.com/Rinkerbel/Audiothecary/commit/4148a93))
 - The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
   **Look up online…** for the whole book.
