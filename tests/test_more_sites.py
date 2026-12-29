@@ -756,6 +756,41 @@ def test_what_each_chapter_gets(window):
     dialog.reject()
 
 
+def test_titles_to_find_by_listening(window, monkeypatch):
+    """Only offered if OK would leave titles out, and the listening window then has the list."""
+    class Two(Paper):
+        def names(self, title, author, web):
+            return [NameList("Long", ["One", "", "Two", "Three"]), NameList("Short", ["One", "Two"])]
+    shown, given = {}, []
+
+    def run(self):
+        wait(lambda: self.lists)
+        for row in (1, 0) if self.lists[0].about == "Long" else (0, 1):
+            self.editions.setCurrentRow(row)
+            shown[self.chosen().about] = self.listen.isVisibleTo(self)
+        if shown["Long"]:
+            self.listen.click()
+        return self.result()
+    monkeypatch.setattr(NamesOnline, "exec", run)
+
+    class Listens:
+        by_ear, pauses = False, None
+
+        def __init__(self, *args):
+            given.append(args[-1])
+
+        def exec(self):
+            return False
+    monkeypatch.setattr("converter.window.chapter_editor.ListenDialog", Listens)
+    editor = ChapterEditor(book(), object(), [Two()])
+    editor.show_chapters([(0, "1"), (500, "2")])
+    editor.look_for_names()
+    assert shown == {"Long": True, "Short": False} and given == [("3 titles from Paper", ["One", "Two", "Three"])]
+    assert [name for _, name in editor.chapters] == ["1", "2"]
+    ChapterEditor(book(), None, [Two()]).look_for_names()       # nothing can listen
+    assert not shown["Long"] and len(given) == 1
+
+
 def test_open_library_with_less_words():
     asked = []
 

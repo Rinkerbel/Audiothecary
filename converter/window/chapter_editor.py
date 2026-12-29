@@ -971,10 +971,14 @@ class ChapterEditor(QWidget):
     def look_for_names(self):
         """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.name_sites, self, self.region, [name for _, name in self.chapters])
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region, [name for _, name in self.chapters],
+                             can_listen=self.tools is not None)
         if not dialog.exec():
             return
         found = dialog.chosen()
+        if dialog.listens:
+            self._listen((dialog.called(found), dialog.to_hear(found)))
+            return
         if chapters := dialog.with_times(found):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
         elif self.chapters:
@@ -2045,10 +2049,14 @@ class ChapterEditor(QWidget):
         return {start: first for start, first in zip(new, old) if self._differs(first, start)}
 
     def find_by_listening(self):
+        self._listen()
+
+    def _listen(self, listed=("", ())):
+        """listed is as for ListenDialog."""
         self.finish()
         self.end_round()
         self.stop_playing()
-        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, self.locked)
+        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, self.locked, listed)
         found = dialog.exec()
         self._know(dialog.pauses)
         if found and dialog.by_ear:

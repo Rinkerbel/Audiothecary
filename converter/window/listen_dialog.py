@@ -37,6 +37,7 @@ ABOUT = Qt.UserRole + 1     # what a choice in a list does, for the text below i
 ONLY_NAMES = "names"        # what it does with the chapters of a book: True is to check them
 PATIENCE = 300      # milliseconds of work before the window changes for it. What was heard before can take less in all
 OWN_TITLES = "own"          # or to look for their titles in the whole book
+LISTED = "listed"           # or for those of a list that somebody brought along
 NOT_BETWEEN = " It does not listen between two of them that follow each other."
 WHICH_ONE = "https://github.com/Rinkerbel/Audiothecary/wiki/Finding-chapters-by-listening#which-one-to-choose"
 folder = Path("speech")     # the app says where
@@ -551,7 +552,8 @@ class ListenDialog(QDialog):
     refreshed = Signal()        # for the window with the models
     insisted = None             # the size that it last asked for again
 
-    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=()):
+    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=(), listed=("", ())):
+        """listed is a list of titles to look for and what to call it, such as "12 titles from a site"."""
         super().__init__(parent)
         self.setWindowTitle("Find chapters by listening")
         self.book, self.tools, self.pauses = book, tools, known
@@ -572,11 +574,20 @@ class ListenDialog(QDialog):
         self.stage.connect(self._show_stage)
         self.settings = QWidget()
         self.what = QComboBox()
-        self.own_names = names if len(names) >= listening.FEWEST else []
+        about_listed, listed = listed
+        self.looks_for = {}         # the titles, for each choice that has its own
+        given = [(f"Search the whole book for the {about_listed}", LISTED,
+                  "Listens after the long pauses of the whole book for each of these titles, and writes them as they are in the list. "
+                  "Chapters can move, be added or go away.")] if listed else []
+        if listed:
+            self.looks_for[LISTED] = list(listed)
+        if len(names) >= listening.FEWEST:
+            self.looks_for[OWN_TITLES] = names
         own = [(f"Search the whole book for the {len(names)} titles that it has now", OWN_TITLES,
                 "Listens after the long pauses of the whole book, but only for these titles, and ignores the times of now. Chapters can "
-                "move any distance, be added or go away. For good titles with very wrong times.")] if self.own_names else []
+                "move any distance, be added or go away. For good titles with very wrong times.")] if OWN_TITLES in self.looks_for else []
         for text, checks, about in (
+                *given,
                 ("Search the whole book for chapters", False,
                  "Listens after the long pauses of the whole book. Chapters can move, be added or go away. "
                  "For a book without chapters, or with wrong ones."),
@@ -587,6 +598,8 @@ class ListenDialog(QDialog):
                 ("Only listen for the titles", ONLY_NAMES,
                  "Only listens at the start of each chapter, and writes down the title that the reader says. No chapter moves, is added or "
                  "goes away. For chapters without good titles.")):
+            if listed and checks in (True, ONLY_NAMES) and len(chapters) < 2:
+                continue
             self.what.addItem(text, checks)
             self.what.setItemData(self.what.count() - 1, about, ABOUT)
         self.about_what = _About(self.what)
@@ -823,7 +836,7 @@ class ListenDialog(QDialog):
     def checks(self):
         """Whether it only looks if the chapters that there are, are right."""
         what = self.what.currentData()
-        return what != OWN_TITLES and what
+        return what not in self.looks_for and what
 
     @property
     def finds(self):
@@ -833,8 +846,8 @@ class ListenDialog(QDialog):
     @property
     def titles(self):
         """The titles that it looks for, or an empty list for all that the reader says."""
-        if self.what.currentData() == OWN_TITLES:
-            return self.own_names
+        if (what := self.what.currentData()) in self.looks_for:
+            return self.looks_for[what]
         return self.names.currentData() or [] if self.finds else []
 
     @property
@@ -1301,7 +1314,7 @@ class ListenDialog(QDialog):
 
     def _show_more(self):
         """The settings that most books do not need. If they are hidden, the button says which of them were changed."""
-        shown, own_list = self.shows_more, self.finds and self.what.currentData() != OWN_TITLES
+        shown, own_list = self.shows_more, self.finds and self.what.currentData() not in self.looks_for
         local, deepseek = self.is_local, self.service is not None and self.service.kind == "deepseek"
         for part, wanted in ((self.language, local or not deepseek), (self.words, True), (self.names, own_list),
                              (self.about_names, own_list),
@@ -1399,7 +1412,7 @@ class ListenDialog(QDialog):
             self._fill_local()
         self._fill_missing()
         for part in (self.what, self.about_what, self.which_one):
-            self.form.show_row(part, self.can_check)
+            self.form.show_row(part, self.can_check or LISTED in self.looks_for)
         self.about_locks.setText(self._about_locks())
         self.form.show_row(self.about_locks, bool(self.about_locks.text()))
         self.settings.setVisible(not listening_now and not self.likely)

@@ -34,7 +34,7 @@ from converter.window import chapter_editor, ears_books, listen_books, listen_di
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.heard_books import HeardBooks
 from converter.window.listen_books import ListenToBooks
-from converter.window.listen_dialog import ListenDialog, ONLY_NAMES, OWN_TITLES
+from converter.window.listen_dialog import LISTED, ListenDialog, ONLY_NAMES, OWN_TITLES
 from converter.window.snap_dialog import SnapReview
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
@@ -1853,6 +1853,19 @@ def test_check_in_the_editor(listener, monkeypatch):
     editor.go_back()
     editor.go_back()
     assert editor.chapters[1][0] == 24.5
+
+
+def test_a_list_that_was_brought_along(listener):
+    """It is chosen already, also for a book without chapters, which has nothing else to choose."""
+    listed = "3 titles from a site", ["The Hill", "The Boy", "The Mill"]
+    dialog = ListenDialog(listener.book, TOOLS, listed=listed)
+    assert dialog.titles == listed[1] and not dialog.checks and not dialog.keeps_names and not dialog.what.isHidden()
+    assert "3 titles from a site" in dialog.what.currentText() and dialog.names.isHidden()
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [LISTED, False]
+    dialog.what.setCurrentIndex(1)
+    assert not dialog.titles and dialog.keeps_names
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (20, "Two"), (40, "Three")], listed=listed)
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [LISTED, False, OWN_TITLES, True, ONLY_NAMES]
 
 
 def test_only_one_chapter_cannot_be_checked(listener):

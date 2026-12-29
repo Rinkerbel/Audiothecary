@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
+from converter.audio import listening
 from converter.audio.engine import chapter_problem
 from converter.books import settings
 from converter.online import ask_names, lookup
@@ -22,6 +23,8 @@ from converter.window.series_view import small_font
 from converter.window.sites_button import SitesButton
 from converter.window.widgets import OkCancel, OneLine, Splitter, wrap
 from converter.window.work import Message, Work
+
+PASTED = "Pasted answer"
 
 
 class _Sites:
@@ -39,8 +42,9 @@ class _Sites:
 class NamesOnline(QDialog):
     """chosen() is the lookup.NameList that was picked. Only the sites are asked without a click."""
 
-    def __init__(self, book, sources, parent=None, region="", now=None):
-        """now has the titles of the chapters, if the user changed those of the book."""
+    def __init__(self, book, sources, parent=None, region="", now=None, can_listen=False):
+        """now has the titles of the chapters, if the user changed those of the book. If it closes with listens, the user wants
+        to find the titles of chosen() by listening."""
         super().__init__(parent)
         self.setWindowTitle("Look online for chapter titles")
         now = [name for _, name in book.chapters] if now is None else now
@@ -77,13 +81,20 @@ class NamesOnline(QDialog):
         top.addLayout(search)
         top.addWidget(self.progress)
         self.editions, self.names = FoundLists(), TitlesTable(now)
+        self.can_listen, self.listens = can_listen, False
+        self.listen = QPushButton("Find these by listening…")
+        self.listen.setToolTip(wrap("Listens where in the book the reader says these titles, so that every one of them gets a chapter"))
+        self.listen.clicked.connect(self._find_by_listening)
         self.origin = QLabel(wordWrap=True, openExternalLinks=True, textFormat=Qt.RichText,
                              textInteractionFlags=Qt.TextBrowserInteraction)
         right = QWidget()
         inside = QVBoxLayout(right)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.addWidget(self.names, 1)
-        inside.addWidget(self.origin)
+        below = QHBoxLayout()
+        below.addWidget(self.origin, 1)
+        below.addWidget(self.listen, 0, Qt.AlignTop)
+        inside.addLayout(below)
         self.editions.currentRowChanged.connect(self._pick)
         halves = Splitter(Qt.Horizontal, childrenCollapsible=False)
         halves.addWidget(self.editions)
@@ -91,7 +102,7 @@ class NamesOnline(QDialog):
         halves.setSizes([360, 520])
         self.box = OkCancel(self)
         asking = self._make_asking()
-        for button in (self.go, self.ask, self.get_key, self.browser, self.paste, *self.box.buttons()):
+        for button in (self.go, self.listen, self.ask, self.get_key, self.browser, self.paste, *self.box.buttons()):
             button.setAutoDefault(False)
         bottom = QHBoxLayout()
         bottom.addWidget(self.about_sites, 1)
@@ -288,7 +299,7 @@ class NamesOnline(QDialog):
             self._tell("browser", "This answer says that the chapters were not found." if ask_names.says_nothing(text) else
                                 "There is no list of titles on the clipboard. Copy it in the browser first.")
             return
-        self._add(ask_names.Answer("Pasted answer", names))
+        self._add(ask_names.Answer(PASTED, names))
         self._tell("browser", "Look at these titles before you use them. Lines that are not a chapter can be removed after OK."
                             if self.count else "")
 
@@ -302,7 +313,7 @@ class NamesOnline(QDialog):
         """Where the names of a model come from, with links."""
         def links(pairs):
             return ", ".join(f'<a href="{html.escape(address)}">{html.escape(text)}</a>' for text, address in pairs)
-        if not isinstance(one, ask_names.Answer) or one.about == "Pasted answer":
+        if not isinstance(one, ask_names.Answer) or one.about == PASTED:
             return ""
         said = f"Sources: {links(one.sources)}" if one.sources else (
             "<b>It named no source, so these titles may be made up.</b>")
@@ -403,6 +414,8 @@ class NamesOnline(QDialog):
         self.names.show_titles(one.names if one else [], bool(one and self.with_times(one)))
         self.origin.setText("<br>".join(filter(None, [self._left_out(one), self._origin(one)])) if one else "")
         self.origin.setVisible(bool(self.origin.text()))
+        self.listen.setVisible(bool(one and self.can_listen and self._left_out(one)
+                                    and len(self.to_hear(one)) >= listening.FEWEST))
         self.box.button(OkCancel.Ok).setEnabled(bool(one and (self.count or self.with_times(one))))
 
     def with_times(self, one):
@@ -425,6 +438,21 @@ class NamesOnline(QDialog):
             return (f"{titles} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Only titles are filled in, so "
                     "no chapters are added.")
         return ""
+
+    @staticmethod
+    def to_hear(one):
+        return [name for name in one.names if name.strip()]
+
+    def called(self, one):
+        """What the listening window calls this list."""
+        count = len(self.to_hear(one))
+        if one.about == PASTED:
+            return f"{count} titles that you pasted"
+        return f"{count} titles from {one.site or one.about.partition(', ')[0]}"
+
+    def _find_by_listening(self):
+        self.listens = True
+        self.accept()
 
     def chosen(self):
         return self.lists[self.editions.currentRow()]

@@ -2,6 +2,11 @@
 
 ## 1.9
 
+### ✨ New features
+
+- If **Look online for chapter titles** has more titles than your book has chapters, **Find these by listening…** looks for them in
+  the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
+
 ### 🔧 Smaller changes
 
 - Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
