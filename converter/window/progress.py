@@ -73,8 +73,9 @@ class Countdown:
 
 
 def counted(seconds):
-    """What is left as a text for a Countdown, with every second."""
-    return "Almost done" if seconds < 1 else durations.length(seconds, math.inf)
+    """What is left as a text for a Countdown, with every second. The word in front says that it is a guess, because seconds that
+    go by look exact."""
+    return "Almost done" if seconds < 1 else f"About {durations.length(seconds, math.inf)}"
 
 
 class ProgressBar(QWidget):

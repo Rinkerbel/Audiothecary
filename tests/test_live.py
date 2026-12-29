@@ -70,14 +70,14 @@ def test_the_time_for_everything(window):  # noqa: F811
     shown, forecast = Live(), Forecast()
     shown.begin(forecast=forecast)
     fact = shown.facts()[0]
-    assert fact.value == "28 min 20 s" and fact.detail.startswith("3 books, done around")
+    assert fact.value == "About 28 min 20 s" and fact.detail.startswith("3 books, done around")
     assert "estimate" in fact.tip
     forecast.seconds = 10
-    assert shown.facts()[0].value.startswith("28 min")      # it does not jump all the time
+    assert shown.facts()[0].value.startswith("About 28 min")      # it does not jump all the time
     shown.end()
     assert [progress.counted(seconds) for seconds in (0.4, 3, 41, 60, 72, 250, 5700)] == [
-        "Almost done", "3 s", "41 s", "1 min", "1 min 12 s", "4 min 10 s", "1 h 35 min"]
-    assert progress.counted(5707) == "1 h 35 min 7 s"
+        "Almost done", "About 3 s", "About 41 s", "About 1 min", "About 1 min 12 s", "About 4 min 10 s", "About 1 h 35 min"]
+    assert progress.counted(5707) == "About 1 h 35 min 7 s"
 
 
 def test_every_second_is_counted_down(window, monkeypatch):  # noqa: F811
@@ -93,7 +93,7 @@ def test_every_second_is_counted_down(window, monkeypatch):  # noqa: F811
     shown, seen = Live(), []
     shown.begin(forecast=Forecast())
     for _ in range(45):
-        minutes, seconds = re.fullmatch(r"(?:(\d+) min ?)?(?:(\d+) s)?", shown.facts()[0].value).groups()
+        minutes, seconds = re.fullmatch(r"About (?:(\d+) min ?)?(?:(\d+) s)?", shown.facts()[0].value).groups()
         seen.append(60 * int(minutes or 0) + int(seconds or 0))
         now[0] += 1
     shown.end()

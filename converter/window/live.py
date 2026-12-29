@@ -243,8 +243,9 @@ class Live(QWidget):
         books, ends = self.forecast.books, QLocale().toString(self.ends.time(), QLocale.ShortFormat)
         return Fact("waiting", "Time left", counted(self.left.left(now)), "",
                     f"{books} books, done around {ends}" if books > 1 else f"Done around {ends}",
-                    tip="This is an estimate and not a countdown, so it can also go up. It gets more exact while it listens. If chapters "
-                        "are missing, the search for them takes longer.")
+                    tip="This is an estimate, not a real countdown. It is based on how quick listening was before and on what is "
+                        f"expected of {'these books' if books > 1 else 'this book'}, so it can also go up. It gets more exact while it "
+                        "listens. If chapters are missing, the search for them takes longer.")
 
     def _chapters_fact(self):
         missing = sum(len(which) for *_, which in self.missing)
