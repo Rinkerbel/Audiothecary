@@ -7,6 +7,8 @@ import logging
 import os
 import re
 import shutil
+import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -18,7 +20,7 @@ from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QSettings, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, QSettings, QSocketNotifier, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut,
 )
@@ -3707,6 +3709,19 @@ def use_style(app, name="auto"):
     color_boxes()
 
 
+def close_at_signal(window):
+    """On Linux, the start menu closes the app with this signal. That goes through closeEvent like the button of the window, so
+    the list is saved, and nothing ends while books are being converted. Not the usual signal to end a program, because the
+    desktop sends that when it shuts down, and then a question would only be in the way."""
+    ours, theirs = socket.socketpair()
+    theirs.setblocking(False)
+    signal.signal(signal.SIGUSR1, lambda *_: None)
+    signal.set_wakeup_fd(theirs.fileno())           # Python itself only notices a signal at its next line of code
+    window.signal_end = theirs
+    listener = QSocketNotifier(ours.fileno(), QSocketNotifier.Read, window)
+    listener.activated.connect(lambda: signal.SIGUSR1 in ours.recv(100) and window.close())
+
+
 def welcome(window):
     """The first start has a welcome page above the window."""
     first = FirstStart(window.store, NAME, window.tools, window)
@@ -3759,6 +3774,8 @@ def main():
 
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
+    if sys.platform != "win32":
+        close_at_signal(window)
     window.showMaximized() if window.start_maximized else window.show()
     if new:
         welcome(window)

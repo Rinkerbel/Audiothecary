@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import signal
 import threading
 import time
 from pathlib import Path
@@ -1438,3 +1439,22 @@ def test_converting_knows_the_pauses_that_were_kept(window, m4b, monkeypatch):
     window.start_button.click()
     finish(window)
     assert given == [found] and window.rows[0].status == "Done"
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="Windows has other ways to close a window")
+def test_the_start_menu_can_close_it(window, monkeypatch):
+    """Its signal does the same as the button of the window, so a window that is converting can still ask."""
+    before, closed = signal.getsignal(signal.SIGUSR1), []
+    monkeypatch.setattr(window, "close", lambda: closed.append(True))
+    app.close_at_signal(window)
+    try:
+        for count in (1, 2):
+            os.kill(os.getpid(), signal.SIGUSR1)
+            for _ in range(100):
+                QTest.qWait(20)
+                if len(closed) == count:
+                    break
+            assert len(closed) == count
+    finally:
+        signal.set_wakeup_fd(-1)
+        signal.signal(signal.SIGUSR1, before)

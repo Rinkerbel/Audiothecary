@@ -17,6 +17,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import sqlite3
 import stat
 import struct
@@ -47,7 +48,8 @@ NEWEST, BRANCHES = ".newest", ".branches"
 # In .branches, which has everything but the newest version. They have a space, which no branch can have in its name.
 DEV, TEMP, NEWEST_TEMP = "development data", "temporary data", "temporary data of the newest version"
 LAST = "{} was last used by.txt"
-AGAIN = "last start.json"
+AGAIN = "last start.json"        # by now, the last ones
+TIME = "%Y-%m-%d %H:%M"
 SEEN = "last seen.json"
 ANSWERS = "answers of GitHub.json"
 REAL = "real data"
@@ -91,6 +93,10 @@ class Problem(Exception):
     """Why nothing can be started."""
 
 
+class NoKeys(Problem):
+    """That nobody can choose any more."""
+
+
 # ---------------------------------------------------------------- the screens
 
 UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
@@ -105,7 +111,7 @@ LINUX_KEYS = {"A": UP, "B": DOWN, "D": LEFT, "C": RIGHT, "5~": PAGE_UP, "6~": PA
 MOUSE_ON, MOUSE_OFF = "\033[?1000h\033[?1003h\033[?1006h", "\033[?1006l\033[?1003l\033[?1000l"       # clicks, moves, how
 # What is on which line of the window, as (first place, end, key or row), what the mouse is over, since when the screen is
 # there, and when the last click was.
-mouse = {"lines": {}, "over": None, "since": 0, "clicked": 0, "held": set(), "here": True}       # the last two: side_button()
+mouse = {"lines": {}, "over": None, "since": 0, "clicked": 0, "held": set(), "here": True, "used": False}
 # The buttons at the side of a mouse, back and forward, by their numbers in Windows and in a terminal of Linux.
 SIDES = {5: BACK[0], 6: FORWARD} if sys.platform == "win32" else {128: BACK[0], 129: FORWARD}
 
@@ -133,6 +139,8 @@ def key(news=None):
         pressed = (windows_key if sys.platform == "win32" else linux_key)(news)
         if not isinstance(pressed, Over):
             mouse["over"] = None        # after a key, the mouse gets the highlight back as soon as it moves
+        if pressed != CHANGED:
+            mouse["used"] = True
         if not isinstance(pressed, str) or len(pressed) > 1:
             return pressed
     else:
@@ -141,7 +149,7 @@ def key(news=None):
     if pressed == "\x03":        # Ctrl+C
         raise KeyboardInterrupt
     if not pressed:
-        raise Problem("Nothing was chosen.")
+        raise NoKeys("Nothing was chosen.")
     # Backspace is right above Enter, so it goes back too.
     return ENTER if pressed in "\r\n" else BACK[0] if pressed in "\x08\x7f" else pressed.casefold()
 
@@ -457,13 +465,18 @@ class Table:
         return lines
 
 
+def rows_of(line, columns):
+    """How many a line takes in the window, because a long one goes on below."""
+    return max(1, -(-width(re.sub(CODES, "", line)) // columns))
+
+
 def draw(lines):
     """Replaces the screen. Over the old lines if possible, because to clear it at every key would flicker."""
     columns, high = shutil.get_terminal_size((120, 30))
     at, mouse["lines"] = 0, {}
     for line in lines:
         mouse["lines"][at] = getattr(line, "spots", ())
-        at += max(1, -(-width(re.sub(CODES, "", line)) // columns))         # a long one goes on below
+        at += rows_of(line, columns)
     if at > high:           # the first ones are out of sight
         mouse["lines"] = {place - at + high: spots for place, spots in mouse["lines"].items()}
     if has_colors():
@@ -474,9 +487,14 @@ def draw(lines):
 
 
 def clear_screen():
-    """For another screen."""
-    mouse.update(lines={}, over=None, since=time.monotonic())
+    """For a text while something takes a moment. A screen itself is drawn over the one before, so that nothing flickers or
+    moves in between."""
+    new_screen()
     erase()
+
+
+def new_screen():
+    mouse.update(lines={}, over=None, since=time.monotonic())
 
 
 def erase():
@@ -493,7 +511,7 @@ def controls(keys):
     in its place, but gray, so that the others do not move."""
     room, lines, free = shutil.get_terminal_size((120, 30)).columns - 1, [], 0
     for name, text, works in keys:
-        long = 2 + width(name + text) + 2
+        long = 2 + width(name + re.sub(CODES, "", text)) + 2
         if long > free:
             lines.append(Line(""))
             free = room
@@ -506,30 +524,32 @@ def controls(keys):
 
 def at_the_bottom(lines, below):
     """The lines of a screen with those below at the bottom of the window."""
-    empty = shutil.get_terminal_size((120, 30)).lines - len(lines) - len(below) if sys.stdout.isatty() else 0
+    columns, high = shutil.get_terminal_size((120, 30))
+    empty = high - sum(rows_of(line, columns) for line in [*lines, *below]) if sys.stdout.isatty() else 0
     return lines + [""] * max(1, empty) + below
 
 
-def choose(title, choices, back=BACK, said="", news=None, place=0, forward=None):
+def choose(title, choices, back=BACK, said="", news=None, place=0, forward=None, more=(), above=""):
     """The key of one of the choices, which are (key, text), or None to go back. It replaces the screen before. With a thread as
     news, it is CHANGED if that ends before a key. The highlight begins at place, which is None where something gets lost, so
     that Enter alone does nothing there. As a list with one place in it, it also says afterwards where the highlight was.
-    forward is the choice that was left with back just before."""
-    clear_screen()
+    forward is the choice that was left with back just before, more has (key, text, whether it does something now) for the
+    bottom of the window, and above is a line above the choices."""
+    new_screen()
     at, names = place if isinstance(place, list) else [place], [name for name, _ in choices]
+    others = [name for name, _, works in more if works]
     while True:
         at[0] = min(at[0], len(names) - 1) if names and at[0] is not None else None
-        draw(at_the_bottom(choices_lines(title, choices, said, at[0]), controls([(*back, True)])))
+        draw(at_the_bottom(choices_lines(title, choices, said, at[0], above), controls([(*back, True), *more])))
         pressed, last = key(news) if news else key(), len(names) - 1
-        if pressed == CHANGED:
-            return CHANGED
+        if pressed == CHANGED or pressed in others:
+            return pressed
         if pressed == FORWARD:
             pressed = forward
         if pressed == ENTER and at[0] is not None:
             pressed = names[at[0]]
         if pressed == back[0] or pressed in names:
             at[0] = names.index(pressed) if pressed in names else at[0]
-            print()
             return None if pressed == back[0] else pressed
         if isinstance(pressed, Over):
             at[0] = names.index(pressed[0]) if pressed[0] in names else at[0]
@@ -539,13 +559,15 @@ def choose(title, choices, back=BACK, said="", news=None, place=0, forward=None)
                      HOME: 0, END: last}[pressed]
 
 
-def choices_lines(title, choices, said, at):
+def choices_lines(title, choices, said, at, above=""):
+    """A choice with a longer name has no key of its own, only the highlight and the mouse."""
     lines = ["", f" {paint(title, TITLE)}", ""]
     if said:
         lines += [*(f" {paint(line, CAREFUL)}" for line in said.splitlines()), ""]
+    lines += [f"     {paint(above, HEADS)}"] * bool(above)
     columns = shutil.get_terminal_size((120, 30)).columns
     for number, (name, text) in enumerate(choices):
-        if number and name.isalpha() != choices[number - 1][0].isalpha():
+        if number and name[0].isalpha() != choices[number - 1][0][0].isalpha():
             lines.append("")
         if number == at and has_colors():
             behind = highlight()
@@ -553,7 +575,8 @@ def choices_lines(title, choices, said, at):
             behind = behind or "7"
             text = f"\033[{behind}m" + text.replace("\033[0m", f"\033[0;{behind}m") + "\033[0m"
         mark = ">" if number == at and not has_colors() else " "
-        lines.append(Line(f"{mark} {paint(name.upper(), KEYS)}  {text}", (0, columns, name)))
+        shown = paint(name.upper(), KEYS) if len(name) == 1 else " "
+        lines.append(Line(f"{mark} {shown}  {text}", (0, columns, name)))
     return [*lines, "", " Type a number"]
 
 
@@ -576,7 +599,7 @@ def pick(title, rows, more=(), said="", at=0, apart=True, numbers=True, pages=()
     to the menu before. The arrows move the highlight, which begins at the row at. With apart, there is an empty line
     between the rows. pages has the address of each row on GitHub, and below gives a text for the row with the highlight.
     forward is the place of the row that was left with back just before."""
-    clear_screen()
+    new_screen()
     size = None
     while True:
         if size != (size := shutil.get_terminal_size((120, 40))):
@@ -623,7 +646,6 @@ def pick(title, rows, more=(), said="", at=0, apart=True, numbers=True, pages=()
             return pressed
         said = ""
         if pressed == BACK[0]:
-            print()
             return None
         if pressed in [name for name, _ in more]:
             return pressed
@@ -664,23 +686,26 @@ def temp_data(root, version):
 
 
 def in_use(data):
-    """Whether an app is open with this data folder. One that still shows the window of the first start has no log yet, only
-    its lock, which nobody else can write to on Windows while the app is open."""
-    if data_folder.in_use(data):
-        return True
+    """Whether an app is open with this data folder. Its lock says so at once. A version from before that only has a log that is
+    open, and to be sure of that takes more than half a second."""
+    return is_locked(data) or data_folder.in_use(data)
+
+
+def is_locked(data):
+    lock = data / "app.lock"
+    if not lock.exists():
+        return False
     if sys.platform != "win32":         # there, a file that is open can still be written to
         from PySide6.QtCore import QLockFile
-        if not (data / "app.lock").exists():
-            return False
-        lock = QLockFile(str(data / "app.lock"))
+        lock = QLockFile(str(lock))
         lock.setStaleLockTime(0)        # only one of an app that is gone does not count, like in the app
         return not lock.tryLock(0) and lock.error() == QLockFile.LockFailedError
     try:
-        with open(data / "app.lock", "r+b"):
+        with open(lock, "r+b"):
             return False
     except PermissionError:
         return True
-    except OSError:         # such as that there is none
+    except OSError:         # such as that it is gone by now
         return False
 
 
@@ -1305,10 +1330,10 @@ def choose_other(root, kind, before=None):
     """A version of this kind, or None to go back. before is the one that was left with back just before."""
     title, listed = {"": ("Branches", branches), TAG: ("Tags", tags), PULL: ("Pull requests", pulls),
                      LOCAL: ("Local branches", local)}[kind]
-    clear_screen()
     said = ""
     try:
         if "asked" not in on_the_net:
+            clear_screen()
             print("Looking on GitHub...")
         ask_once(root)
         said = on_the_net.get("late", "") * (kind != TAG)
@@ -1319,7 +1344,6 @@ def choose_other(root, kind, before=None):
         new = what_is_new(root, kind)
         for name, cells, _ in found:
             cells["New"] = new.get(name.removeprefix(kind), ""), GOOD
-        what_is_new(root, kind, seen=True)
     forget_keys()
     pages = [next((part[2] for part in parts_of(next(iter(cells.values()))) if part[2]), "") for _, cells, _ in found]
     place = next((number for number, (name, *_) in enumerate(found) if name == before), None)
@@ -1329,34 +1353,73 @@ def choose_other(root, kind, before=None):
 
 # ---------------------------------------------------------------- what is new
 
-one_at_a_time = threading.Lock()            # for the file with what was seen
+# What was seen before the menu was opened: "commit", that of main, and {name: commit} for "branch", "tag" and "pull request".
+# So what is new stays marked for as long as the menu is open, and after that, it was seen.
+at_first = {}
 
 
-def what_is_new(root, kind, seen=False):
-    """{name: "new" or "changed"} of the branches, tags or pull requests since their list was opened the last time. With seen,
-    it is open now."""
+def list_name(kind):
+    return kind.strip() or "branch"
+
+
+def there_now(root, kind):
+    """{name: commit} of the branches, tags or pull requests, or None if nobody knows."""
     if kind == PULL:
-        now = {name: pull["head"]["sha"] for name, pull in open_pulls().items()} if "pulls" in on_the_net else None
-    else:
-        refs, more = (TAGS, ()) if kind == TAG else (REMOTE, (f"--no-merged={REMOTE}main",))
-        lines = git("for-each-ref", *more, "--format=%(objectname) %(refname)", refs, root=root).splitlines()
-        now = {name.removeprefix(refs): commit for commit, name in (line.split(" ", 1) for line in lines)}
-    if now is None:
+        return {name: pull["head"]["sha"] for name, pull in open_pulls().items()} if "pulls" in on_the_net else None
+    refs, more = (TAGS, ()) if kind == TAG else (REMOTE, (f"--no-merged={REMOTE}main",))
+    lines = git("for-each-ref", *more, "--format=%(objectname) %(refname)", refs, root=root).splitlines()
+    return {name.removeprefix(refs): commit for commit, name in (line.split(" ", 1) for line in lines)}
+
+
+def read_seen(root):
+    try:
+        found = json.loads((root / BRANCHES / SEEN).read_text(encoding="utf-8"))
+        return {name: what for name, what in found.items() if isinstance(what, str if name == "commit" else dict)}
+    except (OSError, ValueError, AttributeError):
         return {}
-    file, name = root / BRANCHES / SEEN, kind.strip() or "branch"
-    with one_at_a_time:
-        try:
-            before = json.loads(file.read_text(encoding="utf-8"))
-            known = dict(before.get(name, {}))
-        except (OSError, ValueError, TypeError, AttributeError):
-            before, known = {}, {}
-        # The first time, everything would be new. That counts from what GitHub said, because before, a list can be empty.
-        if seen or name not in before and "asked" in on_the_net:
-            file.parent.mkdir(exist_ok=True)
-            file.write_text(json.dumps({**before, name: now}), encoding="utf-8")
-    if name not in before:
+
+
+def everything_is_seen(root):
+    """For the next time that the menu is opened. As soon as GitHub answered, because a terminal can be closed at any time."""
+    if "asked" not in on_the_net or "saved" in on_the_net:
+        return
+    on_the_net["saved"] = True
+    try:
+        now = {list_name(kind): there_now(root, kind) for kind in ("", TAG, PULL)}
+        now = {name: what for name, what in now.items() if what is not None}
+        for name, what in now.items():
+            at_first.setdefault(name, dict(what))           # the first time, everything would be new
+        now["commit"] = git("rev-parse", REMOTE + "main", root=root).strip()
+        (root / BRANCHES).mkdir(exist_ok=True)
+        (root / BRANCHES / SEEN).write_text(json.dumps({**read_seen(root), **now}), encoding="utf-8")
+    except OSError:
+        pass                    # then it is new the next time too
+
+
+def updated(root):
+    """How long ago GitHub answered the last time, also before this start of the menu, or an empty text."""
+    try:
+        minutes = int(time.time() - (root / BRANCHES / SEEN).stat().st_mtime) // 60
+    except OSError:
+        return ""
+    count, unit = next((minutes // size, unit) for size, unit in ((1440, "day"), (60, "hour"), (1, "minute"))
+                       if minutes >= size or size == 1)
+    return f"{count} {unit}{'s' * (count != 1)} ago" if minutes > 0 else "just now"
+
+
+def what_is_new(root, kind):
+    """{name: "new" or "changed"} of the branches, tags or pull requests."""
+    known, now = at_first.get(list_name(kind)), there_now(root, kind)
+    if known is None or now is None:
         return {}
     return {one: "changed" if one in known else "new" for one, commit in now.items() if known.get(one) != commit}
+
+
+def not_new_any_more(root, version):
+    """For a branch, tag or pull request that is started. For the newest version, see new_commits()."""
+    kind = kind_of(version)
+    if version and kind != LOCAL and list_name(kind) in at_first:
+        at_first[list_name(kind)][version.removeprefix(kind)] = git("rev-parse", ref_of(version), root=root).strip()
 
 
 def behind_github(root):
@@ -1538,20 +1601,182 @@ def prepare(root, version="", again=""):
     commit = "" if why_no_git(root) else git("rev-parse", "--short=7", "HEAD", root=code).strip()
     if commit and version.startswith(LOCAL) and changes(code):
         commit += " with changes"
-    (root / BRANCHES / AGAIN).write_text(json.dumps(
-        {"version": version, "data": answer, "when": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf-8")
+    not_new_any_more(root, version)
+    one = {"version": version, "data": answer, "when": time.strftime(TIME)}
+    before = [other for other in last_starts(root) if (other["version"], other["data"]) != (version, answer)]
+    (root / BRANCHES / AGAIN).write_text(json.dumps([one, *before[:19]]), encoding="utf-8")
     return code, {"AUDIOTHECARY_DATA": str(data), "AUDIOTHECARY_BIN": str(root / "bin"),
                   "AUDIOTHECARY_NEWEST": f"{named(version)} {commit}".strip(), "AUDIOTHECARY_FRESH": "1" if is_new else "",
                   "AUDIOTHECARY_NOTE": " ".join(filter(None, (about, remark, ffmpeg)))}
 
 
-def last_start(root):
-    """What was started last, as prepare() wrote it, or None."""
+def last_starts(root):
+    """[{"version", "data", "when"}], as prepare() wrote them, the last one first. Each version is there once with each data."""
     try:
-        last = json.loads((root / BRANCHES / AGAIN).read_text(encoding="utf-8"))
-        return last if last["data"] in DATA and isinstance(last["version"], str) and last["when"] else None
+        found = json.loads((root / BRANCHES / AGAIN).read_text(encoding="utf-8"))
+        return [one for one in (found if isinstance(found, list) else [found])
+                if one["data"] in DATA and isinstance(one["version"], str) and one["when"]]
     except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def pid_of(data):
+    """The number of the process that has this data folder open, or None. The app writes it into its lock."""
+    try:
+        pid = int((data / "app.lock").read_text(encoding="utf-8", errors="replace").split("\n")[0])
+        if sys.platform == "win32":
+            return pid if is_locked(data) else None
+        os.kill(pid, 0)             # only asks whether it is there. is_locked() would take the lock for a moment
+        return pid
+    except PermissionError:
+        return pid                  # of another user
+    except (OSError, ValueError):
         return None
+
+
+def running(root):
+    """[{"version", "data", "when", "folder", "pid"}] of the apps that are open with one of the data folders here."""
+    found = []
+
+    def add(version, kind, folder):
+        if pid := pid_of(folder):
+            when = (folder / "app.lock").stat().st_mtime
+            found.append({"version": version, "data": kind, "folder": folder, "pid": pid,
+                          "when": time.strftime(TIME, time.localtime(when))})
+    try:
+        for version in ("", *(version for version, _ in kept(root) if version)):
+            last = next((one["data"] for one in last_starts(root) if one["version"] == version
+                         and one["data"] in ("temp data", BARE)), "temp data")
+            add(version, last, temp_data(root, version))
+        for kind, name, folder in ((DEV, "dev data", root / BRANCHES / DEV), (REAL, REAL, real_data(root))):
+            wrote = root / BRANCHES / LAST.format(kind)
+            # An app that this menu did not start can have the real data too, such as the installed one.
+            ours = pid_of(folder) and wrote.is_file() and \
+                -5 < (folder / "app.lock").stat().st_mtime - wrote.stat().st_mtime < 900
+            add(last_user(root, kind) if ours else None, name, folder)
+    except (OSError, Problem):
+        pass                        # such as that it was closed just now
+    return found
+
+
+def recent(root, count):
+    """The last starts, and all that are running, also if they are older or this menu did not start them."""
+    open_now, found = running(root), []
+    for one in last_starts(root):
+        same = next((app for app in open_now if (app["version"], app["data"]) == (one["version"], one["data"])), None)
+        if same:
+            open_now.remove(same)
+        found.append({**(same or {}), **one})
+    found = sorted([*found, *open_now], key=lambda one: one["when"], reverse=True)
+    return [one for number, one in enumerate(found) if number < count or "pid" in one]
+
+
+def recent_choices(ones):
+    """(the choices, the line above them) for the first screen. Only the first one has a key."""
+    names = [label(one["version"]) if one["version"] is not None else "Another app" for one in ones]
+    columns = shutil.get_terminal_size((120, 30)).columns - 6
+    data = max(len(one["data"]) for one in ones)
+    whens = columns - data - 32 >= 16               # a narrow window has no place for the time
+    room = max(12, min(max(map(width, names)), columns - data - 13 - 19 * whens))
+    choices = []
+    for number, (one, name) in enumerate(zip(ones, names, strict=True)):
+        name, kind = shortened(name, room), data_text(one["data"])
+        choices.append((f"l{number or ''}", "".join([
+            paint(name, NAMES), " " * (room - width(name)), "   ", kind[:1].upper(), kind[1:], " " * (data - len(one["data"])),
+            f"   {paint(one['when'], DATES)}" * whens, "   " + paint("running", GOOD) if "pid" in one else ""])))
+    return choices, f"{'Last started':<{room}}   {'Data':<{data}}" + "   Time" * whens
+
+
+def close_app(root, one):
+    """Closes a running app like its own button does, so that it saves the list and can ask something. By force only after
+    another question. Gives what did not work, or an empty text."""
+    name = label(one["version"]) if one["version"] is not None else "the app"
+    about = f"{name}, {one['data']}, since {one['when']}"
+
+    def is_there(for_sure=False):
+        """For sure, before it gets a signal, because another program can have the number of one that is gone."""
+        return pid_of(one["folder"]) == one["pid"] and (not for_sure or is_locked(one["folder"]))
+
+    def is_gone(seconds):
+        clear_screen()
+        print("Closing...")
+        return wait_for(lambda: not is_there(), seconds)
+    if not choose("Close this app?", [("1", paint("Close", BAD))], said=about, place=None) or not is_there(True):
+        return ""
+    try:
+        if ask_to_close(one["pid"]) and is_gone(6):
+            return ""
+        forget_keys()
+        about += "\nIt is still open. Maybe it asks something in its window. By force, it saves nothing."
+        if not choose("Force it to close?", [("1", paint("Force", BAD))], said=about, place=None) or not is_there(True):
+            return ""
+        started[:] = [app for app in started if app["name"] != (one["version"], one["data"])]       # it ends with an error
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(one["pid"])], capture_output=True, timeout=20, **QUIET)
+        elif os.getpgid(one["pid"]) == one["pid"]:
+            os.killpg(one["pid"], signal.SIGKILL)           # with what it started, such as ffmpeg
+        else:
+            os.kill(one["pid"], signal.SIGKILL)
+        return "" if is_gone(6) else f"{name} could not be closed."
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"{name} could not be closed: {error}"
+
+
+def ask_to_close(pid):
+    """Whether it could be asked. On Linux, the app closes its window at this signal, but a version from before that would end
+    at once and save nothing."""
+    if sys.platform == "win32":
+        return close_windows(pid)
+    caught = re.search(r"^SigCgt:\s*(\w+)", Path(f"/proc/{pid}/status").read_text(encoding="utf-8"), re.MULTILINE)
+    if not caught or not int(caught[1], 16) >> signal.SIGUSR1 - 1 & 1:
+        return False
+    os.kill(pid, signal.SIGUSR1)
+    return True
+
+
+def close_windows(pid):
+    """Tells the windows of a process to close, like a click on their button. taskkill does not reach those of Qt. A dialog that
+    is open belongs to another window, so it stays, and with it the app. Whether there was one to tell."""
+    import ctypes
+    from ctypes import wintypes
+    user, found = ctypes.WinDLL("user32"), []
+    user.GetWindow.restype = wintypes.HWND
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(window, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        window = wintypes.HWND(window)
+        # Qt also has windows without a title, which only it uses. 4 asks for the owner, which a dialog has.
+        if owner.value == pid and user.IsWindowVisible(window) and user.GetWindowTextLengthW(window) \
+                and not user.GetWindow(window, 4):
+            found.append(window)
+        return True
+    user.EnumWindows(look, 0)
+    for window in found:
+        user.PostMessageW(window, 0x10, 0, 0)            # WM_CLOSE
+    return bool(found)
+
+
+class Watch:
+    """Ends for key() when GitHub answered, when an app was opened or closed, or when the time beside R has changed."""
+
+    def __init__(self, root, news):
+        self.root, self.news, self.checked, self.apps = root, news, time.monotonic(), self.look(root)
+        self.updated = updated(root)
+
+    @staticmethod
+    def look(root):
+        return [(one["folder"], one["pid"]) for one in running(root)]
+
+    def is_alive(self):
+        if self.news and not self.news.is_alive():
+            return False
+        if time.monotonic() - self.checked < 1:
+            return True
+        self.checked = time.monotonic()
+        return all(app["process"].poll() is None for app in started) and self.look(self.root) == self.apps \
+            and updated(self.root) == self.updated
 
 
 def start_again(root, last):
@@ -1588,52 +1813,77 @@ def look_for_news(root):
     return thread
 
 
-def menu(root):
-    """What to start, or None to start nothing."""
-    kinds, why, said = {"2": "", "3": TAG, "4": PULL, "5": LOCAL}, why_no_git(root), ""
-    on_the_net.clear()
+def menu(root, again=False, said=""):
+    """What to start, or None to start nothing. With again, it was open already, and said is what went wrong."""
+    kinds, why = {"2": "", "3": TAG, "4": PULL, "5": LOCAL}, why_no_git(root)
+    if not again:
+        on_the_net.clear()
+        at_first.clear()
+        at_first.update(read_seen(root))
     # Without a person at the keys, nothing on the screen would change.
-    news = look_for_news(root) if not why and sys.stdin.isatty() else None
+    watched = sys.stdin.isatty()
+    news = look_for_news(root) if watched and not why and not again else None
     place = [0]             # of the highlight, so that it is still there after another screen
     left = None             # the choice whose menu was left with back
+    names, refreshed = [], False
 
     def noticed(text, notice, color):
         """What is new, below each other for all choices."""
         return f"{text:<20}{paint(notice, color)}" if notice else text
     while True:
+        everything_is_seen(root)
+        watch = Watch(root, news) if watched else None
         new, ended = ({}, {}) if why else together(lambda look: look(root), (notices, finished))
         choices = [("1", "This folder")] if why else [
             *((name, noticed(text, new[name], CAREFUL if name == "5" else GOOD)) for name, text in
               zip("12345", ("Newest", "Branch", "Tag", "Pull request", "Local"), strict=True)), ("c", "Commits")]
-        if last := last_start(root):
-            # On top, so that Enter alone starts it again.
-            data = data_text(last["data"])[:1].upper() + data_text(last["data"])[1:]
-            room = shutil.get_terminal_size((120, 30)).columns - 29 - len(last["data"])
-            when = "   " + paint(last["when"], DATES) if room >= 29 else ""          # a narrow window has no place for it
-            name = paint(shortened(label(last["version"]), max(10, room - 19 * bool(when))), NAMES)
-            choices.insert(0, ("l", f"{'Last':<20}{name}   {data}{when}"))
-        states = [state for state, _ in ended.values()]
+        states, above = [state for state, _ in ended.values()], ""
         old = ", ".join(f"{states.count(state)} {state}" for state in ("merged", "closed", "deleted") if state in states)
         choices += [("s", "Shortcuts"), ("e", "Dev data"),
                     ("d", noticed("Delete temp data", old, CAREFUL))]
-        answer = choose("Audiothecary", choices, back=CLOSE, said=said or why, news=news, place=place, forward=left)
+        # On top, so that Enter alone starts the last one again. The rest of the screen takes 19 lines.
+        if ones := recent(root, max(1, min(5, shutil.get_terminal_size((120, 30)).lines - 19))):
+            rows, above = recent_choices(ones)
+            choices = rows + choices
+        if names and place[0]:          # there can be more or less above it now
+            place[0] = next((number for number, (name, _) in enumerate(choices) if name == names[place[0]]), 0)
+        names = [name for name, _ in choices]
+        said = "\n".join(filter(None, (said, *failed())))
+        refresh = "Refresh from GitHub" + paint(f"  {updated(root)}", TEXTS)
+        answer = choose("Audiothecary", choices, back=CLOSE, said=said or why, news=watch, place=place, forward=left,
+                        more=() if why else [("r", refresh, not news)], above=above)
+        if answer == CHANGED:
+            if news and not news.is_alive():
+                news = None
+                if refreshed:           # then somebody waits for it
+                    said = on_the_net.get("late", "") if "asked" in on_the_net else "GitHub could not be reached."
+            continue
         said = ""
         if not answer:
             return None
+        if answer == "r":
+            on_the_net.clear()
+            news, refreshed = look_for_news(root), True
+            if not watched:
+                news.join()
+                news = None
+            continue
+        one = ones[int(answer[1:] or 0)] if answer[0] == "l" else None
+        if one and "pid" in one:
+            said = close_app(root, one)
+            continue
         if news and answer not in "se":
             if news.is_alive():
                 clear_screen()
                 print("Looking on GitHub...")
             news.join()         # two at once would be in each other's way
             news = None
-        if answer == CHANGED:
-            continue
-        left = answer if answer != "l" else None        # that one can start the app without another question
+        left = None if one else answer          # a last one can start the app without another question
         if answer in "csed":
             {"c": show_commits, "s": shortcuts, "e": dev_data, "d": delete_temp}[answer](root)
             continue
-        if answer == "l":
-            chosen, said = start_again(root, last)
+        if one:
+            chosen, said = start_again(root, one)
             if chosen:
                 return chosen
             continue
@@ -1649,13 +1899,17 @@ def menu(root):
 
 # ---------------------------------------------------------------- the commits
 
-def new_commits(root):
-    """Those of main since the newest version was started here, by their full names."""
+def new_commits(root, all_of_them=False):
+    """Those of main that are new, by their full names. Not those that the newest version was started with already, but with
+    all_of_them, those too, so that somebody who started it can still see what to try."""
     code = root / NEWEST
-    if not (code / ".git").exists():
-        return set()
     try:
-        return set(git("rev-list", f"{git('rev-parse', 'HEAD', root=code).strip()}..{REMOTE}main", root=root).split())
+        started_with = git("rev-parse", "HEAD", root=code).strip() if (code / ".git").exists() else ""
+        if not (before := at_first.get("commit") or started_with):
+            return set()
+        at_first["commit"] = before
+        without = [before] + [started_with] * bool(started_with and not all_of_them)
+        return set(git("rev-list", REMOTE + "main", *("^" + commit for commit in without), root=root).split())
     except OSError:             # such as that main was never fetched
         return set()
 
@@ -1667,7 +1921,7 @@ def show_commits(root):
     except OSError as error:
         choose("Commits", [], said=str(error))
         return
-    found, new = [line.strip("\n").split("\x1f") for line in said.split("\x1e") if line.strip()], new_commits(root)
+    found, new = [line.strip("\n").split("\x1f") for line in said.split("\x1e") if line.strip()], new_commits(root, True)
     rows = [(commit, {"Commit": (commit[:7], COMMITS, link(root, "commit", commit)), "Date": (when, DATES),
                       "New": ("new" if commit in new else "", GOOD), REST: plain(subject)}, "")
             for commit, when, subject, _ in found]
@@ -1794,27 +2048,40 @@ def keep_out_of_menu():
 
 # ---------------------------------------------------------------- the app
 
-def launch(code, told, given=()):
+started = []            # what this menu started: "process", "name" as (version, data), and "said", a file with its errors
+
+
+def launch(code, told, given=(), name=("", "")):
     """Opens the app, and does not wait until it closes."""
-    if told["AUDIOTHECARY_NOTE"]:
-        print(told["AUDIOTHECARY_NOTE"])
     python = Path(sys.executable).with_name("pythonw.exe")
     command, env = [str(python if python.exists() else sys.executable), str(code / "app.py"), *given], {**os.environ, **told}
     if sys.platform == "win32":
-        subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        app = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        started.append({"process": app, "name": name, "said": None})
         return
-    with tempfile.TemporaryFile() as said:
-        # In a session of its own, so that it stays when the terminal closes.
-        app = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said,
-                               start_new_session=True)
-        try:
-            # A Linux can lack a library that the window needs. Then the app ends at once, and only says so here.
-            ended = app.wait(3)
-        except subprocess.TimeoutExpired:
-            return
-        if ended:
-            said.seek(0)
-            raise Problem(said.read().decode(errors="replace").strip()[-1500:] or f"It ended with code {ended}.")
+    said = tempfile.TemporaryFile()
+    # In a session of its own, so that it stays when the terminal closes.
+    app = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said,
+                           start_new_session=True)
+    started.append({"process": app, "name": name, "said": said})
+
+
+def failed():
+    """What to say about apps that this menu started and that ended with an error. A Linux can lack a library that the window
+    needs, and then the app only says so here."""
+    found = []
+    for app in started[:]:
+        if (code := app["process"].poll()) is None:
+            continue
+        started.remove(app)
+        text = ""
+        if app["said"]:
+            app["said"].seek(0)
+            text = "\n".join(app["said"].read().decode(errors="replace").strip()[-1500:].splitlines()[-6:])
+            app["said"].close()
+        if code:
+            found.append(f"{label(app['name'][0])}, {app['name'][1]}, ended with an error ({code})." + f"\n{text}" * bool(text))
+    return found
 
 
 def main():
@@ -1824,11 +2091,29 @@ def main():
             keep_out_of_menu()
         except (ImportError, OSError) as error:         # the menu works without
             print(f"The entry for the desktop could not be written: {error}", file=sys.stderr)
+    given, said, again, stays = sys.argv[1:], "", False, sys.stdin.isatty()
     try:
         with keys_of_linux():
-            chosen = menu(ROOT)
-        if chosen:
-            launch(*chosen, sys.argv[1:])
+            while True:
+                mouse["used"] = False
+                try:
+                    if not (chosen := menu(ROOT, again, said)):
+                        print()
+                        return 0
+                    last = last_starts(ROOT)[0]
+                    launch(*chosen, given, (last["version"], last["data"]))
+                    given, said = [], ""            # books that came along only go to the first app
+                except (Problem, OSError) as error:
+                    if not stays or isinstance(error, NoKeys) or not mouse["used"]:         # it would go on forever
+                        raise
+                    said = str(error)
+                if not stays:
+                    if sys.platform != "win32" and started:
+                        wait_for(lambda: started[0]["process"].poll() is not None, 3)
+                    if problems := failed():
+                        raise Problem("\n".join(problems))
+                    return 0
+                again = True
     except (Problem, OSError) as error:
         print(f"\nThe app could not be started.\n{error}")
         return 1
