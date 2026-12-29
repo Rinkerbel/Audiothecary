@@ -409,7 +409,7 @@ class NamesOnline(QDialog):
         self.editions.blockSignals(True)
         self.editions.clear()
         for one in lists:
-            self.editions.add(one, len(one.names) == self.count or bool(self.with_times(one)))
+            self.editions.add(one, len(one.names) == self.count or bool(self.with_times(one)), bool(self._timed(one)))
         self.editions.setCurrentRow(row if lists else -1)
         self.editions.blockSignals(False)
         self._show(row)
@@ -461,7 +461,11 @@ class NamesOnline(QDialog):
     def with_times(self, one):
         """The chapters of a list that brings its own times, or nothing if only its titles can be used. A single chapter is
         the whole book, so nothing is lost if others take its place. More of them may have been put right by the user."""
-        if self.count > 1 or len(one.names) < 2 or len(one.starts) != len(one.names):
+        return self._timed(one) if self.count < 2 else []
+
+    def _timed(self, one):
+        """The chapters of a list whose own times fit this recording, or nothing."""
+        if len(one.names) < 2 or len(one.starts) != len(one.names):
             return []
         chapters = from_the_start(list(zip(one.starts, one.names)))
         return [] if chapter_problem(chapters, self.book.duration) else chapters
@@ -488,6 +492,8 @@ class NamesOnline(QDialog):
                         "into the list without a time.")
         if early:
             said.append(f"{early} title{' is' if early == 1 else 's are'} not used, because nothing can come before your first chapter.")
+        if self._timed(one):
+            said.append("Its times are not used, because your book has chapters already.")
         # Only if it makes a difference.
         if self._best_match(one).places != title_match.from_the_first(one.names, self.now).places:
             said.append(f'<a href="{IN_ORDER}">' + ("Match them to your chapters" if self.in_order else

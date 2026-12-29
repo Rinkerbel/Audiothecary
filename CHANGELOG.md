@@ -33,6 +33,8 @@
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
 
+- The lists in **Look online for chapter titles** say which ones also have the times of the chapters. If your book has chapters
+  already, only the titles are used.
 - The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
   **Look up online…** for the whole book.
 

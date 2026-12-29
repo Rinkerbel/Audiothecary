@@ -753,6 +753,15 @@ def test_what_each_chapter_gets(window):
     dialog.editions.setCurrentRow(rows["Short"])
     assert dialog.names.titles() == ["One", "2"]                    # the second one keeps its own
     assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
+    dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # the times are shown, but not used
+    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters with times", True)
+    assert "times are not used" in dialog.origin.text() and not dialog.with_times(dialog.lists[0])
+    empty = NamesOnline(book(), [], window, now=[])
+    empty._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters with times", True) and not empty.origin.text()
+    empty._add(Answer("Pasted answer", ["One", "Two"]))
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", False)
+    empty.reject()
     dialog._add(Answer("Pasted answer", ["One", "Two"]))
     assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", True)
     dialog.reject()
