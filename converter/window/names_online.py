@@ -17,6 +17,7 @@ from converter.audio import listening
 from converter.audio.engine import chapter_problem
 from converter.books import settings
 from converter.online import ask_names, lookup
+from converter.window.chatbot_list import ChatbotList
 from converter.window.listen_dialog import _save, _saved
 from converter.window.names_lists import FoundLists, TitlesTable
 from converter.window.series_view import small_font
@@ -148,13 +149,11 @@ class NamesOnline(QDialog):
         self.get_key.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ask_names.service_of(self.searcher).keys)))
         self.ask = QPushButton("Ask")
         self.ask.clicked.connect(self.ask_model)
-        self.place = QComboBox()
+        self.place = ChatbotList(ask_names.PLACES)
         self.place.setAccessibleName("Where to ask")
-        self.place.addItems(list(ask_names.PLACES))
-        self.place.setCurrentText(_saved("names_place") or "Google")
+        self.place.choose(_saved("names_place"))
         self.browser = QPushButton("Ask in the browser")
-        self.browser.setToolTip(wrap("Google opens its search with AI, which needs no account. For the others the question is "
-                                     "copied, so that you can paste it there."))
+        self.browser.setToolTip(wrap("The question is copied too, so that you can paste it if the page opens without it"))
         self.browser.clicked.connect(self.ask_in_browser)
         self.paste = QPushButton("Paste the answer")
         self.paste.setToolTip(wrap("Takes the list of titles that you copied, with a title on every line"))
@@ -197,6 +196,8 @@ class NamesOnline(QDialog):
         self.where.currentIndexChanged.connect(self._other_service)
         self.key.textChanged.connect(self._can_ask)
         self.title.textChanged.connect(self._can_ask)
+        for edit in (self.title, self.author):      # a long one does not fit in an address
+            edit.textChanged.connect(self._show_way)
         return box
 
     def _other_way(self):
@@ -215,14 +216,17 @@ class NamesOnline(QDialog):
         """The fields of the way that is chosen, with what happened there or else how it works."""
         way = "key" if self.with_key.isChecked() else "browser"
         self.ways.setCurrentIndex(way == "key")
-        place = self.place.currentText()
         if way == "key":
             usual = self.searcher.about
-        elif place == "Google":
-            usual = "This opens Google with the question. Copy the list that you get, and then press Paste the answer."
         else:
-            usual = (f"This copies the question and opens {place}. Paste it there, copy the list that you get, and then press "
-                     "Paste the answer.")
+            place = self.place.currentData()
+            _, asked = ask_names.browser_address(place, *self._typed())
+            usual = (f"This copies the question and opens {place.name}. Paste it there, copy" if not asked else
+                     f"This opens {place.name} with the question. Copy" if place.sends else
+                     f"This opens {place.name} with the question filled in. Send it, copy")
+            usual += " the list that you get, and then press Paste the answer."
+            if place.account:
+                usual += f" You have to be signed in to {place.name}."
         text = html.escape(self.told.get(way) or usual)
         if way == "key":
             text += f' <a href="{html.escape(self.searcher.page)}">See models</a>'
@@ -284,11 +288,13 @@ class NamesOnline(QDialog):
 
     def ask_in_browser(self):
         title, author = self._typed()
-        place = self.place.currentText()
-        _save("names_place", place if place != "Google" else "")
+        place = self.place.currentData()
+        address, asked = ask_names.browser_address(place, title, author)
+        _save("names_place", place.name if place != ask_names.PLACES[0] else "")
         QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
-        QDesktopServices.openUrl(QUrl(ask_names.browser_address(place, title, author)))
-        self._tell("browser", ("" if place == "Google" else "The question is copied, so paste it there. ")
+        QDesktopServices.openUrl(QUrl(address))
+        self._tell("browser", ("The question is copied, so paste it there. " if not asked else
+                               "" if place.sends else "Send the question there. ")
                             + "Copy the list of titles in the browser, and then press Paste the answer.")
 
     def paste_answer(self):

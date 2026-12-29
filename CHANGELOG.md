@@ -6,6 +6,7 @@
 
 - If **Look online for chapter titles** has more titles than your book has chapters, **Find these by listening…** looks for them in
   the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
+  ([`1368063`](https://github.com/Rinkerbel/Audiothecary/commit/1368063))
 
 ### 🔧 Smaller changes
 
@@ -18,6 +19,10 @@
 - **Look online for chapter titles** has a calmer layout. Each list shows where it is from and how many chapters it has, in green
   if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
   below that, either in the browser or with your own key.
+  ([`936024f`](https://github.com/Rinkerbel/Audiothecary/commit/936024f))
+- There are more chatbots to ask in the browser for the titles of the chapters. Duck.ai, Lumo, Brave and Bing are new and work
+  without signing in, just like Gemini, ChatGPT and Google. Those that need you to sign in are at the bottom of the list, with
+  DeepSeek, Grok and Mistral as new ones. Most of them now open with the question filled in, not only Google.
 
 ### 🐛 Fixes
 

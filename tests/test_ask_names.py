@@ -2,6 +2,7 @@
 
 import json
 import threading
+import urllib.parse
 
 import pytest
 from PySide6.QtGui import QGuiApplication
@@ -94,6 +95,7 @@ def test_no_answer(services, code, content, text):
     ("Not found. The preview has no contents.", []), ("Not found because no shop lists them.", []),
     ("```\nNot found\n```\nNo shop lists them.", []), ("```\nNot found\nNo shop lists them.\n```", []),
     ("Not Found in Any Book\nThe Lamp", ["Not Found in Any Book", "The Lamp"]),
+    ("Prologue\nThe Lamp\n``` [^1^] [^2^]\n", ["Prologue", "The Lamp"]),
     ("1984. A year\nAnother", ["1984. A year", "Another"]), ("  \n", [])])
 def test_a_copied_list(text, names):
     assert ask_names.names_in_text(text) == names
@@ -137,15 +139,44 @@ def test_the_window(window, services, monkeypatch):  # noqa: F811
     dialog.reject()
 
 
+@pytest.mark.parametrize("place", ask_names.PLACES, ids=lambda place: place.name)
+def test_the_question_in_an_address(place):
+    address, asked = ask_names.browser_address(place, "The Lamp & the Sea", "Mara Ellison")
+    assert asked == bool(place.asked)
+    if asked:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(address).query)
+        assert query["q"] == [ask_names.for_browser("The Lamp & the Sea", "Mara Ellison")]
+    assert ask_names.browser_address(place, "The Lamp " * 60, "") == (place.page, False)     # too long to open
+
+
+def test_the_list_of_chatbots(window, monkeypatch):  # noqa: F811
+    accounts = [place.account for place in ask_names.PLACES]
+    assert accounts == sorted(accounts) and not accounts[0]
+    monkeypatch.setattr(settings, "store", window.store)
+    window.store.setValue("Speech/names_place", "Gone")
+    dialog = NamesOnline(make_book(title="The Lamp"), [], window)
+    choices = dialog.place
+    assert choices.currentData() == ask_names.PLACES[0]             # not a heading
+    headings = [row for row in range(choices.count()) if not choices.itemData(row)]
+    assert headings == [0, accounts.index(True) + 1] and not any(choices.model().item(row).isEnabled() for row in headings)
+    choices.choose("DeepSeek")
+    assert "Paste it there" in dialog.status.text() and "signed in to DeepSeek" in dialog.status.text()
+    choices.choose("Lumo")
+    assert "with the question. Copy" in dialog.status.text() and "signed in" not in dialog.status.text()
+    dialog.title.setText("The Lamp " * 60)
+    assert "Paste it there" in dialog.status.text()
+    dialog.reject()
+
+
 def test_in_the_browser(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, now=["1", "2"])
     dialog.browser.click()
-    assert opened[0].startswith("https://www.google.com/search?udm=50&q=") and "%26" in opened[0]
-    dialog.place.setCurrentText("ChatGPT")
+    assert opened[0].startswith("https://duck.ai/chat?q=") and "%26" in opened[0] and "Send" in dialog.status.text()
+    dialog.place.choose("Gemini")
     dialog.browser.click()
-    assert opened[1] == "https://chatgpt.com/" and "paste it there" in dialog.status.text()
+    assert opened[1] == "https://gemini.google.com/app" and "paste it there" in dialog.status.text()
     dialog.paste.click()
     assert not dialog.lists and "no list" in dialog.status.text()   # that is still the question
     QGuiApplication.clipboard().setText(QGuiApplication.clipboard().text().replace("\n\n", "\n"))

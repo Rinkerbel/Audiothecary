@@ -43,10 +43,33 @@ SEARCHERS = [
              "https://openrouter.ai/models", "Every model there can search, so you can type the name of any of them.")]
 ANTHROPIC = Service("anthropic", "Claude", "https://api.anthropic.com/v1", "", {}, "https://platform.claude.com/settings/keys")
 
-# Pages where the user can ask it without a key. Only the first one gets the question with the address.
-PLACES = {"Google": "https://www.google.com/search?udm=50", "ChatGPT": "https://chatgpt.com/",
-          "Gemini": "https://gemini.google.com/app", "Claude": "https://claude.ai/new",
-          "Perplexity": "https://www.perplexity.ai/"}
+
+@dataclass(frozen=True)
+class Place:
+    """A chatbot that somebody can ask in the browser, without a key."""
+    name: str
+    page: str
+    asked: str = ""         # the address that the question goes behind. Without it, the user has to paste the question
+    sends: bool = True      # whether it starts on a question from the address by itself
+    account: bool = False   # whether it only answers somebody who is signed in
+
+
+# All of these search the web. Tried in December 2026, signed out, with the whole question. Those without an account come first,
+# and the ones that copied the titles best come first among them.
+PLACES = [
+    Place("Duck.ai", "https://duck.ai/chat", "https://duck.ai/chat?q=", sends=False),
+    Place("Lumo", "https://lumo.proton.me/guest", "https://lumo.proton.me/guest?q="),
+    Place("Brave", "https://search.brave.com/ask", "https://search.brave.com/ask?q="),
+    Place("Bing", "https://www.bing.com/copilotsearch", "https://www.bing.com/copilotsearch?q="),
+    Place("Gemini", "https://gemini.google.com/app"),
+    Place("ChatGPT", "https://chatgpt.com/", "https://chatgpt.com/?q="),
+    Place("Google", "https://www.google.com/search?udm=50", "https://www.google.com/search?udm=50&q="),
+    Place("Claude", "https://claude.ai/new", "https://claude.ai/new?q=", sends=False, account=True),
+    Place("DeepSeek", "https://chat.deepseek.com/", account=True),
+    Place("Grok", "https://grok.com/", "https://grok.com/?q=", sends=False, account=True),
+    Place("Mistral", "https://chat.mistral.ai/chat", "https://chat.mistral.ai/chat?q=", sends=False, account=True),
+    Place("Perplexity", "https://www.perplexity.ai/", "https://www.perplexity.ai/search?q=", account=True)]
+LONGEST_ADDRESS = 2000      # Windows does not open one of more than about 2080 characters
 
 
 @dataclass
@@ -90,9 +113,10 @@ def for_browser(title, author):
 
 
 def browser_address(place, title, author):
-    """The page to open. The one of Google is its search with AI, which works without an account."""
-    asked = "&" + urllib.parse.urlencode({"q": for_browser(title, author)}) if place == "Google" else ""
-    return PLACES[place] + asked
+    """The page to open, and whether the question is in its address."""
+    address = place.asked and place.asked + urllib.parse.quote_plus(for_browser(title, author))
+    fits = 0 < len(address) <= LONGEST_ADDRESS
+    return (address if fits else place.page), fits
 
 
 class _Asked(Cloud):
@@ -248,7 +272,8 @@ def names_in_text(text):
         return []
     if block := re.search(BLOCK, text):
         text = block[1]
-    lines = [" ".join(re.sub(r"\*\*|__|`", "", line).split()) for line in text.splitlines()]
+    # The numbers of sources, such as [^1^], are on a line of their own at Bing.
+    lines = [" ".join(re.sub(r"\*\*|__|`|\[\^\d+\^?\]", "", line).split()) for line in text.splitlines()]
     numbered = [re.fullmatch(r"(\d+)[.)] (.+)", line) for line in lines]
     bullets = [re.fullmatch(r"[-*•–] ?(.+)", line) for line in lines]
     numbers = [int(match[1]) for match in numbered if match]
