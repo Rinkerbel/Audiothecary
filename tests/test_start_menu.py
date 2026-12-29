@@ -1,9 +1,11 @@
 """The menu that starts the app from the code. The repositories are made up, and no app is started."""
 
+import contextlib
 import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -214,7 +216,7 @@ def test_shortcuts_come_and_go(menu, root, tmp_path, monkeypatch):
 
 def test_the_last_start_can_be_repeated(menu, root, tmp_path, monkeypatch):
     _press(menu, monkeypatch, "0")
-    assert menu.menu(root) is None and menu.last_start(root) is None
+    assert menu.menu(root) is None and menu.last_starts(root) == []
     _press(menu, monkeypatch, "521")
     first = menu.menu(root)
     (Path(first[1]["AUDIOTHECARY_DATA"]) / "settings.ini").write_text("", encoding="utf-8")
@@ -329,11 +331,11 @@ def test_the_order_of_the_data(menu, root, monkeypatch, capsys):
     for key, name in zip("1234", ("temp data", "temp data no persistent data", "dev data", "real data"), strict=True):
         _press(menu, monkeypatch, ["5", "1", key, "1"])
         told = menu.menu(root)[1]
-        assert menu.last_start(root)["data"] == name
+        assert menu.last_starts(root)[0]["data"] == name
         assert (Path(told["AUDIOTHECARY_DATA"]) / "speech").exists() == (key != "2")
         assert (told["AUDIOTHECARY_DATA"] == str(menu.real_data(root))) == (key == "4")
     (root / ".branches" / menu.AGAIN).write_text('{"version": "", "data": "1", "when": "2026-12-28 23:00"}', encoding="utf-8")
-    assert menu.last_start(root) is None                # from when the data had numbers
+    assert menu.last_starts(root) == []                # from when the data had numbers
 
 
 def test_an_answer_of_the_terminal_in_pieces_is_no_key(menu):
@@ -546,27 +548,162 @@ def test_all_lists_ask_github_only_once(menu, root, monkeypatch, capsys):
     assert capsys.readouterr().out.count("It is late.") == 3
 
 
-def test_what_is_new_since_the_list_was_open(menu, root, tmp_path, monkeypatch, capsys):
+def _look(module, root, monkeypatch, keys="2v0"):
+    """Opens the menu, lets it ask GitHub, and closes it. Gives what it said was new."""
+    _press(module, monkeypatch, keys)
+    module.menu(root)
+    return {name: text for name, text in module.notices(root).items() if text and name != "5"}
+
+
+def test_what_is_new_since_the_menu_was_open(menu, root, tmp_path, monkeypatch, capsys):
     there = tmp_path / "there"
+
+    def change(text):
+        commit = _commit(there, text)
+        _git(there, "update-ref", "refs/pull/3/head", commit)
+        menu.known = [_pull(3, "work", commit)]
     _git(there, "checkout", "-q", "work")
-    commit = _commit(there, "Work")
-    menu.known = [_pull(3, "work", commit)]
-    _git(there, "update-ref", "refs/pull/3/head", commit)
-    assert not any(menu.notices(root)[name] for name in "1234")
-    _ask(menu, root)
-    assert menu.notices(root) == {"1": "", "2": "", "3": "", "4": "", "5": "1 behind GitHub"}       # all is new the first time
+    change("Work")
+    assert _look(menu, root, monkeypatch) == {}         # the first time, everything would be new
     _git(there, "checkout", "-q", "-b", "other")
     _commit(there, "Other")
     _git(there, "tag", "v1")
     _git(there, "checkout", "-q", "work")
-    commit = _commit(there, "More work")
-    _git(there, "update-ref", "refs/pull/3/head", commit)
-    menu.known = [_pull(3, "work", commit)]
-    _ask(menu, root)
-    new = {"1": "", "2": "1 new, 1 changed", "3": "1 new", "4": "1 changed", "5": "1 behind GitHub"}
-    assert menu.notices(root) == menu.notices(root) == new
-    _press(menu, monkeypatch, "2v3v0")
-    menu.menu(root)
+    change("More work")
+    capsys.readouterr()
+    new = {"2": "1 new, 1 changed", "3": "1 new", "4": "1 changed"}
+    assert _look(menu, root, monkeypatch, "2v3v2v0") == new                 # also after a look at the lists
     said = capsys.readouterr().out
     assert "Branch              1 new, 1 changed" in said and "Pull request        1 changed" in said
-    assert menu.notices(root) == {**new, "2": "", "3": ""}
+    _press(menu, monkeypatch, "212")
+    menu.menu(root, again=True)
+    assert len(menu.what_is_new(root, "")) == 1 and menu.notices(root)["3"] == "1 new"      # not what was started
+    change("Even more work")
+    menu.on_the_net.clear()
+    _press(menu, monkeypatch, "2v0")                    # like after a refresh
+    menu.menu(root, again=True)
+    assert "changed" in menu.what_is_new(root, "").values()
+    assert _look(menu, root, monkeypatch) == {}         # it was closed, so everything was seen
+
+
+def test_new_commits_stay_marked_while_the_menu_is_open(menu, root, tmp_path, monkeypatch, capsys):
+    _press(menu, monkeypatch, "11")
+    menu.menu(root)
+    assert _look(menu, root, monkeypatch) == {}
+    _commit(tmp_path / "there", "Second")
+    assert _look(menu, root, monkeypatch) == {"1": "1 new commit"}
+    _press(menu, monkeypatch, "111")
+    menu.menu(root, again=True)
+    left = _press(menu, monkeypatch, "cv0")
+    capsys.readouterr()
+    assert menu.menu(root, again=True) is None and not left
+    said = capsys.readouterr().out
+    assert "1 new commit" not in said and re.search(r"\d\d:\d\d  new ", said)         # started, but still marked in the list
+    assert _look(menu, root, monkeypatch) == {} and not menu.new_commits(root, True)
+    _commit(tmp_path / "there", "Third")
+    assert _look(menu, root, monkeypatch) == {"1": "1 new commit"}
+    assert _look(menu, root, monkeypatch) == {}         # seen, also without a start
+
+
+def test_a_long_line_does_not_move_the_screen(menu, monkeypatch):
+    monkeypatch.setattr(menu.shutil, "get_terminal_size", lambda *_: os.terminal_size((40, 20)))
+    monkeypatch.setattr(menu.sys, "stdout", type("Screen", (), {"isatty": lambda self: True})())
+    lines = menu.at_the_bottom(["", "x" * 90, "Text"], ["Keys"])
+    assert len(lines) + 2 == 20 and lines[-1] == "Keys"
+
+
+def test_how_long_ago_github_answered(menu, root, monkeypatch, capsys):
+    assert menu.updated(root) == ""
+    _look(menu, root, monkeypatch)
+    assert "Refresh from GitHub  just now" in capsys.readouterr().out
+    now = (root / ".branches" / menu.SEEN).stat().st_mtime
+    watch = menu.Watch(root, None)
+    for seconds, text in ((59, "just now"), (61, "1 minute ago"), (3599, "59 minutes ago"), (7300, "2 hours ago"),
+                          (90000, "1 day ago"), (-5, "just now")):
+        monkeypatch.setattr(menu.time, "time", lambda seconds=seconds: now + seconds)
+        assert menu.updated(root) == text
+        watch.checked -= 2
+        assert watch.is_alive() == (text == "just now")             # else the first screen shows the new time
+
+
+def _open_app(module, monkeypatch, folder, pid=4321):
+    """Makes it look as if an app has this data folder open. Gives a set that has to be emptied to close it."""
+    (folder / "app.lock").write_text(f"{pid}\npython\n", encoding="utf-8")
+    there = {folder}
+    for name in ("in_use", "is_locked"):
+        monkeypatch.setattr(module, name, lambda data: data in there)
+    monkeypatch.setattr(module, "pid_of", lambda data: pid if data in there else None)
+    return there
+
+
+def test_the_last_starts_and_what_is_running(menu, root, monkeypatch, capsys):
+    """Those that run are in it too, however old, and the last one is on top."""
+    monkeypatch.setenv("COLUMNS", "120")
+    now = iter(f"2026-12-29 01:{minute}" for minute in range(10, 60))
+    really = menu.time.strftime
+    monkeypatch.setattr(menu.time, "strftime", lambda how, *when: really(how, *when) if when else next(now))
+    for keys in ("513", "11", "521", "13", "12", "11"):
+        _press(menu, monkeypatch, keys)
+        menu.menu(root)
+    names = [(one["version"], one["data"]) for one in menu.last_starts(root)]
+    assert len(names) == len(set(names)) and names[0] == ("", "temp data")
+    there = _open_app(menu, monkeypatch, root / ".branches" / menu.DEV)
+    capsys.readouterr()
+    _press(menu, monkeypatch, "0")
+    menu.menu(root)
+    said = capsys.readouterr().out
+    assert said.index("Last started") < said.index("L  Newest") < said.index("1  Newest")
+    [line] = [line for line in said.splitlines() if "running" in line]
+    assert "Newest" in line and "Dev data" in line
+    assert len(menu.recent(root, 1)) == 2               # the last one, and the one that runs
+    there.clear()
+    assert len(menu.recent(root, 1)) == 1
+
+
+def test_a_running_app_can_be_closed(menu, root, monkeypatch, capsys):
+    """Only after a question, and by force only after another one."""
+    _press(menu, monkeypatch, "11")
+    menu.menu(root)
+    folder = menu.temp_data(root, "")
+    there, asked = _open_app(menu, monkeypatch, folder), []
+    monkeypatch.setattr(menu, "wait_for", lambda ready, seconds: ready())
+    monkeypatch.setattr(menu, "ask_to_close", lambda pid: asked.append(pid) or True)
+    left = _press(menu, monkeypatch, [menu.ENTER, menu.ENTER, "v", "l", "1", menu.ENTER, "v", "0"])
+    assert menu.menu(root) is None and not left and asked == [4321]
+    assert "Maybe it asks something" in capsys.readouterr().out
+    monkeypatch.setattr(menu, "ask_to_close", lambda pid: there.clear() or True)
+    left = _press(menu, monkeypatch, "l10")
+    assert menu.menu(root) is None and not left and not menu.running(root)
+
+
+def test_refreshing_asks_github_again(menu, root, tmp_path, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(menu, "pulls_on_github", lambda root: asked.append(1) or [])
+    left = _press(menu, monkeypatch, "2v3vr2v0")
+    assert menu.menu(root) is None and not left and len(asked) == 2
+
+
+def test_the_menu_stays_open(menu, root, monkeypatch, capsys):
+    """Also after something went wrong, but not if nobody can press a key."""
+    seen, results = [], [("code", {}), menu.Problem("Not there"), menu.Problem("Not there"), ("code", {}), None]
+
+    def fake(root, again=False, said=""):
+        seen.append((again, said))
+        menu.mouse["used"] = len(seen) < 6
+        if isinstance(result := results.pop(0), Exception):
+            raise result
+        return result
+    monkeypatch.setattr(menu, "menu", fake)
+    monkeypatch.setattr(menu, "launch", lambda *words: None)
+    monkeypatch.setattr(menu, "last_starts", lambda root: [{"version": "", "data": "dev data"}])
+    monkeypatch.setattr(menu, "keys_of_linux", contextlib.nullcontext)
+    monkeypatch.setattr(menu, "keep_out_of_menu", lambda: None)
+    monkeypatch.setattr(menu.sys, "argv", ["start_menu.py"])
+    monkeypatch.setattr(menu.sys, "stdin", type("Keys", (), {"isatty": lambda self: True})())
+    assert menu.main() == 0
+    assert seen == [(False, ""), (True, ""), (True, "Not there"), (True, "Not there"), (True, "")]
+    results[:] = [menu.Problem("At once")]
+    assert menu.main() == 1                             # before a key, so it would only happen again
+    seen.clear()
+    results[:] = [menu.NoKeys("Nothing was chosen.")]
+    assert menu.main() == 1
