@@ -240,8 +240,8 @@
   ([`6805407`](https://github.com/Rinkerbel/Audiothecary/commit/6805407))
 - **For running the app from the code:** `Start Audiothecary` replaces the files `Start on Windows` and `Start on Linux`. It opens
   a menu that starts the newest version, a branch, a tag, a pull request or your own code, with your real data, data for
-  development or temporary data. It also shows the commits, what merges without conflicts and what is new, and can add
-  a shortcut. Your list and settings stay where they are.
+  development or temporary data. It works with keys and with the mouse, shows the commits, what merges without conflicts and
+  what is new, and can add a shortcut. Your list and settings stay where they are.
   ([`a572b84`](https://github.com/Rinkerbel/Audiothecary/commit/a572b84))
 
 ### 🐛 Fixes
