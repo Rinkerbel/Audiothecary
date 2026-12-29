@@ -8,13 +8,16 @@ comes without any warranty. The text is in [LICENSE](../LICENSE).
 
 | Part | What it does | License | Source |
 | --- | --- | --- | --- |
-| [Qt](https://www.qt.io) and [PySide6](https://doc.qt.io/qtforpython-6/) | the window and the sound | [LGPL 3](LGPL-3.0.txt), or GPL 2 or 3 | [Qt](https://download.qt.io/official_releases/qt/) and [PySide6](https://download.qt.io/official_releases/QtForPython/), unchanged. [Notices of the parts of Qt](https://doc.qt.io/qt-6/licenses-used-in-qt.html) |
-| [mutagen](https://github.com/quodlibet/mutagen) | reads and writes tags | [GPL 2](GPL-2.0.txt) or later | [PyPI](https://pypi.org/project/mutagen/), unchanged |
-| [FFmpeg](https://ffmpeg.org) | reads and encodes the sound | [LGPL 2.1](LGPL-2.1.txt) or later | With each release from 1.7 on. Our changes are the patches in the folder `ffmpeg`, which have the same license as FFmpeg |
-| [Opus](https://opus-codec.org) | the encoder, inside FFmpeg | [BSD](Opus.txt) | With each release from 1.7 on, unchanged |
+| [Qt](https://www.qt.io) and [PySide6](https://doc.qt.io/qtforpython-6/) | the window and the sound | [LGPL 3](LGPL-3.0.txt), or GPL 2 or 3 | [Qt 6.12.1](https://download.qt.io/official_releases/qt/6.12/6.12.1/single/) and [PySide6 6.12.1](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/), unchanged. [Notices of the parts of Qt](https://doc.qt.io/qt-6/licenses-used-in-qt.html) |
+| [mutagen](https://github.com/quodlibet/mutagen) | reads and writes tags | [GPL 2](GPL-2.0.txt) or later | [mutagen 1.48.1](https://pypi.org/project/mutagen/1.48.1/#files), unchanged |
+| [FFmpeg](https://ffmpeg.org) | reads and encodes the sound | [LGPL 2.1](LGPL-2.1.txt) or later, from 1.8 on used under [LGPL 3](LGPL-3.0.txt) | [FFmpeg 9.1](https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz). Our changes are the patches in the folder `ffmpeg`, which have the same license as FFmpeg |
+| [Opus](https://opus-codec.org) | the encoder, inside FFmpeg | [BSD](Opus.txt) | [Opus 1.6.1](https://github.com/xiph/opus/archive/refs/tags/v1.6.1.tar.gz), unchanged |
 | [zlib](https://zlib.net) | inside FFmpeg | [zlib](zlib.txt) | [GitHub](https://github.com/madler/zlib) |
 | [Python](https://www.python.org) | runs the app | [PSF](Python.txt) | [python.org](https://www.python.org/downloads/source/) |
 | [PyInstaller](https://pyinstaller.org) | starts the single file | GPL 2 or later, with an exception for what it builds | [GitHub](https://github.com/pyinstaller/pyinstaller) |
+
+The text of each release from 1.8 on ends with the links to the versions in it, which come from this page. For 1.7, the source
+of FFmpeg and Opus is with the release itself.
 
 FFmpeg and ffprobe are programs of their own, which the app starts. [CONTRIBUTING.md](../CONTRIBUTING.md#the-bundled-ffmpeg)
 says how they are built. The Windows files also have parts of [mingw-w64](https://www.mingw-w64.org), and the file for Linux has

@@ -163,8 +163,10 @@ in. There are three differences from a normal ffmpeg:
 - Only the formats that audiobooks use are enabled, which makes it about 10 MB. It can make Opus and AAC, the latter
   with ffmpeg's own encoder. If your `bin` is older than version 1.7, build it again, because it lacks AAC.
 
-It is licensed under the LGPL 2.1 or later, and so are the patches. That license asks for the source with every binary, so
-a release also has the source of FFmpeg and Opus. What else is in the app is in [licenses](licenses/README.md).
+It is licensed under the LGPL 2.1 or later, and so are the patches. A release
+uses it under version 3, which allows a link to the source next to the downloads instead of the source itself. What else
+is in the app is in [licenses](licenses/README.md), with the versions. When one changes there, in `ffmpeg/build.sh` or in
+`requirements-build.txt`, change the others too. A test compares them.
 
 `ffmpeg/build.sh` downloads both sources and puts the result in `bin`. FFmpeg's configure script and
 makefiles need a Unix shell and tools, which Windows does not have by itself. On Windows, WSL provides

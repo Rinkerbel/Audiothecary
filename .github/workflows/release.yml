@@ -163,11 +163,13 @@ jobs:
           # In a release, unlike in a file, the end of a line in the middle of a sentence would be shown.
           perl -0pi -e 's/\n  (?=\S)/ /g' notes.md
           chmod +x dist/audiothecary
-          zip -qr dist/licenses.zip LICENSE licenses
-          # The license of FFmpeg asks for its source with the binaries.
-          eval "$(grep -E '^(FFMPEG|OPUS)=' ffmpeg/build.sh)"
-          curl -fsSL -o "dist/ffmpeg-$FFMPEG-source.tar.gz" "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$FFMPEG.tar.gz"
-          curl -fsSL -o "dist/opus-$OPUS-source.tar.gz" "https://github.com/xiph/opus/archive/refs/tags/v$OPUS.tar.gz"
-          tar czf dist/ffmpeg-build-script-and-patches.tar.gz ffmpeg/build.sh ffmpeg/*.patch
+          # The licenses allow the source to be somewhere else, if it says next to the downloads where. The links with a
+          # version, such as "FFmpeg 9.1", are in the page with the licenses, and a test compares them with the build.
+          page="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/licenses/README.md"
+          {
+            printf '\n### Source code of the bundled parts\n\n'
+            grep -oE '\[[A-Za-z0-9]+ [0-9.]+\]\(https:[^)]+\)' licenses/README.md | sed 's/^/- /'
+            printf -- '- [Our changes to FFmpeg, the other parts and all licenses](%s)\n' "$page"
+          } >> notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "Audiothecary $version" --notes-file notes.md

@@ -2,6 +2,11 @@
 
 ## 1.9
 
+### 🔧 Smaller changes
+
+- Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
+  release ends with links to the source of the parts in it.
+
 ### 🐛 Fixes
 
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
