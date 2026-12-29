@@ -51,32 +51,28 @@ class Place:
     page: str
     asked: str = ""         # the address that the question goes behind. Without it, the user has to paste the question
     sends: bool = True      # whether it starts on a question from the address by itself
-    account: bool = False   # whether it only answers somebody who is signed in
 
 
-# All of these search the web. Tried in December 2026, signed out, with the whole question. Those without an account come first,
-# and the ones that copied the titles best come first among them.
+# All of these search the web, and answer without an account. Tried in December 2026 with the whole question. The ones that copied
+# the titles best come first, and the first one starts by itself.
 PLACES = [
-    Place("Duck.ai", "https://duck.ai/chat", "https://duck.ai/chat?q=", sends=False),
     Place("Lumo", "https://lumo.proton.me/guest", "https://lumo.proton.me/guest?q="),
+    Place("Duck.ai", "https://duck.ai/chat", "https://duck.ai/chat?q=", sends=False),
     Place("Brave", "https://search.brave.com/ask", "https://search.brave.com/ask?q="),
     Place("Bing", "https://www.bing.com/copilotsearch", "https://www.bing.com/copilotsearch?q="),
     Place("Gemini", "https://gemini.google.com/app"),
     Place("ChatGPT", "https://chatgpt.com/", "https://chatgpt.com/?q="),
-    Place("Google", "https://www.google.com/search?udm=50", "https://www.google.com/search?udm=50&q="),
-    Place("Claude", "https://claude.ai/new", "https://claude.ai/new?q=", sends=False, account=True),
-    Place("DeepSeek", "https://chat.deepseek.com/", account=True),
-    Place("Grok", "https://grok.com/", "https://grok.com/?q=", sends=False, account=True),
-    Place("Mistral", "https://chat.mistral.ai/chat", "https://chat.mistral.ai/chat?q=", sends=False, account=True),
-    Place("Perplexity", "https://www.perplexity.ai/", "https://www.perplexity.ai/search?q=", account=True)]
+    Place("Google", "https://www.google.com/search?udm=50", "https://www.google.com/search?udm=50&q=")]
 LONGEST_ADDRESS = 2000      # Windows does not open one of more than about 2080 characters
 
 
 @dataclass
 class Answer(NameList):
-    """The names that a model gave."""
+    """The names that a model gave, or no names and why there are none."""
     sources: list = field(default_factory=list)     # (title, address) of the pages that it used
     searches: list = field(default_factory=list)    # (text, address) at Google, which wants them to be shown
+    pasted: bool = False    # nobody knows the sources of these
+    reason: str = ""
 
 
 def service_of(searcher):
@@ -86,16 +82,18 @@ def service_of(searcher):
 def question(title, author):
     """What both a model and the search in the browser are asked. Without a word about numbers, some models refuse if a
     book has no other names. Without a word about what is good enough, some find the list but say that they did not,
-    because they cannot prove that it is complete."""
-    return (f"Search the web for the table of contents of the book “{title}”{f' by {author}' if author else ''}.\n\n"
+    because they cannot prove that it is complete. The number of a chapter helps to find the chapter of the book that it belongs
+    to. The quotes are straight, because others take three times as much room in an address."""
+    return (f'Search the web for the table of contents of the book "{title}"{f" by {author}" if author else ""}.\n\n'
             "Where to look: book previews, online stores, the publisher, library catalogues, fan wikis, reviews and "
-            "audiobook pages. If one search gives nothing, try others, such as the title with “table of contents” or "
-            "“chapter list”. Any edition of this book in the same language is fine: paper, e-book or audiobook. It does "
+            'audiobook pages. If one search gives nothing, try others, such as the title with "table of contents" or '
+            '"chapter list". Any edition of this book in the same language is fine: paper, e-book or audiobook. It does '
             "have to be this volume, not another one or the whole series.\n\n"
             "What to list: all chapters in the right order, and every other part with a name of its own, such as a "
             "prologue, interludes, side stories, an epilogue or an afterword. Copy the names as the source gives them. You "
-            "may combine sources. If the chapters only have numbers, list those, such as Chapter 1, Chapter 2 and so on, up "
-            "to the last one.\n\n"
+            "may combine sources. If the book numbers its chapters, start those names with the number, such as "
+            '"Chapter 3: The Storm". If they only have numbers, list "Chapter 1", "Chapter 2" and so on, up to the last '
+            "one.\n\n"
             "When it is good enough: one source that lists the chapters of this volume is enough. You do not have to see "
             "the printed book or prove that the list is complete. If you are not sure whether a small part is missing, give "
             "the list anyway and do not mention it. Only use names and numbers that you found in a source, never ones you "
@@ -106,9 +104,9 @@ def for_browser(title, author):
     """The question for a chatbot. Somebody reads its answer, so it may say why there is no list."""
     return question(title, author) + (
         "How to answer: only the list, in one code block, with one name on each line. No introduction, numbering of your "
-        "own, remarks, sources or questions before or after it.\n\n"
+        "own, remarks, sources or questions.\n\n"
         "Only if you have tried several different searches and no source lists the chapters of this volume, answer "
-        f"“{NOTHING}” on the first line instead of a list. Below it, say in one or two sentences why, and name the best "
+        f'"{NOTHING}" on the first line instead of a list. Below it, say in one or two sentences why, and name the best '
         "source you did find, if there is one.")
 
 
@@ -165,12 +163,12 @@ class _Until:
 
 
 def ask(searcher, key, model, title, author, stopped):
-    """An Answer. Raises LookupFailed with a text for the user."""
+    """An Answer, without names if it found none. Raises LookupFailed with a text for the user if it does not work."""
     text = question(title, author) + (
         "How to answer: always search the web first. Answer with nothing but JSON like this: "
         '{"edition": "publisher and year", "chapters": ["first name", "second name"]}. '
         "Only leave chapters empty if you have tried several different searches and no source lists the chapters of this "
-        "volume.")
+        'volume. Then add "why" with the reason in one or two sentences.')
     asked = _Asked(searcher, key, model)
     try:
         found = asked.send(text, _Until(stopped))
@@ -180,10 +178,12 @@ def ask(searcher, key, model, title, author, stopped):
             said = said.removesuffix(".") + ". A free account cannot search with the newer models."
         raise LookupFailed(said) from None
     said, sources, searches = _read(searcher.key, found)
-    edition, names = _names_in(said)
+    edition, names, why = _names_in(said)
+    name = service_of(searcher).name
     if not names:
-        raise LookupFailed(f"{asked.model} did not find the chapters of this book.")
-    return Answer(", ".join(filter(None, [asked.model, edition])), names, sources=sources, searches=searches)
+        return Answer(asked.model, [], site=name, sources=sources, searches=searches,
+                      reason=why or f"{asked.model} did not find the chapters of this book.")
+    return Answer(", ".join(filter(None, [asked.model, edition])), names, site=name, sources=sources, searches=searches)
 
 
 # ---------------------------------------------------------------- reading an answer
@@ -247,15 +247,17 @@ def _clean(names):
 
 
 def _names_in(text):
-    """(edition, names) of the JSON in an answer. Nothing if there is none, because other text can be an excuse."""
+    """(edition, names, why there are none) of the JSON in an answer. Nothing if there is no JSON, because other text can be an
+    excuse."""
     start, end = text.find("{"), text.rfind("}")
     try:
         found = _dict(json.loads(text[start:end + 1]))
     except ValueError:
-        return "", []
+        return "", [], ""
     chapters = found.get("chapters")
     edition = " ".join(str(found.get("edition") or "").split())[:200]
-    return edition, _clean(chapters) if isinstance(chapters, list) else []
+    why = " ".join(str(found.get("why") or "").split())[:LONGEST_NAME * 2]
+    return edition, _clean(chapters) if isinstance(chapters, list) else [], why
 
 
 def says_nothing(text):
@@ -266,11 +268,26 @@ def says_nothing(text):
                          block[1] if block else text))
 
 
+def why_nothing(text):
+    """What an answer says after "Not found", on one line."""
+    text = re.sub(r"(?m)^\s*```.*$|\*\*|\[\^\d+\^?\]", " ", text)
+    return " ".join(re.sub(rf"(?i)^\W*{NOTHING}[^\w(\[]*", "", text).split())[:LONGEST_NAME * 2]
+
+
+def from_browser(place, text):
+    """The Answer in what was copied from the page of a chatbot, or None if it is no answer."""
+    names = names_in_text(text)
+    if names or says_nothing(text):
+        return Answer("Pasted answer", names, site=place.name, pasted=True, reason="" if names else why_nothing(text))
+    return None
+
+
 def names_in_text(text):
     """The names in something that was copied from a page: one on every line, or those of a list if there is one."""
     if says_nothing(text):
         return []
-    if block := re.search(BLOCK, text):
+    block = re.search(BLOCK, text)
+    if block:
         text = block[1]
     # The numbers of sources, such as [^1^], are on a line of their own at Bing.
     lines = [" ".join(re.sub(r"\*\*|__|`|\[\^\d+\^?\]", "", line).split()) for line in text.splitlines()]
@@ -278,6 +295,11 @@ def names_in_text(text):
     bullets = [re.fullmatch(r"[-*•–] ?(.+)", line) for line in lines]
     numbers = [int(match[1]) for match in numbered if match]
     if len(numbers) > 1 and numbers == list(range(numbers[0], numbers[0] + len(numbers))):
+        # Only the numbered lines, unless those between or around them look like parts of the book, such as a prologue.
+        others = [line for line, match in zip(lines, numbered) if line and not match]
+        parts = [line for line in others if block or not re.search(r"[.:?!…]$", line)]
+        if parts:
+            return _clean([line for line, match in zip(lines, numbered) if match or line in parts])
         return _clean([match[2] for match in numbered if match])
     if sum(map(bool, bullets)) > 1:
         return _clean([match[1] for match in bullets if match])

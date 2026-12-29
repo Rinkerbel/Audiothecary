@@ -12,7 +12,9 @@ from converter.books import settings
 from converter.online import ask_names
 from converter.online.lookup import LookupFailed
 from converter.window import names_online
+from converter.window.names_lists import PARTS
 from converter.window.names_online import NamesOnline
+from converter.window.widgets import OkCancel
 from test_app import wait, window  # noqa: F401
 from test_listening import site  # noqa: F401
 from test_lookup import make_book
@@ -72,12 +74,19 @@ def test_every_service(services, which, content, path, sources):
     assert answer.searches == ([("the lamp", "https://www.google.com/search?q=a&b=1")] if which == "gemini" else [])
 
 
+@pytest.mark.parametrize("content, text", [
+    ({"candidates": [{"content": {"parts": [{"text": "I am sorry, there is no such list."}]}}]}, "did not find"),
+    ({"candidates": [{"content": {"parts": [{"text": '{"chapters": [], "why": "No  shop\\nlists them."}'}]}}]}, "No shop lists them."),
+    ({"candidates": "odd"}, "did not find"), ([1], "did not find")])
+def test_nothing_was_found(services, content, text):
+    services.answers = [(200, {}, content)]
+    answer = ask("gemini")
+    assert not answer.names and text in answer.reason and answer.site == "Google Gemini"
+
+
 @pytest.mark.parametrize("code, content, text", [
-    (200, {"candidates": [{"content": {"parts": [{"text": "I am sorry, there is no such list."}]}}]}, "did not find"),
-    (200, {"candidates": [{"content": {"parts": [{"text": '{"chapters": []}'}]}}]}, "did not find"),
-    (200, {"candidates": "odd"}, "did not find"), (200, [1], "did not find"),
     (429, {}, "free account cannot search"), (503, {}, "has a problem"), (401, {}, "did not accept your key")])
-def test_no_answer(services, code, content, text):
+def test_it_does_not_work(services, code, content, text):
     """It is asked only once, because every time can cost money."""
     services.answers = [(code, {}, content)]
     with pytest.raises(LookupFailed, match=text) as problem:
@@ -96,18 +105,27 @@ def test_no_answer(services, code, content, text):
     ("```\nNot found\n```\nNo shop lists them.", []), ("```\nNot found\nNo shop lists them.\n```", []),
     ("Not Found in Any Book\nThe Lamp", ["Not Found in Any Book", "The Lamp"]),
     ("Prologue\nThe Lamp\n``` [^1^] [^2^]\n", ["Prologue", "The Lamp"]),
+    ("Prologue\n1. The Lamp\n2. The Sea\nEpilogue", ["Prologue", "1. The Lamp", "2. The Sea", "Epilogue"]),
     ("1984. A year\nAnother", ["1984. A year", "Another"]), ("  \n", [])])
 def test_a_copied_list(text, names):
     assert ask_names.names_in_text(text) == names
 
 
+@pytest.mark.parametrize("text, reason", [
+    ("Not found", ""), ("**Not found**\n\nThe shops only\nshow a page.[^1^]", "The shops only show a page."),
+    ("```\nNot found\n```\nNo shop lists them.", "No shop lists them."), ("Not found. No contents.", "No contents.")])
+def test_why_nothing_was_found(text, reason):
+    answer = ask_names.from_browser(ask_names.PLACES[0], text)
+    assert not answer.names and answer.reason == reason
+
+
 def test_the_question():
     asked = ask_names.for_browser("The Lamp", "Mara Ellison")
-    assert "book “The Lamp” by Mara Ellison.\n" in asked and "narrator" not in asked
-    assert "only have numbers" in asked and "afterword" in asked and "only the list" in asked and "is enough" in asked
+    assert 'book "The Lamp" by Mara Ellison.\n' in asked and "narrator" not in asked
+    assert "only have numbers" in asked and "Chapter 3: The Storm" in asked and "afterword" in asked and "only the list" in asked and "is enough" in asked
     assert asked.count(ask_names.NOTHING) == 1 and "sentences why" in asked and "why" not in ask_names.question("The Lamp", "")
     assert ask_names.NOTHING not in ask_names.question("The Lamp", "")
-    assert "book “The Lamp”.\n" in ask_names.question("The Lamp", "")
+    assert 'book "The Lamp".\n' in ask_names.question("The Lamp", "")
 
 
 def test_the_window(window, services, monkeypatch):  # noqa: F811
@@ -150,19 +168,15 @@ def test_the_question_in_an_address(place):
 
 
 def test_the_list_of_chatbots(window, monkeypatch):  # noqa: F811
-    accounts = [place.account for place in ask_names.PLACES]
-    assert accounts == sorted(accounts) and not accounts[0]
     monkeypatch.setattr(settings, "store", window.store)
     window.store.setValue("Speech/names_place", "Gone")
     dialog = NamesOnline(make_book(title="The Lamp"), [], window)
     choices = dialog.place
-    assert choices.currentData() == ask_names.PLACES[0]             # not a heading
-    headings = [row for row in range(choices.count()) if not choices.itemData(row)]
-    assert headings == [0, accounts.index(True) + 1] and not any(choices.model().item(row).isEnabled() for row in headings)
-    choices.choose("DeepSeek")
-    assert "Paste it there" in dialog.status.text() and "signed in to DeepSeek" in dialog.status.text()
+    assert choices.currentData() == ask_names.PLACES[0] and ask_names.PLACES[0].sends
+    assert "with the question. Copy" in dialog.status.text()
+    choices.choose("Gemini")
+    assert "Paste it there" in dialog.status.text()
     choices.choose("Lumo")
-    assert "with the question. Copy" in dialog.status.text() and "signed in" not in dialog.status.text()
     dialog.title.setText("The Lamp " * 60)
     assert "Paste it there" in dialog.status.text()
     dialog.reject()
@@ -173,7 +187,7 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, chapters=[(0, "1"), (500, "2")])
     dialog.browser.click()
-    assert opened[0].startswith("https://duck.ai/chat?q=") and "%26" in opened[0] and "Send" in dialog.status.text()
+    assert opened[0].startswith("https://lumo.proton.me/guest?q=") and "%26" in opened[0]
     dialog.place.choose("Gemini")
     dialog.browser.click()
     assert opened[1] == "https://gemini.google.com/app" and "paste it there" in dialog.status.text()
@@ -184,8 +198,18 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     assert not dialog.lists                                         # also when it was copied from a page
     QGuiApplication.clipboard().setText("Not found\nNo shop lists the chapters.")
     dialog.paste.click()
-    assert not dialog.lists and "were not found" in dialog.status.text()
+    assert dialog.lists[0].site == "Gemini" and "did not find" in dialog.status.text()
+    assert dialog.editions.item(0).data(PARTS) == ("Gemini", "No shop lists the chapters.", "Not found", "")
+    assert "No shop" in dialog.origin.text() and not dialog.box.button(OkCancel.Ok).isEnabled()
     QGuiApplication.clipboard().setText("1. Prologue\n2. The Lamp")
     dialog.paste.click()
     assert dialog.chosen().names == ["Prologue", "The Lamp"] and "made up" not in dialog.origin.text()
+    assert [one.site for one in dialog.lists] == ["Gemini"]         # it has an answer now
+    dialog.place.choose("Bing")
+    dialog.browser.click()
+    dialog.place.choose("Brave")
+    QGuiApplication.clipboard().setText("Not found")
+    dialog.paste.click()
+    assert [one.site for one in dialog.lists] == ["Bing", "Gemini"]     # the one that was opened
+    assert dialog.chosen().names and dialog.box.button(OkCancel.Ok).isEnabled()
     dialog.reject()

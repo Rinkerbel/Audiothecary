@@ -87,8 +87,10 @@ class FoundLists(QListWidget):
         """fits is why it gets a check mark, if it does. times is whether the book gets its times too."""
         first, second = (one.site, one.about) if one.site else one.about.partition(", ")[::2]
         count = f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}{' with times' if times else ''}"
+        if not one.names:
+            count, second = "Not found", one.reason
         # The text is not painted. It is for screen readers.
-        item = QListWidgetItem(f"{count} from {one.site}: {one.about}" if one.site else f"{count}: {one.about}")
+        item = QListWidgetItem(f"{count} from {one.site}: {second}" if one.site else f"{count}: {one.about}")
         item.setData(PARTS, (first, second, count, fits))
         self.addItem(item)
 

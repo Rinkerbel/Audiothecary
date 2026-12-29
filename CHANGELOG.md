@@ -30,10 +30,12 @@
   if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
   below that, either in the browser or with your own key.
   ([`936024f`](https://github.com/Rinkerbel/Audiothecary/commit/936024f))
-- There are more chatbots to ask in the browser for the titles of the chapters. Duck.ai, Lumo, Brave and Bing are new and work
-  without signing in, just like Gemini, ChatGPT and Google. Those that need you to sign in are at the bottom of the list, with
-  DeepSeek, Grok and Mistral as new ones. Most of them now open with the question filled in, not only Google.
+- There are more chatbots to ask in the browser for the titles of the chapters: Lumo, Duck.ai, Brave and Bing are new, next to
+  Gemini, ChatGPT and Google. All of them work without signing in, and all but Gemini open with the question filled in. Claude and
+  Perplexity are gone, because they only answer if you are signed in.
   ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
+- The list of what was found says which chatbot an answer is from. If a chatbot did not find the chapters, that is in the list
+  too, with the reason. The question now also asks for the numbers of the chapters.
 
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.

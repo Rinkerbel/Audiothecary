@@ -25,7 +25,6 @@ from converter.window.sites_button import SitesButton
 from converter.window.widgets import OkCancel, OneLine, Splitter, wrap
 from converter.window.work import Message, Work
 
-PASTED = "Pasted answer"
 
 
 class _Sites:
@@ -53,6 +52,7 @@ class NamesOnline(QDialog):
         self.count, self.region = len(chapters), region
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
+        self.asked = None       # the chatbot that was opened last
         self.waiting, self.said, self.picked = [], {}, None     # sites, what each one had, and the list that the user wants
         self.kept_match = None, None
         self.lists, self.number, self.stopped = [], 0, threading.Event()
@@ -226,8 +226,6 @@ class NamesOnline(QDialog):
                      f"This opens {place.name} with the question. Copy" if place.sends else
                      f"This opens {place.name} with the question filled in. Send it, copy")
             usual += " the list that you get, and then press Paste the answer."
-            if place.account:
-                usual += f" You have to be signed in to {place.name}."
         text = html.escape(self.told.get(way) or usual)
         if way == "key":
             text += f' <a href="{html.escape(self.searcher.page)}">See models</a>'
@@ -281,7 +279,8 @@ class NamesOnline(QDialog):
             else:
                 journal.say(f"{name} gave {len(answer.names)} titles, with {len(answer.sources)} sources")
                 self._add(answer)
-                self._tell("key", "Compare these titles with a source before you use them, because a model can be wrong.")
+                self._tell("key", "Compare these titles with a source before you use them, because a model can be wrong."
+                           if answer.names else answer.reason)
             self._can_ask()
         self._tell("key", f"{name} searches the web. This can take a minute.")
         self.work.start(lambda stopped, _: ask_names.ask(one, key, model, title, author, stopped), then)
@@ -291,6 +290,7 @@ class NamesOnline(QDialog):
         title, author = self._typed()
         place = self.place.currentData()
         address, asked = ask_names.browser_address(place, title, author)
+        self.asked = place
         _save("names_place", place.name if place != ask_names.PLACES[0] else "")
         QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
         QDesktopServices.openUrl(QUrl(address))
@@ -301,26 +301,33 @@ class NamesOnline(QDialog):
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
         asked = ask_names.question(*self._typed()).split()     # by word, because a page can change the empty lines
-        names = [] if text.split()[:len(asked)] == asked else ask_names.names_in_text(text)
-        if not names:
-            self._tell("browser", "This answer says that the chapters were not found." if ask_names.says_nothing(text) else
-                                "There is no list of titles on the clipboard. Copy it in the browser first.")
+        # The page does not say where it is from, so that is the one that was asked last.
+        answer = None if text.split()[:len(asked)] == asked else ask_names.from_browser(
+            self.asked or self.place.currentData(), text)
+        if not answer:
+            self._tell("browser", "There is no list of titles on the clipboard. Copy it in the browser first.")
             return
-        self._add(ask_names.Answer(PASTED, names))
-        self._tell("browser", "Look at these titles before you use them."
-                            if self.count else "")
+        self._add(answer)
+        self._tell("browser", f"{answer.site} did not find the chapters." if not answer.names else
+                              "Look at these titles before you use them." if self.count else "")
 
     def _add(self, answer):
-        """Put an answer on top of the list and show it."""
-        self.picked = answer
-        self._fill([answer, *self.lists])
+        """Put an answer on top of the list and show it. One without titles does not take the place of a list that has them."""
+        if answer.names or not (self.picked and self.picked.names):
+            self.picked = answer
+        # Only the last time that a chatbot found nothing says something.
+        self._fill([answer, *(one for one in self.lists if one.names or one.site != answer.site)])
 
     @staticmethod
     def _origin(one):
         """Where the names of a model come from, with links."""
         def links(pairs):
             return ", ".join(f'<a href="{html.escape(address)}">{html.escape(text)}</a>' for text, address in pairs)
-        if not isinstance(one, ask_names.Answer) or one.about == PASTED:
+        if not isinstance(one, ask_names.Answer):
+            return ""
+        if not one.names:
+            return html.escape(one.reason or f"{one.site} did not say why.")
+        if one.pasted:
             return ""
         said = f"Sources: {links(one.sources)}" if one.sources else (
             "<b>It named no source, so these titles may be made up.</b>")
@@ -405,7 +412,7 @@ class NamesOnline(QDialog):
         self.editions.blockSignals(True)
         self.editions.clear()
         for one in lists:
-            fits = ("It has as many chapters as your book" if len(one.names) == self.count else
+            fits = ("It has as many chapters as your book" if one.names and len(one.names) == self.count else
                     "Its times fit your book" if self.with_times(one) else "")
             self.editions.add(one, fits, bool(self.with_times(one)))
         self.editions.setCurrentRow(row if lists else -1)
@@ -423,7 +430,7 @@ class NamesOnline(QDialog):
         self.origin.setVisible(bool(self.origin.text()))
         self.listen.setVisible(bool(one and self.can_listen and not self.with_times(one) and self.matched(one).left
                                     and len(self.to_hear(one)) >= listening.FEWEST))
-        self.box.button(OkCancel.Ok).setEnabled(bool(one))
+        self.box.button(OkCancel.Ok).setEnabled(bool(one and one.names))
 
     def matched(self, one):
         """The title_match.Matched of a list. Kept, because the window needs it several times and it takes a moment for a very long book."""
@@ -455,6 +462,8 @@ class NamesOnline(QDialog):
 
     def _summary(self, one):
         """What OK does, always counted in the same way."""
+        if not one.names:
+            return ""
         rows = [(before, title, row > self.count) for row, _, before, title in self._lines(one) if row]
         early = 0 if self.with_times(one) or not self.now else len(self.matched(one).early)
         new = sum(added for *_, added in rows)
@@ -476,8 +485,6 @@ class NamesOnline(QDialog):
     def called(self, one):
         """What the listening window calls this list."""
         count = len(self.to_hear(one))
-        if one.about == PASTED:
-            return f"{count} titles that you pasted"
         return f"{count} titles from {one.site or one.about.partition(', ')[0]}"
 
     def _find_by_listening(self):

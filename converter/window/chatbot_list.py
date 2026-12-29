@@ -1,4 +1,4 @@
-"""The list of chatbots to ask in the browser, with those that need an account at the bottom."""
+"""The list of chatbots to ask in the browser, with a note at those that need more work."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
@@ -12,11 +12,6 @@ SPACE = 12
 
 class _Notes(WholeRows):
     """Writes the note of a line in grey at the right."""
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        # A heading is not enabled, and the colour for that is hard to read.
-        option.palette.setColor(QPalette.Disabled, QPalette.Text, option.palette.color(QPalette.PlaceholderText))
 
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
@@ -39,25 +34,14 @@ class _Notes(WholeRows):
 class ChatbotList(QComboBox):
     def __init__(self, places):
         super().__init__()
-        for heading, account in (("Without signing in", False), ("Sign-in needed", True)):
-            self.addItem(heading)
-            item = self.model().item(self.count() - 1)
-            item.setFlags(Qt.NoItemFlags)
-            font = item.font()
-            font.setBold(True)
-            item.setFont(font)
-            for place in places:
-                if place.account == account:
-                    self.addItem(place.name, place)
-                    self.setItemData(self.count() - 1, "" if place.asked else "paste the question", NOTE)
+        for row, place in enumerate(places):
+            self.addItem(place.name, place)
+            self.setItemData(row, "" if place.asked else "paste the question", NOTE)
         self.setItemDelegate(_Notes(self))
-        self.setMaxVisibleItems(self.count())
-        self.choose("")
 
     def choose(self, name):
-        """The one with this name, or else the first one, because a heading cannot be chosen."""
-        row = self.findText(name, Qt.MatchExactly) if name else -1
-        self.setCurrentIndex(row if row >= 0 and self.itemData(row) else 1)
+        """The one with this name, or else the first one."""
+        self.setCurrentIndex(max(self.findText(name, Qt.MatchExactly), 0))
 
     def showPopup(self):
         view = self.view()

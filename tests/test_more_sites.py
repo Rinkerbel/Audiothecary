@@ -767,7 +767,7 @@ def test_what_each_chapter_gets(window):
     assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters with times", "Its times fit your book")
     assert empty.origin.text() == "2 new chapters"
     assert [empty.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "0:16:40.000"]
-    empty._add(Answer("Pasted answer", ["One", "Two"]))
+    empty._add(Answer("Pasted answer", ["One", "Two"], unknown=True))
     assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", "")
     assert [empty.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "\u2014"]
     assert empty.origin.text() == "1 new chapter, 1 title without a time"
@@ -778,7 +778,7 @@ def test_what_each_chapter_gets(window):
     empty.editions.doItemsLayout()
     assert empty.editions.tips.text(empty.editions.model().index(1, 0)).startswith("Paper, Timed")
     empty.reject()
-    dialog._add(Answer("Pasted answer", ["One", "Two"]))
+    dialog._add(Answer("Pasted answer", ["One", "Two"], unknown=True))
     assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", "It has as many chapters as your book")
     dialog.reject()
 
