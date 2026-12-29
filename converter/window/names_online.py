@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
+from converter.audio.engine import chapter_problem
 from converter.books import settings
 from converter.online import ask_names, lookup
 from converter.window.listen_dialog import _save, _saved
@@ -36,10 +37,11 @@ class _Sites:
 class NamesOnline(QDialog):
     """chosen() is the lookup.NameList that was picked. Only the sites are asked without a click."""
 
-    def __init__(self, book, sources, parent=None, region=""):
+    def __init__(self, book, sources, parent=None, region="", count=None):
+        """count is how many chapters there are now, if the user changed those of the book."""
         super().__init__(parent)
         self.setWindowTitle("Look online for chapter titles")
-        self.count, self.region = len(book.chapters), region
+        self.count, self.region = len(book.chapters) if count is None else count, region
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
         self.waiting, self.said, self.picked = [], {}, None     # sites, what each one had, and the list that the user wants
@@ -228,7 +230,8 @@ class NamesOnline(QDialog):
             self.status.setText("There is no list of titles on the clipboard. Copy it in the browser first.")
             return
         self._add(ask_names.Answer("Pasted answer", names))
-        self.status.setText("Look at these titles before you use them. Lines that are not a chapter can be removed after OK.")
+        self.status.setText("Look at these titles before you use them. Lines that are not a chapter can be removed after OK."
+                            if self.count else "")
 
     def _add(self, answer):
         """Put an answer on top of the list and show it."""
@@ -319,7 +322,8 @@ class NamesOnline(QDialog):
         said = [f"Searching {', '.join(self.waiting)}…"] if self.waiting else [text] if text else []
         said += [one if one.endswith(".") else one + "." for one in self.said.values()]
         if not self.waiting and not text:
-            said.append(f"Your book has {self.count or 'no'} chapters. Titles are filled in from the first chapter on."
+            said.append(f"Your book has {self.count or 'no'} chapter{'' if self.count == 1 else 's'}."
+                        + (" Titles are filled in from the first chapter on." if self.count else "")
                         if any(one.site for one in self.lists) else "A model that searches the web may find the titles.")
         self.about_sites.setText(" ".join(said))
 
@@ -342,9 +346,30 @@ class NamesOnline(QDialog):
     def _show(self, row):
         one = self.lists[row] if 0 <= row < len(self.lists) else None
         self.names.setPlainText("\n".join(one.names) if one else "")
-        self.origin.setText(self._origin(one) if one else "")
+        self.origin.setText("<br>".join(filter(None, [self._left_out(one), self._origin(one)])) if one else "")
         self.origin.setVisible(bool(self.origin.text()))
-        self.box.button(OkCancel.Ok).setEnabled(bool(one))
+        self.box.button(OkCancel.Ok).setEnabled(bool(one and (self.count or self.with_times(one))))
+
+    def with_times(self, one):
+        """The chapters of a list that brings its own times, or nothing if only its titles can be used. A single chapter is
+        the whole book, so nothing is lost if others take its place. More of them may have been put right by the user."""
+        if self.count > 1 or len(one.names) < 2 or len(one.starts) != len(one.names):
+            return []
+        chapters = list(zip([0, *one.starts[1:]], one.names))
+        return [] if chapter_problem(chapters, self.book.duration) else chapters
+
+    def _left_out(self, one):
+        """What OK does not take over from a list, and why."""
+        titles = len(one.names)
+        if self.with_times(one):
+            return ""
+        if not self.count:
+            return ("These titles cannot be used yet: they have no times that fit your book, and it has no chapters that "
+                    "could get them.")
+        if titles > self.count:
+            return (f"{titles} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Only titles are filled in, so "
+                    "no chapters are added.")
+        return ""
 
     def chosen(self):
         return self.lists[self.editions.currentRow()]

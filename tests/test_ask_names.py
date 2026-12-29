@@ -131,7 +131,7 @@ def test_the_window(window, services, monkeypatch):  # noqa: F811
 def test_in_the_browser(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window)
+    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, count=2)
     dialog.browser.click()
     assert opened[0].startswith("https://www.google.com/search?udm=50&q=") and "%26" in opened[0]
     dialog.place.setCurrentText("ChatGPT")
