@@ -96,7 +96,7 @@ class Live(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.tiles, self.bar, self.gauge = Tiles(3), ScanBar(), Gauge(self)
+        self.tiles, self.bar, self.gauge = Tiles(3, steady=True), ScanBar(), Gauge(self)
         self.text = QPlainTextEdit(readOnly=True, maximumBlockCount=MOST)
         self.text.setAccessibleName("What the model hears")
         self.text.setPlaceholderText("What the model hears appears here.")
@@ -188,8 +188,8 @@ class Live(QWidget):
             self.bar.plan(marks)
 
     def begins_chapter(self, book, mark, text):
-        """Whether a piece begins like a chapter. For the thread that listens, because comparing it with a list of names takes
-        too long for the window."""
+        """Whether a piece begins like a chapter. text has the silences in it, if they are known. For the thread that listens,
+        because comparing it with a list of names takes too long for the window."""
         if book not in self.so_far:
             self.so_far[book] = self.so_far_of()
         return self.so_far[book].add(mark, text)
@@ -251,8 +251,8 @@ class Live(QWidget):
         missing = sum(len(which) for *_, which in self.missing)
         lengths = [two - one for one, two in self.bar.sure]
         return Fact("search", "Chapters", str(len(self.chapters)), "so far",
-                    f"{missing:,} between them not heard yet" if missing else
-                    f"Mostly about {durations.length(median(lengths), 60)} long" if len(lengths) > 1 else "None is missing between them"
+                    f"{missing:,} not heard yet" if missing else
+                    f"Mostly about {durations.length(median(lengths), 60)} long" if len(lengths) > 1 else "None is missing so far"
                     if len(self.chapters) > 1 else "They appear below")
 
     def _cost_fact(self):

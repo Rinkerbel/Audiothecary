@@ -406,7 +406,7 @@ class ListenToBooks(ListenDialog):
             tools = self.tools.until(stopped)
             for row, book in to_do:
                 self.row, task.tell_asked = row, self._planner(stopped, row)
-                task.tell_heard, task.tell_known = self._hearer(stopped, row), self._hearer(stopped, row, True)
+                task.tell_heard, task.tell_known = self._hearer(task, stopped, row), self._hearer(task, stopped, row, True)
                 try:
                     answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, self._teller(stopped, row),
                                          check=book.chapters if checks and _has_chapters(book) else (),

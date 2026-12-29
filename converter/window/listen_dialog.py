@@ -232,6 +232,7 @@ class _Task:
         self.others = ()            # the names of the engines whose pieces it uses for this book
         self.locked = listening.Locked()        # of this book
         self.began = None           # the book whose search is not finished yet
+        self.found = ()             # the pauses of this book, as soon as they are known
         self.pace_names = {None: pace_name}     # and that of the better model
         self.forecast = speed.Forecast()        # which this tells what happens. The window gives a better one
         self.without_card = False   # whether a graphics card was chosen and did not do it
@@ -293,7 +294,7 @@ class _Task:
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
         (start, name), it only looks whether those are right."""
         kept_heard.load(book, memory)
-        self.others, self.began, self.locked = (), None, listening.Locked() if check else locked
+        self.others, self.began, self.found, self.locked = (), None, (), listening.Locked() if check else locked
         for start, name in self.locked.chapters:        # so that the window has them too
             self.tell_known(listening.Spot(start, start), name + ".")
         self.forecast.next(book)
@@ -317,6 +318,7 @@ class _Task:
             kept_pauses.save(book, found)
             # As they are the next time, because a piece is only known again by its exact times.
             found = kept_pauses.load(book) or found
+        self.found = found
 
         try:
             language = self._worked_out(book, engine, found, memory, tools, tell, check)
@@ -1024,7 +1026,8 @@ class ListenDialog(QDialog):
         return speed.Speed(2 if self.card else 1, guess), speed.Speed(5 if self.card else 3, 2.5 * guess), False
 
     STOPPED = "Stopped."
-    ROOM = QSize(840, 700)      # while it listens, so that the window does not grow along with what it shows
+    # While it listens, so that the window does not grow along with what it shows. That wide, the texts below the numbers fit.
+    ROOM = QSize(900, 700)
 
     def _length(self):
         return self.book.duration
@@ -1490,7 +1493,7 @@ class ListenDialog(QDialog):
 
         def job(stopped, _):
             tell, tools = self._teller(stopped), self.tools.until(stopped)
-            task.tell_heard, task.tell_known = self._hearer(stopped), self._hearer(stopped, before=True)
+            task.tell_heard, task.tell_known = self._hearer(task, stopped), self._hearer(task, stopped, before=True)
             task.tell_asked = self._planner(stopped)
             try:
                 return task.listen(book, known, memory, tools, tell, names, check, openings, self._locked_of(book))
@@ -1615,10 +1618,12 @@ class ListenDialog(QDialog):
                 self.stage.emit(text, share, row)
         return tell
 
-    def _hearer(self, stopped, row=0, before=False):
+    def _hearer(self, task, stopped, row=0, before=False):
         def heard(spot, text):
             if not stopped.is_set():
-                self.one_heard.emit(row, spot.mark, text, spot.length, self.live.begins_chapter(row, spot.mark, text), before)
+                # The silence after a title is often all that tells where it ends.
+                begins = self.live.begins_chapter(row, spot.mark, listening.with_silences(spot, text, task.found))
+                self.one_heard.emit(row, spot.mark, text, spot.length, begins, before)
         return heard
 
     def _planner(self, stopped, row=0):

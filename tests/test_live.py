@@ -3,12 +3,14 @@
 import re
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import listening, room, speech
+from converter.audio.pauses import Pause
 from converter.window import live, progress
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
@@ -165,6 +167,42 @@ def test_it_counts_the_chapters_like_the_search():
     assert so_far.found() == ([(0, "The Hill"), (200, "The Boy"), (300, "The Mill")], [])
 
 
+def test_the_list_knows_a_title_that_only_a_silence_ends(listener, monkeypatch):  # noqa: F811
+    """As at the end of the search. The model wrote the title and the story as one sentence."""
+    text, go_on = "chapter one the rabbit sends in a little bill it was the white rabbit", threading.Event()
+    words = [(at, at + 0.2, word) for at, word in zip((0.5, 0.8, 1.2, 1.5, 1.8, 2.1, 2.4, 2.7, 3, 6, 6.3, 6.6, 6.9, 7.2), text.split())]
+
+    def hear(self, book, spots, tools, progress):
+        for spot in spots:
+            self.tell_heard(spot, speech.Heard.of(text, words) if not spot.mark else "Then he")
+        go_on.wait(20)
+        return ["Then he"] * len(spots)
+    monkeypatch.setattr(speech.Cloud, "hear", hear)
+    monkeypatch.setattr("converter.window.listen_dialog.kept_pauses.load", lambda book: [Pause(3.3, 5.9), Pause(20, 22)])
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.start()
+    wait(lambda: listener.live.places)
+    listener.live._show()
+    assert listed(listener.live) == ["0:00:00 Chapter 1: The Rabbit Sends in a Little Bill"]
+    go_on.set()
+    wait(lambda: not listener.work.busy)
+
+
+def test_a_longer_text_does_not_move_what_is_below(window):  # noqa: F811
+    shown = Live()
+    shown.show()
+    tiles, places = shown.tiles, set()
+    for facts in ("They appear below", "12,345 between the others that are not heard yet"), ("Short", "Short"):
+        for detail in facts:
+            shown.tiles.show_facts([replace(fact, detail=detail) for fact in shown.facts()] * 3)
+            shown.resize(560, 500)
+            QApplication.processEvents()
+            places.add(shown.bar.y())
+    assert len(places) == 1 and tiles.tiles[0].detail.text() == "Short"
+    shown.end()
+
+
 def test_the_window_shows_it_while_it_listens(listener, monkeypatch):  # noqa: F811
     go_on = threading.Event()
 
@@ -233,7 +271,7 @@ def test_the_chapters_have_a_list_of_their_own(window):  # noqa: F811
     hear(shown, (100, "Chapter 1. The Hill. He went"), (300, "chapter 2. the boy. He went"), (900, "Chapter 5. The Mill. He went"), (350, "He went"))
     assert listed(shown) == ["0:01:40 Chapter 1: The Hill", "0:05:00 Chapter 2: The Boy", "Chapters 3 and 4 not heard yet",
                              "0:15:00 Chapter 5: The Mill"]
-    assert "2 between them" in named(shown, "Chapters").detail
+    assert "2 not heard yet" == named(shown, "Chapters").detail
     assert shown.bar.sure == [(100, 300)] and [start for start, _ in shown.bar.chapters] == [100, 300, 900]
     hear(shown, (500, "Chapter 3. The Sea. He went"), (700, "Chapter 4. The End of It. He went"))
     assert len(listed(shown)) == 5 and shown.bar.sure == [(100, 300), (300, 500), (500, 700), (700, 900)]

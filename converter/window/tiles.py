@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePol
 
 from converter.window.look import accent, faint, icon, tone, working
 from converter.window.theme import follow
-from converter.window.widgets import wrap
+from converter.window.widgets import OneLine, wrap
 
 FULL, SOFT, GREY, ODD = range(4)        # how a part of a bar is coloured
 
@@ -58,13 +58,13 @@ class Bar(QWidget):
 
 
 class _Tile(QFrame):
-    def __init__(self, parent):
+    def __init__(self, parent, steady):
         super().__init__(parent)        # without that, it would be a window of its own for a moment
         self.fact = None
         self.setObjectName("tile")
         self.setStyleSheet("#tile { background: palette(base); border: 1px solid palette(midlight); border-radius: 6px; }")
         self.picture, self.name, self.value, self.more = QLabel(), QLabel(), QLabel(), QLabel()
-        self.detail, self.bar = QLabel(wordWrap=True), Bar()
+        self.detail, self.bar = OneLine() if steady else QLabel(wordWrap=True), Bar()
         self.link = QLabel(openExternalLinks=True, textInteractionFlags=Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
         self.link.linkActivated.connect(lambda _: callable(self.fact.link[1]) and self.fact.link[1]())
         font = self.font()
@@ -123,10 +123,13 @@ class _Tile(QFrame):
 
 
 class Tiles(QWidget):
-    """Two beside each other, or more. The last one gets all of the width that is left, and less than a row share it evenly."""
+    """Two beside each other, or more. The last one gets all of the width that is left, and less than a row share it evenly.
+    steady is for numbers that change all the time: a longer text is shortened then, because a second line would move all that
+    is below."""
 
-    def __init__(self, columns=2):
+    def __init__(self, columns=2, steady=False):
         super().__init__()
+        self.steady = steady
         self.tiles, self.count, self.columns = [], 0, columns
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -178,7 +181,7 @@ class Tiles(QWidget):
 
     def show_facts(self, facts):
         while len(self.tiles) < len(facts):
-            self.tiles.append(_Tile(self))
+            self.tiles.append(_Tile(self, self.steady))
         if len(facts) != self.count:
             self.count = len(facts)
             for column in range(self.columns):      # an empty one would still take its share of the width
