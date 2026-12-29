@@ -134,7 +134,6 @@ class NameList:
     names: list
     starts: list = field(default_factory=list)      # in seconds, if it is an audiobook that has them
     site: str = ""              # only of the app itself: where it is from
-    other_times: bool = False   # the same: whether it has times, but of another recording
 
 
 class Source:
@@ -935,7 +934,7 @@ def recording_names(source, title, author, book, region="", stopped=None):
         # Times are only of use for the same recording, and then without the intro that the file may not have.
         timed = _with_times(theirs, book, True, source.name)
         starts = timed.starts if timed and not timed.exact_starts else []
-        good.append(NameList(one_line(about)[:300], names, starts, source.name, bool(theirs.starts) and not starts))
+        good.append(NameList(one_line(about)[:300], names, starts, source.name))
     return good
 
 

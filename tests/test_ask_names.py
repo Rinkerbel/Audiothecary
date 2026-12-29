@@ -171,7 +171,7 @@ def test_the_list_of_chatbots(window, monkeypatch):  # noqa: F811
 def test_in_the_browser(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, now=["1", "2"])
+    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, chapters=[(0, "1"), (500, "2")])
     dialog.browser.click()
     assert opened[0].startswith("https://duck.ai/chat?q=") and "%26" in opened[0] and "Send" in dialog.status.text()
     dialog.place.choose("Gemini")
@@ -187,5 +187,5 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     assert not dialog.lists and "were not found" in dialog.status.text()
     QGuiApplication.clipboard().setText("1. Prologue\n2. The Lamp")
     dialog.paste.click()
-    assert dialog.chosen().names == ["Prologue", "The Lamp"] and not dialog.origin.isVisibleTo(dialog)
+    assert dialog.chosen().names == ["Prologue", "The Lamp"] and "made up" not in dialog.origin.text()
     dialog.reject()

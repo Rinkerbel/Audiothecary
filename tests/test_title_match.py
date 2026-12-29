@@ -85,11 +85,12 @@ def test_a_long_book():
 
 def test_in_the_window(window):
     """The table shows what each chapter gets, and the user can have it filled in from the first chapter instead."""
-    dialog = NamesOnline(make_book(title="The Lamp"), [], window, now=OWN)
+    dialog = NamesOnline(make_book(title="The Lamp"), [], window, chapters=[(60 * row, name) for row, name in enumerate(OWN)])
     dialog._add(Answer("Pasted answer", ["Map", *LIST]))
     assert dialog.names.titles() == [*START, "Map", *LIST, *END]
     assert [dialog.names.item(row, 0).text() for row in range(4)] == ["1", "2", "", "3"]
-    assert "3 chapters are not in this list" in dialog.origin.text() and "1 title has no chapter" in dialog.origin.text()
+    assert [dialog.names.item(row, 1).text() for row in range(4)] == ["0:00:00.000", "0:01:00.000", "\u2014", "0:02:00.000"]
+    assert "stay the same" in dialog.origin.text() and "1 title without a time" in dialog.origin.text()
     dialog._follow_link("#in-order")
     assert dialog.names.titles() == ["Map", *LIST, *OWN[8:]] and "Match them" in dialog.origin.text()
     dialog._follow_link("#in-order")

@@ -44,13 +44,14 @@ class _Sites:
 class NamesOnline(QDialog):
     """chosen() is the lookup.NameList that was picked. Only the sites are asked without a click."""
 
-    def __init__(self, book, sources, parent=None, region="", now=None, can_listen=False):
-        """now has the titles of the chapters, if the user changed those of the book. If it closes with listens, the user wants
+    def __init__(self, book, sources, parent=None, region="", chapters=None, can_listen=False):
+        """chapters are those of the book, if the user changed them. If it closes with listens, the user wants
         to find the titles of chosen() by listening."""
         super().__init__(parent)
         self.setWindowTitle("Look online for chapter titles")
-        now = [name for _, name in book.chapters] if now is None else now
-        self.now, self.count, self.region = now, len(now), region
+        chapters = book.chapters if chapters is None else chapters
+        self.starts, self.now = [start for start, _ in chapters], [name for _, name in chapters]
+        self.count, self.region = len(chapters), region
         self.in_order = False       # whether the list is filled in from the first chapter on, because the user wants that
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
@@ -84,7 +85,7 @@ class NamesOnline(QDialog):
         top = QVBoxLayout(spacing=3)
         top.addLayout(search)
         top.addWidget(self.progress)
-        self.editions, self.names = FoundLists(), TitlesTable(now)
+        self.editions, self.names = FoundLists(), TitlesTable(self.now)
         self.can_listen, self.listens = can_listen, False
         self.listen = QPushButton("Find these by listening…")
         self.listen.setToolTip(wrap("Each title that the reader says gets a chapter there"))
@@ -420,8 +421,8 @@ class NamesOnline(QDialog):
 
     def _show(self, row):
         one = self.lists[row] if 0 <= row < len(self.lists) else None
-        self.names.show_titles(self._lines(one), [start for start, _ in self.with_times(one)] if one else [])
-        self.origin.setText("<br>".join(filter(None, [self._left_out(one), self._origin(one)])) if one else "")
+        self.names.show_titles(self._lines(one), bool(one and self.with_times(one)))
+        self.origin.setText("<br>".join(filter(None, [self._summary(one), self._origin(one)])) if one else "")
         self.origin.setVisible(bool(self.origin.text()))
         self.listen.setVisible(bool(one and self.can_listen and not self.with_times(one) and self.matched(one).left
                                     and len(self.to_hear(one)) >= listening.FEWEST))
@@ -440,15 +441,16 @@ class NamesOnline(QDialog):
     def _lines(self, one):
         """What the table shows of a list."""
         if not one:
-            return [(row, name, "") for row, name in enumerate(self.now, 1)]
+            return [(row, start, name, "") for row, (start, name) in enumerate(zip(self.starts, self.now), 1)]
         if chapters := self.with_times(one):        # it can have an opening that is not in the list
             now = [*self.now, *[""] * len(chapters)]
-            return [(row, before, name) for row, (before, (_, name)) in enumerate(zip(now, chapters), 1)]
+            return [(row, start, before, name) for row, (before, (start, name)) in enumerate(zip(now, chapters), 1)]
         if not self.now:            # the first one becomes a chapter
-            return [("" if row else 1, "", name) for row, name in enumerate(one.names)]
+            return [("" if row else 1, None if row else 0, "", name) for row, name in enumerate(one.names)]
         matched = self.matched(one)
         titles = matched.titles
-        return [("", "", one.names[place]) if row is None else (row + 1, self.now[row], titles[row]) for row, place in matched.lines]
+        return [("", None, "", one.names[place]) if row is None else (row + 1, self.starts[row], self.now[row], titles[row])
+                for row, place in matched.lines]
 
     def _follow_link(self, address):
         if address == IN_ORDER:
@@ -469,26 +471,22 @@ class NamesOnline(QDialog):
         chapters = from_the_start(list(zip(one.starts, one.names)))
         return [] if chapter_problem(chapters, self.book.duration) else chapters
 
-    def _left_out(self, one):
-        """What OK does with a list if that is not just one title for each chapter, and why."""
-        if self.with_times(one):
-            return ""
-        if not self.count:
-            why = "the times of this list do not fit it" if one.starts or one.other_times else "this list has no times"
-            return f"<b>Your book has no chapters.</b><br>Only the first title gets a time, because {why}."
-        matched = self.matched(one)
-        said, stay, early = [], self.count - len(matched.places), len(matched.early)
-        waiting = len(matched.left) - early
-        if stay and matched.recognised:
-            said.append("1 chapter is not in this list and keeps its title." if stay == 1 else
-                        f"{stay} chapters are not in this list and keep their titles.")
-        if waiting:
-            said.append("1 title has no chapter and is added without a time." if waiting == 1 else
-                        f"{waiting} titles have no chapter and are added without a time.")
+    def _summary(self, one):
+        """What OK does, always counted in the same way."""
+        rows = [(before, title, row > self.count) for row, _, before, title in self._lines(one) if row]
+        early = 0 if self.with_times(one) or not self.now else len(self.matched(one).early)
+        new = sum(added for *_, added in rows)
+        same = sum(before == title for before, title, added in rows if not added)
+        counts = ((new, "new chapter", "new chapters"), (len(rows) - new - same, "title changes", "titles change"),
+                  (same, "stays the same", "stay the same"),
+                  (len(self._lines(one)) - len(rows) - early, "title without a time", "titles without a time"))
+        said = [", ".join(f"{count} {one_of if count == 1 else several}" for count, one_of, several in counts if count)]
         if early:
             said.append(f"{early} title{' is' if early == 1 else 's are'} not used, because nothing can come before your first chapter.")
+        if self.with_times(one) or not self.now:
+            return said[0]
         if self._timed(one):
-            said.append("Only the titles are used. Your chapters keep their times.")
+            said.append("Your chapters keep their own times.")
         # Only if it makes a difference.
         if self._best_match(one).places != title_match.from_the_first(one.names, self.now).places:
             said.append(f'<a href="{IN_ORDER}">' + ("Match them to your chapters" if self.in_order else

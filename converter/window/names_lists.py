@@ -15,7 +15,8 @@ from converter.window.widgets import CutTips, WholeRows, line_up, wrap
 
 PARTS = Qt.UserRole + 1     # (where it is from, which edition, how many chapters, why it fits the book or nothing)
 SIDE, ICON = 10, 14
-NOW, NEW, START = 1, 2, 3    # the columns of the titles
+START, NOW, NEW = 1, 2, 3    # the columns of the titles
+NO_TIME = "\u2014"
 
 
 class _TwoLines(WholeRows):
@@ -98,7 +99,7 @@ class TitlesTable(QTableWidget):
     def __init__(self, now):
         super().__init__(0, 4)
         self.setAccessibleName("Titles")
-        self.setHorizontalHeaderLabels(["", "Now", "New title", "Start"])
+        self.setHorizontalHeaderLabels(["", "Start", "Now", "New title"])
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 8)
         self.setShowGrid(False)
@@ -116,18 +117,16 @@ class TitlesTable(QTableWidget):
         header.setSectionResizeMode(NOW, QHeaderView.Interactive)
         header.setSectionResizeMode(NEW, QHeaderView.Stretch)
         header.setSectionResizeMode(START, QHeaderView.ResizeToContents)
-        header.moveSection(START, NOW)      # before the titles, as in the chapter editor
         widest = max(map(self.fontMetrics().horizontalAdvance, [*now, "Chapter 100"]))
         self.setColumnWidth(NOW, min(widest + 14, 180))
-        self.setColumnHidden(NOW, not now)
         CutTips(self)
-        self.lines, self.starts = [], []
+        self.lines, self.timed = [], False
         follow(self, self._fill)
 
-    def show_titles(self, lines, starts=()):
-        """lines has (number of the chapter, or empty for a title that no chapter gets, title now, title that it gets), and
-        starts when each of them starts, if the book gets those times too."""
-        self.lines, self.starts = lines, starts
+    def show_titles(self, lines, timed=False):
+        """lines has (number of the chapter, or empty for a title that no chapter gets, start or None, title now, title that it
+        gets). timed is whether the starts are from the list too."""
+        self.lines, self.timed = lines, timed
         self._fill()
         self.scrollToTop()
 
@@ -137,13 +136,13 @@ class TitlesTable(QTableWidget):
     def _fill(self):
         weak = look.faint(self.palette(), 0.68)
         self.setRowCount(len(self.lines))
-        self.setColumnHidden(START, not self.starts)
-        for row, (number, before, title) in enumerate(self.lines):
-            for column, text in enumerate((str(number), before, title, exact(self.starts[row]) if self.starts else "")):
+        for row, (number, start, before, title) in enumerate(self.lines):
+            for column, text in enumerate((str(number), NO_TIME if start is None else exact(start), before, title)):
                 item = QTableWidgetItem(text)
                 item.setToolTip(wrap(text))
                 if column in (0, START):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if column < NEW or column == NEW and (not number or title == before):      # what changes stands out
+                changes = {START: self.timed, NEW: number and title != before}      # and that stands out
+                if not changes.get(column):
                     item.setForeground(weak)
                 self.setItem(row, column, item)
