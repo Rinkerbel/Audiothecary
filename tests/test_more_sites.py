@@ -754,20 +754,26 @@ def test_what_each_chapter_gets(window):
     assert dialog.names.titles() == ["One", "2"]                    # the second one keeps its own
     assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
     dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # the times are shown, but not used
-    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters with times", True)
+    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters with times", "It has as many chapters as your book")
     assert "times are not used" in dialog.origin.text() and not dialog.with_times(dialog.lists[0])
     assert dialog.names.isColumnHidden(3)
     empty = NamesOnline(book(), [], window, now=[])
     empty._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))
-    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters with times", True) and not empty.origin.text()
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters with times", "Its times fit your book") and not empty.origin.text()
     assert not empty.names.isColumnHidden(3)
     assert [empty.names.item(row, 3).text() for row in range(2)] == ["0:00:00.000", "0:16:40.000"]
     empty._add(Answer("Pasted answer", ["One", "Two"]))
-    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", False)
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", "")
     assert empty.names.isColumnHidden(3)
+    empty.editions.resize(500, 200)
+    tip = [empty.editions.tips.text(empty.editions.model().index(row, 0)) for row in range(2)]
+    assert tip == ["", "Its times fit your book"]               # not what can be read already
+    empty.editions.resize(150, 200)
+    empty.editions.doItemsLayout()
+    assert empty.editions.tips.text(empty.editions.model().index(1, 0)).startswith("Paper, Timed")
     empty.reject()
     dialog._add(Answer("Pasted answer", ["One", "Two"]))
-    assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", True)
+    assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", "It has as many chapters as your book")
     dialog.reject()
 
 

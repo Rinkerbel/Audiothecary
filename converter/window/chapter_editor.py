@@ -34,7 +34,7 @@ from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
 from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, arrange
 from converter.window.verified import VerifiedAll, VerifiedTicks
-from converter.window.widgets import Handle, OkCancel, OneLine, WholeRows, line_up, warning_icon, wrap
+from converter.window.widgets import CutTips, Handle, OkCancel, OneLine, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
 START, LENGTH, NAME, LOCK, DIFFERENCE = range(5)
@@ -227,6 +227,7 @@ class ChapterEditor(QWidget):
         self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Verified: tick a chapter whose start and title are right. "
                                                          f"{FIT} and Find by listening then leave it as it is."))
         line_up(self.table, START, LENGTH)
+        CutTips(self.table)
         self.table.horizontalHeader().moveSection(DIFFERENCE, LOCK)
         for column, width in ((START, 125), (LENGTH, 70), (LOCK, 34), (DIFFERENCE, 150)):
             self.table.setColumnWidth(column, width)
@@ -248,7 +249,7 @@ class ChapterEditor(QWidget):
         self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
         where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
         self.online_button = self._button("Find titles online…", self.look_for_names,
-                                          f"Looks for the chapter titles of the book, with {where}, or in the browser")
+                                          f"With {where}, or a chatbot in your browser. A book without chapters can get their times too.")
         self.fit_button = self._button(
             FIT, self.fit, "Moves every chapter that is not verified to a pause. For when the times come from a site or "
                            "from another copy of the book, and are a little off.")

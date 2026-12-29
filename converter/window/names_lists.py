@@ -1,9 +1,10 @@
 """What the window that looks online for chapter titles shows: the lists that were found, and the titles of one of them."""
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem, QStyle, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
+    QToolTip,
 )
 
 from converter.window import look
@@ -12,7 +13,7 @@ from converter.window.series_view import small_font
 from converter.window.theme import follow
 from converter.window.widgets import CutTips, WholeRows, line_up, wrap
 
-PARTS = Qt.UserRole + 1     # (where it is from, which edition, how many chapters, whether that fits the book)
+PARTS = Qt.UserRole + 1     # (where it is from, which edition, how many chapters, why it fits the book or nothing)
 SIDE, ICON = 10, 14
 NOW, NEW, START = 1, 2, 3    # the columns of the titles
 
@@ -51,14 +52,24 @@ class _TwoLines(WholeRows):
 
 
 class _Tips(CutTips):
-    def repeats(self, index):
+    """What the check mark means, and where the list is from only if that is cut off."""
+
+    def eventFilter(self, watched, event):
+        if event.type() != QEvent.ToolTip:
+            return False
+        index = self.table.indexAt(event.pos())
+        QToolTip.showText(event.globalPos(), wrap(self.text(index)) if index.isValid() else "", self.table.viewport())
+        return True
+
+    def text(self, index):
         first, second, count, fits = index.data(PARTS)
         font, room = self.table.font(), self.table.visualRect(index).width() - 2 * SIDE
         bold = QFont(font)
         bold.setBold(True)
         beside = _TwoLines.count_width(QFontMetrics(font), count, fits) + SIDE
-        return (not fits and QFontMetrics(bold).horizontalAdvance(first) <= room - beside
-                and QFontMetrics(small_font(font)).horizontalAdvance(second) <= room)
+        cut = (QFontMetrics(bold).horizontalAdvance(first) > room - beside
+               or QFontMetrics(small_font(font)).horizontalAdvance(second) > room)
+        return "\n\n".join(filter(None, [", ".join(filter(None, (first, second))) if cut else "", fits]))
 
 
 class FoundLists(QListWidget):
@@ -69,17 +80,15 @@ class FoundLists(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         follow(self, lambda: look.soften_selection(self))
-        _Tips(self)
+        self.tips = _Tips(self)
 
-    def add(self, one, fits, times=False):
-        """times is whether it also says where its chapters start in this recording."""
+    def add(self, one, fits="", times=False):
+        """fits is why it gets a check mark, if it does. times is whether it also says where its chapters start in this recording."""
         first, second = (one.site, one.about) if one.site else one.about.partition(", ")[::2]
         count = f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}{' with times' if times else ''}"
         # The text is not painted. It is for screen readers.
         item = QListWidgetItem(f"{count} from {one.site}: {one.about}" if one.site else f"{count}: {one.about}")
         item.setData(PARTS, (first, second, count, fits))
-        why = "\n\nThe check mark means that it has as many chapters as your book, or times that fit it. The titles can still be wrong."
-        item.setToolTip(wrap(", ".join(filter(None, (first, second))) + why * fits))
         self.addItem(item)
 
 

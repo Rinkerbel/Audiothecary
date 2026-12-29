@@ -87,7 +87,7 @@ class NamesOnline(QDialog):
         self.editions, self.names = FoundLists(), TitlesTable(now)
         self.can_listen, self.listens = can_listen, False
         self.listen = QPushButton("Find these by listening…")
-        self.listen.setToolTip(wrap("Listens where in the book the reader says these titles, so that every one of them gets a chapter"))
+        self.listen.setToolTip(wrap("Each title that the reader says gets a chapter there"))
         self.listen.clicked.connect(self._find_by_listening)
         self.origin = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextBrowserInteraction)
         self.origin.linkActivated.connect(self._follow_link)
@@ -159,7 +159,6 @@ class NamesOnline(QDialog):
         self.browser.setToolTip(wrap("The question is copied too, so that you can paste it if the page opens without it"))
         self.browser.clicked.connect(self.ask_in_browser)
         self.paste = QPushButton("Paste the answer")
-        self.paste.setToolTip(wrap("Takes the list of titles that you copied, with a title on every line"))
         self.paste.clicked.connect(self.paste_answer)
         self.ways = QStackedWidget()
         for things in ((self.place, self.browser, self.paste), (self.where, self.model, self.key, self.get_key, self.ask)):
@@ -409,7 +408,9 @@ class NamesOnline(QDialog):
         self.editions.blockSignals(True)
         self.editions.clear()
         for one in lists:
-            self.editions.add(one, len(one.names) == self.count or bool(self.with_times(one)), bool(self._timed(one)))
+            fits = ("It has as many chapters as your book" if len(one.names) == self.count else
+                    "Its times fit your book" if self.with_times(one) else "")
+            self.editions.add(one, fits, bool(self._timed(one)))
         self.editions.setCurrentRow(row if lists else -1)
         self.editions.blockSignals(False)
         self._show(row)

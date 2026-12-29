@@ -10,8 +10,10 @@
 - The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your
   book has chapters, and those that listening did not find. Play the book and press **Starts here**, type the time, or let
   **Find all by listening…** look for them. They are kept with your edits, but never written into a file.
+  ([`6497079`](https://github.com/Rinkerbel/Audiothecary/commit/6497079))
 - The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
   it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
+  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
 
 ### 🔧 Smaller changes
 
@@ -32,21 +34,26 @@
 
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
-
+  ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
 - The lists in **Look online for chapter titles** say which ones also have the times of the chapters. If your book has no
   chapters yet, or only one, it gets those times too, and the table shows them. Otherwise only the titles are used.
+  ([`4148a93`](https://github.com/Rinkerbel/Audiothecary/commit/4148a93))
 - The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
   **Look up online…** for the whole book.
+  ([`a33ce1e`](https://github.com/Rinkerbel/Audiothecary/commit/a33ce1e))
 
 ### 🐛 Fixes
 
 - After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.
+  ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
 - A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.
+  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
 - **Look online for chapter titles** puts each title on the chapter that it belongs to. A list without the opening credits no longer
   moves all titles up. It compares the titles and the chapter numbers, so it also works if the list has no numbers or other ones.
   Chapters that are not in the list keep their title, and the window says how many. If a list has no numbers, your chapters keep
   theirs. If your chapters have no titles to compare, the list is filled in from the first chapter on, and you can also choose that
   yourself. After **OK**, the titles go straight into the chapter editor.
+  ([`a0a0c0e`](https://github.com/Rinkerbel/Audiothecary/commit/a0a0c0e))
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
   **OK**, and the chapter editor says afterwards how many titles were filled in.
