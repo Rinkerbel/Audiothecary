@@ -129,8 +129,10 @@ def test_the_window(window, services, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     dialog.where.setCurrentIndex(0)
-    dialog.see_models.click()
-    assert opened == [dialog.searcher.page] and "gemini-4-hydrogen" in dialog.searcher.models
+    assert dialog.searcher.page in dialog.status.text() and "gemini-4-hydrogen" in dialog.searcher.models
+    dialog.in_browser.setChecked(True)
+    assert not dialog.key.isVisibleTo(dialog) and dialog.paste.isVisibleTo(dialog)
+    dialog.with_key.setChecked(True)
     assert not dialog.ask.isEnabled() and dialog.get_key.isVisibleTo(dialog)
     dialog.reject()
 
@@ -138,7 +140,7 @@ def test_the_window(window, services, monkeypatch):  # noqa: F811
 def test_in_the_browser(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, count=2)
+    dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, now=["1", "2"])
     dialog.browser.click()
     assert opened[0].startswith("https://www.google.com/search?udm=50&q=") and "%26" in opened[0]
     dialog.place.setCurrentText("ChatGPT")
