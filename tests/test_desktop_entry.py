@@ -45,5 +45,9 @@ def test_only_on_wayland(monkeypatch, picture):
     try:
         assert desktop_entry.add(app.ICON) == "" and not written        # the tests have no real desktop
         assert QApplication.desktopFileName() == "audiothecary"
+        monkeypatch.setenv("FLATPAK_ID", "io.example.App")
+        monkeypatch.setattr(desktop_entry.QGuiApplication, "platformName", lambda: "wayland")
+        assert desktop_entry.add(app.ICON) == "" and not written        # it brings an entry with that name
+        assert QApplication.desktopFileName() == "io.example.App"
     finally:
         QApplication.setDesktopFileName(before)

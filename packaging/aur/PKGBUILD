@@ -1,0 +1,35 @@
+# Maintainer: Rinkerbel
+# For the Arch User Repository. After a release, set pkgver and run updpkgsums, and then makepkg --printsrcinfo > .SRCINFO
+pkgname=audiothecary
+pkgver=1.7.1
+pkgrel=1
+pkgdesc='Prepares audiobooks for any player: converts them, and fixes their tags, covers and chapters'
+arch=(x86_64)
+url='https://github.com/Rinkerbel/Audiothecary'
+license=(GPL-3.0-or-later)
+depends=(glibc zlib python pyside6 python-mutagen qt6-multimedia)
+makedepends=(cmake nasm)
+# The same versions as in ffmpeg/build.sh. The app needs an ffmpeg of its own, because others lack some options of Opus.
+_ffmpeg=9.1
+_opus=1.6.1
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "ffmpeg.tar.gz::https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$_ffmpeg.tar.gz"
+        "opus.tar.gz::https://github.com/xiph/opus/archive/refs/tags/v$_opus.tar.gz")
+noextract=(ffmpeg.tar.gz opus.tar.gz)
+sha256sums=('SKIP'
+            '0ac7c9b9806b58eda00a528dcba316a2f33d291d949438900efa811d04b051bd'
+            'bf0b97ec7a65890b8db90ef94c4d6c18de12584c3085031953a10986f5917745')
+
+build() {
+  mkdir -p work/linux
+  cp ffmpeg.tar.gz opus.tar.gz work/linux/
+  # These flags are for the system's own programs, and ffmpeg's assembler parts do not build with all of them.
+  unset CFLAGS CXXFLAGS LDFLAGS
+  SHARED=1 WORK="$srcdir/work" bash Audiothecary-$pkgver/ffmpeg/build.sh linux
+}
+
+package() {
+  cd Audiothecary-$pkgver
+  packaging/linux/install.sh /usr "$pkgdir"
+  python -m compileall -q -d /usr/lib/audiothecary "$pkgdir/usr/lib/audiothecary"
+}

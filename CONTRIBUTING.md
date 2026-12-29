@@ -71,6 +71,10 @@ names. Only one app at a time can use a data folder. With a new one, the app fir
 `converter/window/first_start.py`, but not with a folder from `AUDIOTHECARY_DATA`, so that nothing waits for an answer in a
 script. `AUDIOTHECARY_FRESH=1` shows it there too.
 
+The single file has its data folder next to itself too. An app that is installed uses `%LOCALAPPDATA%\Audiothecary` on Windows and
+`~/.config/audiothecary` on Linux, or `~/.var/app/io.github.rinkerbel.Audiothecary/config/audiothecary` as a Flatpak. It knows that
+by the file `installed`, which the installer and the packages put next to it.
+
 ## Run the tests
 
 They also need a normal, full ffmpeg on the PATH to make their clips. The bundled one is too small for
@@ -117,7 +121,14 @@ is pushed there.
   windows.
 - `sources` must stay where it is, because installed apps look there for newer files. A source imports what it
   needs from `lookup`, which the app also offers under that name.
-- `tools` has the scripts for the sources and the one that builds the Windows exe, `ffmpeg` builds the bundled ffmpeg, and `hooks` is for PyInstaller.
+- `tools` has the scripts for the sources and the ones that build the Windows exe and installer, `packaging` has the installer and the
+  packages for Linux, `ffmpeg` builds the bundled ffmpeg, and `hooks` is for PyInstaller.
+
+## Build the Windows installer
+
+It needs [NSIS](https://nsis.sourceforge.io), for example with `winget install NSIS.NSIS`. `Build Windows installer.bat` in `tools`
+then makes `dist\Audiothecary-Setup.exe`. It installs for one user, without an administrator, and `/S` makes it ask nothing. The
+installed app is a folder instead of one file, so it does not have to unpack itself at every start.
 
 ## Build the Linux file
 
@@ -136,6 +147,17 @@ from the code once and make sure that `bin` has the Linux `ffmpeg` and `ffprobe`
 
 The result is `dist/audiothecary`. It needs a Linux that is about as new as the one it was
 built on, or newer. A file built on Ubuntu 24.04 needs glibc 2.38 or newer.
+
+## Build the packages for Linux
+
+`packaging/linux/install.sh` puts the app, its menu entry and its icon where a package wants them. Both packages use it, and
+build the bundled ffmpeg themselves.
+
+- **Flatpak:** `bash packaging/flatpak/build.sh` makes `dist/Audiothecary.flatpak`, which each release has too. It needs `flatpak`
+  and `flatpak-builder`. The installed app cannot open a browser window for sites that want to see a person. Do not send this manifest to Flathub, because it was
+  written with AI, and [Flathub does not take those](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy).
+- **Arch and CachyOS:** `packaging/aur/PKGBUILD` is for the AUR. It downloads the release with the version in `pkgver`, so it
+  works from the first release that has the folder `packaging`.
 
 ## The bundled ffmpeg
 

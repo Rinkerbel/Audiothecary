@@ -8,6 +8,9 @@
 #
 # On Debian or Ubuntu this needs: build-essential cmake nasm pkg-config zlib1g-dev
 # and for Windows: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 libz-mingw-w64-dev
+#
+# Packages for Linux have no internet while they are built. They put opus.tar.gz and ffmpeg.tar.gz into WORK/linux
+# before, and set SHARED=1 to use the libraries of the system, because many have no static ones.
 set -euo pipefail
 
 FFMPEG=9.1
@@ -19,20 +22,24 @@ export GIT_CEILING_DIRECTORIES=$work    # or ffmpeg takes the tag of this reposi
 mkdir -p "$work" "$here/../bin"
 cd "$work"
 
+unpack() {      # name, address
+    [ -f "$1.tar.gz" ] || { curl -fsSL -o "$1.part" "$2" && mv "$1.part" "$1.tar.gz"; }
+    mkdir "$1"
+    tar xzf "$1.tar.gz" -C "$1" --strip-components=1
+}
 [ -d opus ] || {
-    mkdir opus
-    curl -fsSL "https://github.com/xiph/opus/archive/refs/tags/v$OPUS.tar.gz" | tar xz -C opus --strip-components=1
+    unpack opus "https://github.com/xiph/opus/archive/refs/tags/v$OPUS.tar.gz"
     echo "PACKAGE_VERSION=\"$OPUS\"" > opus/package_version
 }
 [ -d ffmpeg ] || {
-    mkdir ffmpeg
-    curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$FFMPEG.tar.gz" | tar xz -C ffmpeg --strip-components=1
+    unpack ffmpeg "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$FFMPEG.tar.gz"
     for change in "$here"/*.patch; do
         patch -d ffmpeg -p1 < "$change"
     done
 }
 
-cross=() ext=
+cross=() ext= static=(--extra-ldflags=-static)
+[ -z "${SHARED:-}" ] || static=()
 if [ "$target" = windows ]; then
     ext=.exe
     prefix=x86_64-w64-mingw32
@@ -48,7 +55,7 @@ cd ffmpeg
 PKG_CONFIG_LIBDIR="$work/out/lib/pkgconfig" ./configure "${cross[@]}" \
     --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network \
     --disable-ffplay --disable-avdevice --enable-zlib --enable-libopus \
-    --pkg-config-flags=--static --extra-ldflags=-static \
+    --pkg-config-flags=--static ${static[@]+"${static[@]}"} \
     --enable-protocol=file,pipe \
     --enable-demuxer=mov,mp3,ogg,flac,matroska,aac,wav \
     --enable-muxer=mp4,opus,adts,image2pipe,pcm_s16le,null \

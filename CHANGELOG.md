@@ -86,6 +86,11 @@
   the app already finds the pauses of the next ones.
 - The window that listens to several books shows with an icon which book it works on and which are done, also after you stop it.
   Books of which everything was heard before have their number of chapters before you press **Start**, and take no time.
+- **Windows:** there is an installer now, `Audiothecary-Setup.exe`. It can add a shortcut to the start menu and to the desktop,
+  needs no administrator, and the app no longer unpacks itself at every start. The single file that needs no install stays.
+  When you uninstall it, you choose whether the downloaded speech models and your own data go too.
+- **Linux:** there is a Flatpak too, `Audiothecary.flatpak`, which works on almost every distribution. The single file stays here
+  as well.
 
 ### 🔧 Smaller changes
 
@@ -218,6 +223,9 @@
   a menu that starts the newest version, a branch, a tag, a pull request or your own code, with your real data, data for
   development or temporary data. It also shows the commits, what merges without conflicts and what is new, and can add
   a shortcut. Your list and settings stay where they are.
+- An installed app keeps your list and settings in `AppData\Local\Audiothecary` on Windows and `~/.config/audiothecary` on
+  Linux. The single file still has them next to itself. Where it may not write there, it used a folder with the old name
+  `VoiceConverter`, whose content moves to the new one by itself.
 
 ### 🐛 Fixes
 

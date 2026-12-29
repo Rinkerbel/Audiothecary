@@ -97,21 +97,29 @@ FILL, USE_EDITS = "Fill in", "Use those edits"       # what the button of an off
 ICON = ROOT / "converter" / "icon.ico"
 
 
-def open_store(app_folder=engine.APP_DIR, old=None):
+def open_store(app_folder=engine.APP_DIR, old=None, own=None):
     """The saved settings, whose folder has everything else that the app saves. Also lines for the log.
 
     The first versions kept them in the settings folder of the user, so they are copied from there. That
-    folder still has the first name of the app.
+    folder still has the first name of the app. own is the one with its name of today, for an app that is installed.
     """
     if folder := data_folder.chosen():
         file = folder / "settings.ini"
         return QSettings(str(file), QSettings.IniFormat), [f"Settings: {file}"]
     old = old or QSettings(QSettings.IniFormat, QSettings.UserScope, "VoiceConverter",
                            "VoiceConverter")
-    before = Path(old.fileName())
-    folder, said = data_folder.find(app_folder, before.parent)
+    before, own = Path(old.fileName()), Path(own or data_folder.of_user())
+    folder, said = data_folder.find(app_folder, own, before)
     if folder == before.parent:
         return old, said
+    file = folder / "settings.ini"
+    if folder != own:
+        said += _copy_settings(own / "settings.ini" if (own / "settings.ini").exists() else before, folder)
+    return QSettings(str(file), QSettings.IniFormat), [*said, f"Settings: {file}"]
+
+
+def _copy_settings(before, folder):
+    """From the settings of the user to next to the app, with the edits, if there are none yet. Gives lines for the log."""
     file = folder / "settings.ini"
     try:
         if not file.exists() and before.exists():
@@ -122,10 +130,10 @@ def open_store(app_folder=engine.APP_DIR, old=None):
                     target.parent.mkdir(exist_ok=True)
                     shutil.copyfile(path, target)
             shutil.copyfile(before, file)       # last, because it marks the copy as complete
-            said.append(f"Copied your settings from {before.parent}")
+            return [f"Copied your settings from {before.parent}"]
     except OSError as error:
-        said.append(f"Your settings in {before.parent} could not be copied: {error}")
-    return QSettings(str(file), QSettings.IniFormat), [*said, f"Settings: {file}"]
+        return [f"Your settings in {before.parent} could not be copied: {error}"]
+    return []
 
 
 def open_log(folder):

@@ -23,4 +23,5 @@ how to test and build it, and the top of `.github/workflows/release.yml` how to 
 - `converter/audio`: everything with sound. `engine.py` converts, checks and has the version.
 - `converter/books`: tags, edits, the list and the settings, without windows.
 - `converter/online`: the lookup. `converter/window`: everything that you see.
+- `packaging`: the Windows installer and the packages for Linux.
 - `ffmpeg` builds the bundled ffmpeg, which goes into `bin` and is not in git.
