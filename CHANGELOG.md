@@ -59,7 +59,7 @@ The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, Ranob
 
 **One bar shows the whole book, with every chapter as soon as it is found.**
 
-<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/listening.webp" width="560" alt="Follow the whole book while it listens">
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/074f74a3b7c2f32d920055447368dc62fc2d90e3/docs/1.8/listening.webp" width="800" alt="Follow the whole book while it listens">
 
 While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
   it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
