@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QPoint, QRect, QSettings, Qt
 from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel
 
 from converter.audio.engine import Book
 from converter.books import checks, fill, library, name_parser, naming, settings, side_files, suggestions
@@ -513,6 +513,20 @@ def test_what_goes_first(window, book, monkeypatch, tmp_path):
     dialog.replace.setChecked(True)
     dialog.details.box.click()
     assert chosen() == {"title": "tale"} and not dialog.details.first.isVisible() and not dialog.details.about.text()
+    dialog.reject()
+
+
+def test_the_line_beside_the_files_is_shortened(window, book):
+    (book.path.parent / "metadata.json").write_text(json.dumps(ABS))
+    dialog = FillDialog([book], window)
+    dialog.show()
+    about = dialog.details.about
+    dialog.resize(dialog.minimumSizeHint().width(), 600)
+    QApplication.processEvents()
+    assert QLabel.text(about).endswith("…") and about.text().endswith("from there too.") and about.toolTip()
+    dialog.resize(2000, 600)
+    QApplication.processEvents()
+    assert QLabel.text(about) == about.text() and not about.toolTip()
     dialog.reject()
 
 
