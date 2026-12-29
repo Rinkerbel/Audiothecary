@@ -1,5 +1,7 @@
 """Typing in the list of books, one value below the other."""
 
+import time
+
 import pytest
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt
 from PySide6.QtTest import QTest
@@ -129,8 +131,7 @@ def test_a_click_edits_and_a_double_click_does_not(table):
     assert table.state() == QAbstractItemView.NoState
     click(table, "Release date")
     assert table.state() == QAbstractItemView.NoState
-    QTest.qWait(QApplication.doubleClickInterval() + 100)
-    assert table.state() == QAbstractItemView.EditingState
+    wait_for_the_field(table)
     write(table, "1984")
     press(Qt.Key_Return)
     go(table, "Release date", 1)
@@ -144,6 +145,14 @@ def wait_for_a_click():
     QTest.qWait(QApplication.doubleClickInterval() + 100)
 
 
+def wait_for_the_field(table):
+    """On a busy computer, the field can come later than the time for a click."""
+    until = time.monotonic() + 5
+    while table.state() != QAbstractItemView.EditingState and time.monotonic() < until:
+        QTest.qWait(20)
+    assert table.state() == QAbstractItemView.EditingState
+
+
 def test_a_click_on_another_cell_only_goes_there(table):
     table.resize(1500, 400)
     go(table, "Title")
@@ -151,8 +160,7 @@ def test_a_click_on_another_cell_only_goes_there(table):
     wait_for_a_click()
     assert table.state() == QAbstractItemView.NoState and table.currentIndex() == cell(table.window(), "Release date")
     click(table, "Release date")
-    wait_for_a_click()
-    assert table.state() == QAbstractItemView.EditingState
+    wait_for_the_field(table)
 
 
 def test_a_click_on_one_of_several_books_only_selects_it(table):
@@ -174,7 +182,7 @@ def test_the_text_that_was_there_stays(table, name, key, title, part, how):
     else:
         click(table, name)                  # to the right of the text
         if how == "click":
-            wait_for_a_click()
+            wait_for_the_field(table)
     write(table, key)
     press(Qt.Key_Return)
     book = table.books.rows[0].book
@@ -189,7 +197,7 @@ def test_the_cursor_is_where_the_click_was(table):
     area = table.visualRect(table.currentIndex())
     for x, low, high in ((table.cover_side() + 12, 0, 2), (area.width() // 2, 3, 100)):
         QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, area.topLeft() + QPoint(x, area.height() // 2))
-        wait_for_a_click()
+        wait_for_the_field(table)
         line = QApplication.focusWidget()
         assert line.text() == long and not line.hasSelectedText() and low <= line.cursorPosition() <= high
         press(Qt.Key_Escape)
