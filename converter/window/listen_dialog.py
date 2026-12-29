@@ -695,7 +695,9 @@ class ListenDialog(QDialog):
             button.setAutoDefault(False)
             buttons.addWidget(button)
         layout = QVBoxLayout(self)
-        for part, grows in ((self.settings, 0), (self.heard, 1), (self.live, 1), (self.bar, 0), (self.note, 0)):
+        views, says = ((self.heard, 1), (self.live, 1)), ((self.bar, 0), (self.note, 0))
+        # Several books have a list that says what happens now, so a line above it would only be in its way.
+        for part, grows in ((self.settings, 0), *(says + views if self.FOR_ONE else views + says)):
             layout.addWidget(part, grows)
         layout.addStretch()
         layout.addLayout(buttons)

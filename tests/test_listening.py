@@ -1695,6 +1695,12 @@ def test_several_books(several):
     assert several._to_do()[0][0] is several.books[1] and several.go.text() == "Listen to the rest"
 
 
+def test_what_it_does_now_is_above_the_view_of_one_book_and_below_several(listener, several):
+    for dialog, above in ((listener, True), (several, False)):
+        order = [dialog.layout().indexOf(part) for part in (dialog.bar, dialog.note, dialog.heard)]
+        assert -1 not in order and (order == sorted(order)) is above and (order[1] < order[2]) is above
+
+
 def test_the_descriptions_keep_their_room(listener):
     chapters = [(0, "One"), (9, "Two"), (18, "Three")]
     dialog = ListenDialog(listener.book, TOOLS, chapters=chapters)
