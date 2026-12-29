@@ -134,6 +134,10 @@ def _chapters(book):
             yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
     if book.not_heard:
         yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters")
+    if book.untimed:
+        names = [title for _, title in book.untimed]
+        more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+        yield Remark("chapters", f"Without a time: {', '.join(names[:6])}{more}.", "chapters")
     if stopped := kept_heard.stopped(book):
         yield Remark("chapters", str(stopped), "listen")
     if len(starts) < 2:

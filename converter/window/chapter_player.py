@@ -950,20 +950,20 @@ class ChapterLabel(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def show_chapter(self, start, name):
-        """None for start if there is no chapter, or if several are selected."""
+        """None for start if it has no time yet. Without a name too, there is no chapter, or several are selected."""
         self.start, self.name = start, " ".join(name.split())
         self.update()
 
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        if self.start is None:
+        if self.start is None and not self.name:
             painter.setPen(faint(palette, 0.6))
             painter.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, "Select a chapter to change it")
             return
         middle, metrics = self.height() / 2, QFontMetricsF(self.font())
         paint_icon(painter, "flag", QRectF(0, middle - 8, 16, 16), tone(palette, "odd"), 1.8)
-        time = exact(self.start)
+        time = "No time yet" if self.start is None else exact(self.start)
         wide = metrics.horizontalAdvance(time)
         name = metrics.elidedText(self.name or "Without a title", Qt.ElideRight, self.width() - 22 - wide - 10)
         base = middle + metrics.capHeight() / 2

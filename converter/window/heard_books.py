@@ -6,7 +6,7 @@ from dataclasses import replace
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTreeWidgetItem, QVBoxLayout
 
-from converter.audio import counts
+from converter.audio import counts, untimed
 from converter.audio.chapter_compare import difference, differences, settled
 from converter.audio.listening import usual_words
 from converter.books import kept_heard, settings
@@ -50,7 +50,8 @@ class Found:
 
     def _keep(self, row, result, tick):
         book = self.books[row]
-        self.results[row] = result
+        self.results[row] = replace(result, untimed=untimed.not_heard(
+            untimed.titles(book.chapters, book.untimed), book.untimed, result.chapters, asked=False))
         self.compared[row] = differences(book.chapters, result.chapters, book.doubts) if len(book.chapters) > 1 else ({}, None)
         self.ticked.add(row) if tick else self.ticked.discard(row)
 
@@ -71,7 +72,7 @@ class Found:
                 told = f" Not heard: {', '.join(map(str, left[:12]))}{' and more' if len(left) > 12 else ''}." if left else ""
                 note = re.sub(r" ?Not heard: .*?\.", told, note, count=1)
         self.results[row] = replace(result, chapters=chapters, doubtful=dict(editor.doubtful), right=sorted(editor.locked),
-                                    missing=missing, note=note)
+                                    missing=missing, note=note, untimed=list(editor.untimed))
         self.compared[row] = dict(editor.was), editor.gone
         self.looked.add(row)
         self.ticked.add(row) if chapters and chapters != self.books[row].chapters else self.ticked.discard(row)
@@ -317,7 +318,7 @@ class HeardBooks(QDialog):
                 return
             self.found.choose(row, dialog.list.chapters(), dialog.list.doubtful())
         else:
-            dialog = SnapReview(book, Snapped(result.chapters, result.doubtful, set(result.right)), self.tools, self,
+            dialog = SnapReview(book, Snapped(result.chapters, result.doubtful, set(result.right), result.untimed), self.tools, self,
                                 "chapters found by listening", start, *self.found.compared[row])
             if not dialog.exec():
                 return

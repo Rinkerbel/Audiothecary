@@ -154,6 +154,7 @@ class Result:
     right: list = field(default_factory=list)   # the starts where the title was heard for sure
     made_up: set = field(default_factory=set)   # those whose title nobody said, such as an opening
     places: list = field(default_factory=list)  # every Place, if no chapters with a number were heard
+    untimed: list = field(default_factory=list) # the titles of the book that still have no time, see untimed.py
 
     def with_starts(self, moved):
         """The same after chapters got other starts, as {old: new}."""
@@ -681,9 +682,9 @@ class Locked:
     closed: tuple = ()          # (from, to)
 
     @staticmethod
-    def of(chapters, starts):
-        """chapters are all that the book has, and starts those of the locked ones."""
-        return _locked(tuple(map(tuple, chapters)), frozenset(starts))
+    def of(chapters, starts, untimed=()):
+        """chapters are all that the book has, and starts those of the locked ones. After those with untimed titles, some are missing."""
+        return _locked(tuple(map(tuple, chapters)), frozenset(starts), frozenset(start for start, _ in untimed))
 
     def has(self, mark):
         """Whether nobody has to listen here, also at the start of a locked chapter itself."""
@@ -695,14 +696,14 @@ class Locked:
 
 
 @lru_cache(maxsize=1000)        # the window asks for it after every change
-def _locked(chapters, starts):
+def _locked(chapters, starts, lacking):
     if not starts:
         return Locked()
     numbers = [head.number if (head := usual_words().heading(name + ".")) else
                int(first[0]) if (first := re.match(r"\s*\d{1,4}\b", name)) else 0 for _, name in chapters]     # such as 05 - The Lake
     closed = []
     for place, ((start, _), (after, _)) in enumerate(zip(chapters, chapters[1:])):
-        if start not in starts or after not in starts:
+        if start not in starts or after not in starts or start in lacking:
             continue
         # Some have no number, such as an interlude, so the nearest numbers tell whether one is missing.
         before = next((number for number in reversed(numbers[:place + 1]) if number), 0)

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from converter import journal
-from converter.audio import chapter_fit, durations
+from converter.audio import chapter_fit, durations, untimed
 from converter.audio.chapter_compare import SAME
 from converter.audio.engine import ConversionError
 from converter.books import kept_pauses, settings
@@ -25,6 +25,7 @@ class Snapped:
     chapters: list
     doubts: dict        # start: why, for those to listen to
     locked: set | None = None       # the starts of those that are locked, or None for those that were locked before
+    untimed: list | None = None     # the titles without a time, or None if they stay in their places
 
 
 def snapped(book, found):
@@ -69,7 +70,8 @@ class SnapReview(QDialog):
         starts, new = ([start for start, _ in chapters] for chapters in (book.chapters, found.chapters))
         if was is None:
             was = self.editor.moved_from(starts, new) if len(starts) == len(new) else {}
-        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked)
+        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked,
+                                  untimed=found.untimed)
         if at in new:
             self.editor._go_to_chapter(new.index(at))
         elif at in (gone or {}):
@@ -173,15 +175,20 @@ class SnapDialog(ManyBooks):
         book, found = self.books[row], self.results[row]
         dialog = SnapReview(book, found, self.tools, self)
         if dialog.exec():
-            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful), set(dialog.editor.locked))
+            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful), set(dialog.editor.locked),
+                                        list(dialog.editor.untimed))
             self.table.item(row, TICK).setCheckState(Qt.Checked)
 
     def apply(self):
         """Gives the rows of the books that got their new chapters."""
         for row, found in self.taken().items():
-            self.books[row].set_chapters(found.chapters)
-            self.books[row].unsure = dict(found.doubts)
+            book, left = self.books[row], found.untimed
+            if left is None:
+                left = untimed.after_change(book.untimed, book.chapters, found.chapters)
+            book.set_chapters(found.chapters)
+            book.untimed = left
+            book.unsure = dict(found.doubts)
             if found.locked is not None:
-                self.books[row].lock(found.locked)
-            journal.say(f"  {title_of(self.books[row])}: chapters snapped to pauses", True)
+                book.lock(found.locked)
+            journal.say(f"  {title_of(book)}: chapters snapped to pauses", True)
         return list(self.taken())

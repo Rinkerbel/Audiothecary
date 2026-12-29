@@ -276,7 +276,7 @@ class ListenToBooks(ListenDialog):
             NOT_BETWEEN if any(self._locked_of(book).length for book, _, check in self._to_do() if not check) else "")
 
     def _locked_of(self, book):
-        return listening.Locked.of(book.chapters, book.locks)
+        return listening.Locked.of(book.chapters, book.locks, book.untimed)
 
     @property
     def can_check(self):

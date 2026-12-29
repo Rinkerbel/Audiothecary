@@ -552,8 +552,9 @@ class ListenDialog(QDialog):
     refreshed = Signal()        # for the window with the models
     insisted = None             # the size that it last asked for again
 
-    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=(), listed=("", ())):
-        """listed is a list of titles to look for and what to call it, such as "12 titles from a site"."""
+    def __init__(self, book, tools, known=None, memory=None, parent=None, chapters=(), locked=(), listed=("", ()), untimed=()):
+        """listed is a list of titles to look for and what to call it, such as "12 titles from a site". untimed are the titles of the book
+        that have no time yet."""
         super().__init__(parent)
         self.setWindowTitle("Find chapters by listening")
         self.book, self.tools, self.pauses = book, tools, known
@@ -562,7 +563,7 @@ class ListenDialog(QDialog):
         self.pricing, self.prices = Work(self), {}      # what services themselves say: {key: {model: dollars}}
         self.looking, self.rooms = Work(self), {}       # the memory of every card, and for None that of the computer
         self.chapters, names = list(chapters), [name for _, name in chapters if name.strip()]
-        self.locked = set(locked)
+        self.locked, self.untimed = set(locked), list(untimed)
         self.tried = {}             # what the window with the models found out about the programs
         self.row = 0                # of the book that it works on
         self.looking_back = Work(self)      # for those chapters
@@ -1062,7 +1063,7 @@ class ListenDialog(QDialog):
         return self.chapters
 
     def _locked_of(self, book):
-        return listening.Locked.of(self.chapters, self.locked)
+        return listening.Locked.of(self.chapters, self.locked, self.untimed)
 
     def _to_search(self, book):
         """Seconds of the book in which chapters can be."""

@@ -692,11 +692,13 @@ def test_what_ok_does_with_the_list(window, monkeypatch):
         assert editor.chapters == [(0, "One"), (1000, "Two"), (2000, "Three")] and ok[-1] and not about[-1]
     editor = after(Timed(), "1", "2")
     assert editor.chapters == [(0, "One"), (500, "Two")] and "3 titles for 2 chapters" in about[-1]
-    assert editor.note.text() == "Filled in 2 titles. 1 was left over."
+    assert editor.note.text() == "Filled in 2 titles." and editor.untimed == [(500, "Three")]
     assert after(Timed(), "One", "Two", "Three").note.text() == "The chapters already had these titles."
     Timed.starts = []
-    assert after(Timed(), "Whole book").chapters == [(0, "One")] and "no chapters are added" in about[-1]
-    assert after(Timed()).chapters == [] and not ok[-1] and "cannot be used yet" in about[-1]
+    editor = after(Timed(), "Whole book")
+    assert editor.chapters == [(0, "One")] and "without a time" in about[-1] and editor.untimed == [(0, "Two"), (0, "Three")]
+    editor = after(Timed())
+    assert editor.chapters == [] and ok[-1] and "without a time" in about[-1] and len(editor.untimed) == 3
 
 
 def test_names_of_a_recording(window, monkeypatch):
@@ -777,7 +779,7 @@ def test_titles_to_find_by_listening(window, monkeypatch):
         by_ear, pauses = False, None
 
         def __init__(self, *args):
-            given.append(args[-1])
+            given.append(args[-2])
 
         def exec(self):
             return False

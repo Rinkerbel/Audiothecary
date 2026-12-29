@@ -115,7 +115,7 @@ def test_ticks(heard):
 
 def test_a_missing_chapter_that_was_added_is_not_missing(heard):
     result = heard.found.results[0]
-    heard.found.look(0, SimpleNamespace(chapters=[*result.chapters, (600, "Chapter 6")], doubtful={}, locked={0}, was={}, gone=None))
+    heard.found.look(0, SimpleNamespace(chapters=[*result.chapters, (600, "Chapter 6")], doubtful={}, locked={0}, was={}, gone=None, untimed=[]))
     assert not heard.found.results[0].missing and heard.found.remark(0) == "Nothing is left to look at."
 
 
@@ -165,7 +165,7 @@ def test_a_stopped_book_goes_on_unless_somebody_looked_at_it(window, tmp_path): 
     found = Found([Book(tmp_path / "a.wav", duration=1000)])
     found.put(0, Result(chapters(3), {}, [], "3 chapters were found."), stopped=True)
     assert not found.taken() and not found.is_done(0) and found.remark(0).startswith("Stopped halfway.")
-    found.look(0, SimpleNamespace(chapters=chapters(3), doubtful={}, locked=set(), was={}, gone=None))
+    found.look(0, SimpleNamespace(chapters=chapters(3), doubtful={}, locked=set(), was={}, gone=None, untimed=[]))
     assert found.is_done(0) and found.taken()
 
 

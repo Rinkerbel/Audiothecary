@@ -83,7 +83,7 @@ def test_list_of_names(window):  # noqa: F811
     dialog.edit.setPlainText("x")
     assert "keep their titles" in dialog.note.text()
     dialog.edit.setPlainText("1\n2\n3\n4")
-    assert "not used" in dialog.note.text()
+    assert "1 does not have a time yet" in dialog.note.text()
 
 
 def test_saved_and_undone(window, tmp_path, monkeypatch):  # noqa: F811

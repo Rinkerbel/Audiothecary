@@ -2317,7 +2317,7 @@ def test_the_list_knows_what_was_changed_in_the_results(several):
     wait(lambda: not several.work.busy, 20)
     several.go_on()
     chapters = several.found.results[0].chapters
-    several.found.look(0, SimpleNamespace(chapters=chapters[:3], doubtful={}, locked=set(), was={}, gone=None))
+    several.found.look(0, SimpleNamespace(chapters=chapters[:3], doubtful={}, locked=set(), was={}, gone=None, untimed=[]))
     several.go_on()
     assert cells(several, listen_books.FOUND)[0] == "3" and cells(several, listen_books.REMARK)[0] == several.found.remark(0) != ""
 

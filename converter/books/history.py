@@ -26,11 +26,17 @@ class State:
     unsure: dict
     lost: tuple
     locked: frozenset = frozenset()
+    untimed: tuple = ()
+
+    @property
+    def about_chapters(self):
+        return self.chapters, self.unsure, self.lost, self.locked, self.untimed
 
     @classmethod
     def of(cls, book):
         return cls({name: tuple(values) for name, values in book.tags.items()}, book.new_cover,
-                   tuple(book.chapters), dict(book.unsure), tuple(book.lost), book.locked)
+                   tuple(book.chapters), dict(book.unsure), tuple(book.lost), book.locked,
+                   tuple(book.untimed))
 
 
 @dataclass
@@ -63,7 +69,7 @@ class Step:
             names = [n for n in {**old.tags, **new.tags} if old.tags.get(n) != new.tags.get(n)]
             found += [_NAMES.get(name, name.lower()) for name in names]
             found += ["cover"] * (old.cover != new.cover)
-            found += ["chapters"] * ((old.chapters, old.unsure, old.lost, old.locked) != (new.chapters, new.unsure, new.lost, new.locked))
+            found += ["chapters"] * (old.about_chapters != new.about_chapters)
         usual = list(dict.fromkeys(_NAMES.values()))
         return sorted(dict.fromkeys(found), key=lambda name: usual.index(name) if name in usual else len(usual))
 
@@ -149,8 +155,9 @@ def change(book, now, then):
         book.set_cover(then.cover)
         if then.cover is None:
             book.has_cover = book.file_has_cover
-    if (now.chapters, now.unsure, now.lost, now.locked) != (then.chapters, then.unsure, then.lost, then.locked):
+    if now.about_chapters != then.about_chapters:
         book.chapters, book.unsure, book.lost, book.locked = list(then.chapters), dict(then.unsure), then.lost, then.locked
+        book.untimed = list(then.untimed)
 
 
 class History:

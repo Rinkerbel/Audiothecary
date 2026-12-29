@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
-from converter.audio import chapter_words, durations, engine, joining
+from converter.audio import chapter_words, durations, engine, joining, untimed
 from converter.audio.joining import JoinStore
 from converter.books import (
     book_list, checks, clean_up, copying, data_folder, fill, kept_heard, kept_pauses, naming, phone, renaming, settings,
@@ -3460,10 +3460,11 @@ class Window(QMainWindow):
             book.lost = row.book.lost
             locks = row.book.locks
             book.lock({new for (old, _), (new, _) in zip(row.book.chapters, book.chapters) if old in locks})
+            book.untimed = untimed.after_change(row.book.untimed, row.book.chapters, book.chapters)
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
-        if book.doubts or book.not_heard or book.locks:
+        if book.doubts or book.not_heard or book.locks or book.untimed:
             self.edits.remember([book])
         self.covers.forget()
         if row.book.files:

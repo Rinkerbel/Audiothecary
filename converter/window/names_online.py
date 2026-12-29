@@ -422,7 +422,7 @@ class NamesOnline(QDialog):
         self.origin.setVisible(bool(self.origin.text()))
         self.listen.setVisible(bool(one and self.can_listen and self._left_out(one)
                                     and len(self.to_hear(one)) >= listening.FEWEST))
-        self.box.button(OkCancel.Ok).setEnabled(bool(one and (self.count or self.with_times(one))))
+        self.box.button(OkCancel.Ok).setEnabled(bool(one))
 
     def with_times(self, one):
         """The chapters of a list that brings its own times, or nothing if only its titles can be used. A single chapter is
@@ -438,11 +438,11 @@ class NamesOnline(QDialog):
         if self.with_times(one):
             return ""
         if not self.count:
-            return ("These titles cannot be used yet: they have no times that fit your book, and it has no chapters that "
-                    "could get them.")
+            return ("Your book has no chapters, and these titles have no times that fit it. They get into the list without a time, "
+                    "so that you can find where they start.")
         if titles > self.count:
-            return (f"{titles} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Only titles are filled in, so "
-                    "no chapters are added.")
+            return (f"{titles} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Those that are left over get into the "
+                    "list without a time.")
         return ""
 
     @staticmethod
