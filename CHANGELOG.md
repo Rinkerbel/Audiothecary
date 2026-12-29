@@ -7,13 +7,14 @@
 - Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
   release ends with links to the source of the parts in it.
 - The question for a chatbot about the titles of the chapters says where to look and when a list is good enough, so the answer
-  should be “Not found” less often.
+  should be “Not found” less often. In the browser, the chatbot then also says why.
 
 ### 🐛 Fixes
 
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
   **OK**, and the chapter editor says afterwards how many titles were filled in.
+  ([`4114984`](https://github.com/Rinkerbel/Audiothecary/commit/4114984))
 
 ## 1.8
 
