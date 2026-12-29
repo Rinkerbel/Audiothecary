@@ -4,7 +4,7 @@
 
 ### ✨ New features
 
-- If **Look online for chapter titles** has more titles than your book has chapters, **Find these by listening…** looks for them in
+- If **Look online for chapter titles** has more titles than your book has chapters, **Find times by listening…** looks for them in
   the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
   ([`1368063`](https://github.com/Rinkerbel/Audiothecary/commit/1368063))
 - The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your

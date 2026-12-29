@@ -85,7 +85,7 @@ class NamesOnline(QDialog):
         top.addWidget(self.progress)
         self.editions, self.names = FoundLists(), TitlesTable(self.now)
         self.can_listen, self.listens = can_listen, False
-        self.listen = QPushButton("Find these by listening…")
+        self.listen = QPushButton("Find times by listening…")
         self.listen.setToolTip(wrap("Each title that the reader says gets a chapter there"))
         self.listen.clicked.connect(self._find_by_listening)
         self.origin = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextBrowserInteraction,
