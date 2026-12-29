@@ -489,8 +489,7 @@ class NamesOnline(QDialog):
             said.append("Your chapters keep their own times.")
         # Only if it makes a difference.
         if self._best_match(one).places != title_match.from_the_first(one.names, self.now).places:
-            said.append(f'<a href="{IN_ORDER}">' + ("Match them to your chapters" if self.in_order else
-                                                   "Fill them in from the first chapter on") + "</a>")
+            said.append(f'<a href="{IN_ORDER}">' + ("Match by title instead" if self.in_order else "Match by order instead") + "</a>")
         return "<br>".join(said)      # one thing on each line, so that it can be read at a glance
 
     @staticmethod
