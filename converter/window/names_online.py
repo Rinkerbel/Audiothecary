@@ -309,7 +309,7 @@ class NamesOnline(QDialog):
                                 "There is no list of titles on the clipboard. Copy it in the browser first.")
             return
         self._add(ask_names.Answer(PASTED, names))
-        self._tell("browser", "Look at these titles before you use them. Lines that are not a chapter can be removed after OK."
+        self._tell("browser", "Look at these titles before you use them."
                             if self.count else "")
 
     def _add(self, answer):

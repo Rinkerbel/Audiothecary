@@ -247,7 +247,7 @@ class ChapterEditor(QWidget):
                                         "CSV, JSON or another copy of this book")
         self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
         where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
-        self.online_button = self._button("Look online…", self.look_for_names,
+        self.online_button = self._button("Find titles online…", self.look_for_names,
                                           f"Looks for the chapter titles of the book, with {where}, or in the browser")
         self.fit_button = self._button(
             FIT, self.fit, "Moves every chapter that is not verified to a pause. For when the times come from a site or "
@@ -1009,21 +1009,12 @@ class ChapterEditor(QWidget):
                 was[start] = first
         return was
 
-    def ask_names(self, names=None, about="", matched=None):
-        """matched is the title_match.Matched that names are from. It counts if the user leaves them as they are."""
+    def ask_names(self, names=None, about=""):
         self.finish()
         mine = waiting_titles.titles(self.chapters, self.untimed)
         dialog = NamesDialog(mine if names is None else names, self, len(self.chapters), about)
-        offered = dialog.names()
-        if not dialog.exec():
-            return
-        typed = dialog.names()
-        if matched and typed != offered:
-            matched = waiting_titles.lined_up(typed, self.chapters, matched.in_order)
-        if matched:
-            self._take(matched)
-        else:
-            self.set_titles(typed, names is not None)
+        if dialog.exec():
+            self.set_titles(dialog.names(), names is not None)
 
     def _take(self, matched):
         chapters, left = waiting_titles.taken_over(matched, self.chapters)
@@ -1038,7 +1029,10 @@ class ChapterEditor(QWidget):
             chapters = [(before[row][0], name) for row, name in zip(self.lines, names) if row >= 0]
             left = [(self.untimed[~row][0], name) for row, name in zip(self.lines, names) if row < 0 and name]
         else:
-            chapters, left = waiting_titles.taken_over(waiting_titles.lined_up(names, before), before)
+            matched = waiting_titles.lined_up(names, before)
+            if not tell and not matched.has_all:        # a line was taken out or renamed, so the others move
+                matched = waiting_titles.lined_up(names, before, in_order=True)
+            chapters, left = waiting_titles.taken_over(matched, before)
         self._set_titles(chapters, left, tell)
 
     def _set_titles(self, chapters, untimed, tell):
@@ -1118,12 +1112,7 @@ class ChapterEditor(QWidget):
         if chapters := dialog.with_times(found):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
         else:
-            matched = dialog.matched(found)
-            if self.chapters and matched.left and not matched.recognised:
-                # Nothing says which ones are too many. Without those, the others move to the right chapters.
-                self.ask_names(matched.all_titles, "Remove the lines that are not read aloud in the audiobook.", matched)
-            else:
-                self._take(matched)
+            self._take(dialog.matched(found))
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]

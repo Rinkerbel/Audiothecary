@@ -103,29 +103,37 @@ def test_in_the_window(window):
 
 
 def test_in_the_editor(window, monkeypatch):
-    """OK does what the table shows. The user only sees the titles as text once more if some are too many and nothing says which."""
-    offered = []
+    """OK does what the table shows, without another question."""
+    asked = []
     monkeypatch.setattr(NamesOnline, "exec", lambda self: self._add(Answer("Pasted answer", names)) or first(self) or True)
-    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: offered.append(self.names()) or take(self))
+    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: asked.append(self) or take(self))
 
     def after(*own):
         editor = ChapterEditor(make_book(title="The Lamp"), None, [])
         editor.show_chapters([(60 * row, name) for row, name in enumerate(own)])
         editor.look_for_names()
-        return [name for _, name in editor.chapters], [name for _, name in editor.untimed], editor.note.text()
+        return editor
 
-    def without(*gone):
-        return lambda dialog: dialog.edit.setPlainText("\n".join(name for name in dialog.names() if name not in gone)) or True
-    names, take, first = [name + "!" for name in LIST], without(), lambda dialog: None
-    assert after(*OWN) == ([*START, *names, *END], [], "Filled in 7 titles.")
-    names = ["Map", *LIST]
-    assert after(*OWN) == (OWN, ["Map"], "The chapters already had these titles.") and not offered
-    # Nothing to go by and too many. The credits are not one of those that move when the user takes lines out.
-    names, own, take = LIST, ["Opening Credits", "Track 2", "Track 3", "End Credits"], without()
-    assert after(*own) == (["Opening Credits", *LIST[:2], "End Credits"], LIST[2:], "Filled in 2 titles.")
-    assert offered == [["Opening Credits", *LIST, "End Credits"]]
-    take = without(LIST[0], *LIST[3:])
-    assert after(*own)[:2] == (["Opening Credits", *LIST[1:3], "End Credits"], [])
-    # From the first chapter on, because the user wants that, also with a line less.
-    first, take = lambda dialog: dialog._follow_link("#in-order"), without(LIST[0])
-    assert after(*own)[:2] == (LIST[1:5], LIST[5:])
+    def titles(editor):
+        return [name for _, name in editor.chapters], [name for _, name in editor.untimed]
+    names, first, take = [name + "!" for name in LIST], lambda dialog: None, None
+    assert titles(after(*OWN)) == ([*START, *names, *END], []) and after(*OWN).note.text() == "Filled in 7 titles."
+    names, own = ["Map", *LIST], ["Opening Credits", "Track 2", "Track 3", "End Credits"]
+    assert titles(after(*OWN)) == (OWN, ["Map"]) and after(*OWN).note.text() == "The chapters already had these titles."
+    editor = after(*own)
+    assert titles(editor) == (["Opening Credits", "Map", *LIST[:1], "End Credits"], LIST[1:]) and not asked
+    first = lambda dialog: dialog._follow_link("#in-order")     # noqa: E731
+    assert titles(after(*own)) == (names[:4], names[4:]) and not asked
+
+    # A line that the user takes out as text moves the others, and one that is new has no time yet.
+    editor.show_chapters([(60 * row, name) for row, name in enumerate(names[:3])], untimed=[(120, name) for name in names[3:]])
+
+    def take(dialog):
+        dialog.edit.setPlainText("\n".join(changed))
+        return True
+    changed = names[1:]
+    editor.ask_names()
+    assert titles(editor) == (names[1:4], names[4:])
+    changed = [*names[1:], "Afterword"]
+    editor.ask_names()
+    assert titles(editor) == (names[1:4], [*names[4:], "Afterword"])

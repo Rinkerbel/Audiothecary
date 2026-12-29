@@ -179,7 +179,6 @@ class Matched:
     places: dict        # {row of a chapter: place in names}
     recognised: bool    # whether this comes from the titles and numbers, or the list is only filled in from the first chapter on
     better: dict = field(default_factory=dict)      # {row: title} of those that get another one than the list has, see _with_number
-    in_order: bool = False      # whether that is what the user wants, also after changing the list
 
     @property
     def titles(self):
@@ -199,10 +198,9 @@ class Matched:
         return [place for row, place in self.lines[:next((n for n, (row, _) in enumerate(self.lines) if row is not None), 0)]]
 
     @property
-    def all_titles(self):
-        """Those of all chapters, and between them those that no chapter gets."""
-        titles, early = self.titles, self.early
-        return [self.names[place] if row is None else titles[row] for row, place in self.lines if row is not None or place not in early]
+    def has_all(self):
+        """Whether each chapter gets a title, apart from the credits."""
+        return all(row in self.places or never_said(name) for row, name in enumerate(self.now))
 
     @property
     def lines(self):
@@ -221,9 +219,9 @@ class Matched:
         return lines
 
 
-def from_the_first(names, now, wanted=True):
-    """The first title for the first chapter and so on, whatever they are called. wanted is whether the user asked for that."""
-    return Matched(names, now, dict(zip(range(len(now)), range(len(names)))), False, in_order=wanted)
+def from_the_first(names, now):
+    """The first title for the first chapter and so on, whatever they are called."""
+    return Matched(names, now, dict(zip(range(len(now)), range(len(names)))), False)
 
 
 def _with_number(name, title, own, chapter):
@@ -261,9 +259,9 @@ def match(names, now):
     if len(names) == len(now):
         # If hardly anything is recognised in a list that is just as long, the book has other titles for the same chapters.
         if 2 * known <= sum(bool(chapter.words or numbers and chapter.number) for chapter in own):
-            return from_the_first(names, now, wanted=False)
+            return from_the_first(names, now)
     elif not own:
-        return from_the_first(names, now, wanted=False)
+        return from_the_first(names, now)
     if not known:
         return Matched(names, now, _between(titles, chapters, found, False, recognised=False), False)
     better = {row: _with_number(names[place], titles[place], now[row], chapters[row]) for row, place in found.items()}

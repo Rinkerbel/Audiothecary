@@ -33,6 +33,9 @@
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
 
+- The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
+  **Look up online…** for the whole book.
+
 ### 🐛 Fixes
 
 - After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.

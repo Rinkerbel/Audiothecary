@@ -12,7 +12,7 @@ from converter.window.theme import follow
 from converter.window.widgets import CutTips, WholeRows, line_up, wrap
 
 PARTS = Qt.UserRole + 1     # (where it is from, which edition, how many chapters, whether that fits the book)
-SIDE, ICON = 10, 14
+SIDE = 10
 
 
 class _TwoLines(WholeRows):
@@ -22,8 +22,8 @@ class _TwoLines(WholeRows):
         return QSize(100, 2 * option.fontMetrics.height() + 14)
 
     @staticmethod
-    def count_width(metrics, count, fits):
-        return metrics.horizontalAdvance(count) + 4 + (ICON + 5 if fits else 0)
+    def count_width(metrics, count):
+        return metrics.horizontalAdvance(count) + 4
 
     def paint(self, painter, option, index):
         first, second, count, fits = index.data(PARTS)
@@ -35,11 +35,9 @@ class _TwoLines(WholeRows):
         above, below = look.halves(QRectF(option.rect).adjusted(SIDE, 0, -SIDE, 0), option.fontMetrics)
         if not second:
             above.moveCenter(QRectF(option.rect).center())
-        width = self.count_width(option.fontMetrics, count, fits)
+        width = self.count_width(option.fontMetrics, count)
         color = look.tone(palette, "good") if fits else look.faint(palette, 0.68)
         look.paint_text(painter, above, count, color, font, Qt.AlignRight)
-        if fits:
-            look.paint_icon(painter, "good", QRectF(above.right() - width, above.center().y() - ICON / 2, ICON, ICON), color)
         bold = QFont(font)
         bold.setBold(True)
         look.paint_text(painter, above.adjusted(0, 0, -width - SIDE, 0), first, look.faint(palette, 1), bold)
@@ -54,8 +52,8 @@ class _Tips(CutTips):
         font, room = self.table.font(), self.table.visualRect(index).width() - 2 * SIDE
         bold = QFont(font)
         bold.setBold(True)
-        beside = _TwoLines.count_width(QFontMetrics(font), count, fits) + SIDE
-        return (QFontMetrics(bold).horizontalAdvance(first) <= room - beside
+        beside = _TwoLines.count_width(QFontMetrics(font), count) + SIDE
+        return (not fits and QFontMetrics(bold).horizontalAdvance(first) <= room - beside
                 and QFontMetrics(small_font(font)).horizontalAdvance(second) <= room)
 
 
@@ -75,7 +73,8 @@ class FoundLists(QListWidget):
         # The text is not painted. It is for screen readers.
         item = QListWidgetItem(f"{count} from {one.site}: {one.about}" if one.site else f"{count}: {one.about}")
         item.setData(PARTS, (first, second, count, fits))
-        item.setToolTip(wrap(", ".join(filter(None, (first, second)))))
+        why = "\n\nGreen means that it has as many chapters as your book, or times that fit it. The titles can still be wrong."
+        item.setToolTip(wrap(", ".join(filter(None, (first, second))) + why * fits))
         self.addItem(item)
 
 
