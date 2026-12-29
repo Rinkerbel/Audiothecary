@@ -389,7 +389,7 @@ class NamesOnline(QDialog):
         self._say_sites()
 
     def _say_sites(self, text=""):
-        """What is searched now, and what the sites had."""
+        """What is searched now, and what the sites had. What the book gets is said below the titles."""
         self.progress.setVisible(bool(self.waiting))
         self.go.setText("Stop" if self.waiting else "Search")
         said = [f"Searching {', '.join(self.waiting)}…"] if self.waiting else [text] if text else []
@@ -397,8 +397,6 @@ class NamesOnline(QDialog):
         found = {one.site for one in self.lists}
         if nothing := [site for site, problem in self.said.items() if not problem and site not in found]:
             said.append(f"Nothing at {' and '.join(filter(None, (', '.join(nothing[:-1]), nothing[-1])))}.")
-        if not self.waiting:
-            said.append(f"Your book has {self.count or 'no'} chapter{'' if self.count == 1 else 's'}.")
         self.about_sites.setText(" ".join(said))
 
     def _fill(self, lists):
@@ -476,30 +474,26 @@ class NamesOnline(QDialog):
         if self.with_times(one):
             return ""
         if not self.count:
-            return ("Your book has no chapters, and these titles have no times that fit it. The first one starts with the book, and the "
-                    "others get into the list without a time.")
+            why = "the times of this list do not fit it" if one.starts or one.other_times else "this list has no times"
+            return f"<b>Your book has no chapters.</b><br>Only the first title gets a time, because {why}."
         matched = self.matched(one)
         said, stay, early = [], self.count - len(matched.places), len(matched.early)
         waiting = len(matched.left) - early
-        if matched.recognised:
-            if stay:
-                said.append("1 chapter keeps its title, because it is not in this list." if stay == 1 else
-                            f"{stay} chapters keep their titles, because they are not in this list.")
-            if waiting:
-                said.append("1 title has no chapter, so it gets into the list without a time." if waiting == 1 else
-                            f"{waiting} titles have no chapter, so they get into the list without a time.")
-        elif waiting:
-            said.append(f"{len(one.names)} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Those that are left over get "
-                        "into the list without a time.")
+        if stay and matched.recognised:
+            said.append("1 chapter is not in this list and keeps its title." if stay == 1 else
+                        f"{stay} chapters are not in this list and keep their titles.")
+        if waiting:
+            said.append("1 title has no chapter and is added without a time." if waiting == 1 else
+                        f"{waiting} titles have no chapter and are added without a time.")
         if early:
             said.append(f"{early} title{' is' if early == 1 else 's are'} not used, because nothing can come before your first chapter.")
         if self._timed(one):
-            said.append("Its times are not used, because your book has chapters already.")
+            said.append("Only the titles are used. Your chapters keep their times.")
         # Only if it makes a difference.
         if self._best_match(one).places != title_match.from_the_first(one.names, self.now).places:
             said.append(f'<a href="{IN_ORDER}">' + ("Match them to your chapters" if self.in_order else
                                                    "Fill them in from the first chapter on") + "</a>")
-        return " ".join(said)
+        return "<br>".join(said)      # one thing on each line, so that it can be read at a glance
 
     @staticmethod
     def to_hear(one):

@@ -89,7 +89,7 @@ def test_in_the_window(window):
     dialog._add(Answer("Pasted answer", ["Map", *LIST]))
     assert dialog.names.titles() == [*START, "Map", *LIST, *END]
     assert [dialog.names.item(row, 0).text() for row in range(4)] == ["1", "2", "", "3"]
-    assert "3 chapters keep their titles" in dialog.origin.text() and "1 title has no chapter" in dialog.origin.text()
+    assert "3 chapters are not in this list" in dialog.origin.text() and "1 title has no chapter" in dialog.origin.text()
     dialog._follow_link("#in-order")
     assert dialog.names.titles() == ["Map", *LIST, *OWN[8:]] and "Match them" in dialog.origin.text()
     dialog._follow_link("#in-order")

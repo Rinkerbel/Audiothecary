@@ -691,14 +691,14 @@ def test_what_ok_does_with_the_list(window, monkeypatch):
         editor = after(Timed(), *names)
         assert editor.chapters == [(0, "One"), (1000, "Two"), (2000, "Three")] and ok[-1] and not about[-1]
     editor = after(Timed(), "1", "2")
-    assert editor.chapters == [(0, "One"), (500, "Two")] and "3 titles for 2 chapters" in about[-1]
+    assert editor.chapters == [(0, "One"), (500, "Two")] and "1 title has no chapter" in about[-1]
     assert editor.note.text() == "Filled in 2 titles." and editor.untimed == [(500, "Three")]
     assert after(Timed(), "One", "Two", "Three").note.text() == "The chapters already had these titles."
     Timed.starts = []
     editor = after(Timed(), "Whole book")
     assert editor.chapters == [(0, "One")] and "without a time" in about[-1] and editor.untimed == [(0, "Two"), (0, "Three")]
     editor = after(Timed())
-    assert editor.chapters == [(0, "One")] and ok[-1] and "without a time" in about[-1] and len(editor.untimed) == 2
+    assert editor.chapters == [(0, "One")] and ok[-1] and "has no times" in about[-1] and len(editor.untimed) == 2
 
 
 def test_names_of_a_recording(window, monkeypatch):
@@ -714,7 +714,10 @@ def test_names_of_a_recording(window, monkeypatch):
     assert dialog.which.text() == "3 of 3" and "Nothing" not in dialog.about_sites.text()
     found = next(one for one in dialog.lists if one.site == "Audio")
     assert found.names == ["The Lamp", "Chapter 2"] and found.about == "The Tale, read by R Eader, 10 h"
-    assert found.starts == [0, 1000]
+    assert found.starts == [0, 1000] and not found.other_times
+    other = lookup.recording_names(Site("Audio", (500, TALE), chapters=lookup.ChapterList([0, 1000], ["One", "Two"], length=500 * 60)),
+                                   mine.title, mine.author, mine)
+    assert [(one.starts, one.other_times) for one in other] == [([], True)]
     dialog.go.click()
     assert dialog.about_sites.text().startswith("Stopped.") and not dialog.progress.isVisibleTo(dialog)
     dialog.which.boxes["Slow"].setChecked(False)
@@ -746,7 +749,7 @@ def test_what_each_chapter_gets(window):
             return []
     dialog = NamesOnline(book(), [Two(), Empty()], window, now=["1", "2"])
     wait(lambda: not dialog.waiting)
-    assert dialog.about_sites.text() == "Nothing at Empty. Your book has 2 chapters."
+    assert dialog.about_sites.text() == "Nothing at Empty."
     rows = {dialog.lists[row].about: row for row in range(2)}
     dialog.editions.setCurrentRow(rows["Long"])
     assert dialog.names.titles() == ["One", "Two", "Three"] and dialog.names.item(2, 1).text() == ""
@@ -755,7 +758,7 @@ def test_what_each_chapter_gets(window):
     assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
     dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # the times are shown, but not used
     assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters with times", "It has as many chapters as your book")
-    assert "times are not used" in dialog.origin.text() and not dialog.with_times(dialog.lists[0])
+    assert "Your chapters keep their times" in dialog.origin.text() and not dialog.with_times(dialog.lists[0])
     assert dialog.names.isColumnHidden(3)
     empty = NamesOnline(book(), [], window, now=[])
     empty._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))
@@ -765,6 +768,10 @@ def test_what_each_chapter_gets(window):
     empty._add(Answer("Pasted answer", ["One", "Two"]))
     assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", "")
     assert empty.names.isColumnHidden(3)
+    assert "because this list has no times" in empty.origin.text()
+    empty._add(NameList("Other", ["One", "Two"], site="Paper", other_times=True))
+    assert "the times of this list do not fit it" in empty.origin.text()
+    empty._fill(empty.lists[1:])
     empty.editions.resize(500, 200)
     tip = [empty.editions.tips.text(empty.editions.model().index(row, 0)) for row in range(2)]
     assert tip == ["", "Its times fit your book"]               # not what can be read already
