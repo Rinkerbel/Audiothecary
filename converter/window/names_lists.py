@@ -84,7 +84,6 @@ class TitlesTable(QTableWidget):
 
     def __init__(self, now):
         super().__init__(0, 3)
-        self.now = now
         self.setAccessibleName("Titles")
         self.setHorizontalHeaderLabels(["", "Now", "New title"])
         self.verticalHeader().hide()
@@ -107,12 +106,12 @@ class TitlesTable(QTableWidget):
         self.setColumnWidth(1, min(widest + 14, 180))
         self.setColumnHidden(1, not now)
         CutTips(self)
-        self.new, self.brings_chapters = [], False
+        self.lines = []
         follow(self, self._fill)
 
-    def show_titles(self, new, brings_chapters=False):
-        """brings_chapters is whether the list also has the times of its chapters, so that none of its titles is left over."""
-        self.new, self.brings_chapters = new, brings_chapters
+    def show_titles(self, lines):
+        """lines has (number of the chapter, or empty for a title that no chapter gets, title now, title that it gets)."""
+        self.lines = lines
         self._fill()
         self.scrollToTop()
 
@@ -120,20 +119,14 @@ class TitlesTable(QTableWidget):
         return [self.item(row, 2).text() for row in range(self.rowCount())]
 
     def _fill(self):
-        new, now = self.new, self.now
-        rows = len(new) if self.brings_chapters else max(len(new), len(now))
         weak = look.faint(self.palette(), 0.68)
-        self.setRowCount(rows)
-        for row in range(rows):
-            before = now[row] if row < len(now) else ""
-            # A chapter that the list has no title for keeps its own.
-            title = new[row] if row < len(new) else before if new else ""
-            changes = row < len(new) and (row < len(now) or self.brings_chapters)
-            for column, text in enumerate((str(row + 1), before, title)):
+        self.setRowCount(len(self.lines))
+        for row, (number, before, title) in enumerate(self.lines):
+            for column, text in enumerate((str(number), before, title)):
                 item = QTableWidgetItem(text)
                 item.setToolTip(wrap(text))
                 if column == 0:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if column < 2 or not changes:
+                if column < 2 or not number or title == before:      # what changes stands out
                     item.setForeground(weak)
                 self.setItem(row, column, item)

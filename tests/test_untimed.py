@@ -46,13 +46,18 @@ def shown(editor):
 def test_a_list_with_more_titles_than_chapters():
     chapters = [(0, "Opening"), (10, "Chapter 1"), (50, "Chapter 2"), (90, "Chapter 4")]
     names = ["Chapter 1: A", "Chapter 2: B", "Chapter 3: C", "Chapter 4: D", "Epilogue"]
-    assert untimed.filled_in(names, chapters) == (
+
+    def filled_in(names, chapters, in_order=False):
+        return untimed.taken_over(untimed.lined_up(names, chapters, in_order), chapters)
+    assert filled_in(names, chapters) == (
         [(0, "Opening"), (10, "Chapter 1: A"), (50, "Chapter 2: B"), (90, "Chapter 4: D")], [(50, "Chapter 3: C"), (90, "Epilogue")])
-    # Nothing says which is which, or something would come before the start of the book.
-    assert untimed.filled_in(["A", "B", "C"], [(0, "x"), (5, "y")]) == ([(0, "A"), (5, "B")], [(5, "C")])
-    assert untimed.filled_in(["Prologue", *names[:3]], chapters[1:]) == (
+    assert filled_in(["A", "B", "C"], [(0, "x"), (5, "y")]) == ([(0, "A"), (5, "B")], [(5, "C")])      # nothing says which is which
+    # The prologue would come before the start of the book.
+    assert filled_in(["Prologue", *names[:4]], chapters[1:]) == (
+        [(10, "Chapter 1: A"), (50, "Chapter 2: B"), (90, "Chapter 4: D")], [(50, "Chapter 3: C")])
+    assert filled_in(["Prologue", *names[:3]], chapters[1:], in_order=True) == (
         [(10, "Prologue"), (50, "Chapter 1: A"), (90, "Chapter 2: B")], [(90, "Chapter 3: C")])
-    assert untimed.filled_in(["A", "", "B"], []) == ([], [(0, "A"), (0, "B")])
+    assert filled_in(["A", "", "B"], []) == ([], [(0, "A"), (0, "B")])
 
 
 def test_they_follow_their_chapter():

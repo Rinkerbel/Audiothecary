@@ -987,16 +987,25 @@ class ChapterEditor(QWidget):
         names = [*names, *(name for _, name in self.chapters[len(names):])]
         self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], say=say, what="titles of chapters")
 
-    def ask_names(self, names=None, about=""):
+    def ask_names(self, names=None, about="", matched=None):
+        """matched is the title_match.Matched that names are from. It counts if the user leaves them as they are."""
         self.finish()
         mine = waiting_titles.titles(self.chapters, self.untimed)
         dialog = NamesDialog(mine if names is None else names, self, len(self.chapters), about)
-        if dialog.exec():
-            self.set_titles(dialog.names(), names is not None)
+        offered = dialog.names()
+        if not dialog.exec():
+            return
+        typed = dialog.names()
+        if matched and typed != offered:
+            matched = waiting_titles.lined_up(typed, self.chapters, matched.in_order)
+        if matched:
+            chapters, left = waiting_titles.taken_over(matched, self.chapters)
+            self._set_titles(chapters, left or self.untimed, True)
+        else:
+            self.set_titles(typed, names is not None)
 
     def set_titles(self, names, tell=False):
-        """A list with all titles in order, also for chapters that have no time yet. With tell, the line at the bottom says what
-        became of it, because that is not to be seen if the titles are the same."""
+        """A list with all titles in order, also for chapters that have no time yet. tell is as in _set_titles()."""
         before, count = self.chapters, len(self.chapters)
         if len(names) < count:
             chapters, left = [*zip([start for start, _ in before], names), *before[len(names):]], self.untimed
@@ -1004,12 +1013,15 @@ class ChapterEditor(QWidget):
             chapters = [(before[row][0], name) for row, name in zip(self.lines, names) if row >= 0]
             left = [(self.untimed[~row][0], name) for row, name in zip(self.lines, names) if row < 0 and name]
         else:
-            chapters, left = waiting_titles.filled_in(names, before)
-        same = sum(old == new for old, new in zip(before, chapters))
-        used = min(count, len(names))
-        say = ("The chapters already had these titles." if same == count else f"Filled in {used} title{'' if used == 1 else 's'}."
-               ) if count else ""
-        self.show_chapters(chapters, say=say if tell else "", what="titles of chapters", untimed=left)
+            chapters, left = waiting_titles.taken_over(waiting_titles.lined_up(names, before), before)
+        self._set_titles(chapters, left, tell)
+
+    def _set_titles(self, chapters, untimed, tell):
+        """With tell, the line at the bottom says what became of a list, because that is not to be seen if the titles are the same."""
+        changed = sum(old != new for old, new in zip(self.chapters, chapters))
+        say = ("" if not tell or not self.chapters else f"Filled in {changed} title{'' if changed == 1 else 's'}." if changed else
+               "The chapters already had these titles.")
+        self.show_chapters(chapters, say=say, what="titles of chapters", untimed=untimed)
 
     def change_names(self):
         self.finish()
@@ -1079,7 +1091,9 @@ class ChapterEditor(QWidget):
         if chapters := dialog.with_times(found):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
         else:
-            self.ask_names(found.names, "Remove the lines that are not read aloud in the audiobook.")
+            matched = dialog.matched(found)
+            self.ask_names(matched.all_titles, "Remove the lines that are not read aloud in the audiobook." if matched.left else "",
+                           matched)
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]

@@ -82,8 +82,16 @@ def _alike(one, two, least):
 def same_name(one, two):
     """Whether two names say the same: "Chapter One" and "Chapter 1", or "Epilogue" and "Epilog". Also if a word was only misheard
     a little, but never with another number."""
-    version = chapter_words.version
-    one, two = _parts(one, version), _parts(two, version)
+    return same_words(words_of(one), words_of(two))
+
+
+def words_of(name):
+    """The words of a name, with every number as a number, and a word for a chapter in any language as "chapter"."""
+    return _parts(name, chapter_words.version)
+
+
+def same_words(one, two):
+    """The same as same_name(), for what words_of() gave."""
     if one == two:
         return True
     if [part for part in one if isinstance(part, int)] != [part for part in two if isinstance(part, int)]:
@@ -92,7 +100,7 @@ def same_name(one, two):
         return True
     if len(one) != len(two):
         return False
-    kinds = _kinds(version)
+    kinds = _kinds(chapter_words.version)
     for mine, other in zip(one, two):
         if mine == other:
             continue

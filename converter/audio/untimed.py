@@ -7,6 +7,7 @@ the book. They are never written into a file, because a player could do nothing 
 from bisect import bisect_right
 from difflib import SequenceMatcher
 
+from converter.audio import title_match
 from converter.audio.chapter_compare import CLOSE, same_name
 from converter.audio.listening import FEWEST, never_said, usual_words
 
@@ -113,19 +114,21 @@ def _after(names, found, chapters):
     return left
 
 
-def filled_in(names, chapters):
-    """(chapters, untimed) for a list with more titles than there are chapters. If the chapters are recognised in it, the other titles
-    get a place between them. Otherwise the first titles are for the chapters that there are, and the others come after those."""
-    mine = [name for _, name in chapters]
-    found = _matches(names, mine)
-    known = {row: place for place, row in found.items()}
-    strange = [row for row, name in enumerate(mine) if row not in known and not never_said(name)]
-    # Nothing can come before the first chapter, so a list in which something does is not in step with them.
-    if not known or strange or any(names[:known.get(0, 0)]):
-        known = {row: row for row in range(len(mine))}
-        found = known
-    return ([(start, names[known[row]] if row in known else name) for row, (start, name) in enumerate(chapters)],
-            _after(names, found, chapters))
+def lined_up(names, chapters, in_order=False):
+    """The title_match.Matched of a list for these chapters."""
+    return (title_match.from_the_first if in_order else title_match.match)(names, [name for _, name in chapters])
+
+
+def taken_over(matched, chapters):
+    """(chapters, untimed) with the titles of a list. Those that no chapter gets have no time yet, and stand between the chapters as
+    in the list."""
+    left, start = [], None if chapters else 0
+    for row, place in matched.lines:
+        if row is not None:
+            start = chapters[row][0]
+        elif start is not None:     # nothing can come before the first chapter
+            left.append((start, matched.names[place]))
+    return [(start, name) for (start, _), name in zip(chapters, matched.titles)], left
 
 
 def not_heard(names, untimed, chapters, asked=True, gone=()):
