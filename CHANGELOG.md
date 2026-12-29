@@ -283,9 +283,6 @@ The windows for listening and for the speech models are calmer and explain their
 - A right click on **+ 30s from here**, or on the other small buttons in the transcript, lets you choose the speech model. The
   model that you clicked last there is used from then on, until you search for chapters with another one.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
-- While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
-  ten minutes before that. The time for each step does so too.
-  ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - The icons on buttons and beside texts are drawn again for every size and every scale of the screen, so they are sharp
   everywhere. Before, most of them were small pictures that were made larger or smaller.
   ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
