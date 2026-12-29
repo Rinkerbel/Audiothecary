@@ -587,7 +587,8 @@ class Book:
     file_cover_size: int = 0
     made_here: bool = False         # whether the file says that this app made it
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
-    file_chapters: list = field(default_factory=list)   # as they are in the file
+    file_chapters: list = field(default_factory=list)   # as they are in the file, see from_the_start
+    has_opening: bool = False       # whether the first one there starts later, so that an opening was put before it
     # What is left to look at after finding chapters by listening, see doubts and not_heard.
     unsure: dict = field(default_factory=dict)          # start of a chapter: why
     lost: tuple = ("", 0)                               # the chapters that are missing, and how many there would be
@@ -793,6 +794,7 @@ class Book:
 
     def set_chapters(self, chapters):
         """Other chapters, as (start in seconds, name)."""
+        chapters = from_the_start(chapters)
         if problem := chapter_problem(chapters, self.duration):
             raise ValueError(problem)
         self.chapters = [(start, " ".join(name.split())) for start, name in chapters]
@@ -837,6 +839,18 @@ class Book:
         self.has_cover, self.new_cover = self.file_has_cover, None
         self.chapters = list(self.file_chapters)
         self.unsure, self.lost, self.locked, self.untimed = {}, ("", 0), frozenset(), []
+
+
+OPENING_NAME = "Opening"    # for what comes before the first chapter, because nobody says what it is
+OPENING = 3             # seconds before the first chapter that are no chapter of their own
+
+
+def from_the_start(chapters):
+    """The chapters with one that starts with the book. In an m4b file, the first one always does, whatever its time is. What comes
+    before a first chapter that starts later is an opening, unless that is too short for one."""
+    if not chapters or chapters[0][0] <= 0:
+        return list(chapters)
+    return [(0, chapters[0][1]), *chapters[1:]] if chapters[0][0] <= OPENING else [(0, OPENING_NAME), *chapters]
 
 
 def chapter_problem(chapters, duration):
@@ -907,6 +921,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
     start = float(info["format"].get("start_time") or 0)
     facts = path.stat()
     step("its size and date")
+    chapters = [(float(c["start_time"]), c.get("tags", {}).get("title", "")) for c in info.get("chapters", [])]
     book = Book(
         path=path, subfolder=subfolder, size=facts.st_size, modified=facts.st_mtime_ns,
         duration=float(info["format"].get("duration") or audio.get("duration") or 0),
@@ -918,8 +933,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
         container=info["format"].get("format_long_name", ""),
         track_language=audio.get("tags", {}).get("language", "").removeprefix("und"),
         offset=max(0, float(audio.get("start_time") or start) - start),
-        chapters=[(float(c["start_time"]), c.get("tags", {}).get("title", ""))
-                  for c in info.get("chapters", [])],
+        chapters=from_the_start(chapters), has_opening=len(from_the_start(chapters)) > len(chapters),
     )
     raw = {**audio.get("tags", {}), **info["format"].get("tags", {})}
     from_ffprobe = _keep({FFPROBE_NAMES.get(k.upper(), k.upper()): [v] for k, v in raw.items()})

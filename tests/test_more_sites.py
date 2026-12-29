@@ -698,7 +698,7 @@ def test_what_ok_does_with_the_list(window, monkeypatch):
     editor = after(Timed(), "Whole book")
     assert editor.chapters == [(0, "One")] and "without a time" in about[-1] and editor.untimed == [(0, "Two"), (0, "Three")]
     editor = after(Timed())
-    assert editor.chapters == [] and ok[-1] and "without a time" in about[-1] and len(editor.untimed) == 3
+    assert editor.chapters == [(0, "One")] and ok[-1] and "without a time" in about[-1] and len(editor.untimed) == 2
 
 
 def test_names_of_a_recording(window, monkeypatch):

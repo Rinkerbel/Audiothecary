@@ -50,6 +50,8 @@ class EditStore:
             except ValueError:
                 pass
         names = edit.get("chapters")
+        if names and book.has_opening and len(names) == len(book.chapters) - 1:     # from before the opening was put there
+            names = [book.chapters[0][1], *names]
         if names and len(names) == len(book.chapters):
             book.set_chapter_names(names)
         # What listening was not sure about. Older versions did not write it.

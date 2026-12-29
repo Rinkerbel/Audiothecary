@@ -629,7 +629,7 @@ class CloseUp(_Line):
     # ---- chapters and pauses
 
     def show_chapters(self, chapters, selected, movable=True, olds=(), gone=()):
-        """selected is the row whose flag stands out, or -1. The first chapter always starts with the book."""
+        """selected is the row whose flag stands out, or -1."""
         self.flags, self.olds, self.gone = list(chapters), list(olds), list(gone)
         self.selected = selected if 0 <= selected < len(self.flags) else None
         self.movable = movable
@@ -752,7 +752,7 @@ class CloseUp(_Line):
             pixels = max(1, self.width() - 2 * self.EDGE)
             self.show_from(self.grabbed[1] - (x - self.grabbed[0]) * self.span / pixels, smoothly=False)
             return
-        if self.pressed and self.movable and self.pressed[0] and abs(x - self.pressed[1]) >= GRIP:     # not the first one
+        if self.pressed and self.movable and abs(x - self.pressed[1]) >= GRIP:
             start = self.flags[self.pressed[0]][0]
             self.grip = self.pressed[1] - self.x(start)         # so that it does not jump to the mouse
             self.holds, self.pressed = (self.pressed[0], start), None
@@ -760,7 +760,7 @@ class CloseUp(_Line):
             return
         if self.holds:
             row = self.holds[0]
-            low = self.flags[row - 1][0] + 0.001
+            low = self.flags[row - 1][0] + 0.001 if row else 0
             high = (self.flags[row + 1][0] if row + 1 < len(self.flags) else self.duration or float("inf")) - 0.001
             time = self.snapped(self.time(x - self.grip), bool(event.modifiers() & Qt.ShiftModifier))
             self.holds = row, min(max(time, low), high)
@@ -773,7 +773,7 @@ class CloseUp(_Line):
             self.update()
         old = over is None and self.dragged is None and (self.old_at(event.position()) is not None
                                                          or self.gone_at(event.position()) is not None)
-        self.setCursor(Qt.PointingHandCursor if old else Qt.ArrowCursor if over is None else Qt.SizeHorCursor if over and self.movable else
+        self.setCursor(Qt.PointingHandCursor if old else Qt.ArrowCursor if over is None else Qt.SizeHorCursor if self.movable else
                        Qt.PointingHandCursor)
         if over is None:
             super().mouseMoveEvent(event)

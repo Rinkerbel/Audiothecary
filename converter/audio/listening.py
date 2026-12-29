@@ -14,6 +14,7 @@ from statistics import median
 
 from converter.audio import chapter_words, counts, durations
 from converter.audio.chapter_words import END, SOUNDS_LIKE, Counted
+from converter.audio.engine import OPENING, OPENING_NAME
 from converter.audio.introductions import SILENT, Introductions
 from converter.audio.pauses import BEFORE_SPEECH
 
@@ -28,8 +29,6 @@ THE_END = 15 * 60       # seconds at the end of the book in which it looks for t
 END_SPOTS = 25
 LAST_SPOTS = 15
 ROOM_FOR_ONE = 1.2      # times the usual length of a chapter, from the start of the last one to the end of the book
-OPENING_NAME = "Opening"    # for what comes before the first chapter, because nobody says what it is
-OPENING = 3             # seconds before the first chapter that are no chapter of their own
 AT_LOCK = 2             # seconds around the start of a locked chapter in which nobody has to listen either
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
 LONG, STEP = 28, 24     # seconds of a piece when a whole stretch is searched, and from one to the next. They overlap

@@ -10,7 +10,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from converter.audio.engine import Book, _fill_in, is_known_as, real
+from converter.audio.engine import OPENING_NAME, Book, _fill_in, from_the_start, is_known_as, real
 from converter.books.name_parser import take_marks
 
 # Where the chapters of the book come from.
@@ -285,7 +285,9 @@ def _usual_chapters(files, names):
 
 
 def _own_chapters(file):
-    return [(max(0, at), text) for at, text in file.chapters if at < file.duration or not file.duration]
+    """Without the opening that is not in the file itself: in a book of several files, that belongs to the chapter before it."""
+    chapters = file.chapters[1:] if file.has_opening and file.chapters[:1] == [(0, OPENING_NAME)] else file.chapters
+    return [(max(0, at), text) for at, text in chapters if at < file.duration or not file.duration]
 
 
 def with_chapters(files):
@@ -363,7 +365,7 @@ def _chapters(files, names, source, title):
             chapters = chapters[1:]
         found += [(start + at, text) for at, text in chapters]
         start += file.duration
-    return found, len(long)
+    return from_the_start(found), len(long)
 
 
 def preview(files, source):

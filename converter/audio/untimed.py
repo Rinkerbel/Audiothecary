@@ -1,6 +1,6 @@
 """Titles that have no time yet, beside the chapters of a book. No window code in here.
 
-Each is (start, title) with the start of the chapter that it comes after, or 0 in a book without chapters. They are in the order of
+Each is (start, title) with the start of the chapter that it comes after. They are in the order of
 the book. They are never written into a file, because a player could do nothing with them.
 """
 
@@ -8,7 +8,7 @@ from bisect import bisect_right
 from difflib import SequenceMatcher
 
 from converter.audio.chapter_compare import CLOSE, same_name
-from converter.audio.listening import FEWEST, OPENING, OPENING_NAME, never_said, usual_words
+from converter.audio.listening import FEWEST, never_said, usual_words
 
 
 def tidy(untimed, chapters):
@@ -46,16 +46,18 @@ def between(untimed, place, chapters, duration=0):
 def stretch(untimed, place, chapters, duration):
     """From where to where one of them can start."""
     low, high = between(untimed, place, chapters, duration)
-    return (low + CLOSE if chapters else 0), (high or float("inf")) - CLOSE
+    return low + CLOSE, (high or float("inf")) - CLOSE
+
+
+def with_first(chapters, untimed):
+    """In a book without chapters, the first title starts with the book, because the first chapter always does."""
+    return (chapters, untimed) if chapters or not untimed else ([(0, untimed[0][1])], [(0, title) for _, title in untimed[1:]])
 
 
 def with_time(untimed, place, start, chapters):
-    """(chapters, untimed) after one of them got its start. In a book without chapters, what comes before it is an opening, because
-    the first chapter always starts with the book."""
-    title, start = untimed[place][1], round(start, 3)
-    if not chapters:
-        chapters, start = ([(0, OPENING_NAME)], start) if start > OPENING else ([], 0)
-    new = sorted([*chapters, (start, title)])
+    """(chapters, untimed) after one of them got its start."""
+    start = round(start, 3)
+    new = sorted([*chapters, (start, untimed[place][1])])
     return new, tidy(_without(untimed, place, start), new)
 
 

@@ -10,6 +10,8 @@
 - The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your
   book has chapters, and those that listening did not find. Play the book and press **Starts here**, type the time, or let
   **Find all by listening…** look for them. They are kept with your edits, but never written into a file.
+- The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
+  it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
 
 ### 🔧 Smaller changes
 
@@ -26,9 +28,11 @@
 - There are more chatbots to ask in the browser for the titles of the chapters. Duck.ai, Lumo, Brave and Bing are new and work
   without signing in, just like Gemini, ChatGPT and Google. Those that need you to sign in are at the bottom of the list, with
   DeepSeek, Grok and Mistral as new ones. Most of them now open with the question filled in, not only Google.
+  ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
 
 ### 🐛 Fixes
 
+- A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
   **OK**, and the chapter editor says afterwards how many titles were filled in.

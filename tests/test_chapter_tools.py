@@ -521,7 +521,7 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     assert "do not fit" in editor.note.text() and len(editor.chapters) == 2
     editor.show_chapters([])
     editor.read_file(tmp_path / "a.epub")
-    assert editor.chapters == [] and len(editor.untimed) == 3
+    assert len(editor.chapters) == 1 and len(editor.untimed) == 2
 
 
 def test_chapters_that_moved_a_lot():

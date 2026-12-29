@@ -157,3 +157,29 @@ def test_found_times_in_the_editor(window):  # noqa: F811
     editor.use_found({1: Choice({}, None, ["A"], [0]), 0: Choice({}, None, ["1", "2", "3"])})
     editor.accept()
     assert several[1].chapters == [(0, "A")] and several[0].chapter_names == ["1", "2", "3"]
+
+
+def test_the_first_chapter_can_start_later(window):  # noqa: F811
+    editor = ChapterEditor(book_with(BOOK))
+    editor.lock_all()
+    editor.table.item(0, START).setText("0:40")
+    assert editor.chapters == [(0, "Opening"), (40, "One"), *BOOK[1:]]
+    assert editor.locked == {40, 600.5, 4000} and editor._row() == 1       # it stays verified, and nobody looked at the opening
+    editor.nudge(1)
+    assert editor.chapters[1][0] == 41
+    editor.table.item(1, START).setText("0")
+    assert editor.chapters == BOOK and editor.locked == {0, 600.5, 4000}
+    editor.table.item(0, START).setText("0:40")
+    editor.table.item(0, NAME).setText("Music")         # somebody wants to keep it, so it does not go away
+    editor.table.item(1, START).setText("0")
+    assert editor.chapters[:2] == [(0, "Music"), (40, "One")] and "must start after" in editor.note.text()
+    editor._drop(1, 0.001)
+    assert editor.chapters[1][0] == 0.001
+    editor.undo()
+    editor._drop(0, 12.5)               # the flag was dragged
+    assert editor.chapters[:2] == [(0, "Opening"), (12.5, "One")]
+    editor._drop(1, 0.001)
+    assert editor.chapters == BOOK
+    editor.nudge(-1)
+    editor.snap(-1)
+    assert editor.chapters == BOOK

@@ -617,6 +617,13 @@ def test_dragging_the_flag(editor, played):  # noqa: F811
     before = editor.chapters[2][0]
     drag(before + 20, before + 25)              # not the flag, so the player goes there
     assert editor.place == pytest.approx(before + 25, abs=0.1) and editor.chapters[2][0] == before
+    editor.table.selectRow(0)           # the first one too, and what comes before it is an opening then
+    wait(lambda: not view.glide.moving, 20)
+    name = editor.chapters[0][1]
+    drag(0, 9, Qt.ShiftModifier)
+    assert editor.chapters[0] == (0, "Opening") and editor.chapters[1] == (pytest.approx(9, abs=0.1), name)
+    drag(editor.chapters[1][0], 0, Qt.ShiftModifier)
+    assert editor.chapters[0] == (0, name)
 
 
 def test_the_close_up_turns(editor):  # noqa: F811

@@ -151,8 +151,6 @@ def _chapters(book):
     if odd.short:
         yield Remark("chapters", f"{len(odd.short)} chapter{' is' if len(odd.short) == 1 else 's are'} shorter than "
                                  f"{SHORT_CHAPTER} seconds, the first is number {odd.short[0] + 1}.", "chapters")
-    if odd.late:
-        yield Remark("chapters", f"The first chapter starts at {_clock(starts[0])}.", "chapters")
     if all(_NUMBERED.fullmatch(name) for name in names):
         yield Remark("names", f"All {len(names)} chapters have only a number.", "chapters")
 
@@ -161,15 +159,12 @@ class Odd(NamedTuple):
     """The rows of chapters that somebody should look at because of their times."""
     long: tuple = ()        # (row, seconds) of the longest one, if others may be missing in it
     short: tuple = ()
-    late: bool = False      # whether the first one does not start with the book
 
     def why(self, chapters):
         """{start: why} for the chapter editor."""
         found = {chapters[row][0]: f"It is shorter than {SHORT_CHAPTER} seconds." for row in self.short}
         if self.long:
             found[chapters[self.long[0]][0]] = f"It is {_clock(self.long[1])} long, so some chapters may be missing in it."
-        if self.late:
-            found[chapters[0][0]] = f"It is the first one, but starts at {_clock(chapters[0][0])}."
         return found
 
 
@@ -182,8 +177,7 @@ def odd_chapters(chapters, duration, verified=()):
     waiting = [row for row, start in enumerate(starts) if start not in verified]
     longest = max(waiting, key=lengths.__getitem__, default=None)
     is_long = longest is not None and lengths[longest] > max(LONG_CHAPTER, 4 * sorted(lengths)[len(lengths) // 2])
-    return Odd((longest, lengths[longest]) if is_long else (), tuple(row for row in waiting if lengths[row] < SHORT_CHAPTER),
-               starts[0] > 1 and starts[0] not in verified)
+    return Odd((longest, lengths[longest]) if is_long else (), tuple(row for row in waiting if lengths[row] < SHORT_CHAPTER))
 
 
 # ---------------------------------------------------------------- among the others

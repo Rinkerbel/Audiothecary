@@ -184,12 +184,15 @@ def test_a_book_without_chapters(window, monkeypatch):  # noqa: F811
     editor = ChapterEditor(book_with([]), TOOLS)
     monkeypatch.setattr(NamesDialog, "exec", lambda dialog: dialog.edit.setPlainText("Chapter 1\nChapter 2\nChapter 3") or True)
     editor.names_button.click()
-    assert editor.chapters == [] and titles(editor) == ["Chapter 1", "Chapter 2", "Chapter 3"]
-    editor.table.selectRow(0)
+    assert editor.chapters == [(0, "Chapter 1")] and titles(editor) == ["Chapter 1", "Chapter 2", "Chapter 3"]
     editor.go_to(40)
-    editor.review.right_button.click()
+    editor.here_button.click()          # it does not start with the book after all
     assert editor.chapters == [(0, "Opening"), (40, "Chapter 1")] and editor.untimed == [(40, "Chapter 2"), (40, "Chapter 3")]
     assert editor._row() == 1 and editor.place == 40
+    editor.remove()
+    editor.table.selectRow(0)
+    editor.remove()                     # the next title gets its place
+    assert editor.chapters == [(0, "Chapter 2")] and editor.untimed == [(0, "Chapter 3")]
     editor.stop()
 
 

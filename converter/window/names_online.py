@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from converter import journal
 from converter.audio import listening
-from converter.audio.engine import chapter_problem
+from converter.audio.engine import chapter_problem, from_the_start
 from converter.books import settings
 from converter.online import ask_names, lookup
 from converter.window.chatbot_list import ChatbotList
@@ -429,7 +429,7 @@ class NamesOnline(QDialog):
         the whole book, so nothing is lost if others take its place. More of them may have been put right by the user."""
         if self.count > 1 or len(one.names) < 2 or len(one.starts) != len(one.names):
             return []
-        chapters = list(zip([0, *one.starts[1:]], one.names))
+        chapters = from_the_start(list(zip(one.starts, one.names)))
         return [] if chapter_problem(chapters, self.book.duration) else chapters
 
     def _left_out(self, one):
@@ -438,8 +438,8 @@ class NamesOnline(QDialog):
         if self.with_times(one):
             return ""
         if not self.count:
-            return ("Your book has no chapters, and these titles have no times that fit it. They get into the list without a time, "
-                    "so that you can find where they start.")
+            return ("Your book has no chapters, and these titles have no times that fit it. The first one starts with the book, and the "
+                    "others get into the list without a time.")
         if titles > self.count:
             return (f"{titles} titles for {self.count} chapter{'' if self.count == 1 else 's'}. Those that are left over get into the "
                     "list without a time.")
