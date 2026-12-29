@@ -224,8 +224,8 @@ class NamesOnline(QDialog):
 
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
-        asked = ask_names.question(*self._typed())
-        names = [] if text.startswith(asked) else ask_names.names_in_text(text)
+        asked = ask_names.question(*self._typed()).split()     # by word, because a page can change the empty lines
+        names = [] if text.split()[:len(asked)] == asked else ask_names.names_in_text(text)
         if not names:
             self.status.setText("There is no list of titles on the clipboard. Copy it in the browser first.")
             return

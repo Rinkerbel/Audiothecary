@@ -61,20 +61,29 @@ def service_of(searcher):
 
 def question(title, author):
     """What both a model and the search in the browser are asked. Without a word about numbers, some models refuse if a
-    book has no other names."""
-    return (f"Find the table of contents of the book “{title}”{f' by {author}' if author else ''} on the web. List everything "
-            "in it in the right order, exactly as it is printed: all chapters, and every other part that has a name of its "
-            "own, whatever it is called. Examples are a prologue, interludes, side stories, an epilogue, an appendix and an "
-            "afterword, but there can be others. Do not leave such a part out, and do not ask or remark whether I want it. "
-            "In many books the chapters only have numbers. That is a complete answer too, so then list the numbers up to the "
-            "last chapter, such as Chapter 1, Chapter 2 and so on, with the other parts in their places. It has to be "
-            "exactly this book and volume. Never make a name up.")
+    book has no other names. Without a word about what is good enough, some find the list but say that they did not,
+    because they cannot prove that it is complete."""
+    return (f"Search the web for the table of contents of the book “{title}”{f' by {author}' if author else ''}.\n\n"
+            "Where to look: book previews, online stores, the publisher, library catalogues, fan wikis, reviews and "
+            "audiobook pages. If one search gives nothing, try others, such as the title with “table of contents” or "
+            "“chapter list”. Any edition of this book in the same language is fine: paper, e-book or audiobook. It does "
+            "have to be this volume, not another one or the whole series.\n\n"
+            "What to list: all chapters in the right order, and every other part with a name of its own, such as a "
+            "prologue, interludes, side stories, an epilogue or an afterword. Copy the names as the source gives them. You "
+            "may combine sources. If the chapters only have numbers, list those, such as Chapter 1, Chapter 2 and so on, up "
+            "to the last one.\n\n"
+            "When it is good enough: one source that lists the chapters of this volume is enough. You do not have to see "
+            "the printed book or prove that the list is complete. If you are not sure whether a small part is missing, give "
+            "the list anyway and do not mention it. Only use names and numbers that you found in a source, never ones you "
+            "made up.\n\n")
 
 
 def for_browser(title, author):
     return question(title, author) + (
-        " Answer with nothing but the list, in one code block, with one name on each line. No introduction, numbering of "
-        f"your own, remarks, sources or questions before or after it. If you cannot find the list, answer only: {NOTHING}")
+        "How to answer: only the list, in one code block, with one name on each line. No introduction, numbering of your "
+        "own, remarks, sources or questions before or after it.\n\n"
+        f"Answer only “{NOTHING}” if you have tried several different searches and no source lists the chapters of this "
+        "volume.")
 
 
 def browser_address(place, title, author):
@@ -131,9 +140,10 @@ class _Until:
 def ask(searcher, key, model, title, author, stopped):
     """An Answer. Raises LookupFailed with a text for the user."""
     text = question(title, author) + (
-        " Always search the web first, and only use what you find there. Answer with nothing but JSON like this: "
+        "How to answer: always search the web first. Answer with nothing but JSON like this: "
         '{"edition": "publisher and year", "chapters": ["first name", "second name"]}. '
-        "If you did not find the list, chapters is empty.")
+        "Only leave chapters empty if you have tried several different searches and no source lists the chapters of this "
+        "volume.")
     asked = _Asked(searcher, key, model)
     try:
         found = asked.send(text, _Until(stopped))
@@ -225,7 +235,7 @@ def names_in_text(text):
     """The names in something that was copied from a page: one on every line, or those of a list if there is one."""
     if block := re.search(r"(?ms)^\s*```[^\n`]*\n(.*?)^\s*```", text):
         text = block[1]
-    if text.strip(" .`\n").lower() == NOTHING.lower():
+    if text.strip(" .`\n“”\"'").lower() == NOTHING.lower():
         return []
     lines = [" ".join(re.sub(r"\*\*|__|`", "", line).split()) for line in text.splitlines()]
     numbered = [re.fullmatch(r"(\d+)[.)] (.+)", line) for line in lines]

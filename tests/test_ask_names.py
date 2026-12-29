@@ -88,7 +88,8 @@ def test_no_answer(services, code, content, text):
     ("Prologue\n\n Chapter  1 \nEpilogue\n", ["Prologue", "Chapter 1", "Epilogue"]),
     ("Here is the list:\n1. **Prologue**\n2. The Lamp\n3) Epilogue\nIs there more?", ["Prologue", "The Lamp", "Epilogue"]),
     ("The chapters:\n* Prologue\n- The Lamp", ["Prologue", "The Lamp"]),
-    ("Sure:\n```text\nPrologue\nThe Lamp\n```\nDo you want the appendix?", ["Prologue", "The Lamp"]), ("Not found.", []),
+    ("Sure:\n```text\nPrologue\nThe Lamp\n```\nDo you want the appendix?", ["Prologue", "The Lamp"]),
+    ("Not found.", []), ("“Not found”", []), ("```\nNot found\n```", []),
     ("1984. A year\nAnother", ["1984. A year", "Another"]), ("  \n", [])])
 def test_a_copied_list(text, names):
     assert ask_names.names_in_text(text) == names
@@ -96,9 +97,10 @@ def test_a_copied_list(text, names):
 
 def test_the_question():
     asked = ask_names.for_browser("The Lamp", "Mara Ellison")
-    assert "“The Lamp” by Mara Ellison on the web" in asked and "audiobook" not in asked and "narrator" not in asked
-    assert "only have numbers" in asked and "appendix" in asked and "nothing but the list" in asked
-    assert "“The Lamp” on the web" in ask_names.question("The Lamp", "")
+    assert "book “The Lamp” by Mara Ellison.\n" in asked and "narrator" not in asked
+    assert "only have numbers" in asked and "afterword" in asked and "only the list" in asked and "is enough" in asked
+    assert asked.count(ask_names.NOTHING) == 1 and ask_names.NOTHING not in ask_names.question("The Lamp", "")
+    assert "book “The Lamp”.\n" in ask_names.question("The Lamp", "")
 
 
 def test_the_window(window, services, monkeypatch):  # noqa: F811
@@ -139,6 +141,9 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     assert opened[1] == "https://chatgpt.com/" and "paste it there" in dialog.status.text()
     dialog.paste.click()
     assert not dialog.lists and "no list" in dialog.status.text()   # that is still the question
+    QGuiApplication.clipboard().setText(QGuiApplication.clipboard().text().replace("\n\n", "\n"))
+    dialog.paste.click()
+    assert not dialog.lists                                         # also when it was copied from a page
     QGuiApplication.clipboard().setText("1. Prologue\n2. The Lamp")
     dialog.paste.click()
     assert dialog.chosen().names == ["Prologue", "The Lamp"] and not dialog.origin.isVisibleTo(dialog)

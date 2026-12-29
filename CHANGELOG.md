@@ -6,6 +6,8 @@
 
 - Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
   release ends with links to the source of the parts in it.
+- The question for a chatbot about the titles of the chapters says where to look and when a list is good enough, so the answer
+  should be “Not found” less often.
 
 ### 🐛 Fixes
 
