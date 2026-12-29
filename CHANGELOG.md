@@ -6,8 +6,13 @@
 
 - Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
   release ends with links to the source of the parts in it.
+  ([`c7d3654`](https://github.com/Rinkerbel/Audiothecary/commit/c7d3654))
 - The question for a chatbot about the titles of the chapters says where to look and when a list is good enough, so the answer
   should be “Not found” less often. In the browser, the chatbot then also says why.
+  ([`4ad4177`](https://github.com/Rinkerbel/Audiothecary/commit/4ad4177))
+- **Look online for chapter titles** has a calmer layout. Each list shows where it is from and how many chapters it has, in green
+  if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
+  below that, either in the browser or with your own key.
 
 ### 🐛 Fixes
 

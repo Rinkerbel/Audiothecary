@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QLineEdit
 from converter.books.fields import default_fields
 from converter.books import settings
 from converter.online import combine, lookup, source_files
+from converter.online.ask_names import Answer
 from converter.online.combine import Several, same_edition
 from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
 from converter.window import app
@@ -21,6 +22,7 @@ from converter.window.batch_dialog import BatchDialog, RulesTable
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import TagEditor
 from converter.window.lookup_dialog import FROM, NEW, OLD, TICK, Choice, LookupDialog, Online
+from converter.window.names_lists import PARTS
 from converter.window.names_online import NamesOnline
 from converter.window.source_dialog import OptionsDialog, SourcesDialog
 from sources import audiosilo, hardcover, openlibrary, ranobedb
@@ -707,7 +709,7 @@ def test_names_of_a_recording(window, monkeypatch):
     dialog = NamesOnline(mine, [Paper(), audio, slow], window)
     wait(lambda: len(dialog.said) == 2)
     assert "Searching Slow…" in dialog.about_sites.text() and dialog.go.text() == "Stop" and dialog.progress.isVisibleTo(dialog)
-    assert dialog.which.text() == "3 of 3" and "Audio: 1 found." in dialog.about_sites.text()
+    assert dialog.which.text() == "3 of 3" and "Nothing" not in dialog.about_sites.text()
     found = next(one for one in dialog.lists if one.site == "Audio")
     assert found.names == ["The Lamp", "Chapter 2"] and found.about == "The Tale, read by R Eader, 10 h"
     assert found.starts == [0, 1000]
@@ -727,6 +729,31 @@ def test_names_of_a_recording(window, monkeypatch):
     wait(lambda: not again.waiting and again.lists)
     assert [one.about.partition(",")[0] for one in again.lists] == ["Another Thing"]
     again.reject()
+
+
+def test_what_each_chapter_gets(window):
+    """The titles are beside those of now, and a list that fits is easy to tell from the others."""
+    class Two(Paper):
+        def names(self, title, author, web):
+            return [NameList("Long", ["One", "Two", "Three"]), NameList("Short", ["One"])]
+
+    class Empty(Paper):
+        name = "Empty"
+
+        def names(self, title, author, web):
+            return []
+    dialog = NamesOnline(book(), [Two(), Empty()], window, now=["1", "2"])
+    wait(lambda: not dialog.waiting)
+    assert dialog.about_sites.text() == "Nothing at Empty. Your book has 2 chapters."
+    rows = {dialog.lists[row].about: row for row in range(2)}
+    dialog.editions.setCurrentRow(rows["Long"])
+    assert dialog.names.titles() == ["One", "Two", "Three"] and dialog.names.item(2, 1).text() == ""
+    dialog.editions.setCurrentRow(rows["Short"])
+    assert dialog.names.titles() == ["One", "2"]                    # the second one keeps its own
+    assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
+    dialog._add(Answer("Pasted answer", ["One", "Two"]))
+    assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", True)
+    dialog.reject()
 
 
 def test_open_library_with_less_words():

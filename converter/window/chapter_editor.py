@@ -971,7 +971,7 @@ class ChapterEditor(QWidget):
     def look_for_names(self):
         """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.name_sites, self, self.region, len(self.chapters))
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region, [name for _, name in self.chapters])
         if not dialog.exec():
             return
         found = dialog.chosen()
