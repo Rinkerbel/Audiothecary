@@ -662,6 +662,41 @@ def test_names_of_the_printed_book(window, monkeypatch):
     assert [name for _, name in editor.chapters] == ["One", "Two"]
 
 
+def test_what_ok_does_with_the_list(window, monkeypatch):
+    """A list with times brings its chapters if there is nothing to lose. OK never does nothing without saying why."""
+    class Timed(Paper):
+        starts = [0, 1000, 2000]
+
+        def names(self, title, author, web):
+            return [NameList("Three", ["One", "Two", "Three"], self.starts)]
+    ok, about = [], []
+
+    def run(self):
+        wait(lambda: self.lists)
+        ok.append(self.box.button(self.box.StandardButton.Ok).isEnabled())
+        about.append(self.origin.text())
+        return ok[-1]
+    monkeypatch.setattr(NamesOnline, "exec", run)
+    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: True)
+
+    def after(site, *names):
+        editor = ChapterEditor(book(), None, [site])
+        # Not those of the book itself, because the user can have changed them before looking online.
+        editor.show_chapters([(500 * row, name) for row, name in enumerate(names)])
+        editor.online_button.click()
+        return editor
+    for names in ((), ("Whole book",)):
+        editor = after(Timed(), *names)
+        assert editor.chapters == [(0, "One"), (1000, "Two"), (2000, "Three")] and ok[-1] and not about[-1]
+    editor = after(Timed(), "1", "2")
+    assert editor.chapters == [(0, "One"), (500, "Two")] and "3 titles for 2 chapters" in about[-1]
+    assert editor.note.text() == "Filled in 2 titles. 1 was left over."
+    assert after(Timed(), "One", "Two", "Three").note.text() == "The chapters already had these titles."
+    Timed.starts = []
+    assert after(Timed(), "Whole book").chapters == [(0, "One")] and "no chapters are added" in about[-1]
+    assert after(Timed()).chapters == [] and not ok[-1] and "cannot be used yet" in about[-1]
+
+
 def test_names_of_a_recording(window, monkeypatch):
     """Those of the audiobook sites are there too, and the user can choose which sites to ask."""
     monkeypatch.setattr(settings, "store", window.store)

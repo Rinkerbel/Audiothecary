@@ -1,5 +1,13 @@
 # Changes
 
+## 1.9
+
+### 🐛 Fixes
+
+- **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
+  times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
+  **OK**, and the chapter editor says afterwards how many titles were filled in.
+
 ## 1.8
 
 > **Good to know before you update**

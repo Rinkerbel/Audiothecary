@@ -890,17 +890,25 @@ class ChapterEditor(QWidget):
 
     # ---- names
 
-    def set_names(self, names):
+    def set_names(self, names, say=""):
         """New names for the first chapters, or for all."""
         names = [*names, *(name for _, name in self.chapters[len(names):])]
-        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], what="titles of chapters")
+        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], say=say, what="titles of chapters")
 
     def ask_names(self, names=None, about=""):
         self.finish()
         mine = [name for _, name in self.chapters]
         dialog = NamesDialog(mine if names is None else names, self, len(mine), about)
         if dialog.exec():
-            self.set_names(dialog.names())
+            self.set_names(dialog.names(), "" if names is None else self._about_names(dialog.names()))
+
+    def _about_names(self, names):
+        """What becomes of titles from elsewhere, because it is not to be seen if they are the same or too many."""
+        mine = [name for _, name in self.chapters]
+        used, over = names[:len(mine)], len(names) - len(mine)
+        say = (f"Filled in {len(used)} title{'' if len(used) == 1 else 's'}." if used != mine[:len(used)] else
+               "The chapters already had these titles.")
+        return say + (f" {over} {'was' if over == 1 else 'were'} left over." if over > 0 else "")
 
     def change_names(self):
         self.finish()
@@ -963,17 +971,14 @@ class ChapterEditor(QWidget):
     def look_for_names(self):
         """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
         self.finish()
-        dialog = NamesOnline(self.book, self.name_sites, self, self.region)
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region, len(self.chapters))
         if not dialog.exec():
             return
         found = dialog.chosen()
-        if self.chapters:
-            self.ask_names(found.names, "Remove the lines that are not read aloud in the audiobook.")
-        elif found.starts and not chapter_problem(chapters := list(zip([0, *found.starts[1:]], found.names)),
-                                                  self.duration):
+        if chapters := dialog.with_times(found):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
-        else:
-            self.note.setText("These are only titles, and this book has no chapters that could get them.")
+        elif self.chapters:
+            self.ask_names(found.names, "Remove the lines that are not read aloud in the audiobook.")
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
