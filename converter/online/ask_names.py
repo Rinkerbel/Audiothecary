@@ -16,6 +16,7 @@ from converter.online.lookup import MOST_CHAPTERS, LookupFailed, NameList
 
 LONGEST_NAME = 300
 NOTHING = "Not found"      # what a chatbot is told to say if there is no list
+BLOCK = r"(?ms)^\s*```[^\n`]*\n(.*?)^\s*```"
 
 
 @dataclass(frozen=True)
@@ -79,11 +80,13 @@ def question(title, author):
 
 
 def for_browser(title, author):
+    """The question for a chatbot. Somebody reads its answer, so it may say why there is no list."""
     return question(title, author) + (
         "How to answer: only the list, in one code block, with one name on each line. No introduction, numbering of your "
         "own, remarks, sources or questions before or after it.\n\n"
-        f"Answer only “{NOTHING}” if you have tried several different searches and no source lists the chapters of this "
-        "volume.")
+        "Only if you have tried several different searches and no source lists the chapters of this volume, answer "
+        f"“{NOTHING}” on the first line instead of a list. Below it, say in one or two sentences why, and name the best "
+        "source you did find, if there is one.")
 
 
 def browser_address(place, title, author):
@@ -231,12 +234,20 @@ def _names_in(text):
     return edition, _clean(chapters) if isinstance(chapters, list) else []
 
 
+def says_nothing(text):
+    """If an answer says that there is no list, also with the reason after it. A title such as "Not Found in Any Book"
+    is no such answer."""
+    block = re.search(BLOCK, text)
+    return bool(re.match(rf"(?i)\W*{NOTHING}(?:[^\w\n]*(?:\n|$)|[*_”\"']*(?:[.,:;(]| [-–—(]| because\b))",
+                         block[1] if block else text))
+
+
 def names_in_text(text):
     """The names in something that was copied from a page: one on every line, or those of a list if there is one."""
-    if block := re.search(r"(?ms)^\s*```[^\n`]*\n(.*?)^\s*```", text):
-        text = block[1]
-    if text.strip(" .`\n“”\"'").lower() == NOTHING.lower():
+    if says_nothing(text):
         return []
+    if block := re.search(BLOCK, text):
+        text = block[1]
     lines = [" ".join(re.sub(r"\*\*|__|`", "", line).split()) for line in text.splitlines()]
     numbered = [re.fullmatch(r"(\d+)[.)] (.+)", line) for line in lines]
     bullets = [re.fullmatch(r"[-*•–] ?(.+)", line) for line in lines]

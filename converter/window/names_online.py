@@ -227,7 +227,8 @@ class NamesOnline(QDialog):
         asked = ask_names.question(*self._typed()).split()     # by word, because a page can change the empty lines
         names = [] if text.split()[:len(asked)] == asked else ask_names.names_in_text(text)
         if not names:
-            self.status.setText("There is no list of titles on the clipboard. Copy it in the browser first.")
+            self.status.setText("This answer says that the chapters were not found." if ask_names.says_nothing(text) else
+                                "There is no list of titles on the clipboard. Copy it in the browser first.")
             return
         self._add(ask_names.Answer("Pasted answer", names))
         self.status.setText("Look at these titles before you use them. Lines that are not a chapter can be removed after OK."
