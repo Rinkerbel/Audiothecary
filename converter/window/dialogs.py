@@ -1097,7 +1097,7 @@ class TagEditor(QDialog):
                 if choice.starts:
                     self.chapters.show_found(list(zip(choice.starts, choice.chapters)), choice.exact_starts)
                 elif choice.chapters:
-                    self.chapters.set_names(choice.chapters)
+                    self.chapters.set_names(choice.chapters, from_list=True)
             new = choice if choice.chapters else before
             self.online[number] = Choice(
                 values, before.cover if choice.cover is None else choice.cover,

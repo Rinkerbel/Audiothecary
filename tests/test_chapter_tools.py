@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import chapter_fit, chapter_import, pauses
+from converter.audio.chapter_compare import differences
 from converter.audio.chapter_names import (
     Unusable, change_case, chapters_in, cut, move, number_all, replace_text, roman, shift_numbers, words,
 )
@@ -337,6 +338,51 @@ def test_numbering_some_chapters(window):  # noqa: F811
     assert "after the last one" in dialog.note.text()
 
 
+def test_what_a_list_changed_is_shown(editor):
+    """The user chose it, so nobody has to look at it. Only the sound can give a chapter a warning sign."""
+    def shown():
+        return [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)]
+    editor.checking.start = lambda *some: None
+    old = list(editor.chapters)
+    column = lambda: not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)     # noqa: E731
+    editor.set_names([*[name for _, name in old[:2]], "Three"], from_list=True)
+    assert column() and shown() == ["", "", f"was “{old[2][1]}”", ""] and editor.review.isHidden() and not editor._to_check()
+    editor.set_names([*[name for _, name in old[:2]], "Drei"], from_list=True)
+    assert shown()[2] == f"was “{old[2][1]}”"             # the first one counts
+    editor.table.selectRow(2)
+    editor.nudge(1)                                             # what the user moves by hand is not a difference
+    assert shown()[2] == f"was “{old[2][1]}”"
+    editor.nudge(-1)
+    editor.set_names([name for _, name in old], from_list=True)
+    assert not column() and not editor.was
+    editor.set_names(["By hand"])
+    assert not column()
+    editor.go_back()
+
+    new = [old[0], (old[1][0] + 10, old[1][1]), *old[3:]]
+    editor.show_new(new, "")
+    assert column() and shown()[:2] == ["", "10.0 s later"] and "1 moved, 1 gone." in editor.note.text()
+    editor.doubtful = {}
+    editor._draw()
+    assert editor.review.isHidden() and not editor._to_check()
+    # Snapping is about where they were just before that.
+    starts = [start for start, _ in new]
+    moved = editor.moved_from(starts, [starts[0], starts[1] + 5, *starts[2:]])
+    editor.show_chapters([new[0], (starts[1] + 5, new[1][1]), *new[2:]], was=moved)
+    assert shown()[1] == "5.0 s later" and editor._to_check() == [1]
+    editor.put_all_back()
+    assert editor.chapters == new and not editor._to_check()
+
+
+def test_nothing_that_can_be_heard_is_no_difference(editor):
+    """Listening moved a chapter by less than anybody would hear, so there is no empty column."""
+    old, new = list(editor.chapters), list(editor.chapters)
+    new[2] = new[2][0] + 0.2, new[2][1]
+    was, gone = differences(old, new)
+    editor.show_chapters(new, was=was, gone=gone)
+    assert was and editor.table.isColumnHidden(chapter_editor.DIFFERENCE) and editor.review.isHidden()
+
+
 def test_chapters_from_somewhere_else(editor):
     """They have a warning sign until they turn out to start at a pause."""
     right = [(start, f"New {n}") for n, start in enumerate(editor.true)]
@@ -344,7 +390,7 @@ def test_chapters_from_somewhere_else(editor):
     editor.show_found(right)
     assert set(editor.doubtful.values()) == {chapter_fit.UNCHECKED} and len(editor.doubtful) == len(right) - 1
     wait(lambda: not editor.checking.busy, 20)
-    assert not editor.doubtful and "All of them start at a pause" in editor.note.text() and editor.reading.isHidden()
+    assert not editor.doubtful and "All chapters start at a pause" in editor.note.text() and editor.reading.isHidden()
     editor.go_back()
     editor.go_on()          # it is known by now, so this is quick
     wait(lambda: not editor.checking.busy, 20)
@@ -352,7 +398,8 @@ def test_chapters_from_somewhere_else(editor):
     odd = [*right[:2], (right[2][0] + 3, "Odd"), *right[3:]]
     editor.show_new(odd, "From x.")
     wait(lambda: not editor.checking.busy, 20)
-    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 of them does not")
+    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text() == (
+        "From x. Compared with before: 7 the same, 1 moved, 1 with another title. 1 chapter does not start at a pause.")
     editor.show_new([(0, "0"), *((start + 3, name) for start, name in right[1:])], "")
     wait(lambda: not editor.checking.busy, 20)
     assert set(editor.doubtful.values()) == {chapter_fit.MOST_ARE_OFF} and "do not fit" in editor.note.text()

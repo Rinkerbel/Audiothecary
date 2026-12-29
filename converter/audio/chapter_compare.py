@@ -223,6 +223,7 @@ class Was(NamedTuple):
     start: float | None         # None for one that is new
     why: str = ""               # it was doubtful
     name: str | None = None     # only if it had another one
+    chosen: bool = False        # the user took the new one from a list, so it is only shown and nobody has to look at it
 
 
 def differences(old, new, doubts=None):

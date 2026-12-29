@@ -1634,7 +1634,7 @@ def test_an_old_start_stays_while_its_chapter_is_changed(editor):  # noqa: F811
     editor.nudge(1)
     assert editor.was[editor.chapters[3][0]][0] == old[3][0] and "“Name 4”" in editor.review.text.text()
     editor.show_new([(0, "One"), (90, "Two")], "")
-    assert not editor.was
+    assert all(was.chosen for was in editor.was.values())
 
 
 def test_snapping_says_what_can_be_heard(editor):  # noqa: F811

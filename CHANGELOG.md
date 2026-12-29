@@ -30,14 +30,18 @@
   DeepSeek, Grok and Mistral as new ones. Most of them now open with the question filled in, not only Google.
   ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
 
+- The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
+  after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
+
 ### 🐛 Fixes
 
+- After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.
 - A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.
 - **Look online for chapter titles** puts each title on the chapter that it belongs to. A list without the opening credits no longer
   moves all titles up. It compares the titles and the chapter numbers, so it also works if the list has no numbers or other ones.
   Chapters that are not in the list keep their title, and the window says how many. If a list has no numbers, your chapters keep
   theirs. If your chapters have no titles to compare, the list is filled in from the first chapter on, and you can also choose that
-  yourself.
+  yourself. After **OK**, the titles go straight into the chapter editor.
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
   **OK**, and the chapter editor says afterwards how many titles were filled in.

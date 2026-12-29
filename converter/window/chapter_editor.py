@@ -496,8 +496,13 @@ class ChapterEditor(QWidget):
         self.show_new(chapters, "", "chapters from a site")
 
     def show_new(self, chapters, say, what="chapters from a file"):
-        """Chapters from somewhere else. They have a warning sign until they turn out to start at a pause."""
-        self.show_chapters(chapters, locked=(), doubtful=chapter_fit.unchecked(chapters), say=say, what=what, was={}, untimed=())
+        """Chapters from somewhere else. They have a warning sign until they turn out to start at a pause. What is different from
+        before is only shown, because the user chose them."""
+        before, was = self.chapters, {}
+        if len(before) > 1 and chapters != before:
+            was = {start: old._replace(chosen=True) for start, old in differences(before, chapters, self.doubtful)[0].items()}
+            say = f"{say} Compared with before: {summary(compare(before, chapters))}".strip()
+        self.show_chapters(chapters, locked=(), doubtful=chapter_fit.unchecked(chapters), say=say, what=what, was=was, untimed=())
         self._compare()
 
     def _compare(self):
@@ -529,13 +534,13 @@ class ChapterEditor(QWidget):
             self.doubtful = kept | {start: off[start] for start in waiting if start in off}
             wrong = sum(start in off for start in waiting)
             if not wrong:
-                say = "All of them start at a pause."
+                say = "All chapters start at a pause."
             elif chapter_fit.ALL_ARE_OFF in off.values():
-                say = f"All of them seem to be a few seconds too early or too late. {FIT} can put that right."
+                say = f"All chapters seem to be a few seconds too early or too late. {FIT} can put that right."
             elif chapter_fit.MOST_ARE_OFF in off.values():
-                say = f"Most of them do not start at a pause, so they do not fit this recording yet. Try {FIT}."
+                say = f"Most chapters do not start at a pause, so they do not fit this recording yet. Try {FIT}."
             else:
-                say = f"{wrong} of them {'does' if wrong == 1 else 'do'} not start at a pause."
+                say = f"{wrong} chapter{' does' if wrong == 1 else 's do'} not start at a pause."
             self.logged.emit(f"Compared {len(waiting)} chapters with the recording: {wrong} not at a pause", True)
             self._draw(f"{before} {say}".strip() if waiting and not self.work.busy else self.note.text())
         self.checking.start(job, then)
@@ -553,7 +558,8 @@ class ChapterEditor(QWidget):
     def _draw(self, say=""):
         before, self.lines = self.lines, waiting_titles.lines(self.chapters, self.untimed)
         others, waiting = self.lines != before, set(self._to_check())
-        self.table.setColumnHidden(DIFFERENCE, self.gone is None)
+        # Those that moved too little to hear have nothing in it, and neither do those that are gone.
+        self.table.setColumnHidden(DIFFERENCE, not any(map(self._difference, range(len(self.chapters)))))
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.lines))
         for line, row in enumerate(self.lines):
@@ -688,7 +694,10 @@ class ChapterEditor(QWidget):
         if joins:
             was.pop(0, None)
             doubtful.pop(0, None)
-        if (first := was.pop(old, None)) and self._differs(first, new):
+        first = was.pop(old, None)
+        if first and first.chosen and first.start == old:       # only its title is from a list
+            first = first._replace(start=new)
+        if first and self._differs(first, new):
             was[new] = first
         elif back:
             locked = locked | {new}
@@ -982,10 +991,23 @@ class ChapterEditor(QWidget):
 
     # ---- names
 
-    def set_names(self, names, say=""):
-        """New names for the first chapters, or for all."""
+    def set_names(self, names, from_list=False):
+        """New names for the first chapters, or for all. from_list is whether the list shows what they were."""
         names = [*names, *(name for _, name in self.chapters[len(names):])]
-        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], say=say, what="titles of chapters")
+        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], what="titles of chapters",
+                           was=self._was_called(names) if from_list else None, gone=self.gone)
+
+    def _was_called(self, names):
+        """What was is once the chapters get these names from a list."""
+        was = dict(self.was)
+        for (start, old), new in zip(self.chapters, names):
+            first = was.pop(start, Was(start, chosen=True))
+            if first.start is not None and new != old:
+                old = old if first.name is None else first.name
+                first = first._replace(name=old if old != new else None)
+            if self._differs(first, start):
+                was[start] = first
+        return was
 
     def ask_names(self, names=None, about="", matched=None):
         """matched is the title_match.Matched that names are from. It counts if the user leaves them as they are."""
@@ -999,10 +1021,13 @@ class ChapterEditor(QWidget):
         if matched and typed != offered:
             matched = waiting_titles.lined_up(typed, self.chapters, matched.in_order)
         if matched:
-            chapters, left = waiting_titles.taken_over(matched, self.chapters)
-            self._set_titles(chapters, left or self.untimed, True)
+            self._take(matched)
         else:
             self.set_titles(typed, names is not None)
+
+    def _take(self, matched):
+        chapters, left = waiting_titles.taken_over(matched, self.chapters)
+        self._set_titles(chapters, left or self.untimed, True)
 
     def set_titles(self, names, tell=False):
         """A list with all titles in order, also for chapters that have no time yet. tell is as in _set_titles()."""
@@ -1017,11 +1042,13 @@ class ChapterEditor(QWidget):
         self._set_titles(chapters, left, tell)
 
     def _set_titles(self, chapters, untimed, tell):
-        """With tell, the line at the bottom says what became of a list, because that is not to be seen if the titles are the same."""
+        """With tell, they are from a list. Then the list shows what they were, and the line at the bottom says what became of it,
+        because that is not to be seen if the titles are the same."""
         changed = sum(old != new for old, new in zip(self.chapters, chapters))
         say = ("" if not tell or not self.chapters else f"Filled in {changed} title{'' if changed == 1 else 's'}." if changed else
                "The chapters already had these titles.")
-        self.show_chapters(chapters, say=say, what="titles of chapters", untimed=untimed)
+        self.show_chapters(chapters, say=say, what="titles of chapters", untimed=untimed, gone=self.gone,
+                           was=self._was_called([name for _, name in chapters]) if tell else None)
 
     def change_names(self):
         self.finish()
@@ -1078,7 +1105,7 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
+        """The names that a printed book or another recording has, from a site or a model. The window shows what each chapter gets."""
         self.finish()
         dialog = NamesOnline(self.book, self.name_sites, self, self.region, [name for _, name in self.chapters],
                              can_listen=self.tools is not None)
@@ -1092,8 +1119,11 @@ class ChapterEditor(QWidget):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
         else:
             matched = dialog.matched(found)
-            self.ask_names(matched.all_titles, "Remove the lines that are not read aloud in the audiobook." if matched.left else "",
-                           matched)
+            if self.chapters and matched.left and not matched.recognised:
+                # Nothing says which ones are too many. Without those, the others move to the right chapters.
+                self.ask_names(matched.all_titles, "Remove the lines that are not read aloud in the audiobook.", matched)
+            else:
+                self._take(matched)
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
@@ -1405,10 +1435,10 @@ class ChapterEditor(QWidget):
                 if start in self.was and self.was[start].start is not None and abs(start - self.was[start].start) > SAME}
 
     def _different_rows(self):
-        """Those that moved, are new or have another name."""
+        """Those that moved, are new or have another name, unless the user chose that."""
         moved = self._moved_rows()
-        return [row for row, (start, _) in enumerate(self.chapters)
-                if row in moved or start in self.was and (self.was[start].start is None or self.was[start].name is not None)]
+        return [row for row, (start, _) in enumerate(self.chapters) if (was := self.was.get(start)) and not was.chosen and (
+            row in moved or was.start is None or was.name is not None)]
 
     def _difference(self, row):
         """What is different about a chapter, for the list."""
@@ -1578,8 +1608,9 @@ class ChapterEditor(QWidget):
 
     def _tips_for_all(self, waiting, at):
         """The same for the buttons that are about all that are left."""
-        rows, moved = [row for _, row in waiting if row >= 0], self._moved_rows()
-        was = {row: self.was[self.chapters[row][0]] for row in rows if self.chapters[row][0] in self.was}
+        rows, others = [row for _, row in waiting if row >= 0], set(self._different_rows())
+        moved = others & self._moved_rows().keys()
+        was = {row: self.was[self.chapters[row][0]] for row in rows if row in others}
         counts = ((sum(row in moved for row in rows), "moved"), (sum(one.name is not None for one in was.values()), "with another title"),
                   (sum(one.start is None for one in was.values()), "new"), (len(self.gone or ()), "not found"))
         different = ", ".join(f"{count} {what}" for count, what in counts if count)
@@ -1723,23 +1754,24 @@ class ChapterEditor(QWidget):
         self.show_chapters(self.chapters, doubtful={}, was={}, locked=self.locked | starts, step=True, what=what)
 
     def put_all_back(self):
-        """Also those that moved so little that they have no old flag."""
-        back = {start: was.start for start, was in self.was.items() if was.start is not None}
+        """Also those that moved so little that they have no old flag, but not what the user chose."""
+        before, chosen = ({start: was for start, was in self.was.items() if was.chosen == one} for one in (False, True))
+        back = {start: was.start for start, was in before.items() if was.start is not None}
         self.exact |= {old: self.exact[start] for start, old in back.items() if start in self.exact}
-        doubtful, compared = {start: why for start, why in self.doubtful.items() if start not in self.was}, self.gone is not None
+        doubtful, compared = {start: why for start, why in self.doubtful.items() if start not in before}, self.gone is not None
         chapters = [(start, name) for start, (name, _) in (self.gone or {}).items()]
         for start, name in self.chapters:
-            was = self.was.get(start, Was(start))
+            was = before.get(start, Was(start))
             if was.start is not None:
                 chapters.append((was.start, name if was.name is None else was.name))
         chapters.sort()
         if problem := chapter_problem(chapters, self.duration):
             self._draw(f"They cannot go back anymore. {problem}")
             return
-        before = {was.start: was.why for was in self.was.values()} | {start: why for start, (_, why) in (self.gone or {}).items()}
+        whys = {was.start: was.why for was in before.values()} | {start: why for start, (_, why) in (self.gone or {}).items()}
         self.show_chapters(chapters, locked={back.get(start, start) for start in self.locked},
                            what="snap all to pauses" if self.gone is None else "all differences",
-                           doubtful=doubtful | {start: why for start, why in before.items() if why}, was={})
+                           doubtful=doubtful | {start: why for start, why in whys.items() if why}, was=chosen)
         if compared:
             self.lost = self.book.lost
 
@@ -2236,9 +2268,12 @@ class ChapterEditor(QWidget):
         self._begin(job, then)
 
     def moved_from(self, starts, new):
-        """What was is after chapters went from these starts to the new ones. If they moved before, the first start counts."""
-        old = [self.was.get(start, Was(start, self.doubtful.get(start, ""))) for start in starts]
-        return {start: first for start, first in zip(new, old) if self._differs(first, start)}
+        """What was is after chapters went from these starts to the new ones. If they moved before, the first start counts, but not if
+        that was before the user chose others."""
+        def first(old, start):
+            was = self.was.get(old)
+            return was if was and not (was.chosen and old != start) else Was(old, self.doubtful.get(old, ""))
+        return {start: was for old, start in zip(starts, new) if self._differs(was := first(old, start), start)}
 
     def find_by_listening(self):
         self._listen(self._listed())
