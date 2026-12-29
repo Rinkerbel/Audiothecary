@@ -20,7 +20,7 @@ from converter.window.covers import Covers
 from converter.window.path_view import PathView
 from converter.window.table import CellEditing, CellFields
 from converter.window.widgets import (
-    PADDING, CutTips, Header, OkCancel, Picture, Splitter, Ticks, WholeRows, column_line, line_color, row_line, wrap)
+    PADDING, CutTips, Header, OkCancel, OneLine, Picture, Splitter, Ticks, WholeRows, column_line, line_color, row_line, wrap)
 from converter.window.work import Soon
 
 LABELS = {field.name: field.label for field in default_fields()} | {
@@ -190,7 +190,8 @@ class _Beside(QFrame):
     def __init__(self, box):
         super().__init__()
         self.setFrameShape(QFrame.StyledPanel)
-        self.box, self.about = _bold(box), _muted()
+        self.box, self.about = _bold(box), OneLine()
+        self.about.setForegroundRole(QPalette.PlaceholderText)
         self.about.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.cover, self.text = _Cover(), QPlainTextEdit(tabChangesFocus=True)
         self.cover.setFixedSize(116, 116)
