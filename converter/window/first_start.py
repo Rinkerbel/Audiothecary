@@ -27,12 +27,11 @@ def _text(text="", bold=False, larger=1.0):
 
 
 class FirstStart(QDialog):
-    """Before the main window, because that reads the list and the settings only once. Closing it starts the app too. said has
-    lines for the log."""
+    """Above the main window, which cannot be used until this one is closed. said has lines for the log."""
     WIDTH = 560
 
-    def __init__(self, store, title, tools=None):
-        super().__init__()
+    def __init__(self, store, title, tools=None, parent=None):
+        super().__init__(parent)
         self.setWindowTitle(title)
         self.store, self.folder, self.said = store, Path(store.fileName()).parent, []
         settings.store = store          # for what the test finds out
@@ -177,8 +176,8 @@ class FirstStart(QDialog):
     # ---- what it does
 
     def _run(self, job, then):
-        """job(stopped, tell) in the background. It always comes to an end before anything else can start, because the app must
-        not open its data while something still writes there. then(answer) follows, unless it was skipped or failed."""
+        """job(stopped, tell) in the background. It always comes to an end before the main window can be used, because that
+        can download the same files. then(answer) follows, unless it was skipped or failed."""
         self.stop = threading.Event()
         stopped = self.stop
 
@@ -259,7 +258,7 @@ class FirstStart(QDialog):
         self._run(job, then)
 
     def reject(self):
-        """Starts the app without the rest. While something goes on, that has to come to its end first."""
+        """Goes on to the app without the rest. While something goes on, that has to come to its end first."""
         if not self.work.busy:
             self.accept()
             return

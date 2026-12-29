@@ -3707,6 +3707,20 @@ def use_style(app, name="auto"):
     color_boxes()
 
 
+def welcome(window):
+    """The first start has a welcome page above the window."""
+    first = FirstStart(window.store, NAME, window.tools, window)
+
+    def ended():
+        for line in first.said:
+            window._log(line)
+        # Only now, because it asks nothing while another window is open.
+        window.check_sources(window.store.value("Lookup/update_sources", True, bool))
+    first.finished.connect(ended)
+    first.open()
+    return first
+
+
 def main():
     if sys.platform == "win32":
         import ctypes
@@ -3731,10 +3745,7 @@ def main():
         MessageBox.information(None, NAME, "The app is open already, with the same list of books. Close it first, then "
                                            "start this one again.")
         sys.exit()
-    if data_folder.is_new(store.fileName()):
-        first = FirstStart(store, NAME)
-        first.exec()
-        notes = [*notes, *first.said]
+    new = data_folder.is_new(store.fileName())      # the window saves settings at once
     window = Window(store)
     for note in filter(None, [*notes, problem]):
         window._log(note)
@@ -3749,7 +3760,10 @@ def main():
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
     window.showMaximized() if window.start_maximized else window.show()
-    window.check_sources(window.store.value("Lookup/update_sources", True, bool))
+    if new:
+        welcome(window)
+    else:
+        window.check_sources(window.store.value("Lookup/update_sources", True, bool))
     window.restore_list()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])

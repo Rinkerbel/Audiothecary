@@ -12,8 +12,7 @@ from PySide6.QtWidgets import QApplication
 from converter.audio import graphics, pauses, room, speech, speed
 from converter.audio.engine import Book, Cancelled, find_tools
 from converter.books import data_folder, settings
-from converter.window import first_start
-from converter.window.app import open_store
+from converter.window import app, first_start
 
 TOOLS = find_tools()
 
@@ -35,11 +34,11 @@ def test_only_the_first_start(folder, monkeypatch, writable):
     """The settings have another name where the app may not write next to itself."""
     monkeypatch.delenv("AUDIOTHECARY_DATA", raising=False)
     monkeypatch.delenv("VOICE_CONVERTER_DATA", raising=False)
-    app, user = folder / "app", folder / "user/other.ini"
-    app.mkdir()
+    place, user = folder / "app", folder / "user/other.ini"
+    place.mkdir()
     if not writable:
-        (app / data_folder.NAME).touch()            # a file, so there can be no such folder
-    store, _ = open_store(app, QSettings(str(user), QSettings.IniFormat))
+        (place / data_folder.NAME).touch()            # a file, so there can be no such folder
+    store, _ = app.open_store(place, QSettings(str(user), QSettings.IniFormat))
     assert (Path(store.fileName()) == user) != writable
     assert data_folder.is_new(store.fileName())
     store.setValue("x", 1)
@@ -154,7 +153,7 @@ def test_skip_during_the_download(setup, monkeypatch, how):
     window = setup()
     window.go.click()
     window.skip.click() if how == "skip" else window.close()
-    # The app must not open its data while something still writes there.
+    # The main window can download the same files, so it has to wait.
     assert window.work.busy and window.isVisible() and not window.result() and not window.skip.isEnabled()
     until(lambda: not window.work.busy)
     assert window.result() and not window.isVisible()
@@ -177,6 +176,21 @@ def test_with_models_there_is_nothing_to_download(setup, folder):
     assert window.go.text() == "Start" and not window.skip.isVisible()
     window.go.click()
     assert window.result()
+
+
+def test_it_is_above_the_main_window(setup, folder, monkeypatch):
+    checked = []
+    monkeypatch.setattr(app.Window, "check_sources", lambda *_: checked.append(1))
+    window = app.Window(QSettings(str(folder / "settings.ini"), QSettings.IniFormat))
+    window.show()
+    first = app.welcome(window)
+    assert first.parent() is window and window.isVisible() and QApplication.activeModalWidget() is first and not checked
+    first.said.append("It is quick.")
+    until(lambda: not first.looking.busy)
+    first.go.click()
+    assert not first.isVisible() and window.isVisible() and QApplication.activeModalWidget() is None
+    assert checked and "It is quick." in window.log.toPlainText()
+    window.close()
 
 
 def test_the_sound_for_the_test(tmp_path, monkeypatch):
