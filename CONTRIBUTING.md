@@ -38,23 +38,35 @@ The first start downloads PySide6 (the window) and mutagen (tags), about 125 MB,
 
 Then a menu asks which version to start, with one key for each choice:
 
+- **L** starts the same version with the same data as the last time, with its newest code. It is on top, so Enter alone does it.
 - **Newest**, **Branch**, **Tag** and **Pull request** are what is on GitHub. Their code goes into the folders `.newest`
   and `.branches`, so your own work is not touched. A pull request of somebody else runs their code on your computer.
-- **Local** has your own branches. The one that is checked out runs as it is, with what is not committed yet.
-- **C** shows all commits of main. Next to **Newest** is how many there are since you started it the last time.
-- **L** starts the same version with the same data as the last time, with its newest code.
+  Next to **Newest** is how many commits there are since you started it the last time, and next to the others what is new or
+  changed since you opened that list the last time.
+- **Local** has your own branches. The one that is checked out runs as it is, with what is not committed yet. Next to it is how
+  many branches are behind GitHub.
+- **C** shows all commits of main, with a mark at the new ones. It is also at the question about the data of the newest version.
 - **S** adds a shortcut with the name Audiothecary (dev) to the start menu or to this folder, or removes it.
 - **E** wipes the dev data, or replaces it with a copy of the real data.
-- **D** deletes the temp data of the versions that you tried. Beside it is how many of them are merged, closed or deleted.
+- **D** deletes the temp data of the versions that you tried, and their code in `.branches`. Beside it is how many of them are
+  merged, closed or deleted. It never deletes a branch.
 
 The lists show how many commits a branch is ahead of main and behind it, the lines that it changes, and whether it can be
 merged without conflicts, which needs Git 2.38 or newer. For a local branch, **GitHub**
 compares it to the same branch there. The names, commits and pull requests are links: hold Ctrl and click. **O**
 opens the page of the highlighted row, also if your terminal does not know links.
 
-All lists work the same: a number starts that row, or go to it with the arrows and press Enter. **N** and **B**,
-or the arrows to the right and left, are the next page and the one before. **V** always goes back to the menu before, and
-**0** on the first screen closes it.
+GitHub only answers 60 questions about pull requests in an hour for everything on your internet connection. So the menu
+asks once when it opens, for all lists, and shows what is newer after you open it again. After too many questions, it shows
+the last answer that it got, and says from when that is.
+
+Everything works the same: press the number or letter, or go to it with the arrows and press Enter. In a list, **N** and **B**,
+or the arrows to the right and left, are the next page and the one before. **V** or Backspace always goes back to the menu
+before, and **0** on the first screen closes it. Where something gets deleted, Enter alone does nothing.
+
+The mouse works too: click a choice, a row or a key at the bottom, and use the wheel to go through a list. The back button
+that some mice have is the same as V, and the forward button opens what you left with it again. To select text while the
+menu is open, hold Shift.
 
 After the version, the menu asks for the data, which are the list, the edits and the settings:
 

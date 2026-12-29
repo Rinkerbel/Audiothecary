@@ -1,6 +1,9 @@
 """The menu that starts the app from the code. The repositories are made up, and no app is started."""
 
 import importlib.util
+import io
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -31,8 +34,9 @@ def menu(tmp_path, monkeypatch):
     spec.loader.exec_module(module)
     for name in ("LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(tmp_path / "home"))
-    module.known = {"open": [], "all": []}
-    monkeypatch.setattr(module, "pulls_on_github", lambda root, state="open": module.known[state])
+    module.really_ask = module.pulls_on_github
+    module.known = []
+    monkeypatch.setattr(module, "pulls_on_github", lambda root: list(module.known))
     monkeypatch.setattr(module, "install", lambda wanted: None)
     monkeypatch.setattr(module, "about_ffmpeg", lambda root, code: "")
     return module
@@ -55,6 +59,12 @@ def root(tmp_path):
 def _text(cell):
     return "".join(text for text, *_ in [(part,) if isinstance(part, str) else part
                                          for part in (cell if isinstance(cell, list) else [cell])])
+
+
+def _ask(module, root):
+    """Like the menu when it is opened."""
+    module.on_the_net.clear()
+    module.ask_once(root)
 
 
 def _press(module, monkeypatch, keys):
@@ -96,7 +106,7 @@ def test_local_says_how_a_branch_compares_to_github(menu, root, tmp_path):
     _git(root, "push", "-q", "-u", "origin", "gone")
     _git(there, "branch", "-D", "gone")
     _git(root, "checkout", "-q", "asked")
-    menu.known["all"] = [_pull(3, "asked", _commit(root, "Asked"), "2026"), _pull(4, "alone", foreign=True)]
+    menu.on_the_net["pulls"] = [_pull(3, "asked", _commit(root, "Asked"), "2026"), _pull(4, "alone", foreign=True)]
     _git(root, "checkout", "-q", "work")
     _commit(root, "Ahead")
     (root / "app.py").write_text("changed", encoding="utf-8")
@@ -131,20 +141,22 @@ def test_pull_requests_say_who_made_them(menu, root, tmp_path):
     there = tmp_path / "there"
     for number in (7, 8, 9):
         _git(there, "update-ref", f"refs/pull/{number}/head", "main")
-    menu.known["open"] = [_pull(7, "work"), _pull(8, "main", login="stranger", foreign=True)]
+    menu.known = [_pull(7, "work"), _pull(8, "main", login="stranger", foreign=True)]
+    _ask(menu, root)
     rows = {version: cells for version, cells, _ in menu.pulls(root)}
     assert set(rows) == {"pull request 7", "pull request 8"}
     assert rows["pull request 8"]["PR"][:2] == ("#8", menu.OPEN)
     assert rows["pull request 8"]["Author"] == ("stranger", menu.CAREFUL)
     assert rows["pull request 8"]["Branch"][0] == "stranger:main" and rows["pull request 7"]["Branch"][0] == "work"
-    menu.known["open"].pop()
+    menu.known.pop()
+    _ask(menu, root)
     assert [version for version, *_ in menu.pulls(root)] == ["pull request 7"]
 
 
 def test_zero_goes_back_and_leaves_nothing(menu, root, monkeypatch):
     left = _press(menu, monkeypatch, "52vvv0")
     assert menu.menu(root) is None and not left
-    assert list((root / ".branches").iterdir()) == []
+    assert [path.name for path in (root / ".branches").iterdir()] == [menu.SEEN]
 
 
 def test_deleting_temp_data_keeps_the_shared_models(menu, root, tmp_path, monkeypatch):
@@ -206,9 +218,9 @@ def test_the_last_start_can_be_repeated(menu, root, tmp_path, monkeypatch):
     _press(menu, monkeypatch, "521")
     first = menu.menu(root)
     (Path(first[1]["AUDIOTHECARY_DATA"]) / "settings.ini").write_text("", encoding="utf-8")
-    left = _press(menu, monkeypatch, "lvl1")            # it still asks whether to keep the temp data
+    left = _press(menu, monkeypatch, [menu.ENTER, "v", "l", "1"])       # on top, and it asks about the temp data
     assert menu.menu(root) == first and not left
-    menu.known["open"] = [_pull(7, "work")]
+    menu.known = [_pull(7, "work")]
     _git(tmp_path / "there", "update-ref", "refs/pull/7/head", "main")
     _press(menu, monkeypatch, "413")
     assert menu.menu(root)[1]["AUDIOTHECARY_NEWEST"].startswith("pull request #7 ")
@@ -235,6 +247,13 @@ def test_new_commits_and_the_list_of_all(menu, root, tmp_path, monkeypatch, caps
     assert opened == [page + commits[-3], page + _git(code, "rev-parse", "HEAD")]
     said = capsys.readouterr().out
     assert "30 new commits" in said and "3 of 31" in said and "31 of 31" in said
+    _press(menu, monkeypatch, "1cvv0")                  # also from the question about the data of the newest version
+    menu.menu(root)
+    said = capsys.readouterr().out
+    assert "Commits    30 new\n" in said and "1 of 31" in said
+    left = _press(menu, monkeypatch, ["2", "v", "0"])
+    menu.menu(root)
+    assert not left
 
 
 def test_whether_a_branch_can_go_into_main(menu, root, tmp_path):
@@ -340,14 +359,14 @@ def test_temp_data_of_what_is_finished(menu, root, tmp_path, monkeypatch, capsys
     _git(there, "checkout", "-q", "main")
     for name in ("gone", "going"):
         _git(there, "update-ref", f"refs/pull/{7 if name == 'gone' else 8}/head", name)
-    menu.known["open"] = [_pull(7, "gone"), _pull(8, "going")]
-    menu.pulls(root)
-    menu.fetch(root)
+    menu.known = [_pull(7, "gone"), _pull(8, "going")]
+    _ask(menu, root)
     for version in ("gone", "going", "work", "pull request 7", "pull request 8", "tag v1", "local work", "local main", ""):
         menu.temp_data(root, version).mkdir(parents=True)
         (menu.folder_of(root, version) / menu.MARKER).write_text(menu.MARK, encoding="utf-8")
     _git(there, "branch", "-D", "gone")
-    menu.known["open"].pop(0)
+    menu.known.pop(0)
+    menu.on_the_net.clear()
     look = menu.look_for_news(root)
     look.join()
     assert {version: state for version, (state, _) in menu.finished(root).items()} == {
@@ -355,8 +374,25 @@ def test_temp_data_of_what_is_finished(menu, root, tmp_path, monkeypatch, capsys
     _press(menu, monkeypatch, "df1v0")
     assert menu.menu(root) is None
     assert "2 merged, 1 closed, 1 deleted" in capsys.readouterr().out
-    assert {version for version, _ in menu.all_temp(root)} == {"", "going", "pull request 8", "tag v1", "local main"}
+    assert {version for version, _ in menu.kept(root)} == {"", "going", "pull request 8", "tag v1", "local main"}
     assert not menu.folder_of(root, "gone").exists() and not menu.finished(root)
+
+
+def test_only_code_can_be_deleted_too(menu, root, monkeypatch):
+    """But not what somebody changed in it."""
+    _press(menu, monkeypatch, "511")
+    code, _ = menu.menu(root)
+    _press(menu, monkeypatch, "521")
+    code, _ = menu.menu(root)
+    menu.clear(root, menu.temp_data(root, "local work"))
+    (code / "app.py").write_text("Changed", encoding="utf-8")
+    _press(menu, monkeypatch, ["d", "f", menu.ENTER, "1", "v", "0"])        # work has nothing that is not in main
+    menu.menu(root)
+    assert (code / "app.py").exists()
+    _git(code, "checkout", "-q", "app.py")
+    _press(menu, monkeypatch, "df1v0")
+    menu.menu(root)
+    assert not code.parent.exists() and [version for version, _ in menu.kept(root)] == ["local main"]
 
 
 def test_dev_data_can_be_wiped_and_copied(menu, root, monkeypatch):
@@ -392,3 +428,145 @@ def test_dev_data_can_be_wiped_and_copied(menu, root, monkeypatch):
     _press(menu, monkeypatch, "e11v0")
     menu.menu(root)
     assert not dev.exists() and files(real) == before
+
+
+def test_the_mouse_gives_what_is_under_it(menu, monkeypatch, capsys):
+    """A click is the key or the row there, also if a long line takes two lines of the window or the first ones do not fit."""
+    monkeypatch.setattr(menu.shutil, "get_terminal_size", lambda *_: os.terminal_size((40, 10)))
+    monkeypatch.setattr(menu, "double_click", lambda: 0.6)
+    monkeypatch.setattr(menu.time, "monotonic", lambda: 100)
+    controls = menu.controls([("v", "Back", True), ("b", "Previous", False), ("n", "Next", True)])
+    lines = ["x" * 50, menu.Line("a row", (0, 40, 7)), *controls]
+    menu.clear_screen()
+    menu.draw(lines)
+    for clicked, now, counts in ((99.9, 100.1, False), (99.9, 100.45, False), (99.9, 100.55, True), (90, 100.1, False),
+                                 (90, 100.3, True), (100.3, 100.4, True)):         # the last one is twice on this screen
+        menu.mouse["clicked"] = clicked
+        monkeypatch.setattr(menu.time, "monotonic", lambda now=now: now)
+        assert (menu.moused(3, 2, True, 0) == 7) == counts, (clicked, now)
+    places = [controls[0].index(text) for text in ("Back", "Previous", "Next")]
+    assert menu.moused(3, 2, True, 0) == 7 and menu.moused(3, 1, True, 0) is None
+    assert [menu.moused(x, 3, True, 0) for x in places] == ["v", None, "n"]
+    menu.draw([""] * 6 + lines)
+    assert menu.moused(3, 8, True, 0) == 7
+
+    assert menu.mouse_of_linux("[<35;4;9M") == menu.Over(7) and menu.mouse_of_linux("[<35;5;9M") is None
+    assert menu.mouse_of_linux("[<0;4;9M") == 7 and menu.mouse_of_linux("[<0;4;9m") is None
+    assert menu.mouse_of_linux("[<16;4;9M") is None         # with Ctrl, the terminal opens the link
+    assert menu.mouse_of_linux("[<64;4;9M") == menu.UP and menu.mouse_of_linux("[<65;4;9M") == menu.DOWN
+    back, forward = sorted(menu.SIDES)
+    assert menu.mouse_of_linux(f"[<{back};4;9M") == "v" and menu.mouse_of_linux(f"[<{forward};4;9M") == menu.FORWARD
+    assert menu.mouse_of_linux(f"[<{back};4;9m") is None
+    assert not menu.is_whole("[M 1") and menu.is_whole("[M 1!") and menu.mouse_of_linux("[M 1!") is None
+
+
+def test_the_mouse_moves_the_highlight(menu, monkeypatch, capsys):
+    rows = [(name, {"Branch": name}, "") for name in ("one", "two", "three")]
+    for keys, chosen in (([menu.Over(2), menu.ENTER], 2), ([menu.Over(1), menu.Over(None), menu.ENTER], 1),
+                         ([menu.Over("v"), menu.DOWN, menu.ENTER], 1), ([1], 1), (["v"], None)):
+        monkeypatch.setattr(menu, "key", lambda keys=keys: keys.pop(0))
+        assert menu.pick("Branches", rows) == chosen
+
+
+def test_the_arrows_work_in_the_small_menus(menu, monkeypatch, capsys):
+    """Enter alone does nothing where something gets lost."""
+    down, enter, choices = menu.DOWN, menu.ENTER, [("1", "One"), ("2", "Two"), ("c", "Three")]
+    for keys, place, chosen in (([enter], 0, "1"), ([down, enter], 0, "2"), ([down] * 5 + [menu.UP, enter], 0, "2"),
+                                ([menu.Over("c"), menu.Over(None), enter], 0, "c"), ([enter, enter, "v"], None, None),
+                                ([enter, down, enter], None, "1"), ([menu.LEFT, "x", "2"], 0, "2")):
+        monkeypatch.setattr(menu, "key", lambda keys=keys: keys.pop(0))
+        assert menu.choose("Data", choices, place=place) == chosen
+    place = [0]
+    _press(menu, monkeypatch, "c")
+    menu.choose("First", choices, place=place)
+    assert place == [2]
+
+
+def test_forward_only_opens_what_was_left(menu, root, tmp_path, monkeypatch, capsys):
+    """Wherever the highlight is."""
+    opened = []
+    for name in ("show_commits", "shortcuts"):
+        monkeypatch.setattr(menu, name, lambda root, name=name: opened.append(name))
+    left = _press(menu, monkeypatch, [menu.FORWARD, "c", menu.HOME, menu.FORWARD, "s", menu.Over("1"), menu.FORWARD, "0"])
+    assert menu.menu(root) is None and not left
+    assert opened == ["show_commits", "show_commits", "shortcuts", "shortcuts"]
+    # In a list, it goes back to the question about the data of the same version, and there it does nothing.
+    asked, really = [], menu.data_for
+    monkeypatch.setattr(menu, "data_for", lambda root, version, again="": asked.append(version) or really(root, version, again))
+    left = _press(menu, monkeypatch, ["5", menu.FORWARD, "2", menu.FORWARD, "v", menu.HOME, menu.FORWARD, "v", "v", "0"])
+    assert menu.menu(root) is None and not left and asked == ["local work", "local work"]
+
+
+def test_the_limit_of_github(menu, root, monkeypatch):
+    """One question is enough for all lists, and without an answer, the last one is there."""
+    asked, now = [], [1_800_000_000]
+    monkeypatch.setattr(menu, "name_on_github", lambda root: "own/app")
+    monkeypatch.setattr(menu.time, "time", lambda: now[0])
+    one, many = [_pull(1, "one")], [_pull(number, "more") for number in range(200, 100, -1)]
+    answers = [one, ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(now[0] + 1000)}, 403), many,
+               [many[0], *one], ({"Retry-After": "30"}, 429), ({}, 500)]
+
+    def ask(address, timeout):
+        asked.append(address)
+        if isinstance(answer := answers.pop(0), list):
+            return io.StringIO(json.dumps(answer))
+        raise menu.urllib.error.HTTPError(address, answer[1], "No", answer[0], None)
+    monkeypatch.setattr(menu.urllib.request, "urlopen", ask)
+    for seconds, count, known, late in ((0, 1, one, False), (100, 2, one, True), (900, 2, one, True),
+                                        (1100, 4, many + one, False), (1200, 5, many + one, True),
+                                        (1220, 5, many + one, True), (1240, 6, many + one, True)):
+        now[0] = 1_800_000_000 + seconds
+        menu.on_the_net.clear()
+        assert [pull["number"] for pull in menu.really_ask(root)] == [pull["number"] for pull in known], seconds
+        assert len(asked) == count and ("late" in menu.on_the_net) == late, seconds
+    (root / ".branches" / menu.ANSWERS).unlink()
+    answers.append(({}, 403))
+    with pytest.raises(OSError, match="limit"):
+        menu.really_ask(root)                           # there is no answer from before
+
+
+def test_all_lists_ask_github_only_once(menu, root, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(menu, "pulls_on_github", lambda root: asked.append("pulls") or [])
+    really = menu.fetch
+    monkeypatch.setattr(menu, "fetch", lambda *words: asked.append("git") or really(*words))
+    left = _press(menu, monkeypatch, "2v3v4v5v2v0")
+    assert menu.menu(root) is None and not left and asked == ["pulls", "git"]
+    _press(menu, monkeypatch, "4v0")
+    menu.menu(root)
+    assert asked == ["pulls", "git"] * 2                # it is opened again
+
+    def fail(root):
+        menu.on_the_net["late"] = "It is late."
+        raise OSError("limit")
+    monkeypatch.setattr(menu, "pulls_on_github", fail)
+    capsys.readouterr()
+    _press(menu, monkeypatch, "2v4v5v0")
+    menu.menu(root)
+    assert capsys.readouterr().out.count("It is late.") == 3
+
+
+def test_what_is_new_since_the_list_was_open(menu, root, tmp_path, monkeypatch, capsys):
+    there = tmp_path / "there"
+    _git(there, "checkout", "-q", "work")
+    commit = _commit(there, "Work")
+    menu.known = [_pull(3, "work", commit)]
+    _git(there, "update-ref", "refs/pull/3/head", commit)
+    assert not any(menu.notices(root)[name] for name in "1234")
+    _ask(menu, root)
+    assert menu.notices(root) == {"1": "", "2": "", "3": "", "4": "", "5": "1 behind GitHub"}       # all is new the first time
+    _git(there, "checkout", "-q", "-b", "other")
+    _commit(there, "Other")
+    _git(there, "tag", "v1")
+    _git(there, "checkout", "-q", "work")
+    commit = _commit(there, "More work")
+    _git(there, "update-ref", "refs/pull/3/head", commit)
+    menu.known = [_pull(3, "work", commit)]
+    _ask(menu, root)
+    new = {"1": "", "2": "1 new, 1 changed", "3": "1 new", "4": "1 changed", "5": "1 behind GitHub"}
+    assert menu.notices(root) == menu.notices(root) == new
+    _press(menu, monkeypatch, "2v3v0")
+    menu.menu(root)
+    said = capsys.readouterr().out
+    assert "Branch              1 new, 1 changed" in said and "Pull request        1 changed" in said
+    assert menu.notices(root) == {**new, "2": "", "3": ""}
