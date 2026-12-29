@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt
 from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
@@ -480,6 +480,39 @@ def test_a_cell_is_edited(window, book):
     assert "narrator" not in chosen() and not cell(dialog, 0, "narrator").flags() & Qt.ItemIsEditable
     fill.apply(dialog.chosen())
     assert (book.title, book.author, book.narrator, book.genre) == ("Mine", "", "", "Three")
+    dialog.reject()
+
+
+def test_what_goes_first(window, book, monkeypatch, tmp_path):
+    """The file name or the files next to a book, and nothing of those while their box is off."""
+    monkeypatch.setattr(settings, "store", QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    (book.path.parent / "metadata.json").write_text(json.dumps(
+        {"title": "Tales, Vol. 2", "narrators": ["R Eader", "S Peaker"], "publisher": "Quay", "description": "New"}))
+    for name, text in {"title": "Tales, Vol. 2", "narrator": "R Eader; S Peaker"}.items():
+        book.set(name, text)
+    dialog = FillDialog([book], window)
+    dialog.show()
+    dialog.replace.setChecked(True)
+    first = dialog.details.first
+
+    def chosen():
+        return {offer.name: offer.new for offer in dialog.chosen()}
+    assert chosen() == {"PUBLISHER": "Quay", "DESCRIPTION": "New"}       # the same readers with another sign are no change
+    assert first.isVisible() and first.currentText() == "metadata.json before the file name"
+    assert "Not used: tale" in cell(dialog, 0, "title").toolTip()
+    first.setCurrentIndex(1)
+    first.activated.emit(1)
+    assert chosen() == {"title": "tale", "PUBLISHER": "Quay", "DESCRIPTION": "New"}
+    assert "Not used: Tales, Vol. 2" in cell(dialog, 0, "title").toolTip()
+    dialog.reject()
+    dialog = FillDialog([book], window)
+    dialog.show()
+    assert dialog.details.first.currentIndex() == 1         # it is remembered
+    dialog.details.first.setCurrentIndex(0)
+    dialog.details.first.activated.emit(0)
+    dialog.replace.setChecked(True)
+    dialog.details.box.click()
+    assert chosen() == {"title": "tale"} and not dialog.details.first.isVisible() and not dialog.details.about.text()
     dialog.reject()
 
 
