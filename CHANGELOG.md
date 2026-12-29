@@ -51,8 +51,8 @@
 - **Look online for chapter titles** puts each title on the chapter that it belongs to. A list without the opening credits no longer
   moves all titles up. It compares the titles and the chapter numbers, so it also works if the list has no numbers or other ones.
   Chapters that are not in the list keep their title, and the window says how many. If a list has no numbers, your chapters keep
-  theirs. If your chapters have no titles to compare, the list is filled in from the first chapter on, and you can also choose that
-  yourself. After **OK**, the titles go straight into the chapter editor.
+  theirs. If your chapters have no titles to compare, the list is filled in from the first chapter on. After **OK**, the titles go
+  straight into the chapter editor.
   ([`a0a0c0e`](https://github.com/Rinkerbel/Audiothecary/commit/a0a0c0e))
 - **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press

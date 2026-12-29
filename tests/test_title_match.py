@@ -84,7 +84,7 @@ def test_a_long_book():
 
 
 def test_in_the_window(window):
-    """The table shows what each chapter gets, and the user can have it filled in from the first chapter instead."""
+    """The table shows what each chapter gets."""
     dialog = NamesOnline(make_book(title="The Lamp"), [], window, chapters=[(60 * row, name) for row, name in enumerate(OWN)])
     dialog._add(Answer("Pasted answer", ["Map", *LIST]))
     assert dialog.names.titles() == [*START, "Map", *LIST, *END]
@@ -92,11 +92,6 @@ def test_in_the_window(window):
     assert [dialog.names.item(row, 1).text() for row in range(4)] == ["0:00:00.000", "0:01:00.000", "\u2014", "0:02:00.000"]
     assert [dialog.names.item(row, 3).font().bold() for row in range(4)] == [False, False, True, False]
     assert "stay the same" in dialog.origin.text() and "1 title without a time" in dialog.origin.text()
-    dialog._follow_link("#in-order")
-    assert dialog.names.titles() == ["Map", *LIST, *OWN[8:]] and "Match by title" in dialog.origin.text()
-    dialog._follow_link("#in-order")
-    assert dialog.names.titles()[:3] == [*START, "Map"]
-    dialog.in_order = False
     dialog._add(Answer("Pasted answer", LIST))
     dialog.now = LIST[1:]
     dialog._add(Answer("Pasted answer", list(LIST)))        # its prologue is before the first chapter of the book
@@ -107,7 +102,7 @@ def test_in_the_window(window):
 def test_in_the_editor(window, monkeypatch):
     """OK does what the table shows, without another question."""
     asked = []
-    monkeypatch.setattr(NamesOnline, "exec", lambda self: self._add(Answer("Pasted answer", names)) or first(self) or True)
+    monkeypatch.setattr(NamesOnline, "exec", lambda self: self._add(Answer("Pasted answer", names)) or True)
     monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: asked.append(self) or take(self))
 
     def after(*own):
@@ -118,14 +113,12 @@ def test_in_the_editor(window, monkeypatch):
 
     def titles(editor):
         return [name for _, name in editor.chapters], [name for _, name in editor.untimed]
-    names, first, take = [name + "!" for name in LIST], lambda dialog: None, None
+    names, take = [name + "!" for name in LIST], None
     assert titles(after(*OWN)) == ([*START, *names, *END], []) and after(*OWN).note.text() == "Filled in 7 titles."
     names, own = ["Map", *LIST], ["Opening Credits", "Track 2", "Track 3", "End Credits"]
     assert titles(after(*OWN)) == (OWN, ["Map"]) and after(*OWN).note.text() == "The chapters already had these titles."
     editor = after(*own)
     assert titles(editor) == (["Opening Credits", "Map", *LIST[:1], "End Credits"], LIST[1:]) and not asked
-    first = lambda dialog: dialog._follow_link("#in-order")     # noqa: E731
-    assert titles(after(*own)) == (names[:4], names[4:]) and not asked
 
     # A line that the user takes out as text moves the others, and one that is new has no time yet.
     editor.show_chapters([(60 * row, name) for row, name in enumerate(names[:3])], untimed=[(120, name) for name in names[3:]])

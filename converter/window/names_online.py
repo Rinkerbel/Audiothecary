@@ -26,7 +26,6 @@ from converter.window.widgets import OkCancel, OneLine, Splitter, wrap
 from converter.window.work import Message, Work
 
 PASTED = "Pasted answer"
-IN_ORDER = "#in-order"      # the link that switches between the two ways to fill a list in
 
 
 class _Sites:
@@ -52,7 +51,6 @@ class NamesOnline(QDialog):
         chapters = book.chapters if chapters is None else chapters
         self.starts, self.now = [start for start, _ in chapters], [name for _, name in chapters]
         self.count, self.region = len(chapters), region
-        self.in_order = False       # whether the list is filled in from the first chapter on, because the user wants that
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
         self.waiting, self.said, self.picked = [], {}, None     # sites, what each one had, and the list that the user wants
@@ -90,8 +88,8 @@ class NamesOnline(QDialog):
         self.listen = QPushButton("Find these by listening…")
         self.listen.setToolTip(wrap("Each title that the reader says gets a chapter there"))
         self.listen.clicked.connect(self._find_by_listening)
-        self.origin = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextBrowserInteraction)
-        self.origin.linkActivated.connect(self._follow_link)
+        self.origin = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextBrowserInteraction,
+                             openExternalLinks=True)
         right = QWidget()
         inside = QVBoxLayout(right)
         inside.setContentsMargins(0, 0, 0, 0)
@@ -314,7 +312,7 @@ class NamesOnline(QDialog):
 
     def _add(self, answer):
         """Put an answer on top of the list and show it."""
-        self.picked, self.in_order = answer, False
+        self.picked = answer
         self._fill([answer, *self.lists])
 
     @staticmethod
@@ -416,7 +414,6 @@ class NamesOnline(QDialog):
 
     def _pick(self, row):
         self.picked = self.lists[row] if 0 <= row < len(self.lists) else None
-        self.in_order = False
         self._show(row)
 
     def _show(self, row):
@@ -429,11 +426,7 @@ class NamesOnline(QDialog):
         self.box.button(OkCancel.Ok).setEnabled(bool(one))
 
     def matched(self, one):
-        """The title_match.Matched of a list, as the table shows it."""
-        return title_match.from_the_first(one.names, self.now) if self.in_order else self._best_match(one)
-
-    def _best_match(self, one):
-        """Kept, because the window needs it several times and it takes a moment for a very long book."""
+        """The title_match.Matched of a list. Kept, because the window needs it several times and it takes a moment for a very long book."""
         if self.kept_match[0] is not one:
             self.kept_match = one, title_match.match(one.names, self.now)
         return self.kept_match[1]
@@ -451,13 +444,6 @@ class NamesOnline(QDialog):
         titles = matched.titles
         return [("", None, "", one.names[place]) if row is None else (row + 1, self.starts[row], self.now[row], titles[row])
                 for row, place in matched.lines]
-
-    def _follow_link(self, address):
-        if address == IN_ORDER:
-            self.in_order = not self.in_order
-            self._show(self.editions.currentRow())
-        else:
-            QDesktopServices.openUrl(QUrl(address))
 
     def with_times(self, one):
         """The chapters of a list that brings its own times, or nothing if only its titles can be used. A single chapter is
@@ -487,9 +473,6 @@ class NamesOnline(QDialog):
             return said[0]
         if self._timed(one):
             said.append("Your chapters keep their own times.")
-        # Only if it makes a difference.
-        if self._best_match(one).places != title_match.from_the_first(one.names, self.now).places:
-            said.append(f'<a href="{IN_ORDER}">' + ("Match by title instead" if self.in_order else "Match by order instead") + "</a>")
         return "<br>".join(said)      # one thing on each line, so that it can be read at a glance
 
     @staticmethod
