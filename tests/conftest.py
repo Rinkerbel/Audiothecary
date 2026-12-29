@@ -14,11 +14,13 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 from converter.audio import player
 from converter.online import source_files
 from converter.books import phone
-from converter.window import app, garbage, sound, widgets, work
+from converter.window import app, garbage, names_online, sound, widgets, work
 
 garbage.start()
 work.Soon.PATIENCE = 30     # other tests run at the same time, and those about slow drives set it themselves
 app.Window._usual_places = staticmethod(lambda: [])     # never the real desktop
+names_online.possible = lambda *_: False     # never a real chatbot
+names_online.make_asker = lambda *_: None
 phone.temporary_folders = lambda: []        # that is where the files of the tests are
 OWN_COMPUTER = ("", "localhost", "127.0.0.1", "::1", "0.0.0.0", "::")
 reached = []        # where the tests wanted to connect to, as text

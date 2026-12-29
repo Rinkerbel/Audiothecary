@@ -75,16 +75,15 @@ def test_passing_a_check(site, tmp_path, monkeypatch):
             reader.view.runJavaScript(script, lambda _: None)
         else:
             # The browser answers before it has the page.
-            ready = {"expression": "!!document.querySelector('button')"}
-            wait(lambda: reader._call("Runtime.evaluate", 5, **ready)["result"].get("value"), 20)
-            reader._call("Runtime.evaluate", 5, expression=script)
+            wait(lambda: reader.browser.run("!!document.querySelector('button')"), 20)
+            reader.browser.run(script)
 
     try:
         threading.Thread(target=read, args=("/book",), daemon=True).start()
         if sys.platform == "win32":
             wait(lambda: reader.window and reader.window.isVisible(), 20)
         else:
-            wait(lambda: answers or reader.session, 40)
+            wait(lambda: answers or reader.browser and reader.browser.talk, 40)
             if answers:
                 pytest.skip(f"no installed browser can be used: {answers}")
         assert not answers

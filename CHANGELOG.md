@@ -17,6 +17,12 @@
 - **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
   selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
   ([`7f8288a`](https://github.com/Rinkerbel/Audiothecary/commit/7f8288a))
+- **Look online for chapter titles** can read the answers of chatbots by itself, so there is nothing to copy and paste. The pages of
+  the chatbots stay hidden, and only show if a site asks for something that only you can do, such as a check that you are a person.
+  This uses the web view of Windows, or else an installed browser such as Chrome, Edge, Firefox or
+  LibreWolf. Every question begins in an empty profile, which is deleted after it. Some sites do not allow this and can block you.
+  The window says for which, and asks once before it starts. **Open in browser** opens the chatbot in your own browser as before.
+  While it searches, books, pages and letters fly around the mortar of the logo, and a check mark shows when it found something.
 
 ### 🔧 Smaller changes
 
@@ -35,8 +41,9 @@
   Perplexity are gone, because they only answer if you are signed in.
   ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
 - The list of what was found says which chatbot an answer is from. If a chatbot did not find the chapters, that is in the list
-  too, with the reason. The question now also asks for the numbers of the chapters.
-
+  too, with the reason. The question now also asks for the numbers of the chapters, and they are always written like “Chapter 3: The Storm”.
+- The window for sites that check for a person also works with Firefox and LibreWolf. On Windows, it uses an installed browser if
+  there is no web view.
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
   ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))

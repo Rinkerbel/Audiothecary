@@ -3,7 +3,7 @@
 import pytest
 
 from converter.audio import listening
-from converter.audio.chapter_names import heard_title
+from converter.audio.chapter_names import heard_title, same_numbers
 from converter.audio.listening import CLIP, Spot, find, heading, with_silences
 from converter.audio.pauses import Pause
 from converter.audio.speech import Heard
@@ -256,3 +256,12 @@ def test_a_title_with_a_quote_or_capitals_stays_whole(said, wanted):
     assert heading(f"Chapter 3 ‖ {said} ‖ He ran").name == f"Chapter 3: {wanted}"
     ended = said if {".", "?"} & set(said[-2:]) else said + "."
     assert heading(f"Chapter 3. {ended} He ran away").name == f"Chapter 3: {wanted}"
+
+
+def test_numbers_of_names_from_elsewhere():
+    names = ["Prologue", "Chapter Three - The Storm", "CHAPTER IV. The Sea", "Chapter 05", "Chapter 4.5: Harbour", "Chapter 12: 1984",
+             "Chapter one of my life", "Kapitel 7 – Sturm", "Chapter 8 The End"]
+    assert same_numbers(names) == ["Prologue", "Chapter 3: The Storm", "Chapter 4: The Sea", "Chapter 5", "Chapter 4.5: Harbour",
+                                   "Chapter 12: 1984", "Chapter one of my life", "Kapitel 7: Sturm", "Chapter 8: The End"]
+    assert same_numbers(["Prologue", "1. A", "2. B", "3. C"]) == ["Prologue", "Chapter 1: A", "Chapter 2: B", "Chapter 3: C"]
+    assert same_numbers(["1984", "2. B"]) == ["1984", "2. B"]

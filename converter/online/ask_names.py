@@ -10,12 +10,15 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field, replace
 
+from converter.audio.chapter_names import same_numbers
 from converter.audio.engine import Cancelled
 from converter.audio.speech import SERVICES, Cloud, Service, SpeechFailed
 from converter.online.lookup import MOST_CHAPTERS, LookupFailed, NameList
 
 LONGEST_NAME = 300
 NOTHING = "Not found"      # what a chatbot is told to say if there is no list
+NO_LIST = "No list"
+QUESTION_END = "if there is one."      # an answer on a page is behind this
 BLOCK = r"(?ms)^\s*```[^\n`]*\n(.*?)^\s*```"
 
 
@@ -51,18 +54,29 @@ class Place:
     page: str
     asked: str = ""         # the address that the question goes behind. Without it, the user has to paste the question
     sends: bool = True      # whether it starts on a question from the address by itself
+    terms: str = ""         # the page with its terms
+    allows: str = ""        # what the user has to know about that, if those terms are against it
 
 
-# All of these search the web, and answer without an account. Tried in December 2026 with the whole question. The ones that copied
-# the titles best come first, and the first one starts by itself.
+# All of these search the web, and answer without an account. Tried in December 2026 with the whole
+# question. The ones that copied the titles best come first, and the first one starts by itself. The terms of some are against
+# reading the answer automatically, so the window says that before somebody asks. Those of Microsoft are about Copilot, and do
+# not say whether that includes the one of Bing.
 PLACES = [
-    Place("Lumo", "https://lumo.proton.me/guest", "https://lumo.proton.me/guest?q="),
-    Place("Duck.ai", "https://duck.ai/chat", "https://duck.ai/chat?q=", sends=False),
-    Place("Brave", "https://search.brave.com/ask", "https://search.brave.com/ask?q="),
-    Place("Bing", "https://www.bing.com/copilotsearch", "https://www.bing.com/copilotsearch?q="),
-    Place("Gemini", "https://gemini.google.com/app"),
-    Place("ChatGPT", "https://chatgpt.com/", "https://chatgpt.com/?q="),
-    Place("Google", "https://www.google.com/search?udm=50", "https://www.google.com/search?udm=50&q=")]
+    Place("Lumo", "https://lumo.proton.me/guest", "https://lumo.proton.me/guest?q=", terms="https://proton.me/lumo/terms"),
+    Place("Duck.ai", "https://duck.ai/chat", "https://duck.ai/chat?q=", sends=False,
+          terms="https://duckduckgo.com/duckai/privacy-terms", allows="do not"),
+    Place("Bing", "https://www.bing.com/copilotsearch", "https://www.bing.com/copilotsearch?q=",
+          terms="https://www.microsoft.com/microsoft-copilot/for-individuals/termsofuse", allows="may not"),
+    Place("ChatGPT", "https://chatgpt.com/", "https://chatgpt.com/?q=",
+          terms="https://openai.com/policies/terms-of-use/", allows="do not"),
+    # Brave often checks that a person is there, and then the user gets to see its page.
+    Place("Brave", "https://search.brave.com/ask", "https://search.brave.com/ask?q=",
+          terms="https://brave.com/terms-of-use/"),
+    Place("Google", "https://www.google.com/search?udm=50", "https://www.google.com/search?udm=50&q=",
+          terms="https://policies.google.com/terms", allows="may not"),
+    # It answers without an account, but sometimes refuses to give a list.
+    Place("Gemini", "https://gemini.google.com/app", terms="https://policies.google.com/terms", allows="may not")]
 LONGEST_ADDRESS = 2000      # Windows does not open one of more than about 2080 characters
 
 
@@ -71,7 +85,7 @@ class Answer(NameList):
     """The names that a model gave, or no names and why there are none."""
     sources: list = field(default_factory=list)     # (title, address) of the pages that it used
     searches: list = field(default_factory=list)    # (text, address) at Google, which wants them to be shown
-    pasted: bool = False    # nobody knows the sources of these
+    unknown: bool = False   # whether nobody knows the sources
     reason: str = ""
 
 
@@ -90,7 +104,8 @@ def question(title, author):
             '"chapter list". Any edition of this book in the same language is fine: paper, e-book or audiobook. It does '
             "have to be this volume, not another one or the whole series.\n\n"
             "What to list: all chapters in the right order, and every other part with a name of its own, such as a "
-            "prologue, interludes, side stories, an epilogue or an afterword. Copy the names as the source gives them. You "
+            "prologue, interludes, side stories, an epilogue or an afterword, but not the title page, imprint or colophon. "
+            "Copy the names as the source gives them. You "
             "may combine sources. If the book numbers its chapters, start those names with the number, such as "
             '"Chapter 3: The Storm". If they only have numbers, list "Chapter 1", "Chapter 2" and so on, up to the last '
             "one.\n\n"
@@ -107,7 +122,7 @@ def for_browser(title, author):
         "own, remarks, sources or questions.\n\n"
         "Only if you have tried several different searches and no source lists the chapters of this volume, answer "
         f'"{NOTHING}" on the first line instead of a list. Below it, say in one or two sentences why, and name the best '
-        "source you did find, if there is one.")
+        f"source you did find, {QUESTION_END}")
 
 
 def browser_address(place, title, author):
@@ -183,7 +198,7 @@ def ask(searcher, key, model, title, author, stopped):
     if not names:
         return Answer(asked.model, [], site=name, sources=sources, searches=searches,
                       reason=why or f"{asked.model} did not find the chapters of this book.")
-    return Answer(", ".join(filter(None, [asked.model, edition])), names, site=name, sources=sources, searches=searches)
+    return Answer(", ".join(filter(None, [asked.model, edition])), same_numbers(names), site=name, sources=sources, searches=searches)
 
 
 # ---------------------------------------------------------------- reading an answer
@@ -274,12 +289,20 @@ def why_nothing(text):
     return " ".join(re.sub(rf"(?i)^\W*{NOTHING}[^\w(\[]*", "", text).split())[:LONGEST_NAME * 2]
 
 
-def from_browser(place, text):
-    """The Answer in what was copied from the page of a chatbot, or None if it is no answer."""
+def from_browser(place, text, pasted=True):
+    """The Answer in what the page of a chatbot had, or None if it is no answer."""
     names = names_in_text(text)
     if names or says_nothing(text):
-        return Answer("Pasted answer", names, site=place.name, pasted=True, reason="" if names else why_nothing(text))
+        return Answer("Pasted answer" if pasted else "Read from its page", same_numbers(names), site=place.name, unknown=True,
+                      reason="" if names else why_nothing(text))
     return None
+
+
+def without_list(place, text):
+    """The Answer for one that has neither a list nor says that there is none. The user sees how it begins."""
+    text = " ".join(re.sub(r"(?m)^\s*```.*$|\*\*|\[\^\d+\^?\]", " ", text).split())
+    begins = text if len(text) <= LONGEST_NAME else text[:LONGEST_NAME].rpartition(" ")[0] + "…"
+    return Answer(NO_LIST, [], site=place.name, unknown=True, reason=begins)
 
 
 def names_in_text(text):
@@ -291,6 +314,7 @@ def names_in_text(text):
         text = block[1]
     # The numbers of sources, such as [^1^], are on a line of their own at Bing.
     lines = [" ".join(re.sub(r"\*\*|__|`|\[\^\d+\^?\]", "", line).split()) for line in text.splitlines()]
+    lines = [line for line in lines if line not in ("...", "…")]        # Google sometimes leaves out the middle of a list
     numbered = [re.fullmatch(r"(\d+)[.)] (.+)", line) for line in lines]
     bullets = [re.fullmatch(r"[-*•–] ?(.+)", line) for line in lines]
     numbers = [int(match[1]) for match in numbered if match]

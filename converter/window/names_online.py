@@ -2,29 +2,36 @@
 browser."""
 
 import html
+import sys
 import threading
+import urllib.parse
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton, QStackedWidget,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from converter import journal
 from converter.audio import listening, title_match
-from converter.audio.engine import chapter_problem, from_the_start
+from converter.audio.engine import VERSION, chapter_problem, from_the_start
 from converter.books import settings
 from converter.online import ask_names, lookup
-from converter.window.chatbot_list import ChatbotList
+from converter.window import look
+from converter.window.chat_asker import make_asker, possible, tidy
 from converter.window.listen_dialog import _save, _saved
 from converter.window.names_lists import FoundLists, TitlesTable
 from converter.window.series_view import small_font
 from converter.window.sites_button import SitesButton
-from converter.window.widgets import OkCancel, OneLine, Splitter, wrap
+from converter.window.theme import follow
+from converter.window.thinking import SIDE, GlowingBox, Thinking
+from converter.window.widgets import MessageBox, OkCancel, OneLine, Splitter, wrap
 from converter.window.work import Message, Work
 
+SEARCHING = "Audiothecary is searching the web…"
+REPORT = "https://github.com/Rinkerbel/Audiothecary/issues/new?"
 
 
 class _Sites:
@@ -53,6 +60,11 @@ class NamesOnline(QDialog):
         self.choice = SimpleNamespace(left_out=set(_saved("names_left_out").split("|")) - {""})
         self.sites = _Sites(sources, self.choice.left_out)
         self.asked = None       # the chatbot that was opened last
+        self.browser_wanted = settings.store.value("Lookup/browser", "", str) if settings.store else ""
+        self.reads, self.asker = possible(self.browser_wanted), None        # the asker is made when it is needed
+        if self.reads:
+            tidy()
+        self.pastes = False     # whether there can be an answer to paste
         self.waiting, self.said, self.picked = [], {}, None     # sites, what each one had, and the list that the user wants
         self.kept_match = None, None
         self.lists, self.number, self.stopped = [], 0, threading.Event()
@@ -105,7 +117,7 @@ class NamesOnline(QDialog):
         halves.setSizes([360, 520])
         self.box = OkCancel(self)
         asking = self._make_asking()
-        for button in (self.go, self.listen, self.ask, self.get_key, self.browser, self.paste, *self.box.buttons()):
+        for button in (self.go, self.listen, self.ask, self.get_key, self.browser, self.by_hand, self.paste, *self.box.buttons()):
             button.setAutoDefault(False)
         bottom = QHBoxLayout()
         bottom.addWidget(self.about_sites, 1)
@@ -131,8 +143,9 @@ class NamesOnline(QDialog):
 
     def _make_asking(self):
         """The box to ask a chatbot, with one of the two ways at a time."""
-        self.work, self.told = Work(self), {}       # told is what happened last, for each way
-        self.with_key, self.in_browser = QRadioButton("With your own key"), QRadioButton("In the browser")
+        self.work, self.told, self.link = Work(self), {}, ""        # told is what happened last, for each way
+        self.ended = {}         # whether that was a search that found something or nothing
+        self.with_key, self.in_browser = QRadioButton("With your own key"), QRadioButton("Without a key")
         self.where, self.model = QComboBox(), QComboBox(editable=True)
         self.where.setAccessibleName("Service")
         self.model.setAccessibleName("Model")
@@ -151,16 +164,20 @@ class NamesOnline(QDialog):
         self.get_key.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ask_names.service_of(self.searcher).keys)))
         self.ask = QPushButton("Ask")
         self.ask.clicked.connect(self.ask_model)
-        self.place = ChatbotList(ask_names.PLACES)
+        self.place = QComboBox()
+        for one in ask_names.PLACES:
+            self.place.addItem(one.name, one)
         self.place.setAccessibleName("Where to ask")
-        self.place.choose(_saved("names_place"))
-        self.browser = QPushButton("Ask in the browser")
-        self.browser.setToolTip(wrap("The question is copied too, so that you can paste it if the page opens without it"))
-        self.browser.clicked.connect(self.ask_in_browser)
+        self.place.setCurrentText(_saved("names_place"))        # one that is gone changes nothing
+        self.browser = QPushButton("Ask")
+        self.browser.clicked.connect(self.ask_in_page)
+        self.by_hand = QPushButton("Open in browser")
+        self.by_hand.setToolTip(wrap("Your own browser, where you can be signed in. The question is copied too, in case the page opens without it."))
+        self.by_hand.clicked.connect(self.ask_in_browser)
         self.paste = QPushButton("Paste the answer")
         self.paste.clicked.connect(self.paste_answer)
         self.ways = QStackedWidget()
-        for things in ((self.place, self.browser, self.paste), (self.where, self.model, self.key, self.get_key, self.ask)):
+        for things in ((self.place, self.browser, self.by_hand, self.paste), (self.where, self.model, self.key, self.get_key, self.ask)):
             page = QWidget()
             line = QHBoxLayout(page)
             line.setContentsMargins(0, 0, 0, 0)
@@ -169,10 +186,30 @@ class NamesOnline(QDialog):
             if self.key not in things:
                 line.addStretch()
             self.ways.addWidget(page)
-        self.status = QLabel(wordWrap=True, openExternalLinks=True, textFormat=Qt.RichText,
-                             textInteractionFlags=Qt.TextBrowserInteraction)
+        self.status = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextBrowserInteraction)
+        self.status.linkActivated.connect(self._follow)
         self.status.setFont(small_font(self.status.font()))
         self.status.setForegroundRole(QPalette.PlaceholderText)
+        self.thinking = Thinking(self.status.font())
+        self.risk, self.risk_sign, self.risk_text = QWidget(), QLabel(), QLabel(wordWrap=True)
+        self.risk_text.setFont(self.status.font())
+        line = QHBoxLayout(self.risk)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(5)
+        line.addWidget(self.risk_sign, 0, Qt.AlignTop)
+        line.addWidget(self.risk_text, 1)
+        follow(self.risk, self._color_risk)
+        texts = QVBoxLayout(spacing=3)
+        texts.addWidget(self.status)
+        texts.addWidget(self.risk)
+        texts.addStretch()
+        area = QWidget()
+        said = QHBoxLayout(area)
+        said.setContentsMargins(0, 0, 0, 0)
+        said.addWidget(self.thinking, 0, Qt.AlignTop)
+        said.addLayout(texts, 1)
+        # Room for two lines and the warning, so that nothing moves when there is less to say.
+        area.setMinimumHeight(max(SIDE, 3 * self.status.fontMetrics().lineSpacing() + 6))
         heading = QLabel("Not in the list? Ask a chatbot")
         font = heading.font()
         font.setBold(True)
@@ -181,14 +218,13 @@ class NamesOnline(QDialog):
         for thing in (heading, self.in_browser, self.with_key):
             choice.addWidget(thing)
         choice.addStretch()
-        box = QFrame()
-        box.setFrameShape(QFrame.StyledPanel)
+        self.glowing = box = GlowingBox()
         layout = QVBoxLayout(box)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
         layout.addLayout(choice)
         layout.addWidget(self.ways)
-        layout.addWidget(self.status)
+        layout.addWidget(area)
         # Somebody with a key most likely wants to use it.
         way = _saved("names_way") or ("key" if any(_saved(key + "_key") for key in keys) else "browser")
         (self.with_key if way == "key" else self.in_browser).setChecked(True)
@@ -209,9 +245,19 @@ class NamesOnline(QDialog):
         self.told.pop("browser", None)
         self._show_way()
 
-    def _tell(self, way, text):
-        self.told[way] = text
+    def _tell(self, way, text, link="", found=None):
+        """link is what stands behind the text of the browser, as HTML. found is whether a search found something, once it is over."""
+        self.told[way], self.link = text, link
+        if found and self.thinking.found is None and self.thinking.isVisibleTo(self):
+            self.glowing.flash()
+        self.ended[way] = found
         self._show_way()
+
+    def _follow(self, link):
+        if link == "show":
+            self.asker.show()
+        else:
+            QDesktopServices.openUrl(QUrl(link))
 
     def _show_way(self):
         """The fields of the way that is chosen, with what happened there or else how it works."""
@@ -220,16 +266,67 @@ class NamesOnline(QDialog):
         if way == "key":
             usual = self.searcher.about
         else:
-            place = self.place.currentData()
-            _, asked = ask_names.browser_address(place, *self._typed())
-            usual = (f"This copies the question and opens {place.name}. Paste it there, copy" if not asked else
-                     f"This opens {place.name} with the question. Copy" if place.sends else
-                     f"This opens {place.name} with the question filled in. Send it, copy")
-            usual += " the list that you get, and then press Paste the answer."
-        text = html.escape(self.told.get(way) or usual)
+            place, busy = self.place.currentData(), bool(self.asker and self.asker.busy)
+            usual = (f"This asks {place.name} and reads the list that it finds." if self.reads else
+                     f"This opens {place.name} in your browser. Copy the list that you get, and then press Paste the answer.")
+            terms = (f' By asking, you agree to <a href="{html.escape(place.terms)}">the terms of {html.escape(place.name)}</a>.'
+                     if self.reads else "")
+            self.browser.setText("Stop" if busy else "Ask")
+            self.browser.setVisible(self.reads)
+            self.browser.setEnabled(bool(self.title.text().strip()))
+            self.by_hand.setEnabled(not busy and bool(self.title.text().strip()))
+            # Only somebody who has the answer somewhere else needs it.
+            self.paste.setVisible(not self.reads or self.pastes)
+            self.place.setEnabled(not busy)
+            if self.reads and place.allows:
+                self.risk_text.setText(self._risk_of(place))
+        text = self.told.get(way) or usual
+        searches = text.endswith("…")
+        self.risk.setVisible(way == "browser" and self.reads and bool(place.allows) and not searches)
+        self.glowing.glow(searches)
+        if searches:
+            self.thinking.say(text)
+        elif self.told.get(way) and self.ended.get(way) is not None:
+            self.thinking.end(self.ended[way])
+        else:
+            self.thinking.hide()
+        marked = self.thinking.isVisibleTo(self)
+        text = "" if searches else html.escape(text)
         if way == "key":
-            text += f' <a href="{html.escape(self.searcher.page)}">See models</a>'
+            text += "" if searches else f' <a href="{html.escape(self.searcher.page)}">See models</a>'
+        else:
+            text += self.link if self.told.get(way) else terms
         self.status.setText(text)
+        self.status.setVisible(bool(text))
+        self.status.setMinimumHeight(SIDE if marked and self.risk.isHidden() else 0)     # it stands beside what moves
+        self.status.setAlignment(Qt.AlignLeft | (Qt.AlignVCenter if marked else Qt.AlignTop))
+
+    def _color_risk(self):
+        red, colors = look.tone(self.palette(), "bad"), self.palette()
+        colors.setColor(QPalette.WindowText, red)
+        self.risk_text.setPalette(colors)
+        side = self.risk_text.fontMetrics().height()
+        self.risk_sign.setPixmap(look.icon("attention", red).pixmap(side, side))
+
+    @staticmethod
+    def _risk_of(place):
+        return f"{place.name} {'does' if place.allows == 'do not' else 'may'} not allow apps to read its answers, and can block you for it."
+
+    def _accepts_risk(self, place):
+        """Asks once for every site whether the user wants this. After that, only the red line says it."""
+        known = set(_saved("names_risks").split("|")) - {""}
+        if not place.allows or place.name in known:
+            return True
+        chosen = MessageBox.choose(
+            self, f"Ask {place.name}?", f"{self._risk_of(place)}\n\nThe app opens the page, sends one question and reads the "
+            "answer, without an account. The site could still see that as misuse, and then refuse your computer or your "
+            "connection for a while. In your own browser, you ask it yourself, and that is allowed.",
+            ["Ask anyway", "Open in browser"])
+        if chosen == 0:
+            _save("names_risks", "|".join(sorted(known | {place.name})))
+        elif chosen == 1:
+            self.ask_in_browser()
+        return chosen == 0
 
     @property
     def searcher(self):
@@ -253,7 +350,6 @@ class NamesOnline(QDialog):
         self.get_key.setVisible(not self.key.text().strip())
         self.ask.setText("Stop" if self.work.busy else "Ask")
         self.ask.setEnabled(self.work.busy or bool(self.key.text().strip() and self.title.text().strip()))
-        self.browser.setEnabled(bool(self.title.text().strip()))
 
     def ask_model(self):
         if self.work.busy:
@@ -275,28 +371,88 @@ class NamesOnline(QDialog):
                 said = str(problem) if isinstance(problem, lookup.LookupFailed) else (
                     f"{name} does not work: {type(problem).__name__}: {problem}")
                 journal.say(said)
-                self._tell("key", said)
+                self._tell("key", said, found=False)
             else:
                 journal.say(f"{name} gave {len(answer.names)} titles, with {len(answer.sources)} sources")
                 self._add(answer)
-                self._tell("key", "Compare these titles with a source before you use them, because a model can be wrong."
-                           if answer.names else answer.reason)
+                self._tell("key", f"{self._found(name, answer)} Compare them with a source before you use them, because a model can be wrong."
+                           if answer.names else answer.reason, found=bool(answer.names))
             self._can_ask()
-        self._tell("key", f"{name} searches the web. This can take a minute.")
+        self._tell("key", SEARCHING)
         self.work.start(lambda stopped, _: ask_names.ask(one, key, model, title, author, stopped), then)
         self._can_ask()
 
-    def ask_in_browser(self):
-        title, author = self._typed()
-        place = self.place.currentData()
-        address, asked = ask_names.browser_address(place, title, author)
-        self.asked = place
+    def _start_asking(self):
+        """(place, address, whether the question is in it) for what is chosen."""
+        place = self.asked = self.place.currentData()
         _save("names_place", place.name if place != ask_names.PLACES[0] else "")
-        QGuiApplication.clipboard().setText(ask_names.for_browser(title, author))
+        return place, *ask_names.browser_address(place, *self._typed())
+
+    def ask_in_page(self):
+        """The app opens the page, asks the question and reads the answer."""
+        if self.asker and self.asker.busy:
+            self.asker.stop()
+            self._tell("browser", "Stopped.")
+            return
+        if not self._accepts_risk(self.place.currentData()):
+            return
+        if self.asker is None and (asker := make_asker(self, self.browser_wanted)):
+            self.asker = asker
+            asker.told.connect(self._read)
+        if not self.asker:
+            self._read("failed", "")
+            return
+        title, author = self._typed()
+        place, address, asked = self._start_asking()
+        journal.say(f"Asking {place.name} for the chapters of {title} {author}")
+        self.asker.ask(place, address, "" if asked else ask_names.for_browser(title, author))
+        self._tell("browser", SEARCHING, '<a href="show">Show the page</a>')
+
+    def ask_in_browser(self):
+        """For somebody who copies the answer. Their own browser can be signed in."""
+        place, address, asked = self._start_asking()
+        self.pastes = True
+        QGuiApplication.clipboard().setText(ask_names.for_browser(*self._typed()))
         QDesktopServices.openUrl(QUrl(address))
         self._tell("browser", ("The question is copied, so paste it there. " if not asked else
                                "" if place.sends else "Send the question there. ")
                             + "Copy the list of titles in the browser, and then press Paste the answer.")
+
+    def _read(self, what, value):
+        """What the page of the chatbot gave that was asked last."""
+        name = self.asked.name
+        if what in ("answer", "other"):
+            answer = ask_names.from_browser(self.asked, value, pasted=False) if what == "answer" else None
+            self._add(answer or ask_names.without_list(self.asked, value))
+            self._tell_result(self.lists[0])
+        elif what == "shown":
+            self._tell("browser", f"{name} is open in a window of its own. If it asks for something, do that there. The app does "
+                                  "the rest.")
+        elif what == "lost":
+            if value:
+                self._add(ask_names.without_list(self.asked, value))
+            about = urllib.parse.urlencode({
+                "title": f"The answer of {name} cannot be read",
+                "body": f"Audiothecary {VERSION} on {'Windows' if sys.platform == 'win32' else 'Linux'}\n\nWhat the page shows: "})
+            self.pastes = True
+            self._tell("browser", f"Couldn't read the answer from {name}. Copy it and press Paste the answer.",
+                       f' <a href="{html.escape(REPORT + about)}">Report this</a>', found=False)
+        elif what == "closed":
+            self._tell("browser", f"The window of {name} was closed before there was an answer.", found=False)
+        else:                       # no browser can be read, so do it by hand
+            self.reads = False
+            self.ask_in_browser()
+
+    @staticmethod
+    def _found(name, answer):
+        return f"{name} found {len(answer.names)} title{'' if len(answer.names) == 1 else 's'}."
+
+    def _tell_result(self, answer, searched=True):
+        name = answer.site
+        self._tell("browser", f"{name} gave no list of titles this time. It can help to ask again." if answer.about == ask_names.NO_LIST else
+                              f"{name} did not find the chapters." if not answer.names else
+                              self._found(name, answer) + (" Look at them before you use them." if self.count else ""),
+                   found=bool(answer.names) if searched else None)
 
     def paste_answer(self):
         text = QGuiApplication.clipboard().text()
@@ -307,9 +463,10 @@ class NamesOnline(QDialog):
         if not answer:
             self._tell("browser", "There is no list of titles on the clipboard. Copy it in the browser first.")
             return
+        if self.asker:
+            self.asker.stop()
         self._add(answer)
-        self._tell("browser", f"{answer.site} did not find the chapters." if not answer.names else
-                              "Look at these titles before you use them." if self.count else "")
+        self._tell_result(answer, searched=False)
 
     def _add(self, answer):
         """Put an answer on top of the list and show it. One without titles does not take the place of a list that has them."""
@@ -327,7 +484,7 @@ class NamesOnline(QDialog):
             return ""
         if not one.names:
             return html.escape(one.reason or f"{one.site} did not say why.")
-        if one.pasted:
+        if one.unknown:
             return ""
         said = f"Sources: {links(one.sources)}" if one.sources else (
             "<b>It named no source, so these titles may be made up.</b>")
@@ -497,4 +654,6 @@ class NamesOnline(QDialog):
     def done(self, result):
         self.stopped.set()
         self.work.stop()
+        if self.asker:
+            self.asker.close()
         super().done(result)

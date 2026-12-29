@@ -225,3 +225,6 @@ with WSL have not been tried, but should work the same as on Ubuntu itself. The 
 `python tools/check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
 on a computer at home, because some sites refuse those of clouds. New files in `sources` are
 included by themselves. Add `--ask-key` to also check those that need a key, which you then type. A book in `BOOKS` in that file makes the check of one more thorough.
+
+`python tools/check_chatbots.py` does the same for the chatbots whose answers the app reads for the titles of the chapters, and
+says in which way it found each answer. Run it at home too, because it needs a browser and the sites refuse many clouds.

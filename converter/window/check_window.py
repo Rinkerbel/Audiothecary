@@ -12,7 +12,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -23,6 +22,7 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from converter.online.lookup import NeedsPerson, Stopped
+from converter.window import driven
 from converter.window.work import Message
 
 CHECK = re.compile(r"captcha|challenge-platform|not a robot|verify (?:that )?you"
@@ -35,16 +35,23 @@ CLOSED = "The window was closed before the page was there."
 folder = None       # where the window keeps its cookies
 
 
-def clear():
-    """Delete the cookies. The browser of a window that was just closed holds them for a moment."""
-    def work(place=folder):
+def use_folder(place=None):
+    """The next web view of Windows keeps its things there, or in the usual folder."""
+    os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(place or folder))
+
+
+def clear(place=None):
+    """Delete the cookies, or another folder of a browser. One that was just closed holds its files for a moment."""
+    place = place or folder
+
+    def work():
         for _ in range(40):
             shutil.rmtree(place, ignore_errors=True)
             if not place.exists():
                 return
             time.sleep(0.25)
 
-    if folder:
+    if place:
         thread = threading.Thread(target=work)
         thread.start()
         return thread
@@ -111,6 +118,7 @@ class WindowsReader(QObject):
     def _build(self):
         self.window = QDialog(self.parent(), Qt.Window)
         self.window.setWindowTitle("Confirm that you are a person")
+        use_folder()
         self.view = self.view_class()
         self.view.loadingChanged.connect(lambda _: self._look())
         area = QWidget.createWindowContainer(self.view, self.window)
@@ -154,36 +162,27 @@ class WindowsReader(QObject):
             self.window = self.view = None
 
 
-class LinuxReader:
-    """Uses an installed Chrome, Chromium, Edge or Brave with a folder of its own.
-
-    The browser tells sites that a program controls it. That is left as it is.
-    """
-
-    BROWSERS = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-                "microsoft-edge", "microsoft-edge-stable", "brave-browser", "vivaldi"]
+class BrowserReader:
+    """Uses an installed browser with a folder of its own."""
 
     def __init__(self, browsers, log=print):
-        self.browsers, self.log, self.process, self.session = list(browsers), log, None, None
-        self.one, self.number, self.rest = threading.Lock(), 0, b""
-        self.talking = threading.RLock()        # one question at a time goes through the pipe
+        self.browsers, self.log, self.browser = list(browsers), log, None
+        self.one = threading.Lock()
 
     def read(self, address, stopped, is_page=lambda page: True):
         with self.one:
             try:
-                if self.process is None or self.process.poll() is not None:
+                if self.browser is None or not self.browser.is_open():
                     self._start_any(address)
                 else:
-                    self._call("Page.navigate", 10, url=address)
+                    self.browser.go_to(address)
                 started = time.monotonic()
                 while time.monotonic() - started < 600:
                     if stopped.wait(1):
                         raise Stopped()
-                    if self.process.poll() is not None:
+                    if not self.browser.is_open():
                         raise NeedsPerson(CLOSED, address)
-                    answer = self._call("Runtime.evaluate", 10, expression=SCRIPT,
-                                        returnByValue=True)
-                    page = answer.get("result", {}).get("value")
+                    page = self.browser.run(SCRIPT)
                     if page and (data := content(page, address, is_page)) is not None:
                         self.close()        # its folder keeps the cookies for the next page
                         return data
@@ -192,116 +191,53 @@ class LinuxReader:
                 raise NeedsPerson(FAILED, address) from None
         raise NeedsPerson("The page took too long.", address)
 
-    @classmethod
-    def installed(cls, wanted=""):
-        """The browsers that can be used, the best one first."""
-        if wanted:
-            return list(filter(None, [shutil.which(wanted)]))
-        try:
-            usual = subprocess.run(["xdg-settings", "get", "default-web-browser"], timeout=5,
-                                   capture_output=True, text=True).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            usual = ""
-        usual = usual.removesuffix(".desktop")
-        names = [usual] if usual in cls.BROWSERS else []
-        return list(dict.fromkeys(filter(None, map(shutil.which, names + cls.BROWSERS))))
-
     def _start_any(self, address):
-        while self.browsers:
-            try:
-                self._start(address, self.browsers[0])
-                self.log(f"The window for the check uses {self.browsers[0]}")
-                return
-            except (OSError, ValueError) as error:
-                self.log(f"{self.browsers[0]} cannot be used for the check: {error}")
-                self.close()
-                self.browsers.pop(0)
-        raise OSError("no browser")
-
-    def _start(self, address, browser):
-        commands, self.write = os.pipe()
-        self.answers, replies = os.pipe()
-
-        def give():
-            # The browser reads from 3 and writes to 4. Move them away first, they may be in the way.
-            first, second = os.dup(commands), os.dup(replies)
-            high = max(first, second, 5) + 1
-            os.dup2(first, high)
-            os.dup2(second, high + 1)
-            os.dup2(high, 3)
-            os.dup2(high + 1, 4)
-
-        self.rest = b""
-        self.process = subprocess.Popen(
-            [browser, f"--user-data-dir={folder}", "--remote-debugging-pipe",
-             "--no-first-run", "--no-default-browser-check", f"--app={address}"],
-            preexec_fn=give, close_fds=False, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(commands)
-        os.close(replies)
-        self.session = None
-        for _ in range(50):
-            pages = [t for t in self._call("Target.getTargets", 8)["targetInfos"]
-                     if t["type"] == "page"]
-            if pages:
-                self.session = self._call("Target.attachToTarget", 8, flatten=True,
-                                          targetId=pages[0]["targetId"])["sessionId"]
-                return
-            time.sleep(0.1)
-        raise OSError("no page")
-
-    def _call(self, method, seconds, **params):
-        with self.talking:
-            return self._ask(method, seconds, params)
-
-    def _ask(self, method, seconds, params):
-        import select
-        self.number += 1
-        message = {"id": self.number, "method": method, "params": params}
-        if self.session:
-            message["sessionId"] = self.session
-        os.write(self.write, json.dumps(message).encode() + b"\0")
-        end = time.monotonic() + seconds
-        while True:
-            while b"\0" in self.rest:
-                line, _, self.rest = self.rest.partition(b"\0")
-                answer = json.loads(line)
-                if answer.get("id") == self.number:
-                    if "error" in answer:
-                        raise ValueError(answer["error"])
-                    return answer["result"]
-            left = end - time.monotonic()
-            if left <= 0 or not select.select([self.answers], [], [], left)[0]:
-                raise OSError("no answer")
-            more = os.read(self.answers, 65536)
-            if not more:
-                raise OSError("closed")
-            self.rest += more
+        self.close()
+        self.browser = driven.start_any(self.browsers, folder, address, False, self.log)
 
     def close(self):
-        if self.process is None:
-            return
+        if self.browser:
+            self.browser.close()
+            self.browser = None
+
+
+def has_web_view():
+    """Whether Windows has its web view. Qt says nothing if it is missing, and then shows an empty window. This is how
+    Microsoft says to look for it."""
+    if sys.platform != "win32":
+        return False
+    if os.environ.get("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"):
+        return True
+    import winreg
+    name = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for root, place in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node"), (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE"),
+                        (winreg.HKEY_CURRENT_USER, "Software")):
         try:
-            self.session = None
-            self._call("Browser.close", 3)
-            self.process.wait(5)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            self.process.terminate()
-        for pipe in (self.write, self.answers):
-            os.close(pipe)
-        self.process = None
+            with winreg.OpenKey(root, f"{place}\\{name}") as key:
+                if winreg.QueryValueEx(key, "pv")[0] not in ("", "0.0.0.0"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def web_view():
+    """The class for a web view of Windows, or None without one."""
+    if not has_web_view():
+        return None
+    try:
+        from PySide6.QtWebView import QtWebView, QWebView
+    except ImportError:
+        return None
+    use_folder()
+    QtWebView.initialize()
+    return QWebView
 
 
 def make_reader(parent=None, browser="", log=print):
     if folder is None:
         return None
-    if sys.platform == "win32":
-        try:
-            from PySide6.QtWebView import QtWebView, QWebView
-        except ImportError:
-            return None
-        os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(folder))
-        QtWebView.initialize()
-        return WindowsReader(QWebView, parent)
-    browsers = LinuxReader.installed(browser)
-    return LinuxReader(browsers, log) if browsers else None
+    if view := web_view():
+        return WindowsReader(view, parent)
+    browsers = driven.installed(browser)
+    return BrowserReader(browsers, log) if browsers else None

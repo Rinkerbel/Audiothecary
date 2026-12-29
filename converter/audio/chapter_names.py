@@ -6,6 +6,8 @@ from functools import lru_cache
 
 from converter.audio import chapter_words
 
+from converter.audio import chapter_words
+
 _ROMAN = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
           (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
@@ -273,6 +275,29 @@ def heard_title(name):
     if not (title.isupper() and len(title.split()) > 1):
         new = [was if re.search(r"[^\W\d_].*[A-Z]", was) and was.upper() != now else now for was, now in zip(old, new)]
     return head + colon + "".join(new)
+
+
+_HEADING = re.compile(r"(\d{1,3})\s*[.):]\s+(?=\S)")
+
+
+def same_numbers(names):
+    """Names from elsewhere with their numbers written as listening writes them: Chapter Three - The Storm, CHAPTER III. The Storm
+    and 03. The Storm all become Chapter 3: The Storm. A number without the word only counts if several follow each other."""
+    chapters = chapter_words.Counted("chapter", chapter_words.in_order())
+    counts = [int(match[1]) for name in names if (match := _HEADING.match(name))]
+    counted = len(counts) > 2 and counts == list(range(counts[0], counts[0] + len(counts)))
+    found = []
+    for name in names:
+        if counted and (match := _HEADING.match(name)):
+            name = f"Chapter {name}"
+        said = chapters.at_start(name)
+        rest = name[said.end:] if said else ""
+        # Chapter 4.5 and Chapter 3-4 have another number than was read, and "Chapter one of my life" is a title.
+        if said and not re.match(r"[.,\-–]\d|\s*[–-]\s*\d|\s+[^\W\d_A-Z]*[a-z]", rest):
+            title = re.sub(r"^[\s:：.,)|–—-]+", "", rest)
+            name = said.written() + (f": {title}" if title else "")
+        found.append(name)
+    return found
 
 
 def _sentence_case(name):

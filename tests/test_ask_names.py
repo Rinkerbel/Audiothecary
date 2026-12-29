@@ -106,6 +106,7 @@ def test_it_does_not_work(services, code, content, text):
     ("Not Found in Any Book\nThe Lamp", ["Not Found in Any Book", "The Lamp"]),
     ("Prologue\nThe Lamp\n``` [^1^] [^2^]\n", ["Prologue", "The Lamp"]),
     ("Prologue\n1. The Lamp\n2. The Sea\nEpilogue", ["Prologue", "1. The Lamp", "2. The Sea", "Epilogue"]),
+    ("Chapter 1: The Lamp\n...\nChapter 9: The Sea", ["Chapter 1: The Lamp", "Chapter 9: The Sea"]),
     ("1984. A year\nAnother", ["1984. A year", "Another"]), ("  \n", [])])
 def test_a_copied_list(text, names):
     assert ask_names.names_in_text(text) == names
@@ -173,12 +174,10 @@ def test_the_list_of_chatbots(window, monkeypatch):  # noqa: F811
     dialog = NamesOnline(make_book(title="The Lamp"), [], window)
     choices = dialog.place
     assert choices.currentData() == ask_names.PLACES[0] and ask_names.PLACES[0].sends
-    assert "with the question. Copy" in dialog.status.text()
-    choices.choose("Gemini")
-    assert "Paste it there" in dialog.status.text()
-    choices.choose("Lumo")
-    dialog.title.setText("The Lamp " * 60)
-    assert "Paste it there" in dialog.status.text()
+    assert "opens Lumo in your browser" in dialog.status.text() and not dialog.browser.isVisibleTo(dialog)
+    assert not dialog.risk.isVisibleTo(dialog)                      # nobody blocks somebody who asks by hand
+    dialog.title.setText("")
+    assert not dialog.by_hand.isEnabled()
     dialog.reject()
 
 
@@ -186,10 +185,10 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(names_online.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     dialog = NamesOnline(make_book(title="The Lamp & the Sea", author="Mara Ellison"), [], window, chapters=[(0, "1"), (500, "2")])
-    dialog.browser.click()
+    dialog.by_hand.click()
     assert opened[0].startswith("https://lumo.proton.me/guest?q=") and "%26" in opened[0]
-    dialog.place.choose("Gemini")
-    dialog.browser.click()
+    dialog.place.setCurrentText("Gemini")
+    dialog.by_hand.click()
     assert opened[1] == "https://gemini.google.com/app" and "paste it there" in dialog.status.text()
     dialog.paste.click()
     assert not dialog.lists and "no list" in dialog.status.text()   # that is still the question
@@ -205,9 +204,9 @@ def test_in_the_browser(window, monkeypatch):  # noqa: F811
     dialog.paste.click()
     assert dialog.chosen().names == ["Prologue", "The Lamp"] and "made up" not in dialog.origin.text()
     assert [one.site for one in dialog.lists] == ["Gemini"]         # it has an answer now
-    dialog.place.choose("Bing")
-    dialog.browser.click()
-    dialog.place.choose("Brave")
+    dialog.place.setCurrentText("Bing")
+    dialog.by_hand.click()
+    dialog.place.setCurrentText("Brave")
     QGuiApplication.clipboard().setText("Not found")
     dialog.paste.click()
     assert [one.site for one in dialog.lists] == ["Bing", "Gemini"]     # the one that was opened

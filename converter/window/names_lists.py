@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
+from converter.online.ask_names import NO_LIST, NOTHING
 from converter.window import look
 from converter.window.chapter_player import exact
 from converter.window.series_view import small_font
@@ -88,7 +89,7 @@ class FoundLists(QListWidget):
         first, second = (one.site, one.about) if one.site else one.about.partition(", ")[::2]
         count = f"{len(one.names)} chapter{'' if len(one.names) == 1 else 's'}{' with times' if times else ''}"
         if not one.names:
-            count, second = "Not found", one.reason
+            count, second = NO_LIST if one.about == NO_LIST else NOTHING, one.reason
         # The text is not painted. It is for screen readers.
         item = QListWidgetItem(f"{count} from {one.site}: {second}" if one.site else f"{count}: {one.about}")
         item.setData(PARTS, (first, second, count, fits))
