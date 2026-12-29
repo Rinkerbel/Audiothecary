@@ -2,6 +2,13 @@ name: Bug
 description: Something does not work, or not as you expected.
 labels: [bug]
 body:
+  - type: checkboxes
+    id: wiki
+    attributes:
+      label: Before you start
+      options:
+        - label: I looked in the [wiki](https://github.com/Rinkerbel/audiothecary/wiki), and it does not solve this.
+          required: true
   - type: textarea
     id: what
     attributes:

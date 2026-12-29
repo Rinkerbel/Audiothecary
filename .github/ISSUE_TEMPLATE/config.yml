@@ -4,6 +4,6 @@ contact_links:
   - name: How does it work?
     url: https://github.com/Rinkerbel/audiothecary/wiki
     about: The wiki explains the app, from the first book to editing chapters.
-  - name: Yen Press or Seven Seas does not work
-    url: https://github.com/Rinkerbel/audiothecary-extra-sources/issues
-    about: The lookup sources that do not come with the app have their own place.
+  - name: I am missing lookup sources
+    url: https://github.com/Rinkerbel/audiothecary-extra-sources
+    about: More sources, such as Yen Press and Seven Seas, and how to add them. Problems with those go there too.
