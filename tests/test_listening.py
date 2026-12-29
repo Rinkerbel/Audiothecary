@@ -2257,30 +2257,40 @@ def test_only_the_books_that_are_not_known_are_listened_to(several, kept):
     assert sorted(again.found.results) == [0, 1]
 
 
-def test_the_list_shows_which_book_it_works_on(several, monkeypatch):
-    go_on = threading.Event()
+@pytest.mark.parametrize("busy_with, what", [("Reading", 0), ("Listening", 0), ("Listening", 1)])
+def test_the_list_shows_which_book_it_works_on(several, monkeypatch, busy_with, what):
+    """Also after a stop, whatever it was doing with that book."""
     monkeypatch.setattr(listen_dialog, "PATIENCE", 0)
-    hear = speech.Cloud.hear
 
-    def slow(self, book, spots, tools, progress):
-        while book is several.books[2] and not go_on.wait(0.02):
-            tools.go_on()
-        return hear(self, book, spots, tools, progress)
-    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    def stays_busy(job, place):
+        def held(*given):
+            *_, tools, progress = given
+            book = given[place]
+            progress(0)
+            while book is several.books[2]:
+                tools.go_on()
+                time.sleep(0.02)
+            return job(*given)
+        return held
+    if busy_with == "Reading":
+        monkeypatch.setattr(listen_dialog.pauses, "everywhere", stays_busy(listen_dialog.pauses.everywhere, 0))
+    else:
+        monkeypatch.setattr(speech.Cloud, "hear", stays_busy(speech.Cloud.hear, 1))
+    several.what.setCurrentIndex(what)
     several.show()
     small = several.size()
     several.start()
     wait(lambda: several.working == 2 and several.large)
     assert [several._state(row) for row in range(3)] == ["good", "bad", "start"]
-    wait(lambda: "%" in cells(several, listen_books.REMARK)[2])
+    wait(lambda: cells(several, listen_books.REMARK)[2].startswith(busy_with) and "%" in cells(several, listen_books.REMARK)[2])
     assert several.note.isHidden() and several.bar.isHidden()       # the list says it already
     assert several.table.item(2, listen_books.BOOK).font().bold() and not several.table.item(0, listen_books.BOOK).font().bold()
     assert several.width() > small.width()
     several.reject()
     wait(lambda: not several.stopping)
     several.go_on()
-    assert not several.large and several.size() == small and several._state(2) == "stopped" and several.go.text() == "Listen to the rest"
-    go_on.set()
+    assert not several.large and several.size() == small and several.go.text() == "Listen to the rest"
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "stopped"]
 
 
 def test_the_list_knows_what_was_changed_in_the_results(several):

@@ -88,6 +88,7 @@ class ListenToBooks(ListenDialog):
         self.said = ""
         self.stopping = False       # whether it still puts together what was found until it was stopped
         self.working, self.step = None, ""      # the row of the book that it listens to, and what it does there
+        self.stopped_at = None      # the row of the book that it was busy with when it was stopped
         self.shown = {}             # what the list says about each book
         self.ready = {}             # {row: (answer, memory)} of books of which everything was heard before
         self.chosen = None          # the settings that this is for
@@ -151,7 +152,10 @@ class ListenToBooks(ListenDialog):
             return "good"
         if row in self.found.problems:
             return "bad"
-        return "waiting" if busy else "stopped" if row in self.found.stopped or kept_heard.stopped(self.books[row]) else ""
+        if busy:
+            return "waiting"
+        # Nothing is kept of a book whose pauses were still being read, or whose chapters were only checked.
+        return "stopped" if row == self.stopped_at or row in self.found.stopped or kept_heard.stopped(self.books[row]) else ""
 
     def _texts(self, row, state):
         """(what was found, remark) of a book."""
@@ -382,7 +386,7 @@ class ListenToBooks(ListenDialog):
             if not checks or not _has_chapters(self.books[row]):
                 kept_heard.finished(self.books[row])
             self._show_book(row, answer)
-        self.ready = {}
+        self.ready, self.stopped_at = {}, None
         self.note.setText("")
         to_do = [(row, book) for row, book in enumerate(self.books) if not self.found.is_done(row)]
         if not to_do:               # at once, without another look in between
@@ -425,7 +429,7 @@ class ListenToBooks(ListenDialog):
 
     def _show_so_far(self, task, ended, names, openings):
         """After Stop: also the chapters of the book that it was busy with, but without a tick."""
-        row = self.row
+        row = self.stopped_at = self.row
         if self.found.is_done(row) or self.checks and _has_chapters(self.books[row]):
             self._end(self.STOPPED)
             return
