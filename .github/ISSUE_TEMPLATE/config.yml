@@ -1,0 +1,9 @@
+# A question fits neither form, so an empty issue stays possible.
+blank_issues_enabled: true
+contact_links:
+  - name: How does it work?
+    url: https://github.com/Rinkerbel/audiothecary/wiki
+    about: The wiki explains the app, from the first book to editing chapters.
+  - name: Yen Press or Seven Seas does not work
+    url: https://github.com/Rinkerbel/audiothecary-extra-sources/issues
+    about: The lookup sources that do not come with the app have their own place.
