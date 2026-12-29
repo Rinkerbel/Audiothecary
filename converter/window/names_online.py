@@ -421,7 +421,7 @@ class NamesOnline(QDialog):
 
     def _show(self, row):
         one = self.lists[row] if 0 <= row < len(self.lists) else None
-        self.names.show_titles(self._lines(one))
+        self.names.show_titles(self._lines(one), [start for start, _ in self.with_times(one)] if one else [])
         self.origin.setText("<br>".join(filter(None, [self._left_out(one), self._origin(one)])) if one else "")
         self.origin.setVisible(bool(self.origin.text()))
         self.listen.setVisible(bool(one and self.can_listen and not self.with_times(one) and self.matched(one).left
@@ -442,9 +442,9 @@ class NamesOnline(QDialog):
         """What the table shows of a list."""
         if not one:
             return [(row, name, "") for row, name in enumerate(self.now, 1)]
-        if self.with_times(one):
-            now = [*self.now, *[""] * len(one.names)]
-            return [(row, before, name) for row, (before, name) in enumerate(zip(now, one.names), 1)]
+        if chapters := self.with_times(one):        # it can have an opening that is not in the list
+            now = [*self.now, *[""] * len(chapters)]
+            return [(row, before, name) for row, (before, (_, name)) in enumerate(zip(now, chapters), 1)]
         if not self.now:            # the first one becomes a chapter
             return [("" if row else 1, "", name) for row, name in enumerate(one.names)]
         matched = self.matched(one)

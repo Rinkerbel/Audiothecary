@@ -7,12 +7,14 @@ from PySide6.QtWidgets import (
 )
 
 from converter.window import look
+from converter.window.chapter_player import exact
 from converter.window.series_view import small_font
 from converter.window.theme import follow
 from converter.window.widgets import CutTips, WholeRows, line_up, wrap
 
 PARTS = Qt.UserRole + 1     # (where it is from, which edition, how many chapters, whether that fits the book)
 SIDE, ICON = 10, 14
+NOW, NEW, START = 1, 2, 3    # the columns of the titles
 
 
 class _TwoLines(WholeRows):
@@ -85,9 +87,9 @@ class TitlesTable(QTableWidget):
     """The chapters of the book, each with the title that it gets."""
 
     def __init__(self, now):
-        super().__init__(0, 3)
+        super().__init__(0, 4)
         self.setAccessibleName("Titles")
-        self.setHorizontalHeaderLabels(["", "Now", "New title"])
+        self.setHorizontalHeaderLabels(["", "Now", "New title", "Start"])
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 8)
         self.setShowGrid(False)
@@ -102,33 +104,37 @@ class TitlesTable(QTableWidget):
         header.setHighlightSections(False)
         header.setMinimumSectionSize(20)
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(NOW, QHeaderView.Interactive)
+        header.setSectionResizeMode(NEW, QHeaderView.Stretch)
+        header.setSectionResizeMode(START, QHeaderView.ResizeToContents)
+        header.moveSection(START, NOW)      # before the titles, as in the chapter editor
         widest = max(map(self.fontMetrics().horizontalAdvance, [*now, "Chapter 100"]))
-        self.setColumnWidth(1, min(widest + 14, 180))
-        self.setColumnHidden(1, not now)
+        self.setColumnWidth(NOW, min(widest + 14, 180))
+        self.setColumnHidden(NOW, not now)
         CutTips(self)
-        self.lines = []
+        self.lines, self.starts = [], []
         follow(self, self._fill)
 
-    def show_titles(self, lines):
-        """lines has (number of the chapter, or empty for a title that no chapter gets, title now, title that it gets)."""
-        self.lines = lines
+    def show_titles(self, lines, starts=()):
+        """lines has (number of the chapter, or empty for a title that no chapter gets, title now, title that it gets), and
+        starts when each of them starts, if the book gets those times too."""
+        self.lines, self.starts = lines, starts
         self._fill()
         self.scrollToTop()
 
     def titles(self):
-        return [self.item(row, 2).text() for row in range(self.rowCount())]
+        return [self.item(row, NEW).text() for row in range(self.rowCount())]
 
     def _fill(self):
         weak = look.faint(self.palette(), 0.68)
         self.setRowCount(len(self.lines))
+        self.setColumnHidden(START, not self.starts)
         for row, (number, before, title) in enumerate(self.lines):
-            for column, text in enumerate((str(number), before, title)):
+            for column, text in enumerate((str(number), before, title, exact(self.starts[row]) if self.starts else "")):
                 item = QTableWidgetItem(text)
                 item.setToolTip(wrap(text))
-                if column == 0:
+                if column in (0, START):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if column < 2 or not number or title == before:      # what changes stands out
+                if column < NEW or column == NEW and (not number or title == before):      # what changes stands out
                     item.setForeground(weak)
                 self.setItem(row, column, item)
