@@ -96,7 +96,8 @@
   Small: it is several times as quick and makes fewer mistakes. For languages that it does not know, that is still Small. With a
   separate graphics card that has more than about 2.3 GB of memory, Large turbo is recommended, and Parakeet has half a star.
 - **Speech models** has one line for each kind of program. If several graphics cards can do the work, you choose one below it.
-- **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size.
+- **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size,
+  as does the window if you choose something else under **Runs on**.
 - New books go into the folder `Audiothecary` in your documents, by author and series, and no longer into a folder
   `Converted` beside the first book that you added. What a book does not have is left out, so one without a series goes into
   the folder of its author. A folder that you chose yourself stays, and so do books that are in a folder `Converted` already.

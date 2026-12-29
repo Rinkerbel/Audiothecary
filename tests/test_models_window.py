@@ -13,6 +13,7 @@ from converter.audio.engine import Book, Cancelled
 from converter.books.languages import LANGUAGES
 from converter.window import listen_dialog, models_window
 from converter.window.models_window import ModelsWindow
+from converter.window.tiles import Fact, Tiles
 from test_app import wait, window  # noqa: F401
 from test_engine import TOOLS
 from test_listening import downloaded, listener  # noqa: F401
@@ -476,6 +477,51 @@ def test_which_card_does_the_work(listener, monkeypatch):  # noqa: F811
     dialog.done(0)
 
 
+def test_the_window_keeps_its_size_on_every_card(listener, monkeypatch):  # noqa: F811
+    """On the processor, the texts are longer and more models can be without a measurement."""
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech.Shelf, "never_complete", False)
+    monkeypatch.setattr(speech, "try_program", lambda *_: "")
+    monkeypatch.setattr(room, "card_memory", lambda card: room.Room(24 * room.GB, 20 * room.GB))
+    listener.book.duration = 36000
+    listener.show_cards([graphics.CUDA])
+    downloaded(listener, SMALL.key, MEDIUM.key, PARAKEET.key, TURBO.key)
+    (listener.shelf.folder / SMALL.english_name).unlink(missing_ok=True)
+    listen_dialog._save(listen_dialog.pace_name(TURBO, graphics.CUDA), "1 0.2")
+    listener.look_again()
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    QTest.qWait(1)
+    seen = {(dialog.width(), dialog.height(), dialog.here.height(), dialog.about.height())}
+    for program in reversed(dialog.programs):
+        if program.choice.isEnabled():
+            program.choice.click()
+            for row in dialog.rows:
+                row.click()
+                QTest.qWait(1)
+                seen.add((dialog.width(), dialog.height(), dialog.here.height(), dialog.about.height()))
+    assert len(seen) == 1
+    dialog.done(0)
+
+
+def test_the_room_for_facts_is_what_they_need():
+    """A tile that needs more than half of the width makes the one beside it narrower, so that its text needs another line."""
+    facts = [[Fact("waiting", "Time", "About 10 min", "seldom over 1 h 5 min"), Fact("memory", "Memory", "1 GB")],
+             [Fact("waiting", "Time", "1 min"), Fact("memory", "Memory", "1 GB", detail="The processor is busy during that time")]]
+    for width in range(360, 640, 4):
+        tiles = Tiles()
+        tiles.keep_room(facts, width)
+        heights = set()
+        for some in facts * 2:
+            tiles.show_facts(some)
+            tiles.setFixedWidth(width)
+            tiles.show()
+            QTest.qWait(1)
+            heights.add(max(tiles.minimumSizeHint().height(), tiles.heightForWidth(width)))
+        assert heights == {tiles.grid.rowMinimumHeight(0)}, width
+        tiles.close()
+
+
 def test_the_stars(listener, monkeypatch):  # noqa: F811
     listener.show_cards([graphics.CUDA])
     dialog = ModelsWindow(listener)
@@ -493,7 +539,6 @@ def test_the_stars(listener, monkeypatch):  # noqa: F811
 
 
 def test_the_tile_is_as_high_with_a_link(models):
-    from converter.window.tiles import Fact, Tiles
     tiles, heights = Tiles(), set()
     tiles.resize(500, 200)
     tiles.show()

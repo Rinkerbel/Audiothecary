@@ -395,7 +395,7 @@ class ModelsWindow(QDialog):
         # With a wide font, the texts of a row would overlap in that. The right side grows along.
         needed = max([450, *(row.minimumSizeHint().width() for row in self.rows)])
         left_side.setMinimumWidth(needed)
-        width = 980 * needed // 450
+        width = max(980 * needed // 450, self._widest_buttons())
         self.resize(width, self.sizeHint().height())
         # These say how wide the texts are. The one inside does not go along by itself, as long as the window is hidden.
         layout.activate()
@@ -463,17 +463,49 @@ class ModelsWindow(QDialog):
         """Every part gets the height that it needs for the model with the most to say. Otherwise all that is below it would
         jump up and down from one model to the next."""
         models, width = [row.model for row in self.rows], self.about.width()
-        for label, text in ((self.about, self._about), (self.remark, self._remark)):
-            height = 0
-            for model in models:
-                label.setText(text(model))
-                height = max(height, label.heightForWidth(width))
-            label.setMinimumHeight(height)
         # The size of the memory is found out in the background, and its bar must not move anything when it comes.
         usual = room.Room(64 * room.GB, 64 * room.GB)
-        self.here.keep_room([self._facts_here(model, usual) for model in models], width)
+        abouts, facts = set(), []
+        for _ in self._on_every_card():
+            abouts.update(map(self._about, models))
+            facts += [self._facts_here(model, usual) for model in models]
+        for label, texts in ((self.about, abouts), (self.remark, set(map(self._remark, models)))):
+            height = 0
+            for text in texts:
+                label.setText(text)
+                height = max(height, label.heightForWidth(width))
+            label.setMinimumHeight(height)
+        self.here.keep_room(facts, width)
         self.stated.keep_room([self._facts_stated(model) for model in models if model.parameters], width)
         self.show_model()
+
+    def _on_every_card(self):
+        """Goes through all that the models can run on, because another choice must not make the window larger. Nobody hears of
+        it, and in the end the choice is what it was."""
+        runs_on = self.listener.runs_on
+        chosen, before = runs_on.currentIndex(), runs_on.blockSignals(True)
+        try:
+            for place in range(runs_on.count()):
+                runs_on.setCurrentIndex(place)
+                yield
+        finally:
+            runs_on.setCurrentIndex(chosen)
+            runs_on.blockSignals(before)
+
+    def _widest_buttons(self):
+        """How wide the lowest line is with every button that a model can need there."""
+        models = self.shelf.models()
+        self.total.setText(f"{len(models)} models, 9.9 GB. 9999 GB free on the disk.")
+        self.try_speed.setText(f"Test speed of {len(models)} models")
+        self.use.setText("Use this model")
+        parts = [self.total, self.open, self.try_speed, self.remove, self.use, self.close_button]
+        if any(name == model.english_name for model in models if self.shelf.model(model) for _, name in self.shelf.extras(model)):
+            self.rest.setText("Download the English version, 999 MB")
+            parts.append(self.rest)
+        margins = self.layout().contentsMargins()
+        width = sum(part.sizeHint().width() for part in parts) + (len(parts) + 1) * self.layout().spacing()
+        self.show_model()
+        return width + margins.left() + margins.right()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

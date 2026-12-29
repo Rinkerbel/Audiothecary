@@ -140,6 +140,16 @@ class Tiles(QWidget):
         """How many columns this one gets."""
         return self.across - place % self.across if place == self.count - 1 else 1
 
+    def _widths(self, least, width):
+        """How the grid divides the width: evenly, but a column that needs more than its share takes that from the others, and
+        then their texts can need another line."""
+        left, widths = width - self.grid.horizontalSpacing() * (self.across - 1), [0] * self.across
+        open_ones = sorted(range(self.across), key=lambda column: -least.get(column, 0))
+        for done, column in enumerate(open_ones):
+            widths[column] = max(least.get(column, 0), left // (self.across - done))
+            left -= widths[column]
+        return widths
+
     def keep_room(self, many, width):
         """Every row gets the height that the highest of these lists of facts needs in it, and every column the width, so that
         nothing moves when another list is shown."""
@@ -147,14 +157,19 @@ class Tiles(QWidget):
         for facts in many:
             self.show_facts(facts)
             for place, tile in enumerate(self.tiles[:self.count]):
-                gap, span = self.grid.horizontalSpacing(), self._span(place)
-                wide = (width + gap) * span // self.across - gap
                 tile.ensurePolished()
-                tile.layout().activate()    # as long as it is hidden, it would still have the height for other facts
-                height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
-                row, column = place // self.across, place % self.across
-                if span == 1:
+                tile.layout().activate()    # as long as it is hidden, it would still have the size for other facts
+                if self._span(place) == 1:
+                    column = place % self.across
                     columns[column] = max(columns.get(column, 0), tile.minimumSizeHint().width())
+        for facts in many:
+            self.show_facts(facts)
+            widths = self._widths(columns, width)
+            for place, tile in enumerate(self.tiles[:self.count]):
+                row, column, span = place // self.across, place % self.across, self._span(place)
+                wide = sum(widths[column:column + span]) + self.grid.horizontalSpacing() * (span - 1)
+                tile.layout().activate()
+                height = tile.heightForWidth(wide) if tile.hasHeightForWidth() else tile.sizeHint().height()
                 rows[row] = max(rows.get(row, 0), height)
         for row in range(self.grid.rowCount()):
             self.grid.setRowMinimumHeight(row, rows.get(row, 0))
