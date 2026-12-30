@@ -2,20 +2,21 @@
 
 import math
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QDialog, QHeaderView, QLineEdit, QMainWindow,
-    QMenu, QProxyStyle, QSlider, QStyle, QStyleOptionMenuItem, QStyleOptionTab, QStyleOptionViewItem, QTabBar, QTableView, QToolButton,
-    QWidget,
+    QMenu, QProxyStyle, QSlider, QStyle, QStyledItemDelegate, QStyleOptionMenuItem, QStyleOptionTab, QStyleOptionViewItem,
+    QTabBar, QTableView, QToolButton, QWidget,
 )
 
 from converter.window.curtain import Curtain
-from converter.window.look import accent, faint, is_dark, mix
+from converter.window.look import accent, faint, is_dark, mix, soften_selection
 
 ROUND = 6           # corners of fields, buttons and lists
 LARGE = 8           # and of groups
 TAB = 0, 0, -4, -5  # what is left free around a tab
+ROOM = 5, 4         # beside and above a choice in a list that drops down, as in a menu
 
 
 def line(palette):
@@ -47,6 +48,21 @@ def _is_popup(thing):
     return isinstance(thing, QWidget) and (isinstance(thing, QMenu) or thing.windowType() in (Qt.Popup, Qt.ToolTip)
                                            and (isinstance(thing, QAbstractItemView) or thing.metaObject().className()
                                                 in ("QComboBoxPrivateContainer", "QTipLabel")))
+
+
+def _drops_down(thing):
+    """Whether it is a list of choices below a field or a button. Days in a calendar are no list."""
+    return (isinstance(thing, QAbstractItemView) and thing.window().windowType() in (Qt.Popup, Qt.ToolTip)
+            and not _is_calendar(thing))
+
+
+def _is_calendar(thing):
+    return thing.metaObject().className() == "QCalendarView"
+
+
+def _soften(area):
+    if isinstance(area, QAbstractItemView) and not _is_calendar(area) and not _drops_down(area):
+        soften_selection(area)
 
 
 def _inside(size):
@@ -102,6 +118,8 @@ class _Corners(QObject):
             area = thing if _is_list(thing) else thing.parentWidget()
             if _is_list(area):
                 self.cut(area)
+        elif kind == QEvent.PaletteChange and _is_list(thing):
+            _soften(thing)          # for another theme
         elif kind == QEvent.ChildAdded and _is_list(thing) and isinstance(event.child(), QWidget):
             event.child().installEventFilter(self)
         return False
@@ -119,13 +137,16 @@ class Rounded(QProxyStyle):
             QStyle.PE_PanelButtonCommand: self._button, QStyle.PE_PanelButtonTool: self._button,
             QStyle.PE_FrameLineEdit: self._field_line, QStyle.PE_PanelLineEdit: self._field,
             QStyle.PE_FrameGroupBox: self._group, QStyle.PE_IndicatorCheckBox: self._box,
+            QStyle.PE_IndicatorRadioButton: self._dot,
             QStyle.PE_FrameTabWidget: self._pages, QStyle.PE_PanelTipLabel: self._tip,
             QStyle.PE_Frame: self._frame, QStyle.PE_PanelMenu: self._menu, QStyle.PE_FrameMenu: self._nothing,
+            QStyle.PE_PanelItemViewRow: self._row,
         }
         self.parts = {
             QStyle.CE_ProgressBarGroove: self._groove, QStyle.CE_ProgressBarContents: self._progress,
             QStyle.CE_MenuItem: self._menu_item, QStyle.CE_HeaderSection: self._heading,
-            QStyle.CE_ItemViewItem: self._cell, QStyle.CE_TabBarTabShape: self._tab, QStyle.CE_TabBarTabLabel: self._tab_text,
+            QStyle.CE_ItemViewItem: self._cell, QStyle.CE_HeaderEmptyArea: self._no_heading,
+            QStyle.CE_TabBarTabShape: self._tab, QStyle.CE_TabBarTabLabel: self._tab_text,
         }
         self.whole = {QStyle.CC_SpinBox: self._spin, QStyle.CC_ScrollBar: self._scroll,
                       QStyle.CC_Slider: self._slider}
@@ -168,8 +189,12 @@ class Rounded(QProxyStyle):
             thing.setAttribute(Qt.WA_TranslucentBackground)
         elif isinstance(thing, (QComboBox, QAbstractSpinBox)):
             thing.setAttribute(Qt.WA_Hover)
+            if isinstance(thing, QComboBox) and thing.isEditable():
+                # The usual one of a field to type in does not ask the style, so its list would look like no other.
+                thing.setItemDelegate(QStyledItemDelegate(thing))
         elif _is_list(thing):
             self.corners.add(thing)
+            _soften(thing)
             if not thing.property("draws_again"):
                 thing.setProperty("draws_again", True)
                 for bar in (thing.horizontalScrollBar(), thing.verticalScrollBar()):
@@ -187,7 +212,13 @@ class Rounded(QProxyStyle):
             rect.adjust(2, 0, -2, 0)
         if element == QStyle.SE_TabWidgetTabContents:
             rect.adjust(2, 2, -2, -2)       # the page is a square, which has to stay inside of the round corners
+        if element == QStyle.SE_ItemViewItemText and _drops_down(widget):
+            rect.adjust(ROOM[0], 0, -ROOM[0], 0)
         return rect
+
+    def sizeFromContents(self, kind, option, size, widget=None):
+        size = super().sizeFromContents(kind, option, size, widget)
+        return size + 2 * QSize(*ROOM) if kind == QStyle.CT_ItemViewItem and _drops_down(widget) else size
 
     # ---- buttons and fields
 
@@ -240,7 +271,9 @@ class Rounded(QProxyStyle):
         painter.drawPolyline([middle + QPointF(-size, -tip), middle + QPointF(0, tip), middle + QPointF(size, -tip)])
         painter.restore()
 
-    def _box(self, option, painter, widget):
+    @staticmethod
+    def _tick(option, painter, round_):
+        """The empty box or ring of something to tick, and the colour of what goes into it. round_ is a share of its side."""
         palette, enabled = option.palette, _is(option, QStyle.State_Enabled)
         side = min(option.rect.width(), option.rect.height())
         box = QRectF(0, 0, side, side)
@@ -251,10 +284,22 @@ class Rounded(QProxyStyle):
             border = accent()
         hover = enabled and _is(option, QStyle.State_MouseOver)
         base = palette.color(QPalette.Base)
-        shape(painter, box, 3.5, border, mix(palette.color(QPalette.Active, QPalette.Text), base, 0.08) if hover else base)
+        shape(painter, box, round_ * side, border,
+              mix(palette.color(QPalette.Active, QPalette.Text), base, 0.08) if hover else base)
         color = palette.color(QPalette.Text)
         if not enabled:
             color.setAlphaF(0.4)
+        return box, color
+
+    def _dot(self, option, painter, widget):
+        ring, color = self._tick(option, painter, 0.5)
+        if _is(option, QStyle.State_On):
+            room = ring.width() * 0.29
+            shape(painter, ring.adjusted(room, room, -room, -room), ring.width() / 2 - room, None, color)
+
+    def _box(self, option, painter, widget):
+        box, color = self._tick(option, painter, 0.25)
+        side = box.width()
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(color, side / 7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -302,6 +347,9 @@ class Rounded(QProxyStyle):
     def _cell(self, option, painter, widget):
         """With the lines after it, except at the edge of the table. Those would be beside the frame, and end at its
         round corner."""
+        if _drops_down(widget):
+            self._choice(option, painter, widget)
+            return
         super().drawControl(QStyle.CE_ItemViewItem, option, painter, widget)
         if isinstance(widget, QTableView) and widget.showGrid() and widget.gridStyle() == Qt.NoPen:
             hint = self.styleHint(QStyle.SH_Table_GridLineColor, QStyleOptionViewItem(), widget)
@@ -311,6 +359,24 @@ class Rounded(QProxyStyle):
             if rect.bottom() + 1 < room.height() - 1:
                 painter.fillRect(QRect(rect.left(), rect.bottom() + 1, rect.width() + 1, 1), color)
 
+    def _row(self, option, painter, widget):
+        return _drops_down(widget)      # there, _choice marks it
+
+    def _choice(self, option, painter, widget):
+        """In a list that drops down, marked like an entry of a menu."""
+        chosen, row = _is(option, QStyle.State_Selected), QRect(option.rect)
+        if chosen or _is(option, QStyle.State_MouseOver) and _is(option, QStyle.State_Enabled):
+            if isinstance(widget, QTableView):
+                row.setLeft(widget.columnViewportPosition(0))
+                row.setWidth(widget.horizontalHeader().length())
+            painter.save()
+            painter.setClipRect(option.rect)
+            shape(painter, row, ROUND - 2, None, faint(option.palette, 0.12 if chosen else 0.05))
+            painter.restore()
+        plain = QStyleOptionViewItem(option)
+        plain.state &= ~(QStyle.State_Selected | QStyle.State_MouseOver | QStyle.State_HasFocus)
+        super().drawControl(QStyle.CE_ItemViewItem, plain, painter, widget)
+
     def _heading(self, option, painter, widget):
         palette, rect = option.palette, option.rect
         shade = 0.12 if _is(option, QStyle.State_Sunken) else 0.09 if _is(option, QStyle.State_MouseOver) else 0.05
@@ -318,6 +384,13 @@ class Rounded(QProxyStyle):
         if widget is None or rect.right() < widget.width() - 1:
             painter.fillRect(QRect(rect.right(), rect.top(), 1, rect.height()), faint(palette, 0.13))
         painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), faint(palette, 0.13))
+
+    def _no_heading(self, option, painter, widget):
+        """Below the last row, the numbers of the rows end as well."""
+        if isinstance(widget, QHeaderView) and widget.orientation() == Qt.Vertical:
+            painter.fillRect(option.rect, option.palette.color(QPalette.Base))
+            return True
+        return False
 
     def _tab(self, option, painter, widget):
         if option.shape != QTabBar.RoundedNorth:

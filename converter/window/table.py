@@ -830,7 +830,6 @@ class BookTable(CellEditing, QTableView):
         self.setItemDelegate(TintedDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.begin_editing()
-        look.soften_selection(self)
         self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
         self.setShowGrid(False)
         self.setWordWrap(False)
@@ -931,9 +930,7 @@ class BookTable(CellEditing, QTableView):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.PaletteChange:
-            look.soften_selection(self)
-        elif event.type() == QEvent.FontChange and hasattr(self, "needs"):
+        if event.type() == QEvent.FontChange and hasattr(self, "needs"):
             self._books_changed()
 
     def show_covers(self, thumbs):

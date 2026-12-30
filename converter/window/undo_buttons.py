@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter.window.drawing import SIDE, draw
-from converter.window.look import paint_icon
+from converter.window.look import faint, paint_icon
 from converter.window.theme import follow
 from converter.window.widgets import wrap
 
@@ -68,8 +68,7 @@ class _OnlyText(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         list_ = self.parent()
-        painter.setPen(list_.palette().color(
-            QPalette.HighlightedText if list_.steps_to(index.row()) <= list_.count_marked else QPalette.Text))
+        painter.setPen(list_.palette().color(QPalette.Text))
         room = option.rect.adjusted(10, 0, -10, 0)
         painter.drawText(room, Qt.AlignVCenter | Qt.TextSingleLine,
                          list_.fontMetrics().elidedText(index.data(), Qt.ElideRight, room.width()))
@@ -118,7 +117,7 @@ class Steps(QListWidget):
             painter = QPainter(self.viewport())
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(self.palette().color(QPalette.Active, QPalette.Highlight))
+            painter.setBrush(faint(self.palette(), 0.12))       # as in a menu
             painter.drawRoundedRect(block, 4, 4)
             painter.end()
         super().paintEvent(event)

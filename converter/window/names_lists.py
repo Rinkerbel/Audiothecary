@@ -81,7 +81,6 @@ class FoundLists(QListWidget):
         self.setItemDelegate(_TwoLines(self))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        follow(self, lambda: look.soften_selection(self))
         self.tips = _Tips(self)
 
     def add(self, one, fits="", times=False):

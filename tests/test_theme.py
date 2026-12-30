@@ -8,8 +8,8 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTabWidget,
-    QWidget,
+    QApplication, QCheckBox, QComboBox, QDialogButtonBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox,
+    QStyle, QStyleOptionButton, QTableWidget, QTabWidget, QWidget,
 )
 
 from test_app import wait, window  # noqa: F401
@@ -187,6 +187,45 @@ def test_menus_and_lists_open(rounded, switch):
     box.showPopup()
     assert box.view().window().grab().toImage().pixelColor(0, 0).alpha() < 60
     box.hidePopup()
+
+
+def test_a_choice_is_round_and_a_tick_is_not(rounded, switch):
+    switch(LIGHT)
+    corners = []
+    for part in (QRadioButton("x"), QCheckBox("x")):
+        part.setChecked(True)
+        part.show()
+        option = QStyleOptionButton()
+        part.initStyleOption(option)
+        kind = QStyle.SE_RadioButtonIndicator if isinstance(part, QRadioButton) else QStyle.SE_CheckBoxIndicator
+        spot = part.style().subElementRect(kind, option, part).topLeft() + QPoint(1, 1)
+        corners.append(part.grab().toImage().pixelColor(spot).name())
+        part.close()
+    assert corners[0] == LIGHT.color(QPalette.Window).name() != corners[1]
+
+
+@pytest.mark.parametrize("typing", [False, True], ids=["choice", "typing"])
+@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+def test_a_list_that_drops_down_looks_like_a_menu(rounded, switch, palette, typing):
+    """The text stays as it is on the chosen line, and the line is never in the full colour of a selection."""
+    switch(palette)
+    box = QComboBox(rounded, editable=typing)
+    box.addItems(["a", "b"])
+    box.show()
+    box.showPopup()
+    view = box.view()
+    view.setCurrentIndex(view.model().index(1, 0))
+    QApplication.processEvents()
+    picture = view.viewport().grab().toImage()
+    middles = [picture.pixelColor(view.visualRect(view.model().index(row, 0)).center()) for row in range(2)]
+    assert middles[0] != middles[1] and abs(middles[0].lightness() - middles[1].lightness()) < 40
+    assert view.visualRect(view.model().index(0, 0)).height() >= box.fontMetrics().height() + 8
+    box.hidePopup()
+
+
+def test_the_buttons_of_qt_are_written_like_ours(rounded):
+    box = QDialogButtonBox(QDialogButtonBox.RestoreDefaults)
+    assert box.buttons()[0].text().replace("&", "") == "Restore defaults"
 
 
 def test_scroll_bars_work(rounded):

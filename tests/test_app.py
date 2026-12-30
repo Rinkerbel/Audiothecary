@@ -14,7 +14,7 @@ import pytest
 from PySide6.QtCore import QBuffer, QMimeData, QPoint, QPointF, QRect, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPalette, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QStyle, QStyleOptionViewItem
 
 from test_engine import TOOLS, cover, digest, m4b  # noqa: F401  (fixtures)
 from converter.audio import engine
@@ -433,7 +433,9 @@ def test_another_ffmpeg_on_the_computer_is_not_used(window, monkeypatch, tmp_pat
 
 def test_the_selection_is_soft_in_any_theme(window):
     qt = QApplication.instance()
-    usual = qt.palette()
+    usual, style = qt.palette(), qt.style().name()
+    app.use_style(qt)
+    plain = QListWidget(window)         # any list, without doing something for it
     try:
         for base, text in [("#ffffff", "#000000"), ("#1e1e1e", "#ffffff")]:
             palette = QPalette(usual)
@@ -442,7 +444,7 @@ def test_the_selection_is_soft_in_any_theme(window):
             palette.setColor(QPalette.Highlight, QColor("#0000ff"))
             qt.setPalette(palette)
             qt.processEvents()
-            for view in (window.table, window.series):
+            for view in (window.table, window.series, plain):
                 colors = view.palette()
                 assert colors.color(QPalette.HighlightedText).name() == text
                 chosen = colors.color(QPalette.Active, QPalette.Highlight)
@@ -450,6 +452,7 @@ def test_the_selection_is_soft_in_any_theme(window):
                 assert abs(chosen.green() - QColor(base).green()) < 50
     finally:
         qt.setPalette(usual)
+        qt.setStyle(style)
 
 
 def finish(window):
