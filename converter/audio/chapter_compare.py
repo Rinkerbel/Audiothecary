@@ -113,6 +113,47 @@ def same_words(one, two):
     return True
 
 
+_COUNTS = re.compile(r"\d{1,3}(?=\s*[.):]\s+\S)")
+_SIGNS = re.compile(r"[\s:：.,)|–—-]*")
+
+
+def head_of(name):
+    """(what it counts, its number, the word for it or an empty text, how both are written, the signs after that, the rest) of a name
+    that begins with a number, or None. It counts "chapter" or "part"."""
+    words = usual_words()
+    if match := _COUNTS.match(name):
+        kind, number, word, end = "chapter", int(match[0]), "", match.end()
+    else:
+        kind, said = next(((kind, said) for kind, counted in (("chapter", words.chapters), ("part", words.parts))
+                           if (said := counted.at_start(name))), ("", None))
+        # Chapter 4.5 and Chapter 3-4 have another number than was read, and "Chapter one of my life" is a title.
+        if not said or re.match(r"[.,\-–]\d|\s*[–-]\s*\d|\s+[^\W\d_A-Z]*[a-z]", name[said.end:]):
+            return None
+        number, word, end = said.number, said.name.casefold(), said.end
+    signs = _SIGNS.match(name, end).end()
+    return kind, number, word, name[:end], name[end:signs], name[signs:]
+
+
+def with_own_number(own, name):
+    """A name from elsewhere with its number written as in the name that the chapter has. For Chapter Three, both Chapter 3 and
+    3. The Storm are the same chapter, so they become Chapter Three and Chapter Three. The Storm."""
+    mine, other = head_of(own.strip()), head_of(name.strip())
+    if not mine or not other or mine[:2] != other[:2]:
+        return name
+    (*_, word, number, signs, title), (*_, their_word, _, their_signs, their_title) = mine, other
+    if not their_title:
+        return number if title else own
+    if word and their_word and word != their_word:      # Hoofdstuk is no word for a title that is in English
+        return name
+    return number + (signs if title else their_signs) + with_own_number(title, their_title)
+
+
+def with_own_numbers(old, new):
+    """The new chapters, each with its number written as in the name that the chapter has now."""
+    names = {pair.new[0]: with_own_number(pair.old[1], pair.new[1]) for pair in compare(old, new) if pair.renamed}
+    return [(start, names.get(start, name)) for start, name in new]
+
+
 def with_old_names(old, new):
     """The new chapters, with the name that the book has now wherever the new one says the same. If both names are in the book, as
     those of Christina and Christine, they are two different ones."""
@@ -152,6 +193,7 @@ def settled(result, old, locks=(), keeps_names=True):
         new = _with_own_titles(old, new, result.made_up)
     if keeps_names:
         new = with_old_names(old, new)
+    new = with_own_numbers(old, new)
     if old and old[0] == (0, OPENING_NAME) and 0 not in result.made_up:
         locks.discard(0)        # it only got that name because nothing was heard there
     chapters = []

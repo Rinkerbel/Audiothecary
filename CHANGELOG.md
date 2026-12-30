@@ -44,6 +44,8 @@
 
 ### 🐛 Fixes
 
+- Titles that only write the number in another way, such as **Chapter 1** for **Chapter One**, no longer count as a change. Your book
+  keeps its own way, in **Look online for chapter titles**, after listening and with chapters from a site or a file.
 - After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.
   ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
 - A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.

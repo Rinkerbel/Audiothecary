@@ -1352,10 +1352,10 @@ def test_the_same_names_are_no_difference(window, tmp_path, monkeypatch):  # noq
     monkeypatch.setattr(ListenDialog, "exec", lambda dialog: setattr(dialog, "result_", result) or 1)
     editor.find_by_listening()
     assert editor.chapters == old and editor.review.isHidden() and not editor.is_changed
-    # Names that the user chose are used as they are.
+    # Names that the user chose are used as they are, but the book keeps its own way to write a number.
     monkeypatch.setattr(ListenDialog, "keeps_names", False)
     editor.find_by_listening()
-    assert editor.chapters == result.chapters and not editor.review.isHidden()
+    assert editor.chapters == [*old[:3], (300, "Epilog")] and not editor.review.isHidden() and len(editor.was) == 1
     editor.stop()
 
 

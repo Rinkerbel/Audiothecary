@@ -7,11 +7,11 @@ one in which the titles and numbers are most alike.
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from itertools import accumulate
 
-from converter.audio.chapter_compare import same_words, words_of
+from converter.audio.chapter_compare import same_words, with_own_number, words_of
 from converter.audio.listening import never_said
 
 ALIKE = 0.75            # how much two titles of several words must be alike
@@ -233,7 +233,7 @@ def _with_number(name, title, own, chapter):
         before = _read(own[:sign.start()])
         if before.number and not before.words:
             return own[:sign.end()] + name
-    return name
+    return with_own_number(own, name)
 
 
 def _only_counts(chapters, titles):
@@ -249,6 +249,12 @@ def _only_counts(chapters, titles):
     return as_many and not set(numbers) <= {title.number for title in titles}
 
 
+def _in_order(names, now):
+    """The same as from_the_first(), but with the numbers written as in the book."""
+    matched = from_the_first(names, now)
+    return replace(matched, better={row: with_own_number(now[row], names[place]) for row, place in matched.places.items()})
+
+
 def match(names, now):
     """The Matched of the titles of a list and those that the chapters have now."""
     titles, chapters = [_read(name) for name in names], [_read(name) for name in now]
@@ -259,9 +265,9 @@ def match(names, now):
     if len(names) == len(now):
         # If hardly anything is recognised in a list that is just as long, the book has other titles for the same chapters.
         if 2 * known <= sum(bool(chapter.words or numbers and chapter.number) for chapter in own):
-            return from_the_first(names, now)
+            return _in_order(names, now)
     elif not own:
-        return from_the_first(names, now)
+        return _in_order(names, now)
     if not known:
         return Matched(names, now, _between(titles, chapters, found, False, recognised=False), False)
     better = {row: _with_number(names[place], titles[place], now[row], chapters[row]) for row, place in found.items()}

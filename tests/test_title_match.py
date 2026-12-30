@@ -2,6 +2,8 @@
 
 import pytest
 
+from converter.audio.chapter_compare import settled, with_own_number
+from converter.audio.listening import Result
 from converter.audio.title_match import from_the_first, match
 from converter.online.ask_names import Answer
 from converter.window.chapter_editor import ChapterEditor
@@ -81,6 +83,45 @@ def test_a_long_book():
     names = [f"Chapter {n}: The {n} Lamps of House {n % 7}" for n in range(1, 2001)]
     assert match(names, ["Intro", *names]).places == {n + 1: n for n in range(2000)}
     assert len(match(names, [f"Some other thing with number {n}" for n in range(1900)]).places) == 1900
+
+
+@pytest.mark.parametrize("own, name, becomes", [
+    ("Chapter One", "Chapter 1", "Chapter One"), ("Chapter 1", "CHAPTER I.", "Chapter 1"), ("Chapter 01", "Chapter 1", "Chapter 01"),
+    ("Chapter Three", "Chapter 3: The Storm", "Chapter Three: The Storm"), ("Chapter III - Storm", "3. The Storm", "Chapter III - The Storm"),
+    ("Chapter Three: Storm", "Chapter 3", "Chapter Three"), ("3. Storm", "Chapter 3: The Storm", "3. The Storm"),
+    ("Part One, Chapter Two", "Part 1: Chapter 2: Rain", "Part One, Chapter Two: Rain"),
+    ("Hoofdstuk 1", "Chapter 1", "Hoofdstuk 1"), ("Hoofdstuk 1", "Chapter 1: Rain", "Chapter 1: Rain"),
+    ("Chapter Four", "Chapter 5", "Chapter 5"), ("Chapter Four", "Chapter 4.5", "Chapter 4.5"), ("Track 1", "Chapter 1", "Chapter 1"),
+    ("Chapter One", "Prologue", "Prologue"), ("Chapter One", "Chapter one of my life", "Chapter one of my life"), ("", "Chapter 1", "Chapter 1")])
+def test_the_number_stays_as_the_book_writes_it(own, name, becomes):
+    assert with_own_number(own, name) == becomes
+
+
+def test_other_numbers_are_no_change(window, monkeypatch):
+    """Not in the window, not in the editor, and not after listening for the titles of a list."""
+    own = ["Opening Credits", "Prologue", "Chapter One", "Chapter Two", "Chapter Three", "Epilogue", "End Credits"]
+    names = ["Prologue", "Chapter 1", "Chapter 2: The Mill", "Chapter 3", "Epilogue", "Afterword"]
+    assert match(names, own).titles == [*own[:3], "Chapter Two: The Mill", *own[4:]]
+    assert match(["Chapter 1", "Chapter 2", "Chapter 3"], ["Chapter One", "Chapter Two", "Chapter Three"]).titles == own[2:5]
+    chapters, numbers = [(60 * row, name) for row, name in enumerate(own)], ["Opening Credits", "Prologue", "Chapter 1", "Chapter 2", "Chapter 3",
+                                                                              "Epilogue", "End Credits"]
+    theirs = [(60 * row, name) for row, name in enumerate(numbers)]
+    assert settled(Result(theirs, {}, []), chapters, keeps_names=False).chapters == chapters
+    editor = ChapterEditor(make_book(title="The Lamp"), None, [])
+    editor.show_chapters(chapters)
+    editor.show_new([(start + 5 * (start == 120), name) for start, name in theirs], "")
+    assert [name for _, name in editor.chapters] == own and [one.name for one in editor.was.values()] == [None]
+    editor.show_chapters(chapters, was={})
+    editor.set_names(numbers, from_list=True)
+    assert editor.chapters == chapters and not editor.was
+    # But the user can write them in another way.
+    editor.set_names(numbers)
+    assert [name for _, name in editor.chapters] == numbers and not editor.was
+    editor.show_chapters(chapters, was={})
+    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec",
+                        lambda self: self.edit.setPlainText("\n".join([*numbers, "Afterword"])) or True)
+    editor.ask_names()
+    assert [name for _, name in editor.chapters] == numbers
 
 
 def test_in_the_window(window):

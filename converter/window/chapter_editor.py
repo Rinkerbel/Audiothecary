@@ -3,6 +3,7 @@
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,7 +16,9 @@ from PySide6.QtWidgets import (
 
 from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
 from converter.audio import untimed as waiting_titles
-from converter.audio.chapter_compare import SAME, Was, compare, difference, differences, settled, summary
+from converter.audio.chapter_compare import (
+    SAME, Was, compare, difference, differences, settled, summary, with_own_number, with_own_numbers,
+)
 from converter.audio.chapter_import import seconds as read_time
 from converter.audio.engine import EXTENSIONS, OPENING_NAME, chapter_problem, from_the_start, processors, read_book
 from converter.audio.listening import ESTIMATED, FEWEST, SHORT_PAUSE, Spot
@@ -500,6 +503,7 @@ class ChapterEditor(QWidget):
         """Chapters from somewhere else. They have a warning sign until they turn out to start at a pause. What is different from
         before is only shown, because the user chose them."""
         before, was = self.chapters, {}
+        chapters = with_own_numbers(before, chapters) if len(before) > 1 else chapters
         if len(before) > 1 and chapters != before:
             was = {start: old._replace(chosen=True) for start, old in differences(before, chapters, self.doubtful)[0].items()}
             say = f"{say} Compared with before: {summary(compare(before, chapters))}".strip()
@@ -995,6 +999,8 @@ class ChapterEditor(QWidget):
     def set_names(self, names, from_list=False):
         """New names for the first chapters, or for all. from_list is whether the list shows what they were."""
         names = [*names, *(name for _, name in self.chapters[len(names):])]
+        if from_list:
+            names = [with_own_number(own, name) for (_, own), name in zip(self.chapters, names)]
         self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], what="titles of chapters",
                            was=self._was_called(names) if from_list else None, gone=self.gone)
 
@@ -1031,9 +1037,13 @@ class ChapterEditor(QWidget):
             left = [(self.untimed[~row][0], name) for row, name in zip(self.lines, names) if row < 0 and name]
         else:
             matched = waiting_titles.lined_up(names, before)
-            if not tell and not matched.has_all:        # a line was taken out or renamed, so the others move
-                matched = waiting_titles.lined_up(names, before, in_order=True)
+            if not tell:
+                if not matched.has_all:     # a line was taken out or renamed, so the others move
+                    matched = waiting_titles.lined_up(names, before, in_order=True)
+                matched = replace(matched, better={})       # what the user typed stays as it is
             chapters, left = waiting_titles.taken_over(matched, before)
+        if tell:
+            chapters = with_own_numbers(before, chapters)
         self._set_titles(chapters, left, tell)
 
     def _set_titles(self, chapters, untimed, tell):
