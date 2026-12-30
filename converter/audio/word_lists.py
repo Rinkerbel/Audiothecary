@@ -7,6 +7,9 @@ of the user.
 Every language has its name, whether the number stands before or after the word, the words for every kind with commas between
 them, and its numbers from 1 to 20 and then 30, 40 and so on, as "three" and as "third". A / stands between two ways
 to say the same number. In Chinese, Japanese and Korean, N stands for the number, because it is inside the word.
+
+"ending" is what is said when the story is over. In those, … stands for any words of the same sentence, such as the title. What
+somebody in a story can easily say has no place there, such as "You heard …".
 """
 
 LISTS = {
@@ -23,7 +26,13 @@ LISTS = {
                 "Dramatis personae, Cast of characters",
             "opening": "Opening credits",
             "closing": "End credits, Closing credits",
-            "the_end": "The end",
+            "ending": "The end, End of …, This is the end of …, This concludes …, That concludes …, Here ends …, This "
+                "has been … production, This has been … presentation, This has been … recording, This has been "
+                "… audiobook, You have been listening to …, You have just heard …, … hopes you have enjoyed "
+                "this …, … hopes you enjoyed this …, … hope you have enjoyed this …, … hope you enjoyed this …, "
+                "This audiobook was …, This book was recorded …, This program was …, This recording is …, "
+                "Copyright …, Text copyright …, Recording copyright …, Recorded by …, Recorded at …, Produced "
+                "by …, Narrated by …",
             "read_by": "read by, narrated by, performed by",
         },
         "numbers": "one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, "
@@ -45,7 +54,8 @@ LISTS = {
                 "Übersetzers, Anmerkung der Übersetzerin, Personenverzeichnis",
             "opening": "Vorspann",
             "closing": "Abspann",
-            "the_end": "Ende",
+            "ending": "Ende, Ende von …, Das war das Hörbuch …, Sie hörten … von …, Sie haben … gehört, Gelesen von "
+                "…, Aufgenommen von …, Eine Produktion von …",
             "read_by": "gelesen von, aufgenommen von",
         },
         "numbers": "eins, zwei, drei, vier, fünf, sechs, sieben, acht, neun, zehn, elf, zwölf, dreizehn, vierzehn, "
@@ -67,7 +77,8 @@ LISTS = {
                 "Sobre la autora, Lista de personajes",
             "opening": "Créditos iniciales",
             "closing": "Créditos finales",
-            "the_end": "Fin",
+            "ending": "Fin, Fin de …, Acaba de escuchar …, Acabas de escuchar …, Narrado por …, Leído por …, Grabado "
+                "por …, Una producción de …",
             "read_by": "narrado por, leído por, grabado por",
         },
         "numbers": "uno, dos, tres, cuatro, cinco, seis, siete, ocho, nueve, diez, once, doce, trece, catorce, quince, "
@@ -93,7 +104,8 @@ LISTS = {
                 "de l'auteur, À propos de l'autrice, Liste des personnages",
             "opening": "Générique de début",
             "closing": "Générique de fin",
-            "the_end": "Fin",
+            "ending": "Fin, Fin de …, Vous avez écouté …, Vous venez d'écouter …, Lu par …, Enregistré par …, Une "
+                "production de …",
             "read_by": "lu par, enregistré par",
         },
         "numbers": "un, deux, trois, quatre, cinq, six, sept, huit, neuf, dix, onze, douze, treize, quatorze, quinze, "
@@ -116,7 +128,8 @@ LISTS = {
                 "traduttrice, Sull'autore, Sull'autrice, Elenco dei personaggi",
             "opening": "Titoli di testa",
             "closing": "Titoli di coda",
-            "the_end": "Fine",
+            "ending": "Fine, Fine di …, Avete ascoltato … letto da …, Hai ascoltato … letto da …, Letto da …, "
+                "Registrato da …, Una produzione di …",
             "read_by": "letto da, registrato da",
         },
         "numbers": "uno, due, tre, quattro, cinque, sei, sette, otto, nove, dieci, undici, dodici, tredici, quattordici, "
@@ -142,7 +155,9 @@ LISTS = {
                 " Slotakte, Laatste verhaal, Nevenverhaal, Zijverhaal, Bonusverhaal, Over de schrijver, Noot van "
                 "de vertaler, Lijst van personages",
             "closing": "Aftiteling",
-            "the_end": "Einde",
+            "ending": "Einde, Einde van …, Dit was het luisterboek …, Dit was het boek …, U luisterde naar …, Je "
+                "luisterde naar …, U heeft geluisterd naar …, Je hebt geluisterd naar …, Voorgelezen door …, "
+                "Een productie van …",
             "read_by": "voorgelezen door, opname door",
         },
         "numbers": "één/een, twee, drie, vier, vijf, zes, zeven, acht, negen, tien, elf, twaalf, dertien, veertien, "
@@ -164,7 +179,8 @@ LISTS = {
                 "Lista de personagens",
             "opening": "Créditos iniciais",
             "closing": "Créditos finais",
-            "the_end": "Fim",
+            "ending": "Fim, Fim de …, Você acabou de ouvir …, Acabou de ouvir …, Narrado por …, Lido por …, Gravado "
+                "por …, Uma produção de …",
             "read_by": "narrado por, lido por, gravado por",
         },
         "numbers": "um, dois, três, quatro, cinco, seis, sete, oito, nove, dez, onze, doze, treze, catorze/quatorze, "
@@ -188,7 +204,8 @@ LISTS = {
                 "Glosariusz, Rozdział dodatkowy, Rozdział bonusowy, Ostatni rozdział, Ostatni akt, Akt końcowy, "
                 "Historia poboczna, Opowiadanie dodatkowe, Od tłumacza, Od tłumaczki, O autorze, O autorce, Spis "
                 "postaci",
-            "the_end": "Koniec",
+            "ending": "Koniec, Koniec książki, Koniec książki …, Wysłuchali Państwo …, Książkę czytał …, Książkę "
+                "czytała …",
             "read_by": "czyta",
         },
         "numbers": "jeden, dwa, trzy, cztery, pięć, sześć, siedem, osiem, dziewięć, dziesięć, jedenaście, dwanaście, "
@@ -213,7 +230,8 @@ LISTS = {
                 "Sista kapitlet, Sista akten, Sidoberättelse, Bonusberättelse, Översättarens anmärkning, Om "
                 "författaren, Personförteckning",
             "closing": "Eftertexter",
-            "the_end": "Slut, Slutet",
+            "ending": "Slut, Slutet, Slut på …, Du har lyssnat på …, Ni har lyssnat på …, Uppläst av …, Inläst av …, "
+                "En produktion av …",
             "read_by": "uppläst av, inläst av",
         },
         "numbers": "ett/en, två, tre, fyra, fem, sex, sju, åtta, nio, tio, elva, tolv, tretton, fjorton, femton, sexton, "
@@ -231,7 +249,8 @@ LISTS = {
                 "merknad, Tillegg, Appendiks, Dedikasjon, Ordliste, Ekstrakapittel, Bonuskapittel, Siste "
                 "kapittel, Siste akt, Sidehistorie, Bonushistorie, Oversetterens merknad, Om forfatteren, "
                 "Personoversikt",
-            "the_end": "Slutt",
+            "ending": "Slutt, Slutt på …, Du har lyttet til …, Du har hørt … lest av …, Lest av …, Innlest av …, En "
+                "produksjon av …",
             "read_by": "lest av, innlest av",
         },
         "numbers": "en/ett, to, tre, fire, fem, seks, syv/sju, åtte, ni, ti, elleve, tolv, tretten, fjorten, femten, "
@@ -249,7 +268,8 @@ LISTS = {
                 "Forfatterens note, Appendiks, Tillæg, Dedikation, Ordliste, Ekstrakapitel, Bonuskapitel, Sidste "
                 "kapitel, Sidste akt, Sidehistorie, Bonushistorie, Oversætterens note, Om forfatteren, "
                 "Personliste",
-            "the_end": "Slut",
+            "ending": "Slut, Slut på …, Du har lyttet til …, Du har hørt … læst af …, Indlæst af …, En produktion af "
+                "…",
             "read_by": "oplæsning af, indlæst af",
         },
         "numbers": "et/en, to, tre, fire, fem, seks, syv, otte, ni, ti, elleve, tolv, tretten, fjorten, femten, seksten, "
@@ -267,7 +287,7 @@ LISTS = {
             "other": "Prologi, Epilogi, Välisoitto, Esipuhe, Johdanto, Jälkisanat, Kiitokset, Kirjailijan huomautus, "
                 "Liite, Omistuskirjoitus, Sanasto, Lisäluku, Bonusluku, Viimeinen luku, Viimeinen näytös, "
                 "Sivutarina, Bonustarina, Kääntäjän huomautus, Tietoa kirjailijasta, Henkilöluettelo",
-            "the_end": "Loppu",
+            "ending": "Loppu, Kuuntelit teoksen …, Olet kuunnellut teoksen …, Lukijana …",
             "read_by": "lukijana",
         },
         "numbers": "yksi, kaksi, kolme, neljä, viisi, kuusi, seitsemän, kahdeksan, yhdeksän, kymmenen, yksitoista, "
@@ -289,7 +309,8 @@ LISTS = {
                 " терминов, Дополнительная глава, Бонусная глава, Последняя глава, Финальная глава, Последний "
                 "акт, Финальный акт, Побочная история, Бонусная история, От переводчика, Примечание переводчика, "
                 "Об авторе, Действующие лица",
-            "the_end": "Конец",
+            "ending": "Конец, Конец книги, Конец книги …, Вы слушали …, Вы прослушали …, Книгу читал …, Книгу читала "
+                "…, Запись произведена …",
             "read_by": "читает, звукозапись сделана",
         },
         "numbers": "один, два, три, четыре, пять, шесть, семь, восемь, девять, десять, одиннадцать, двенадцать, "
@@ -313,7 +334,8 @@ LISTS = {
                 "Poslední kapitola, Závěrečná kapitola, Poslední dějství, Závěrečné dějství, Vedlejší příběh, "
                 "Bonusový příběh, Poznámka překladatele, Poznámka překladatelky, O autorovi, O autorce, Seznam "
                 "postav",
-            "the_end": "Konec",
+            "ending": "Konec, Konec knihy, Konec knihy …, Poslouchali jste …, Vyslechli jste …, Knihu četl …, Knihu "
+                "četla …",
             "read_by": "čte",
         },
         "numbers": "jedna/jeden/jedno, dva/dvě, tři, čtyři, pět, šest, sedm, osm, devět, deset, jedenáct, dvanáct, "
@@ -329,7 +351,7 @@ LISTS = {
             "part": "الجزء, الباب",
             "other": "تمهيد, خاتمة, فاصل, تقديم, مقدمة, شكر وتقدير, ملاحظة المؤلف, ملحق, إهداء, مسرد المصطلحات, فصل "
                 "إضافي, الفصل الأخير, المشهد الأخير, قصة جانبية, كلمة المؤلف, ملاحظة المترجم, عن المؤلف",
-            "the_end": "النهاية",
+            "ending": "النهاية, نهاية الكتاب, استمعتم إلى …",
         },
         "numbers": "واحد, اثنان, ثلاثة, أربعة, خمسة, ستة, سبعة, ثمانية, تسعة, عشرة",
         "ordinals": "الأول, الثاني, الثالث, الرابع, الخامس, السادس, السابع, الثامن, التاسع, العاشر",
@@ -341,7 +363,7 @@ LISTS = {
             "part": "第N部, 第N卷",
             "other": "序章, 楔子, 引子, 尾声, 终章, 间章, 幕间, 前言, 序, 序言, 引言, 导言, 后记, 跋, 致谢, 作者的话, 附录, 献词, 番外, 番外篇, 外传, 特别篇, 最终章, "
                 "最后一章, 终幕, 最终幕, 后日谈, 译后记, 译者的话, 关于作者, 人物介绍, 人物表, 词汇表",
-            "the_end": "完",
+            "ending": "完, 全书完, 全文完, 本书完, 您刚才收听的是…, 本书由…",
             "read_by": "朗读, 演播",
         },
         "numbers": "一, 二, 三, 四, 五, 六, 七, 八, 九, 十",
@@ -354,7 +376,7 @@ LISTS = {
             "part": "第N部, 第N巻",
             "other": "プロローグ, 序章, エピローグ, 終章, 幕間, 間章, はじめに, まえがき, 序文, 序論, あとがき, 後書き, 謝辞, 付録, インタールード, 献辞, エピグラフ, 用語集, "
                 "番外編, 外伝, 特別編, 最終章, 最終話, 終幕, 最終幕, 後日談, 作者の言葉, 作者あとがき, 訳者あとがき, 著者について, 登場人物",
-            "the_end": "終わり",
+            "ending": "終わり, 朗読は…, お聴きいただいたのは…",
             "read_by": "朗読, ナレーター",
         },
         "numbers": "一, 二, 三, 四, 五, 六, 七, 八, 九, 十",
@@ -367,7 +389,7 @@ LISTS = {
             "part": "제N부, N부, N권",
             "other": "프롤로그, 에필로그, 막간, 서문, 머리말, 들어가는 글, 서론, 후기, 맺음말, 감사의 말, 작가의 말, 부록, 인터루드, 헌사, 용어집, 외전, 번외편, 특별편, "
                 "최종장, 마지막 장, 종막, 후일담, 작가 후기, 옮긴이의 말, 역자 후기, 등장인물",
-            "the_end": "끝",
+            "ending": "끝, 지금까지 … 들으셨습니다",
             "read_by": "낭독",
         },
         "numbers": "일, 이, 삼, 사, 오, 육, 칠, 팔, 구, 십",
@@ -381,7 +403,7 @@ LISTS = {
             "other": "Prolog, Epilog, Önsöz, Giriş, Sonsöz, Teşekkür, Yazarın notu, Ek, Ara söz, Ara bölüm, İthaf, "
                 "Sözlükçe, Ek bölüm, Bonus bölüm, Son bölüm, Final bölümü, Son perde, Yan hikâye, Bonus hikâye, "
                 "Çevirmenin notu, Yazar hakkında, Karakter listesi",
-            "the_end": "Son",
+            "ending": "Son, Kitabın sonu, … dinlediniz",
             "read_by": "seslendiren",
         },
         "numbers": "bir, iki, üç, dört, beş, altı, yedi, sekiz, dokuz, on, on bir/onbir, on iki/oniki, on üç/onüç, on "
@@ -402,7 +424,8 @@ LISTS = {
                 "Епіграф, Глосарій, Додатковий розділ, Бонусний розділ, Останній розділ, Останній акт, Фінальний "
                 "акт, Побічна історія, Бонусна історія, Від перекладача, Примітка перекладача, Про автора, Дійові"
                 " особи",
-            "the_end": "Кінець",
+            "ending": "Кінець, Кінець книги, Кінець книги …, Ви слухали …, Ви прослухали …, Книгу читав …, Книгу "
+                "читала …",
             "read_by": "читає, звукозапис зробив",
         },
         "numbers": "один, два, три, чотири, п'ять, шість, сім, вісім, дев'ять, десять, одинадцять, дванадцять, "
@@ -425,7 +448,7 @@ LISTS = {
                 " megjegyzése, Függelék, Ajánlás, Szójegyzék, Bónusz fejezet, Utolsó fejezet, Záró fejezet, "
                 "Utolsó felvonás, Záró felvonás, Melléktörténet, Bónusz történet, A fordító megjegyzése, A "
                 "fordító jegyzete, A szerzőről, Szereplők listája",
-            "the_end": "Vége",
+            "ending": "Vége, A könyv vége, Önök … hallották",
             "read_by": "felolvassa",
         },
         "numbers": "egy, kettő/két, három, négy, öt, hat, hét, nyolc, kilenc, tíz, tizenegy, tizenkettő, tizenhárom, "
@@ -445,7 +468,7 @@ LISTS = {
                 "autorului, Anexă, Apendice, Dedicație, Epigraf, Glosar, Capitol bonus, Capitolul final, Ultimul "
                 "capitol, Actul final, Ultimul act, Poveste secundară, Poveste bonus, Nota traducătorului, Despre"
                 " autor, Lista personajelor",
-            "the_end": "Sfârșitul, Sfârșit",
+            "ending": "Sfârșitul, Sfârșit, Sfârșitul cărții, Ați ascultat …",
             "read_by": "citit de, înregistrat de",
         },
         "numbers": "unu, doi, trei, patru, cinci, șase, șapte, opt, nouă, zece, unsprezece, doisprezece, treisprezece, "
@@ -466,7 +489,7 @@ LISTS = {
                 "Παράρτημα, Αφιέρωση, Γλωσσάρι, Επιπλέον κεφάλαιο, Τελευταίο κεφάλαιο, Τελική πράξη, Τελευταία "
                 "πράξη, Παράλληλη ιστορία, Σημείωμα της συγγραφέως, Σημείωμα του μεταφραστή, Σχετικά με τον "
                 "συγγραφέα, Πρόσωπα του έργου",
-            "the_end": "Τέλος",
+            "ending": "Τέλος, Τέλος του βιβλίου, Ακούσατε το βιβλίο …",
             "read_by": "διαβάζει",
         },
         "numbers": "ένα, δύο, τρία, τέσσερα, πέντε, έξι, επτά/εφτά, οκτώ/οχτώ, εννέα/εννιά, δέκα, έντεκα, δώδεκα, "
@@ -482,7 +505,7 @@ LISTS = {
             "other": "प्रस्तावना, उपसंहार, भूमिका, प्राक्कथन, परिचय, आभार, परिशिष्ट, समर्पण, शब्दावली, अतिरिक्त "
                 "अध्याय, अंतिम अध्याय, अंतिम अंक, उपकथा, लेखक की ओर से, लेखक का नोट, लेखक के बारे में, अनुवादक की"
                 " ओर से, पात्र परिचय",
-            "the_end": "समाप्त",
+            "ending": "समाप्त, पुस्तक समाप्त, आप सुन रहे थे …",
         },
         "numbers": "एक, दो, तीन, चार, पाँच/पांच, छह, सात, आठ, नौ, दस",
         "ordinals": "पहला, दूसरा, तीसरा, चौथा, पाँचवाँ, छठा, सातवाँ, आठवाँ, नौवाँ, दसवाँ",

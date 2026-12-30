@@ -15,11 +15,12 @@ from functools import lru_cache
 from converter.audio.word_lists import LISTS
 
 KINDS = {"chapter": "Chapter", "part": "Part", "other": "Other titles", "opening": "Opening credits", "closing": "End credits",
-         "the_end": "The end", "read_by": "Read by"}
+         "ending": "The end", "read_by": "Read by"}
 # The window does not show the words for the credits and for who reads the book. Readers rarely say the first ones, and the app
 # only needs the others to tell such a sentence from a title.
-# Changes of the user can still have these, from when each of them had a line of its own.
-_NOW_OTHER = ("prologue", "epilogue", "interlude", "foreword", "introduction", "afterword", "thanks", "note", "appendix")
+# Changes of the user can still have these, from when each of them had a line of its own, and the last one had no sentences.
+_OLDER = {**dict.fromkeys(("prologue", "epilogue", "interlude", "foreword", "introduction", "afterword", "thanks", "note", "appendix"),
+                          "other"), "the_end": "ending"}
 COUNTED = [*range(1, 21), *range(30, 100, 10)]      # the numbers that a list has
 ORDERS = ("both", "word first", "number first", "around")
 SURE = 5            # letters. A shorter word of another language, such as Tak or Son, is often an ordinary one in this book
@@ -50,6 +51,8 @@ _SIGN = f"[{''.join(_SIGNS)}]"
 # "3. Kapitel": in these languages a number with a full stop is "third".
 _DOTTED = {"de", "sv", "no", "da", "fi", "cs", "pl", "hu", "tr"}
 _ENDS = "st|nd|rd|th|ste|de|er|re|e|ème|eme|º|ª|°|η|ο|-?[а-яії]{1,3}|'?[a-zıü]{2,4}"
+GAP = "…"           # in what is said at the end of a book, for the words that are different in every book
+MOST_IN_GAP = 80    # letters
 END = ".:!,。，：！،।"       # what can stand after a heading
 
 # What speech recognition writes for a number that sounds the same. Only for a number that is missing.
@@ -85,7 +88,8 @@ def _key(text):
 
 def split(text):
     """The words of a line in a list. "Canto N" says no more than "Canto"."""
-    return [word for word in (re.sub(r"\s+N$", "", " ".join(part.split())) for part in re.split(r"[,،，、]", text)) if word]
+    parts = (re.sub(r"\s+N$", "", " ".join(part.split())) for part in re.split(r"[,،，、]", re.sub(r"\.{3,}", GAP, text)))
+    return [word for word in parts if word.strip(f"{GAP} ")]
 
 
 @dataclass(frozen=True)
@@ -234,16 +238,15 @@ def _checked(code, lists):
     if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
         raise ValueError
     found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
-    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS or kind in _NOW_OTHER}
+    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS or kind in _OLDER}
     if not all(isinstance(text, str) for text in [*found.values(), *words.values()]) or found.get("order", "both") not in ORDERS:
         raise ValueError
-    if older := [line for kind in _NOW_OTHER if (line := words.pop(kind, ""))]:
-        usual = LISTS.get(code, {}).get("words", {}).get("other", "")
-        line = words.get("other", usual)
+    for older, now in _OLDER.items():
+        usual = LISTS.get(code, {}).get("words", {}).get(now, "")
+        line = words.get(now, usual)
         there = {folded(word) for word in split(f"{line},{usual}")}
-        added = {folded(word): word for word in split(",".join(older)) if folded(word) not in there}
-        if added:
-            words["other"] = ", ".join(filter(None, [line, *added.values()]))
+        if added := {folded(word): word for word in split(words.pop(older, "")) if folded(word) not in there}:
+            words[now] = ", ".join(filter(None, [line, *added.values()]))
     return found | ({"words": words} if words else {})
 
 
@@ -325,6 +328,24 @@ def any_of(words):
     """A pattern for whole words, the longest first. It never matches if there are none."""
     some = sorted({word.lower(): word for word in words}.values(), key=len, reverse=True)
     return rf"(?<!\w)(?:{'|'.join(map(_loosely, some)) or '(?!)'})(?!\w)"
+
+
+def sentences(words):
+    """A pattern for what is said at the end of a book, in which GAP can stand for some words. If the last ones are open, the
+    sentence must end after them. Otherwise "End of" would also be the start of an ordinary one."""
+    ends, found = rf"(?=\s*(?:[{END}‖]|$))", []
+    for word in words:
+        said, last = "", ""
+        for piece in re.split(f"({GAP})", word):
+            piece = piece.strip()
+            if piece == GAP:
+                said += rf"[^.!?;。！？।‖]{{1,{MOST_IN_GAP}}}?"
+            elif piece:         # Chinese and Japanese have no spaces around a word
+                near = [r"\b" if ord(letter) < 0x3000 else "" for letter in (piece[0], piece[-1])]
+                said += near[0] + _loosely(piece) + near[1]
+            last = piece or last
+        found.append(said + (ends if last == GAP or GAP not in word else ""))
+    return f"(?:{'|'.join(found) or '(?!)'})"
 
 
 def around(word):

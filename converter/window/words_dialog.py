@@ -17,10 +17,23 @@ from converter.window.word_texts import texts
 TIPS = {"chapter": "These have a number that counts up, so the app knows if one is missing.",
         "part": "Of a book in parts. They only count with a number, such as Part 2, but not along with the chapters.",
         "other": "Titles of chapters without a number. If the reader says one, as in Interlude 2, that is fine too.",
-        "the_end": "What is said after the last chapter. Behind it, the app does not look for more of them."}
+        "ending": "What is said when the story is over. The app then ends the last chapter there. … stands for any words, so End of … "
+                  "is also found with the title of the book after it."}
 ISSUES = "https://github.com/Rinkerbel/Audiothecary/issues"
 MISTAKES = ("Interlude is also found if Interlud was heard, so you do not have to add every spelling. Only words of fewer than five "
             "letters must be right, because one other letter often makes another word of them.")
+
+
+def undo_button(name, action):
+    """It brings back what came with the app. Its room stays if it is hidden, so that nothing moves."""
+    button = QToolButton(autoRaise=True)
+    give_icon(button, "undo")
+    button.setAccessibleName(f"Restore the default: {name}")
+    keep = button.sizePolicy()
+    keep.setRetainSizeWhenHidden(True)
+    button.setSizePolicy(keep)
+    button.clicked.connect(lambda: action())
+    return button
 
 
 class Line(QWidget):
@@ -31,14 +44,8 @@ class Line(QWidget):
     def __init__(self, usual, name, add):
         """add is what the place to type in says."""
         super().__init__()
-        self.usual, self.edit, self.back = usual, TagBox(usual, name, add), QToolButton(autoRaise=True)
-        give_icon(self.back, "undo")
-        self.back.setAccessibleName(f"Restore the default: {name}")
-        self.back.setToolTip(wrap(f"Restore the default: {usual or 'nothing'}"))
-        keep = self.back.sizePolicy()
-        keep.setRetainSizeWhenHidden(True)
-        self.back.setSizePolicy(keep)
-        self.back.clicked.connect(lambda: self.edit.setText(self.usual))
+        self.usual, self.edit = usual, TagBox(usual, name, add)
+        self.back = undo_button(name, lambda: self.edit.setText(self.usual))
         self.edit.changed.connect(self._look)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -68,9 +75,9 @@ class WordsDialog(QDialog):
         self.language = QComboBox()
         self.language.setAccessibleName("Language")
         self.add = self._button("Add a language…", self.add_language)
-        self.reset = self._button("", self.start_again)
+        self.remove = self._button("Remove this language", self.remove_language)
         top = QHBoxLayout()
-        for part, stretch in ((self.language, 1), (self.add, 0), (self.reset, 0)):
+        for part, stretch in ((self.language, 1), (self.add, 0), (self.remove, 0)):
             top.addWidget(part, stretch)
         about, self.why = QHBoxLayout(), icon_label("question", "About spelling")
         self.hint = QLabel()
@@ -97,7 +104,11 @@ class WordsDialog(QDialog):
         self.numbers.itemChanged.connect(self.refresh)
         right = QVBoxLayout()
         self.above_numbers = QLabel()
-        right.addWidget(self.above_numbers)
+        self.numbers_back = undo_button("Numbers", lambda: self._fill_numbers(LISTS[self.code]))
+        above = QHBoxLayout()
+        above.addWidget(self.above_numbers, 1)
+        above.addWidget(self.numbers_back)
+        right.addLayout(above)
         right.addWidget(self.numbers, 1)
         halves = QHBoxLayout()
         halves.setSpacing(14)
@@ -172,18 +183,15 @@ class WordsDialog(QDialog):
             for part in (self.form.labelForField(line), line.edit):
                 part.setToolTip(wrap(TIPS[kind] if said == english else f"{KINDS[kind]}: {TIPS[kind]}"))
             if kind == "part":
-                # As wide as the other fields, which have a button beside them.
-                room, back = QWidget(), line.back.sizeHint().width()
+                room = QWidget()
                 beside = QHBoxLayout(room)
-                beside.setContentsMargins(0, 0, back + max(0, line.layout().spacing()), 0)
-                beside.addWidget(self.order)
+                beside.setContentsMargins(0, 0, 0, 0)
+                self.order_back = undo_button(said["number"], lambda: self.order.setCurrentIndex(
+                    self.order.findData(LISTS[self.code]["order"])))
+                beside.addWidget(self.order, 1)
+                beside.addWidget(self.order_back)
                 self.form.addRow(f"{said['number']}:", room)
-        self.numbers.blockSignals(True)
-        for column, key in enumerate(("numbers", "ordinals")):
-            parts = [part.strip() for part in lists[key].split(",")]
-            for row in range(len(COUNTED)):
-                self.numbers.setItem(row, column, QTableWidgetItem(parts[row] if row < len(parts) else ""))
-        self.numbers.blockSignals(False)
+        self._fill_numbers(lists)
         self.numbers.setHorizontalHeaderLabels([
             f"“{three.split('/')[0]}”" if (three := self.numbers.item(2, column).text()) else usual_one
             for column, usual_one in enumerate(("“three”", "“third”"))])
@@ -191,6 +199,15 @@ class WordsDialog(QDialog):
         example = words[0].replace("N", "3") if chapter_words.around(words[0]) else f"{words[0]} 3"
         self.sentence.setPlaceholderText(f"What the reader says, such as: {example}.")
         self.code = code
+        self.refresh()
+
+    def _fill_numbers(self, lists):
+        self.numbers.blockSignals(True)
+        for column, key in enumerate(("numbers", "ordinals")):
+            parts = [part.strip() for part in lists.get(key, "").split(",")]
+            for row in range(len(COUNTED)):
+                self.numbers.setItem(row, column, QTableWidgetItem(parts[row] if row < len(parts) else ""))
+        self.numbers.blockSignals(False)
         self.refresh()
 
     def _keep(self):
@@ -205,21 +222,14 @@ class WordsDialog(QDialog):
             "name": self.lists[self.code]["name"], "order": self.order.currentData(), "numbers": column(0), "ordinals": column(1),
             "words": {**self.lists[self.code]["words"], **{kind: line.text() for kind, line in self.lines.items()}}}
 
-    def _changed(self, code):
-        """Whether this language is not as it came with the app."""
-        now, usual = self.lists[code], LISTS.get(code)
-        return usual is None or any(now[key] != usual[key] for key in ("order", "numbers", "ordinals")) or any(
-            line != usual["words"].get(kind, "") for kind, line in now["words"].items())
-
     def refresh(self):
         if self.code is None:
             return
         self._keep()
-        own = self.code not in LISTS
-        self.reset.setText("Remove this language" if own else "Restore defaults")
-        self.reset.setToolTip("" if own else wrap("All words and numbers of this language as they came with the app. Nothing is "
-                                                  "saved before you press OK."))
-        self.reset.setEnabled(self._changed(self.code))
+        now, usual = self.lists[self.code], LISTS.get(self.code)
+        self.remove.setVisible(usual is None)
+        self.order_back.setVisible(usual is not None and now["order"] != usual["order"])
+        self.numbers_back.setVisible(usual is not None and any(now[key] != usual.get(key, "") for key in ("numbers", "ordinals")))
         self.try_it()
 
     def try_it(self):
@@ -242,14 +252,10 @@ class WordsDialog(QDialog):
             told = ["This does not begin a chapter."]
         self.found.setText(" ".join(told))
 
-    def start_again(self):
+    def remove_language(self):
         code, self.code = self.code, None
-        if code in LISTS:
-            self.lists[code] = {"numbers": "", "ordinals": "", **LISTS[code], "words": dict(LISTS[code]["words"])}
-            self.show_language(code)
-        else:
-            del self.lists[code]
-            self._fill_languages("en")
+        del self.lists[code]
+        self._fill_languages("en")
 
     def add_language(self):
         there = {name: code for code, name in self.known.items() if code not in self.lists}

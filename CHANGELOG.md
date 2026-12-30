@@ -10,6 +10,8 @@
 - Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
   were tested with many books, so better ones for your language are welcome.
 - The list in **Words…** has its labels and explanations in the language that you choose there.
+- **The end** in **Words…** now has the sentences that tell the app that the story is over, such as “End of …” and “This has been
+  … production”. … stands for any words, so you can add those of other readers and languages.
 
 ### 🔧 Smaller changes
 
@@ -20,6 +22,7 @@
 
 ### 🐛 Fixes
 
+- The end of the story is also found if the reader says the credits over music, without a pause before them.
 - While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter
   stripes in it.
   ([`99afd16`](https://github.com/Rinkerbel/Audiothecary/commit/99afd16))

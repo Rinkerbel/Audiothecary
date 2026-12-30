@@ -353,6 +353,28 @@ def test_a_last_chapter_that_only_has_a_name():
         assert Reader(chapters, end).find(own=own).chapters[-1][1] != "Sunset Road"
 
 
+@pytest.mark.parametrize("starts, found", [(12, True), (40, True), (90, False)])
+def test_credits_over_music(starts, found):
+    """No pause comes before them, so a clip at the start of the music has no words."""
+    pauses, over = [*(Pause(n * 400 - 3, n * 400) for n in range(1, 6)), Pause(2297, 2300)], 2300
+    asked = []
+
+    def hear(spots, progress):
+        asked.extend(spots)
+        said = []
+        for spot in spots:
+            if spot.mark < over - 5:
+                said.append(f"Chapter {round(spot.mark / 400)}. Then he")
+            else:
+                speaks = spot.listen + spot.length > over + starts + 2
+                said.append("*music* This has been an Example production." if speaks else "*music*")
+        return said
+    result = find(pauses, 2420, hear)
+    assert ("End credits" in [name for _, name in result.chapters]) == found
+    assert not found or abs(result.chapters[-1][0] - over) < 1
+    assert sum(spot.length == listening.LONG for spot in asked) <= 3
+
+
 def test_a_name_in_the_middle_does_not_end_the_search():
     reader = Reader([*later_volume((400, "Interlude. Then")), (2900, "Chapter 10. Then", False), (3300, "Chapter 11. Then", False)], 3700)
     assert [name for _, name in reader.find(thorough=Thorough()).chapters[-3:]] == ["Interlude", "Chapter 10", "Chapter 11"]

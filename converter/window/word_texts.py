@@ -3,7 +3,7 @@
 Only the English texts were checked by somebody who speaks the language. Better ones are welcome.
 """
 
-NAMES = ("chapter", "part", "other", "the_end", "number", "both", "word first", "number first", "around",
+NAMES = ("chapter", "part", "other", "ending", "number", "both", "word first", "number first", "around",
          "add", "numbers", "hint", "mistakes", "untested")
 _TEXTS = {
     "en": ("Chapter", "Part", "Other titles", "The end", "Number",

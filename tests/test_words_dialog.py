@@ -23,14 +23,14 @@ def file(tmp_path, window):  # noqa: F811
 
 def test_changing_a_word_and_going_back(file):
     dialog = WordsDialog({}, "de")
-    assert dialog.language.currentText() == "German" and not dialog.reset.isEnabled()
+    assert dialog.language.currentText() == "German" and dialog.lines["chapter"].back.isHidden() and dialog.remove.isHidden()
     dialog.lines["chapter"].edit.setText("Kapitel, Abschnitt")
     dialog.accept()
     assert json.loads(file.read_text(encoding="utf-8")) == {"de": {"words": {"chapter": "Kapitel, Abschnitt"}}}
     assert listening.heading("Dritter Abschnitt. Es war").name == "Abschnitt 3"
     dialog = WordsDialog({}, "de")
-    assert dialog.reset.isEnabled() and not dialog.lines["chapter"].back.isHidden()
-    dialog.start_again()
+    assert not dialog.lines["chapter"].back.isHidden() and dialog.lines["part"].back.isHidden()
+    dialog.lines["chapter"].back.click()
     dialog.accept()
     assert json.loads(file.read_text(encoding="utf-8")) == {} and not listening.heading("Dritter Abschnitt. Es war")
 
@@ -55,7 +55,7 @@ def test_a_language_of_the_user(file, monkeypatch):
     monkeypatch.setattr(words_dialog.MessageBox, "warning", lambda *said: told.append(said[-1]))
     dialog = WordsDialog({"hr": "Croatian", "de": "German"}, "de")
     dialog.add_language()
-    assert dialog.language.currentText() == "Croatian" and dialog.reset.text() == "Remove this language"
+    assert dialog.language.currentText() == "Croatian" and not dialog.remove.isHidden() and dialog.numbers_back.isHidden()
     dialog.accept()
     assert "needs a word" in told[0]
     dialog.lines["chapter"].edit.setText("Poglavlje")
@@ -65,7 +65,7 @@ def test_a_language_of_the_user(file, monkeypatch):
     assert [listening.heading(text).number for text in ("Poglavlje 12. Bio", "Poglavlje jedan. Bio", "Treće poglavlje. Bio")] == [12, 1, 3]
     assert chapter_words.load(file) == "" and listening.heading("Poglavlje jedan. Bio")
     dialog = WordsDialog({}, "hr")
-    dialog.start_again()
+    dialog.remove.click()
     dialog.accept()
     assert "hr" not in chapter_words.languages() and not listening.heading("Poglavlje 12. Bio")
 
@@ -92,7 +92,8 @@ def test_opening_every_language_changes_nothing(file):
     dialog = WordsDialog({}, "en")
     for row in range(dialog.language.count()):
         dialog.language.setCurrentIndex(row)
-        assert not dialog.reset.isEnabled(), dialog.language.currentText()
+        backs = [dialog.order_back, dialog.numbers_back, *(line.back for line in dialog.lines.values())]
+        assert all(back.isHidden() for back in backs), dialog.language.currentText()
     dialog.accept()
     assert not chapter_words.changes
 
@@ -162,3 +163,33 @@ def test_a_kind_without_a_line_keeps_its_words(file):
     dialog.lines["part"].edit.setText("Deel")
     dialog.accept()
     assert chapter_words.changes["nl"]["words"] == {"read_by": "voorgedragen door", "part": "Deel"}
+
+
+def test_numbers_and_their_place_go_back_too(file):
+    dialog = WordsDialog({}, "nl")
+    dialog.numbers.item(1, 0).setText("twei")
+    dialog.order.setCurrentIndex(dialog.order.findData("word first"))
+    assert not dialog.numbers_back.isHidden() and not dialog.order_back.isHidden()
+    dialog.numbers_back.click()
+    dialog.order_back.click()
+    assert dialog.numbers.item(1, 0).text() == "twee" and dialog.numbers_back.isHidden() and dialog.order_back.isHidden()
+    dialog.accept()
+    assert not chapter_words.changes
+
+
+def test_three_full_stops_are_a_gap(file):
+    dialog = WordsDialog({}, "en")
+    QTest.keyClicks(dialog.lines["ending"].edit.typing, "So ends ...")
+    QTest.keyClick(dialog.lines["ending"].edit.typing, Qt.Key_Return)
+    assert dialog.lines["ending"].edit.tags[-1].word == "So ends …"
+    dialog.sentence.setText("So ends The Long Road")
+    assert dialog.found.text() == "This is the end of the book."
+    dialog.reject()
+
+
+def test_the_end_from_before_it_had_sentences(file):
+    file.parent.mkdir()
+    file.write_text('{"en": {"words": {"the_end": "The end, Curtain"}}}', encoding="utf-8")
+    assert chapter_words.load(file) == ""
+    words = listening.Words(language="en")
+    assert all(words.is_ending(f"{text}.") for text in ("Curtain", "The end", "End of The Long Road"))

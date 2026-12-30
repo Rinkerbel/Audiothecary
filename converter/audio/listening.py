@@ -25,6 +25,7 @@ LONG_PAUSE, SHORT_PAUSE = 0.9, 0.6      # seconds, for the first time and for wh
 MORE_SPOTS = 90         # in all gaps together
 ROUND = 40              # places at a time. A round without anything new is the last one
 FEWEST = 3              # chapters. With less, it was chance
+AT_THE_END = "Looking for the end of the last chapter"
 THE_END = 15 * 60       # seconds at the end of the book in which it looks for the credits
 END_SPOTS = 25
 LAST_SPOTS = 15
@@ -69,23 +70,9 @@ ALIKE = 0.8             # how much what was heard must be like a name in the lis
 
 # Speech recognition also writes "Afterward". That is an ordinary word too, so it must stand alone before a silence.
 _AFTERWORD = re.compile(r"afterwards?\b(?=\W*(?:‖|$))|afterword\b(?=\s+(?:by|from)\b)", re.IGNORECASE)
-# What is said after the last chapter. Not "thank you for listening", because Whisper makes that up in silence, and
-# nothing that a character in the book could easily say.
-_THING = r"(?:audio ?book|book|recording|reading|program(?:me)?|production|presentation)"
-_ENDING = re.compile(
-    r"(?:the end|fin|ende|einde)\s*(?:[.!]|$)"
-    r"|(?:this is )?(?:the )?end of (?:(?:the|this) )?" + _THING + r"\b"
-    r"|(?:this is the )?end of (?!(?:side|tape|cassette|dis[ck]|cd|reel|part|chapter|story|discussion)\b)"
-    r"[^.,;!?]{3,60}(?:[.,]|$)"
-    r"|(?:this|that|which) concludes\b|(?:and )?(?:so|here|thus) ends (?:the|this) " + _THING +
-    r"|this has been (?:an?|the) (?:\w+ ){0,3}" + _THING +
-    r"|you(?: have|'ve|’ve) (?:just )?been listening to\b|you(?: have|'ve|’ve) just heard\b"
-    r"|(?:\w+ ){0,4}hopes? (?:that )?you(?: have|'ve|’ve)? enjoyed (?:this|the|our|listening)\b"
-    r"|this " + _THING + r" (?:was|is|has been) (?:produced|recorded|copyright|narrated|read)\b"
-    r"|(?:text |recording |production )?copyright (?:\d|by|nineteen|two thousand)"
-    r"|(?:recorded|produced|narrated) (?:by|at|for)\b"
-    r"|(?:dit was|u luisterde naar|je luisterde naar) (?:het|de|een) (?:luister)?boek\b|sie hörten\b"
-    r"|vous (?:avez écouté|venez d'écouter)\b", re.IGNORECASE)
+# This is not the end of the book, whatever the list has. The numbers say where a part or a chapter ends.
+_NOT_YET = re.compile(r"(?:this is )?(?:the )?end of (?:the |this )?(?:side|tape|cassette|dis[ck]|cd|reel|part|chapter|story|discussion)\b",
+                      re.IGNORECASE)
 # What is said around a book, which is neither its text nor the name of a chapter.
 _CREDITS = re.compile(r"\b(?:(?:narrated|read|performed|translated|translation|written|produced|recorded|published|directed|"
                       r"illustrat\w+) by|presents?|copyright|audible|audio|audiobook|thank|thanks|productions?|recording|"
@@ -319,7 +306,7 @@ def with_silences(spot, heard, pauses):
 
 
 def _clean(text):
-    return " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)|♪", " ", text).split()).strip(" -–—\"“”").lstrip(f" {SILENT}")
+    return " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪", " ", text).split()).strip(" -–—\"“”").lstrip(f" {SILENT}")
 
 
 class Words:
@@ -337,7 +324,10 @@ class Words:
         titles = [*own, *chapter_words.alone(("other", "opening"), language, there)]
         self.alone = re.compile(f"({chapter_words.any_of(titles)}){after}", re.IGNORECASE)
         self.numbers = chapter_words.numbers_alone(language, there)
-        self.ending = re.compile(chapter_words.any_of(chapter_words.alone(("closing", "the_end"), language, there)) + after, re.IGNORECASE)
+        endings = chapter_words.alone(("closing", "ending"), language, there)
+        if not language:        # these are short, but they are no words of another language
+            endings += [word for code in ("de", "fr") if code in codes for word in (there or chapter_words.languages())[code].has("ending")]
+        self.ending = re.compile(chapter_words.sentences(dict.fromkeys(endings)), re.IGNORECASE)
         self.credits = re.compile(chapter_words.any_of(chapter_words.alone(("read_by",), language, there)), re.IGNORECASE)
         # The word with at most two others, as in "Chapter fawn." With more, it is a sentence.
         self.word_alone = re.compile(rf"({self.chapters.word.pattern})(?:\s+(?!\d)([\w'’-]+(?:\s+[\w'’-]+)?))?(?=\s*[{END}{SILENT}])", re.IGNORECASE)
@@ -346,7 +336,7 @@ class Words:
         kinds = [kind for kind in chapter_words.KINDS if kind != "read_by"]
         for word in [*own, *(word for code in codes[:2] if code in (language, "en")
                              for word in (there or chapter_words.languages())[code].has(*kinds))]:
-            if (parts := chapter_words.folded(word).split()) and not chapter_words.around(word):
+            if (parts := chapter_words.folded(word).split()) and not chapter_words.around(word) and chapter_words.GAP not in word:
                 self.near.setdefault(parts[0][0], []).append((parts, word))
         self.sounds = re.compile(rf"(?i:({self.chapters.word.pattern})\s+({'|'.join(SOUNDS_LIKE)}))(?=\s*[{END}{SILENT}]|\s+[A-Z]|\s*$)")
 
@@ -355,8 +345,8 @@ class Words:
 
     def is_ending(self, text):
         """Whether this is what comes after the last chapter, such as "This concludes" or "You have been listening to"."""
-        text = _clean(text)
-        return bool(_ENDING.match(text) or self.ending.match(text) or self.ending.match(self._righted(text)))
+        text = re.sub(r"^you['’]ve\b", "You have", _clean(text), flags=re.IGNORECASE)
+        return not _NOT_YET.match(text) and bool(self.ending.match(text) or self.ending.match(self._righted(text)))
 
     def _righted(self, text):
         """This text with the usual word at its start, if that has a small mistake in it, such as "Interlud." or "Chaptar 3." Otherwise
@@ -1227,9 +1217,26 @@ class _Search:
             last = self.links[-1][0]
             # Before an epilogue the pause is often shorter, and the end credits are also there.
             spots = [*end_spots(self.pauses, last, self.duration), *last_spots(self.pauses, self.links, self.duration)]
-            self.listen([spot for spot in dict.fromkeys(spots) if spot not in self.heard],
-                        "Looking for the end of the last chapter")
+            self.listen([spot for spot in dict.fromkeys(spots) if spot not in self.heard], AT_THE_END)
             self.guess()
+        if last is not None:
+            self.after_music(last)
+
+    def after_music(self, last):
+        """Some readers say the credits over music, without a pause before them. So where only music was heard near the end, this
+        listens on until somebody speaks. The story is over where the music begins."""
+        words = {}
+        for mark, text in self.texts:
+            words[mark] = words.get(mark) or bool(re.search(r"\w", _clean(text)))
+        silent = [mark for mark, some in sorted(words.items()) if not some and max(last + 20, self.duration - THE_END) < mark]
+        for step in range(0, LONGEST_JINGLE, STEP):
+            spots = [Spot(mark + step, mark, LONG) for mark in silent if mark + step < self.duration - CLIP]
+            said = self.ask([spot for spot in spots if spot not in self.heard], AT_THE_END)
+            self.heard |= {spot for spot, _ in said}
+            found = [(spot.mark, text) for spot, text in said if re.search(r"\w", _clean(text))]
+            self.texts += found
+            silent = [mark for mark in silent if mark not in dict(found)]
+        self.guess()
 
     def names_before(self):
         """Listens longer where a name can be so long that the number after it was not in the clip. Also before a number

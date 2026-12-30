@@ -164,3 +164,19 @@ def test_every_language_has_the_same_kinds():
                                             ("Interlude 2", "Epilogue 2", False), ("Part 2", "Book 2", True), ("Daniel", "Danielle", False)])
 def test_titles_that_are_the_same(one, two, same):
     assert same_name(one, two) == same
+
+
+@pytest.mark.parametrize("text, over", [
+    ("End of The Long Road, Book Two, by A. Writer.", True), ("This has been an Example Audio production of The Long Road, volume 2, written", True),
+    ("You've been listening to The Long Road.", True), ("Example Audio hopes you have enjoyed this program.", True),
+    ("Text copyright 2008 by A. Writer.", True), ("Recorded at Example Studios in Utrecht.", True), ("*music* The end.", True),
+    ("End of part two.", False), ("The end of the road was near.", False), ("End of the road? He ran", False),
+    ("This has been a long day.", False), ("The end was near.", False)])
+def test_what_is_said_when_the_story_is_over(text, over):
+    assert listening.Words(language="en").is_ending(text) == over
+
+
+@pytest.mark.parametrize("code, text", [("nl", "Einde van De Lange Weg."), ("fr", "Vous avez écouté Le Long Chemin."), ("", "Ende."),
+                                        ("de", "Sie hörten Der lange Weg von A. Autor."), ("zh", "本书由某某朗读。"), ("ko", "지금까지 먼 길을 들으셨습니다.")])
+def test_the_end_in_other_languages(code, text):
+    assert listening.Words(language=code).is_ending(text)
