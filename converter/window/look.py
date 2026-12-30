@@ -392,6 +392,7 @@ def soften_selection(view):
 
 # ---------------------------------------------------------------- the status and the size of a book
 
+READY = "Ready"         # no news about a book, so the lists show nothing
 ICONS = {"Done": "good", "Updated": "good", "Tags copied": "good", "Already converted": "good", "Waiting": "waiting",
          "Failed": "bad", "Not converted": "bad", "File not found": "bad", "Stopped": "stopped"}
 
@@ -487,9 +488,11 @@ def halves(rect, metrics):
 
 
 def paint_status(painter, rect, row, palette, font, small, seen=lambda place, color: None):
-    """An icon with a word. Books in work have a bar, and those that failed say why. seen(place, color) hears where an icon is
-    that has to turn."""
+    """An icon with a word, or nothing if there is nothing to say. Books in work have a bar, and those that failed say why.
+    seen(place, color) hears where an icon is that has to turn."""
     kind, metrics = "attention" if needs_attention(row) else status_icon(row), painter.fontMetrics()
+    if row.status == READY and kind == "ready":
+        return
     strong = palette.color(QPalette.Active, QPalette.Text)
     weak = faint(palette, 0.68)
     color = {"good": tone(palette, "good"), "bad": tone(palette, "bad"), "busy": working(palette),
@@ -517,7 +520,8 @@ def paint_status(painter, rect, row, palette, font, small, seen=lambda place, co
         paint_text(painter, first, row.status, color, font)
         paint_text(painter, second, " ".join(row.detail.split()), strong, small)
     else:
-        paint_text(painter, room, row.status, color if kind == "good" or kind == "bad" else strong, font)
+        words = f"{len(row.remarks)} remark{'' if len(row.remarks) == 1 else 's'}" if row.status == READY else row.status
+        paint_text(painter, room, words, color if kind == "good" or kind == "bad" else strong, font)
 
 
 def paint_size(painter, rect, text, row, palette, font, small):

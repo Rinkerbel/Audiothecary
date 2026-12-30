@@ -33,7 +33,7 @@ def clock(seconds):
 @dataclass(eq=False)
 class Row:
     book: engine.Book
-    status: str = "Ready"
+    status: str = look.READY
     detail: str = ""
     seconds: float = 0          # converted so far
     started: float = 0
@@ -82,7 +82,7 @@ class Row:
 def status(row):
     """What the list shows, which also says that a book has several files."""
     files = f", {len(row.book.files)} files" if row.book.files else ""
-    return row.status + (files if row.status == "Ready" else "")
+    return row.status + (files if row.status == look.READY else "")
 
 
 def by_need(row):
