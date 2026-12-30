@@ -1523,6 +1523,29 @@ def test_the_time_that_is_left_after_the_rounds(monkeypatch):
     assert run.left() == pytest.approx(50)
 
 
+def test_the_forecast_says_when_the_work_changes():
+    book = object()
+    run = speed.Forecast([speed.Plan(book, 0, 100, [1], "search")], speed.Pace(0.1))
+    run.paces["better"] = speed.Pace(5)
+    run.next(book)
+    for step in ("Listening after the longest pauses", "Listening after the longest pauses"):
+        run.coming(0, 60)
+        run.step(step)
+    assert run.turns == 0
+    run.coming(0, 20)
+    run.step("Listening again to the first words in 20 places")
+    assert run.turns == 1           # no more rounds
+    run.coming(0, 20)
+    assert run.turns == 1           # that was to be expected
+    before = run.left()
+    run.coming(0, 900)
+    assert run.turns == 2 and before < 6 and run.left() > 90
+    run.coming(0, 20, "better")     # as few places, but this model needs much longer
+    assert run.turns == 3
+    run.step("Looking for the end of the last chapter")
+    assert run.turns == 4
+
+
 def test_the_guess_without_a_test(monkeypatch):
     """What two computers took: 12 cores with an RTX 4090, and a laptop with 8, an RTX 3050 and the Radeon in its processor."""
     models = {model.size: model for model in speech.MODELS}

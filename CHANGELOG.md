@@ -1,5 +1,12 @@
 # Changes
 
+## 1.10
+
+### 🐛 Fixes
+
+- If finding chapters goes on with a long search for missing ones, the time left shows it right away. It stayed at a few seconds
+  for a while.
+
 ## 1.9.1
 
 ### ⭐ Highlights

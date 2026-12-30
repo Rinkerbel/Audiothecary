@@ -246,6 +246,7 @@ class Forecast:
         self.ahead, self.other = 0, None        # work that the step still has, and the model for it
         self.now = None             # (kind of step, its size, when it began, share that is done, the pace)
         self.used = {}              # {None or the key of another model: (work, starts, seconds)}
+        self.turns = 0              # how often there was suddenly much more or less to do, which is not a guess that varies
 
     def next(self, book):
         """The work on this book begins, so those before it are done."""
@@ -255,19 +256,25 @@ class Forecast:
 
     def step(self, text):
         """What the window shows about the step says how far the search is."""
+        before = self.rounds, self.last
         if text.startswith("Listening after") or not self.plans[0].kind or self.plans[0].kind == "check":
             self.rounds = True
         elif text.startswith(("Listening", "Looking for missing", "Searching", "Looking for the exact", "Looking for the end")):
             self.rounds, self.last = False, text.startswith("Looking for the end")
+        self.turns += (self.rounds, self.last) != before
 
     def coming(self, remembered, new, other=None):
         """What a step listens to, which goes in portions. What was heard before takes no time, but it says how far the book
         is."""
         self.done, self.ahead, self.other = self.done + remembered, new, other
+        usual = self.paces[None]
+        if not self.rounds and new * self.paces.get(other, usual).each() > LAST_STEPS * usual.each():
+            self.turns += 1         # such as a search through hours of the book, which nobody counted on
 
     def begin(self, kind, size=0, other=None):
         """A step: hear with its work, or read or music with their seconds of sound."""
         self.now = kind, size, time.monotonic(), 0, other
+        self.turns += kind == "music"
 
     def progress(self, share):
         if now := self.now:
