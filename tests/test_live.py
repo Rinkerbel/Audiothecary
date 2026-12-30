@@ -605,4 +605,4 @@ def test_the_bar_also_moves_while_the_pieces_are_cut(listener, tmp_path, fake): 
     engine = speech.Local(fake, speech.MODELS[0])
     task._hear(engine, listener.book, [listening.Spot(at, at) for at in (0, 22, 43, 65)], TOOLS, seen.append)
     assert seen == sorted(seen) and seen[-1] == 1 and told[-1] == 1
-    assert [round(share, 2) for share in seen[:4]] == [0.05, 0.1, 0.15, 0.2] and len(told) == len(seen) - 4
+    assert seen[:4] == pytest.approx([0.025, 0.05, 0.075, 0.1]) and len(told) == len(seen) - 4

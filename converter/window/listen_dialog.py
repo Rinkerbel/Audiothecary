@@ -196,7 +196,7 @@ def minutes(low, high):
 READING = "Reading the book to find its pauses"
 MUSIC = "Looking for music between the chapters"
 LEFT_OUT = "Listening again where words were left out"
-CUTTING = 0.2       # of the progress bar, for cutting the pieces out of the book before the model can listen
+CUTTING = 0.1       # of the progress bar, for cutting the pieces out of the book before the model can listen
 
 
 def languages_by_name():
