@@ -258,7 +258,8 @@ class Live(QWidget):
         """For everything, and not only for this step."""
         now = time.monotonic()
         if self.forecast and (self.looked is None or now - self.looked >= CALM):
-            self.left.tell(self.forecast.left(), now)
+            turns = self.forecast.turns         # first, so that a new number never comes with a guess from before it
+            self.left.tell(self.forecast.left(), now, turns)
             self.looked = now
             self.ends = QDateTime.currentDateTime().addSecs(round(self.left.left(now)))
         if self.looked is None:

@@ -65,7 +65,7 @@ def test_the_numbers_are_measured(window, monkeypatch):  # noqa: F811
 
 def test_the_time_for_everything(window):  # noqa: F811
     class Forecast:
-        books, seconds = 3, 1700
+        books, seconds, turns = 3, 1700, 0
 
         def left(self):
             return self.seconds
@@ -87,7 +87,7 @@ def test_every_second_is_counted_down(window, monkeypatch):  # noqa: F811
     monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
 
     class Forecast:
-        books, asked = 1, 0
+        books, asked, turns = 1, 0, 0
 
         def left(self):
             self.asked += 1
@@ -148,6 +148,18 @@ def test_a_guess_that_stays_different_is_reached_without_a_jump(before, after):
     quickest = moves.index(max(moves))
     assert quickest > 5 and moves[0] < 0.3 * max(moves) and moves[-1] < 0.3 * max(moves)
     assert shown[-1] == pytest.approx(after - 149, rel=0.05)
+
+
+@pytest.mark.parametrize("before, after", [(5, 400), (5, 40), (300, 10)])
+def test_other_work_is_shown_right_away(before, after):
+    count = progress.Countdown()
+    for number in range(5):
+        count.tell(before, 2 * number)
+    count.tell(after, 10, 1)
+    assert count.left(12) == pytest.approx(after - 2, abs=5)
+    for number in range(1, 5):
+        count.tell(after - 2 * number, 10 + 2 * number, 1)
+        assert count.left(11 + 2 * number) == pytest.approx(after - 1 - 2 * number, abs=3)
 
 
 def test_every_book_has_its_own_chapters(window):  # noqa: F811

@@ -42,24 +42,34 @@ def time_left(spent, share, shown=False):
 
 class Countdown:
     """Seconds that are left, which go down with the clock. A new guess does not count at once: a single one that is far off
-    is hardly seen, and when more of them agree, the time goes there, slowly at first and at the end."""
+    is hardly seen, and when more of them agree, the time goes there, slowly at first and at the end. If the work
+    itself changed, it goes there right away."""
 
     LOOKS = 5                   # as many of the last guesses count, and the one in the middle is where it goes
     QUICK, SLOW = 8, 30         # seconds in which it goes most of the way (63%)
     PART = 0.05                 # of what is left, which is how long that takes between these two
+    RIGHT_AWAY = 0.6            # the same seconds if the work changed
     MOST_OF_IT = 2.146          # how often the time of the spring below fits in that
 
     def __init__(self):
         self.ends = deque(maxlen=self.LOOKS)        # when it would be done, for each guess
         self.goal = self.away = self.since = 0      # where it goes, how far it was from there, and when
         self.speed, self.pace = 0, self.QUICK       # how quick it moved then, which goes on when the goal changes
+        self.turns = 0
 
-    def tell(self, guess, now):
+    def tell(self, guess, now, turns=0):
+        """turns is another number as soon as the work itself changed. The guesses from before are worth nothing then."""
+        away, self.speed = self._moved(now)
+        if self.pace == self.RIGHT_AWAY:
+            self.speed = 0          # it is there, and would go too far if it slowed down like the others
+        shown = max(now, self.goal + away) if self.ends else now + guess        # nobody sees less than nothing
+        changed, self.turns = turns != self.turns, turns
+        if changed:
+            self.ends.clear()
         self.ends.append(now + guess)
         goal = median(self.ends)
-        away, self.speed = self._moved(now)
-        self.away = self.goal + away - goal if len(self.ends) > 1 else 0
-        self.goal, self.since, self.pace = goal, now, min(self.SLOW, max(self.QUICK, self.PART * (goal - now)))
+        self.away, self.goal, self.since = shown - goal, goal, now
+        self.pace = self.RIGHT_AWAY if changed else min(self.SLOW, max(self.QUICK, self.PART * (goal - now)))
 
     def _moved(self, now):
         """(how far it is from the goal, how quick that changes), like a spring that does not swing. With a fixed curve instead,
