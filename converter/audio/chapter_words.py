@@ -33,7 +33,8 @@ _MADE = {"en": ("last", "-", "ones"), "de": ("first", "und", "tens"), "nl": ("fi
          "fr": ("last", "-", "ones"), "es": ("last", " y ", "both"), "it": ("last", "", "tens"), "pt": ("last", " e ", "both"),
          "pl": ("last", " ", "both"), "sv": ("last", "", "ones"), "no": ("last", "", "ones"), "fi": ("last", "", "both"),
          "ru": ("last", " ", "ones"), "uk": ("last", " ", "ones"), "cs": ("last", " ", "both"), "tr": ("last", " ", "ones"),
-         "hu": ("last", "", "ones"), "ro": ("last", " și ", "ones"), "el": ("last", " ", "both")}
+         "hu": ("last", "", "ones"), "ro": ("last", " și ", "ones"), "el": ("last", " ", "both"),
+         "ar": ("first", " و", "both")}
 # How 100 is said, and what stands before the rest of 101 to 199.
 _HUNDRED = {"de": (("hundert", "einhundert"), ("hundert", "einhundert", "hundertund")),
             "nl": (("honderd",), ("honderd", "honderd ", "honderden", "honderd en ")),
@@ -181,10 +182,10 @@ def _names(code, ones, firsts):
     ordinals = {number: list(names) for number, names in firsts.items()}
     # "The first" has a word of its own, which is not always the one in "twenty-first".
     in_ordinal = {number: names[:] for number, names in ordinals.items()}
-    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea"]}.get(code, in_ordinal.get(1, []))
+    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea"], "ar": ["الحادي"]}.get(code, in_ordinal.get(1, []))
     in_ordinal[2] = {"hu": ["kettedik"]}.get(code, in_ordinal.get(2, []))
     if code == "ro":
-        in_ordinal = {number: [name.removeprefix("al ") for name in names] for number, names in in_ordinal.items()}
+        in_ordinal = {number: [re.sub("^al? ", "", name) for name in names] for number, names in in_ordinal.items()}
     for ten in range(20, 100, 10):
         for one in range(1, 10):
             if code == "fr" and ten in (70, 90):
@@ -196,7 +197,7 @@ def _names(code, ones, firsts):
             if code == "it":
                 ordinals[number] = [re.sub("[aeioué]$", "", text) + end for text in cards[number] for end in ("esimo", "esima")]
             else:
-                ordinals[number] = [text for t in tens for o in units for text in both(t, o, first == "both" and code != "fi")]
+                ordinals[number] = [text for t in tens for o in units for text in both(t, o, first == "both" and code not in ("fi", "ar"))]
     if code == "es":
         for one in range(1, 10):
             cards[20 + one][:0] = ["veinti" + {"dos": "dós", "tres": "trés", "seis": "séis"}.get(name, name) for name in ones.get(one, ())]
@@ -214,6 +215,13 @@ def _names(code, ones, firsts):
             for number in range(1, 10):
                 names[80 + number] = [f"{score}-{name}" for name in unit.get(number, ())]
         cards[80] = [score, score + "s"]
+        # In Belgium and Switzerland
+        for ten, name in ((70, "septante"), (80, "huitante"), (90, "nonante")):
+            for names, unit, last, whole in ((cards, ones, "un", name), (ordinals, firsts, "unième", name[:-1] + "ième")):
+                names[ten] = [*names.get(ten, ()), whole]
+                names[ten + 1] = [*names[ten + 1], f"{name} et {last}"]
+                for number in range(2, 10):
+                    names[ten + number] = [*names[ten + number], *(f"{name}-{one}" for one in unit.get(number, ()))]
     if code in _HUNDRED:
         whole, before = _HUNDRED[code]
         cards[100] = list(whole)
@@ -243,8 +251,8 @@ def in_words(number, code):
 
 
 file = None         # with the changes of the user. The app says where. Without one, nothing is kept
-changes = {}        # {code: {"words": {kind: line}, "numbers": line, ...}} with only the words that LISTS does not have, and the
-                    # numbers and the order if they are different. So who added a word also gets the new ones of a later version
+changes = {}        # {code: {"words": {kind: line}, "order": ...}} with only the words that LISTS does not have, so that who added a
+                    # word also gets the new ones of a later version. A language that is not in LISTS also has its numbers
 version = 0         # goes up with every change, for what is made of these words
 
 
@@ -261,11 +269,16 @@ def lists_of(code):
                                                for kind, line in own.get("words", {}).items()}}
 
 
+def _keys(code):
+    """What the user can change besides the words. The numbers of a language in LISTS are complete, and right or wrong for all."""
+    return ("order",) if code in LISTS else ("name", "order", "numbers", "ordinals")
+
+
 def _checked(code, lists):
     """What can be used of the changes of one language. Raises ValueError if it is something else."""
     if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
         raise ValueError
-    found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
+    found = {key: lists[key] for key in _keys(code) if key in lists}
     # A word list to share has every word on its own.
     words = {kind: ",".join(map(str, line)) if isinstance(line, list) else line for kind, line in lists.get("words", {}).items()
              if kind in KINDS or kind in _OLDER}
@@ -312,7 +325,7 @@ def load(path):
 def different(code, lists):
     """What the lines of a language have that is not in LISTS, as in changes."""
     usual = LISTS.get(code, {})
-    found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if lists[key] != usual.get(key, "")}
+    found = {key: lists[key] for key in _keys(code) if lists[key] != usual.get(key, "")}
     words = {kind: own for kind, line in lists["words"].items() if (own := added(line, usual.get("words", {}).get(kind, "")))}
     return found | ({"words": words} if words else {})
 

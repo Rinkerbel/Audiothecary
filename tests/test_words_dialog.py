@@ -5,10 +5,10 @@ import json
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from converter.audio import chapter_words, listening
-from converter.window import look, word_texts, words_dialog
+from converter.window import word_texts, words_dialog
 from converter.window.words_dialog import WordsDialog
 from test_app import window  # noqa: F401
 
@@ -35,27 +35,13 @@ def test_adding_a_word_and_going_back(file):
     assert json.loads(file.read_text(encoding="utf-8")) == {} and not listening.heading("Dritter Abschnitt. Es war")
 
 
-def test_trying_it_before_saving(file):
-    dialog = WordsDialog({}, "de")
-    dialog.sentence.setText("Drittes Kapitel. Der Hafen.")
-    assert dialog.found.text() == "This is Kapitel 3, with the title “Der Hafen”."
-    dialog.sentence.setText("Drittes Kapitel. Der Weg nach Hause")
-    assert "“Der Weg nach Hause”" in dialog.found.text()
-    dialog.sentence.setText("Drittes Stück")
-    assert "does not begin" in dialog.found.text()
-    dialog.lines["chapter"].setText("Stück")
-    assert dialog.found.text() == "This is Stück 3."
-    dialog.reject()
-    assert not file.exists() and not listening.heading("Drittes Stück.")
-
-
 def test_a_language_of_the_user(file, monkeypatch):
     monkeypatch.setattr(words_dialog.QInputDialog, "getItem", lambda *_: ("Croatian", True))
     told = []
     monkeypatch.setattr(words_dialog.MessageBox, "warning", lambda *said: told.append(said[-1]))
     dialog = WordsDialog({"hr": "Croatian", "de": "German"}, "de")
     dialog.add_language()
-    assert dialog.language.currentText() == "Croatian" and not dialog.remove.isHidden() and dialog.numbers_back.isHidden()
+    assert dialog.language.currentText() == "Croatian" and not dialog.remove.isHidden()
     dialog.accept()
     assert "needs a word" in told[0]
     dialog.lines["chapter"].setText("Poglavlje")
@@ -92,8 +78,8 @@ def test_opening_every_language_changes_nothing(file):
     dialog = WordsDialog({}, "en")
     for row in range(dialog.language.count()):
         dialog.language.setCurrentIndex(row)
-        assert dialog.order_back.isHidden() and dialog.numbers_back.isHidden(), dialog.language.currentText()
-        assert not dialog.share.isEnabled() and not any(tag.own for line in dialog.lines.values() for tag in line.tags)
+        assert not dialog.share.isEnabled(), dialog.language.currentText()
+        assert not any(tag.own for line in dialog.lines.values() for tag in line.tags)
     dialog.accept()
     assert not chapter_words.changes
 
@@ -147,7 +133,7 @@ def test_the_list_speaks_the_language_that_it_shows(file):
     dialog = WordsDialog({"hr": "Croatian"}, "nl")
     assert dialog.form.labelForField(dialog.lines["other"]).text() == "Andere titels:"
     assert "nummer na de titel" in dialog.form.labelForField(dialog.lines["other"]).toolTip() and "Enter" in dialog.hint.text()
-    assert "Hoofdletters" in dialog.why.toolTip() and not dialog.form.labelForField(dialog.lines["chapter"]).toolTip()
+    assert "Hoofdletters" in dialog.why.lines[0] and not dialog.form.labelForField(dialog.lines["chapter"]).toolTip()
     assert dialog.numbers.horizontalHeaderItem(0).text() == "“drie”" and 'href="https' in dialog.untested.text()
     dialog.add_code("hr", "Croatian")
     assert dialog.form.labelForField(dialog.lines["other"]).text() == "Other titles:"
@@ -166,16 +152,37 @@ def test_a_kind_without_a_line_keeps_its_words(file):
     assert chapter_words.changes["nl"]["words"] == {"read_by": "voorgedragen door", "part": "Band"}
 
 
-def test_numbers_and_their_place_go_back_too(file):
-    dialog = WordsDialog({}, "nl")
-    dialog.numbers.item(1, 0).setText("twei")
-    dialog.order.setCurrentIndex(dialog.order.findData("word first"))
-    assert not dialog.numbers_back.isHidden() and not dialog.order_back.isHidden()
-    dialog.numbers_back.click()
-    dialog.order_back.click()
-    assert dialog.numbers.item(1, 0).text() == "twee" and dialog.numbers_back.isHidden() and dialog.order_back.isHidden()
-    dialog.accept()
-    assert not chapter_words.changes
+def test_the_numbers_of_the_app_are_fixed(file):
+    file.parent.mkdir()
+    file.write_text('{"nl": {"numbers": "een, twei", "order": "word first"}}', encoding="utf-8")
+    assert chapter_words.load(file) == "" and chapter_words.changes == {"nl": {"order": "word first"}}
+    dialog = WordsDialog({"hr": "Croatian"}, "nl")
+    assert dialog.numbers.item(1, 0).text() == "twee" and dialog.numbers.editTriggers() == dialog.numbers.EditTrigger.NoEditTriggers
+    dialog.language.setCurrentIndex(dialog.language.findData("ja"))
+    assert dialog.numbers.isColumnHidden(1) and dialog.numbers.isRowHidden(10) and not dialog.numbers.isRowHidden(9)
+    dialog.add_code("hr", "Croatian")
+    assert not dialog.numbers.isColumnHidden(1) and not dialog.numbers.isRowHidden(10)
+    assert dialog.numbers.editTriggers() != dialog.numbers.EditTrigger.NoEditTriggers
+
+
+def test_the_place_of_the_number_has_examples(file):
+    dialog = WordsDialog({"hr": "Croatian"}, "nl")
+    assert [dialog.order.itemText(row) for row in range(dialog.order.count())] == [
+        "Voor of na het woord", "Na het woord: “Hoofdstuk drie”", "Voor het woord: “Derde hoofdstuk”"]
+    dialog.language.setCurrentIndex(dialog.language.findData("ko"))
+    assert dialog.order.currentText().endswith(": 제N장 = “제3장”")
+    dialog.add_code("hr", "Croatian")
+    assert dialog.order.count() == 4
+
+
+@pytest.mark.parametrize("code", chapter_words.LISTS)
+def test_every_example_is_found(code):
+    said = {order: (example.partition(" = ")[2] or example).strip("“”") for order, example in word_texts.examples(code).items()
+            if example and (order != "around" or chapter_words.LISTS[code]["order"] == order)}
+    assert said
+    for order, text in said.items():
+        there = chapter_words.built({one: {**chapter_words.lists_of(one), "order": order} for one in {code, "en"}})
+        assert listening.Words(language=code, there=there).heading(f"{text}.").number == 3, text
 
 
 def test_three_full_stops_are_a_gap(file):
@@ -183,9 +190,8 @@ def test_three_full_stops_are_a_gap(file):
     QTest.keyClicks(dialog.lines["ending"].typing, "So ends ...")
     QTest.keyClick(dialog.lines["ending"].typing, Qt.Key_Return)
     assert dialog.lines["ending"].tags[-1].word == "So ends …"
-    dialog.sentence.setText("So ends The Long Road")
-    assert dialog.found.text() == "This is the end of the book."
-    dialog.reject()
+    dialog.accept()
+    assert listening.Words(language="en").is_ending("So ends The Long Road.")
 
 
 def test_the_end_from_before_it_had_sentences(file):
@@ -236,7 +242,6 @@ def test_sharing_words(file, tmp_path, monkeypatch):
     names = chosen(monkeypatch, tmp_path / "list.json")
     dialog = WordsDialog({}, "nl")
     dialog.lines["other"].setText("Naspel/Coda, Toegift")
-    dialog.numbers.item(1, 0).setText("twee/twei")
     dialog.export_words()
     dialog.reject()
     assert names[0].endswith("audiothecary-wordlist-dutch.json")
@@ -251,7 +256,7 @@ def test_sharing_words(file, tmp_path, monkeypatch):
     assert [tag.ways for tag in dialog.lines["other"].tags if tag.own] == [["Uitsmijter"], ["toegift"], ["Naspel", "Coda"]]
     dialog.accept()
     assert chapter_words.changes["nl"]["words"] == {"other": "Uitsmijter, toegift, Naspel/Coda"}
-    assert listening.heading("Naspel. Het was") and listening.heading("Hoofdstuk twei. Het was").number == 2
+    assert listening.heading("Naspel. Het was")
 
 
 def test_sharing_a_language_of_the_user(file, tmp_path, monkeypatch):
@@ -283,10 +288,12 @@ def test_a_file_that_is_no_word_list(file, tmp_path, monkeypatch, text):
     assert "list.json is not a word list" in told[0] and dialog.language.currentText() == "English"
 
 
-def test_the_question_mark_answers_at_once(file, monkeypatch):
-    shown = []
-    monkeypatch.setattr(look.QToolTip, "showText", lambda place, text, *_: shown.append(text))
+def test_the_question_mark_answers_at_once(file):
     dialog = WordsDialog({}, "en")
+    dialog.show()
     QApplication.sendEvent(dialog.why, QEvent(QEvent.Enter))
-    QApplication.sendEvent(dialog.why, QEvent(QEvent.ToolTip))
-    assert len(shown) == 1 and "small mistakes" in shown[0]
+    bubble = dialog.why.bubble
+    assert bubble.isVisible() and dialog.rect().contains(bubble.geometry()) and not dialog.why.toolTip()
+    assert [label.text() for label in bubble.findChildren(QLabel)] == [word_texts.texts("en")[name] for name in ("mistakes", "two ways")]
+    QApplication.sendEvent(dialog.why, QEvent(QEvent.Leave))
+    assert dialog.why.bubble is None and bubble.isHidden()

@@ -8,7 +8,7 @@ NAMES = ("chapter", "part", "other", "ending", "number", "both", "word first", "
 TIPS = ("two ways", "part tip", "other tip", "ending tip", "numbers tip")
 _TEXTS = {
     "en": ("Chapter", "Part", "Other titles", "The end", "Number",
-           "Before or after the word", "After the word, as in “Chapter three”", "Before the word, as in “Third chapter”",
+           "Before or after the word", "After the word", "Before the word",
            "Inside the word, where N is", "Add…", "Numbers",
            "Type a word and press Enter to add it.",
            "Capitals, accents and small mistakes do not matter.",
@@ -204,6 +204,27 @@ _TIPS = {
            "शीर्षक के बाद की संख्या भी पहचानी जाती है।", "… किसी भी शब्द की जगह है, जैसे किताब का नाम।",
            "बाकी संख्याएँ, जैसे 21, ऐप खुद बनाता है।"),
 }
+# What a reader says if the number is after the word, and if it is before it.
+_EXAMPLES = {
+    "en": ("Chapter three", "Third chapter"), "de": ("Kapitel drei", "Drittes Kapitel"),
+    "es": ("Capítulo tres", "Tercer capítulo"), "fr": ("Chapitre trois", "Troisième chapitre"),
+    "it": ("Capitolo tre", "Terzo capitolo"), "nl": ("Hoofdstuk drie", "Derde hoofdstuk"),
+    "pt": ("Capítulo três", "Terceiro capítulo"), "pl": ("Rozdział trzy", "Trzeci rozdział"),
+    "sv": ("Kapitel tre", "Tredje kapitlet"), "no": ("Kapittel tre", "Tredje kapittel"),
+    "da": ("Kapitel tre", "Tredje kapitel"), "fi": ("Luku kolme", "Kolmas luku"), "ru": ("Глава три", "Третья глава"),
+    "cs": ("Kapitola tři", "Třetí kapitola"), "ar": ("الفصل الثالث", ""), "tr": ("Bölüm üç", "Üçüncü bölüm"),
+    "uk": ("Розділ три", "Третій розділ"), "hu": ("Fejezet három", "Harmadik fejezet"),
+    "ro": ("Capitolul trei", "Al treilea capitol"), "el": ("Κεφάλαιο τρία", "Τρίτο κεφάλαιο"),
+    "hi": ("अध्याय तीन", "तीसरा अध्याय"),
+}
+_INSIDE = {"zh": "第N章 = “第3章”", "ja": "第N章 = “第3章”", "ko": "제N장 = “제3장”"}
+
+
+def examples(code):
+    """{one of chapter_words.ORDERS: an example of it}. Not for what nobody says in this language."""
+    after, before = _EXAMPLES.get(code, ("", "") if code in _INSIDE else _EXAMPLES["en"])
+    found = {"word first": f"“{after}”" if after else "", "number first": f"“{before}”" if before else ""}
+    return found | {"around": _INSIDE.get(code, _INSIDE["zh"])}
 
 
 def texts(code):

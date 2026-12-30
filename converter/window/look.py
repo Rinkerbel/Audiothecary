@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap, QTextLayout,
     QTextOption,
@@ -344,34 +344,74 @@ def icon_label(name, about):
     return label
 
 
+class _Bubble(QWidget):
+    """Texts in a box with a point at what they are about. It is a part of the window, so it is at the same place everywhere."""
+
+    POINT = 7           # pixels that it stands out
+
+    def __init__(self, lines, mark):
+        window = mark.window()
+        super().__init__(window)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 9 + self.POINT, 12, 9)
+        layout.setSpacing(5)
+        for line in lines:
+            label = QLabel(line, textFormat=Qt.PlainText)
+            label.setForegroundRole(QPalette.ToolTipText)
+            if label.sizeHint().width() > window.width() - 60:
+                label.setWordWrap(True)
+                label.setFixedWidth(window.width() - 60)
+            layout.addWidget(label)
+        self.adjustSize()
+        under = mark.mapTo(window, mark.rect().center() + QPoint(0, mark.height() // 2 + 1))
+        self.move(max(8, min(under.x() - 24, window.width() - self.width() - 8)), under.y())
+        self.at = under.x() - self.x()
+        self.show()
+        self.raise_()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        shape, point = QPainterPath(), QPainterPath()
+        shape.addRoundedRect(QRectF(self.rect()).adjusted(0.5, self.POINT + 0.5, -0.5, -0.5), 6, 6)
+        low = self.POINT + 1
+        point.addPolygon([QPointF(self.at - self.POINT, low), QPointF(self.at, 1), QPointF(self.at + self.POINT, low)])
+        point.closeSubpath()
+        painter.setPen(QPen(faint(self.palette(), 0.35), 1))
+        painter.setBrush(self.palette().color(QPalette.ToolTipBase))
+        painter.drawPath(shape.united(point))
+
+
 class HelpMark(QLabel):
-    """A question mark that shows its tooltip at once and right below it, because that is all it is for. Also for the keyboard."""
+    """A question mark that explains something as long as the mouse is on it, without the wait of a tooltip. Also with Tab."""
 
     def __init__(self, about):
         super().__init__(focusPolicy=Qt.TabFocus)
         self.setAccessibleName(about)
         self.setCursor(Qt.WhatsThisCursor)
-        self.bright = False
+        self.lines, self.bubble = (), None
         follow(self, self._draw)
 
+    def tell(self, *lines):
+        self.lines = lines
+        self.setAccessibleDescription(" ".join(lines))
+
     def _draw(self):
-        role = QPalette.Text if self.bright else QPalette.PlaceholderText
+        role = QPalette.Text if self.bubble else QPalette.PlaceholderText
         self.setPixmap(icon("question", self.palette().color(role)).pixmap(18, 18))
 
     def _show(self, shown):
-        self.bright = shown
+        if self.bubble:
+            self.bubble.hide()
+            self.bubble.deleteLater()
+        self.bubble = _Bubble(self.lines, self) if shown else None
         self._draw()
-        if shown:
-            QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.toolTip(), self, self.rect(), 60_000)
-        else:
-            QToolTip.hideText()
 
     def event(self, event):
-        if event.type() == QEvent.ToolTip:      # it is there already, and would move to the mouse
-            return True
         if event.type() in (QEvent.Enter, QEvent.FocusIn):
             self._show(True)
-        elif event.type() in (QEvent.Leave, QEvent.FocusOut):
+        elif event.type() in (QEvent.Leave, QEvent.FocusOut, QEvent.Hide):
             self._show(False)
         return super().event(event)
 

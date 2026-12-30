@@ -5,30 +5,21 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QPushButton, QScrollArea,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_words, listening
+from converter.audio import chapter_words
 from converter.audio.chapter_words import COUNTED, LISTS, ORDERS
 from converter.books import settings
-from converter.window.look import HelpMark, give_icon
+from converter.window.look import HelpMark
 from converter.window.widgets import MessageBox, OkCancel, WholeRows, line_up, wrap
 from converter.window.word_tags import TagBox
-from converter.window.word_texts import texts
+from converter.window.word_texts import examples, texts
 
 ROWS = ("chapter", "part", "other", "ending")
 ISSUES = "https://github.com/Rinkerbel/Audiothecary/issues"
 MOST_BYTES = 1_000_000      # of a word list. A larger file is something else
-
-
-def undo_button(name, action):
-    """It brings back what came with the app."""
-    button = QToolButton(autoRaise=True)
-    give_icon(button, "undo")
-    button.setAccessibleName(f"Restore the default: {name}")
-    button.clicked.connect(lambda: action())
-    return button
 
 
 class WordsDialog(QDialog):
@@ -65,38 +56,23 @@ class WordsDialog(QDialog):
         self.numbers.setVerticalHeaderLabels(list(map(str, COUNTED)))
         self.numbers.verticalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.numbers.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.editing = self.numbers.editTriggers()
         self.numbers.setItemDelegate(WholeRows(self.numbers))
         line_up(self.numbers)
         self.numbers.itemChanged.connect(self.refresh)
         right = QVBoxLayout()
         self.above_numbers = QLabel()
-        self.numbers_back = undo_button("Numbers", lambda: self._fill_numbers(LISTS[self.code]))
-        above = QHBoxLayout()
-        above.addWidget(self.above_numbers, 1)
-        above.addWidget(self.numbers_back)
-        above.addStrut(self.numbers_back.sizeHint().height())       # so that the table does not move when the button comes
-        right.addLayout(above)
+        right.addWidget(self.above_numbers)
         right.addWidget(self.numbers, 1)
         halves = QHBoxLayout()
         halves.setSpacing(14)
         halves.addWidget(self.scroll, 3)
         halves.addLayout(right, 2)
-        self.sentence, self.found = QLineEdit(), QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        self.sentence.setAccessibleName("Try it")
-        self.sentence.textChanged.connect(self.try_it)
-        self.found.setMinimumHeight(self.found.fontMetrics().height() * 2)
-        self.found.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        trying = QGridLayout()
-        trying.addWidget(QLabel("Try it:"), 0, 0)
-        trying.addWidget(self.sentence, 0, 1)
-        trying.addWidget(self.found, 1, 1)
-        trying.setColumnStretch(1, 1)
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addLayout(about)
         layout.addWidget(self.untested)
         layout.addLayout(halves, 1)
-        layout.addLayout(trying)
         layout.addWidget(OkCancel(self))
         self.resize(1000, 760)
         settings.keep_size(self, "chapter_words")
@@ -125,7 +101,7 @@ class WordsDialog(QDialog):
         self.code, lists, usual = None, self.lists[code], LISTS.get(code, {})
         said = texts(code)
         self.hint.setText(said["hint"])
-        self.why.setToolTip(wrap(f"{said['mistakes']}\n\n{said['two ways']}"))
+        self.why.tell(said["mistakes"], said["two ways"])
         self.untested.setText(said["untested"].replace("<a>", f'<a href="{ISSUES}">'))
         self.untested.setVisible(code in LISTS and code != "en")
         self.above_numbers.setText(f"<b>{said['numbers']}</b>")
@@ -134,7 +110,10 @@ class WordsDialog(QDialog):
             self.form.removeRow(0)
         self.order = QComboBox()
         for key in ORDERS:
-            self.order.addItem(said[key], key)
+            # In most languages no number is ever inside the word, and with this one nothing would be found.
+            if key != "around" or "around" in (usual.get("order", key), lists["order"]):
+                example = examples(code).get(key)
+                self.order.addItem(f"{said[key]}: {example}" if example else said[key], key)
         self.order.setCurrentIndex(self.order.findData(lists["order"]))
         self.order.currentIndexChanged.connect(self.refresh)
         for kind in ROWS:
@@ -146,21 +125,16 @@ class WordsDialog(QDialog):
             # Not at the field, because it would come up over every tag.
             self.form.labelForField(line).setToolTip(wrap(said.get(f"{kind} tip", "")))
             if kind == "part":
-                room = QWidget()
-                beside = QHBoxLayout(room)
-                beside.setContentsMargins(0, 0, 0, 0)
-                self.order_back = undo_button(said["number"], lambda: self.order.setCurrentIndex(
-                    self.order.findData(LISTS[self.code]["order"])))
-                beside.addWidget(self.order, 1)
-                beside.addWidget(self.order_back)
-                self.form.addRow(f"{said['number']}:", room)
+                self.form.addRow(f"{said['number']}:", self.order)
         self._fill_numbers(lists)
+        self.numbers.setEditTriggers(QTableWidget.NoEditTriggers if usual else self.editing)
+        # The app makes all numbers of Chinese, Japanese and Korean out of the first ten.
+        for row in range(len(COUNTED)):
+            self.numbers.setRowHidden(row, bool(usual) and not self.numbers.item(row, 0).text())
+        self.numbers.setColumnHidden(1, bool(usual) and not lists["ordinals"])
         self.numbers.setHorizontalHeaderLabels([
             f"“{three.split('/')[0]}”" if (three := self.numbers.item(2, column).text()) else usual_one
             for column, usual_one in enumerate(("“three”", "“third”"))])
-        words = chapter_words.split(lists["words"].get("chapter", "")) or [""]
-        example = words[0].replace("N", "3") if chapter_words.around(words[0]) else f"{words[0]} 3"
-        self.sentence.setPlaceholderText(f"What the reader says, such as: {example}.")
         self.code = code
         self.refresh()
 
@@ -193,29 +167,6 @@ class WordsDialog(QDialog):
         self.remove.setVisible(usual is None)
         own = chapter_words.different(self.code, now)
         self.share.setEnabled(bool(own.keys() - {"name", *([] if usual else ["order"])}))
-        self.order_back.setVisible(usual is not None and now["order"] != usual["order"])
-        self.numbers_back.setVisible(usual is not None and any(now[key] != usual.get(key, "") for key in ("numbers", "ordinals")))
-        self.try_it()
-
-    def try_it(self):
-        text = self.sentence.text().strip()
-        if not text:
-            self.found.setText("")
-            return
-        some = {code: self.lists[code] for code in ("en", self.code)}
-        words = listening.Words(language=self.code, there=chapter_words.built(some))
-        # As if the reader is silent after it, because then all that follows the number is the title.
-        head = words.heading(f"{text if text[-1] in chapter_words.END else text + '.'} {listening.SILENT} Then")
-        if head:
-            name, _, title = head.name.partition(": ")
-            told = [f"This is {name}" + (f", with the title “{title}”." if title else ".")]
-            if not head.sure:
-                told.append("Only a number was found, so the app marks it as not sure.")
-        elif words.is_ending(text + "."):
-            told = ["This is the end of the book."]
-        else:
-            told = ["This does not begin a chapter."]
-        self.found.setText(" ".join(told))
 
     def remove_language(self):
         code, self.code = self.code, None

@@ -84,11 +84,14 @@ LISTS = {
         "numbers": "uno, dos, tres, cuatro, cinco, seis, siete, ocho, nueve, diez, once, doce, trece, catorce, quince, "
             "dieciséis, diecisiete, dieciocho, diecinueve, veinte, treinta, cuarenta, cincuenta, sesenta, "
             "setenta, ochenta, noventa",
-        "ordinals": "primero/primera, segundo/segunda, tercero/tercera, cuarto/cuarta, quinto/quinta, sexto/sexta, "
-            "séptimo/séptima, octavo/octava, noveno/novena, décimo/décima, decimoprimero/decimoprimera/undécimo, "
-            "decimosegundo/decimosegunda/duodécimo, décimo tercero/décima tercera, décimo cuarto/décima cuarta, "
-            "décimo quinto/décima quinta, décimo sexto/décima sexta, décimo séptimo/décima séptima, décimo "
-            "octavo/décima octava, décimo noveno/décima novena, vigésimo/vigésima, trigésimo/trigésima, "
+        "ordinals": "primero/primera/primer, segundo/segunda, tercero/tercera/tercer, cuarto/cuarta, quinto/quinta, "
+            "sexto/sexta, séptimo/séptima, octavo/octava, noveno/novena, décimo/décima, "
+            "decimoprimero/decimoprimera/undécimo/decimoprimer, decimosegundo/decimosegunda/duodécimo, décimo "
+            "tercero/décima tercera/decimotercero/decimotercera/decimotercer, décimo cuarto/décima "
+            "cuarta/decimocuarto/decimocuarta, décimo quinto/décima quinta/decimoquinto/decimoquinta, décimo "
+            "sexto/décima sexta/decimosexto/decimosexta, décimo séptimo/décima "
+            "séptima/decimoséptimo/decimoséptima, décimo octavo/décima octava/decimoctavo/decimoctava, décimo "
+            "noveno/décima novena/decimonoveno/decimonovena, vigésimo/vigésima, trigésimo/trigésima, "
             "cuadragésimo/cuadragésima, quincuagésimo/quincuagésima, sexagésimo/sexagésima, "
             "septuagésimo/septuagésima, octogésimo/octogésima, nonagésimo/nonagésima",
     },
@@ -187,10 +190,11 @@ LISTS = {
             "quinze, dezasseis/dezesseis, dezassete/dezessete, dezoito, dezanove/dezenove, vinte, trinta, "
             "quarenta, cinquenta, sessenta, setenta, oitenta, noventa",
         "ordinals": "primeiro/primeira, segundo/segunda, terceiro/terceira, quarto/quarta, quinto/quinta, sexto/sexta, "
-            "sétimo/sétima, oitavo/oitava, nono/nona, décimo/décima, décimo primeiro/décima primeira, décimo "
-            "segundo/décima segunda, décimo terceiro/décima terceira, décimo quarto/décima quarta, décimo "
-            "quinto/décima quinta, décimo sexto/décima sexta, décimo sétimo/décima sétima, décimo oitavo/décima "
-            "oitava, décimo nono/décima nona, vigésimo/vigésima, trigésimo/trigésima, quadragésimo/quadragésima, "
+            "sétimo/sétima, oitavo/oitava, nono/nona, décimo/décima, décimo primeiro/décima "
+            "primeira/undécimo/undécima, décimo segundo/décima segunda/duodécimo/duodécima, décimo "
+            "terceiro/décima terceira, décimo quarto/décima quarta, décimo quinto/décima quinta, décimo "
+            "sexto/décima sexta, décimo sétimo/décima sétima, décimo oitavo/décima oitava, décimo nono/décima "
+            "nona, vigésimo/vigésima, trigésimo/trigésima, quadragésimo/quadragésima, "
             "quinquagésimo/quinquagésima, sexagésimo/sexagésima, septuagésimo/septuagésima, "
             "octogésimo/octogésima, nonagésimo/nonagésima",
     },
@@ -255,9 +259,9 @@ LISTS = {
         },
         "numbers": "en/ett, to, tre, fire, fem, seks, syv/sju, åtte, ni, ti, elleve, tolv, tretten, fjorten, femten, "
             "seksten, sytten, atten, nitten, tjue/tyve, tretti/tredve, førti, femti, seksti, sytti, åtti, nitti",
-        "ordinals": "første, andre, tredje, fjerde, femte, sjette, syvende, åttende, niende, tiende, ellevte, tolvte, "
-            "trettende, fjortende, femtende, sekstende, syttende, attende, nittende, tjuende, trettiende, "
-            "førtiende, femtiende, sekstiende, syttiende, åttiende, nittiende",
+        "ordinals": "første, andre, tredje, fjerde, femte, sjette, syvende/sjuende, åttende, niende, tiende, ellevte, "
+            "tolvte, trettende, fjortende, femtende, sekstende, syttende, attende, nittende, tjuende/tyvende, "
+            "trettiende/tredevte, førtiende, femtiende, sekstiende, syttiende, åttiende, nittiende",
     },
     "da": {
         "name": "Danish", "order": "both",
@@ -340,8 +344,11 @@ LISTS = {
         "numbers": "jedna/jeden/jedno, dva/dvě, tři, čtyři, pět, šest, sedm, osm, devět, deset, jedenáct, dvanáct, "
             "třináct, čtrnáct, patnáct, šestnáct, sedmnáct, osmnáct, devatenáct, dvacet, třicet, čtyřicet, "
             "padesát, šedesát, sedmdesát, osmdesát, devadesát",
-        "ordinals": "první, druhá, třetí, čtvrtá, pátá, šestá, sedmá, osmá, devátá, desátá, jedenáctá, dvanáctá, "
-            "třináctá, čtrnáctá, patnáctá, šestnáctá, sedmnáctá, osmnáctá, devatenáctá, dvacátá",
+        "ordinals": "první, druhá/druhý, třetí, čtvrtá/čtvrtý, pátá/pátý, šestá/šestý, sedmá/sedmý, osmá/osmý, "
+            "devátá/devátý, desátá/desátý, jedenáctá/jedenáctý, dvanáctá/dvanáctý, třináctá/třináctý, "
+            "čtrnáctá/čtrnáctý, patnáctá/patnáctý, šestnáctá/šestnáctý, sedmnáctá/sedmnáctý, osmnáctá/osmnáctý, "
+            "devatenáctá/devatenáctý, dvacátá/dvacátý, třicátá/třicátý, čtyřicátá/čtyřicátý, padesátá/padesátý, "
+            "šedesátá/šedesátý, sedmdesátá/sedmdesátý, osmdesátá/osmdesátý, devadesátá/devadesátý",
     },
     "ar": {
         "name": "Arabic", "order": "word first",
@@ -352,8 +359,13 @@ LISTS = {
                 "المصطلحات, فصل إضافي, الفصل الأخير, المشهد الأخير, قصة جانبية, ملاحظة المترجم, عن المؤلف",
             "ending": "النهاية, نهاية الكتاب, استمعتم إلى …",
         },
-        "numbers": "واحد, اثنان, ثلاثة, أربعة, خمسة, ستة, سبعة, ثمانية, تسعة, عشرة",
-        "ordinals": "الأول, الثاني, الثالث, الرابع, الخامس, السادس, السابع, الثامن, التاسع, العاشر",
+        "numbers": "واحد, اثنان, ثلاثة, أربعة, خمسة, ستة, سبعة, ثمانية, تسعة, عشرة, أحد عشر, اثنا عشر, ثلاثة عشر, أربعة "
+            "عشر, خمسة عشر, ستة عشر, سبعة عشر, ثمانية عشر, تسعة عشر, عشرون/عشرين, ثلاثون/ثلاثين, أربعون/أربعين, "
+            "خمسون/خمسين, ستون/ستين, سبعون/سبعين, ثمانون/ثمانين, تسعون/تسعين",
+        "ordinals": "الأول, الثاني, الثالث, الرابع, الخامس, السادس, السابع, الثامن, التاسع, العاشر, الحادي عشر, الثاني "
+            "عشر, الثالث عشر, الرابع عشر, الخامس عشر, السادس عشر, السابع عشر, الثامن عشر, التاسع عشر, "
+            "العشرون/العشرين, الثلاثون/الثلاثين, الأربعون/الأربعين, الخمسون/الخمسين, الستون/الستين, "
+            "السبعون/السبعين, الثمانون/الثمانين, التسعون/التسعين",
     },
     "zh": {
         "name": "Chinese", "order": "around",
@@ -470,14 +482,17 @@ LISTS = {
             "ending": "Sfârșitul/Sfârșit, Sfârșitul cărții, Ați ascultat …",
             "read_by": "citit de, înregistrat de",
         },
-        "numbers": "unu, doi, trei, patru, cinci, șase, șapte, opt, nouă, zece, unsprezece, doisprezece, treisprezece, "
-            "paisprezece, cincisprezece, șaisprezece, șaptesprezece, optsprezece, nouăsprezece, douăzeci, "
-            "treizeci, patruzeci, cincizeci, șaizeci, șaptezeci, optzeci, nouăzeci",
-        "ordinals": "primul/întâi, al doilea, al treilea, al patrulea, al cincilea, al șaselea, al șaptelea, al optlea, "
-            "al nouălea, al zecelea, al unsprezecelea, al doisprezecelea, al treisprezecelea, al paisprezecelea, "
-            "al cincisprezecelea, al șaisprezecelea, al șaptesprezecelea, al optsprezecelea, al nouăsprezecelea, "
-            "al douăzecilea, al treizecilea, al patruzecilea, al cincizecilea, al șaizecilea, al șaptezecilea, al "
-            "optzecilea, al nouăzecilea",
+        "numbers": "unu, doi/două, trei, patru, cinci, șase, șapte, opt, nouă, zece, unsprezece, "
+            "doisprezece/douăsprezece, treisprezece, paisprezece, cincisprezece, șaisprezece, șaptesprezece, "
+            "optsprezece, nouăsprezece, douăzeci, treizeci, patruzeci, cincizeci, șaizeci, șaptezeci, optzeci, "
+            "nouăzeci",
+        "ordinals": "primul/întâi/prima, al doilea/a doua, al treilea/a treia, al patrulea/a patra, al cincilea/a cincea, "
+            "al șaselea/a șasea, al șaptelea/a șaptea, al optlea/a opta, al nouălea/a noua, al zecelea/a zecea, "
+            "al unsprezecelea/a unsprezecea, al doisprezecelea/a douăsprezecea, al treisprezecelea/a "
+            "treisprezecea, al paisprezecelea/a paisprezecea, al cincisprezecelea/a cincisprezecea, al "
+            "șaisprezecelea/a șaisprezecea, al șaptesprezecelea/a șaptesprezecea, al optsprezecelea/a "
+            "optsprezecea, al nouăsprezecelea/a nouăsprezecea, al douăzecilea/a douăzecea, al treizecilea, al "
+            "patruzecilea, al cincizecilea, al șaizecilea, al șaptezecilea, al optzecilea, al nouăzecilea",
     },
     "el": {
         "name": "Greek", "order": "both",
@@ -492,9 +507,11 @@ LISTS = {
             "read_by": "διαβάζει",
         },
         "numbers": "ένα, δύο, τρία, τέσσερα, πέντε, έξι, επτά/εφτά, οκτώ/οχτώ, εννέα/εννιά, δέκα, έντεκα, δώδεκα, "
-            "δεκατρία, δεκατέσσερα, δεκαπέντε, δεκαέξι, δεκαεπτά, δεκαοκτώ, δεκαεννέα, είκοσι, "
-            "τριάντα, σαράντα, πενήντα, εξήντα, εβδομήντα, ογδόντα, ενενήντα",
-        "ordinals": "πρώτο, δεύτερο, τρίτο, τέταρτο, πέμπτο, έκτο, έβδομο, όγδοο, ένατο, δέκατο, ενδέκατο, δωδέκατο",
+            "δεκατρία, δεκατέσσερα, δεκαπέντε, δεκαέξι, δεκαεπτά/δεκαεφτά, δεκαοκτώ/δεκαοχτώ, "
+            "δεκαεννέα/δεκαεννιά, είκοσι, τριάντα, σαράντα, πενήντα, εξήντα, εβδομήντα, ογδόντα, ενενήντα",
+        "ordinals": "πρώτο, δεύτερο, τρίτο, τέταρτο, πέμπτο, έκτο, έβδομο, όγδοο, ένατο, δέκατο, ενδέκατο, δωδέκατο, "
+            "δέκατο τρίτο, δέκατο τέταρτο, δέκατο πέμπτο, δέκατο έκτο, δέκατο έβδομο, δέκατο όγδοο, δέκατο ένατο, "
+            "εικοστό, τριακοστό, τεσσαρακοστό, πεντηκοστό, εξηκοστό, εβδομηκοστό, ογδοηκοστό, ενενηκοστό",
     },
     "hi": {
         "name": "Hindi", "order": "both",
@@ -506,7 +523,13 @@ LISTS = {
                 "की ओर से, पात्र परिचय",
             "ending": "समाप्त, पुस्तक समाप्त, आप सुन रहे थे …",
         },
-        "numbers": "एक, दो, तीन, चार, पाँच/पांच, छह, सात, आठ, नौ, दस",
-        "ordinals": "पहला, दूसरा, तीसरा, चौथा, पाँचवाँ, छठा, सातवाँ, आठवाँ, नौवाँ, दसवाँ",
+        "numbers": "एक, दो, तीन, चार, पाँच/पांच, छह/छः, सात, आठ, नौ, दस, ग्यारह, बारह, तेरह, चौदह, पंद्रह/पन्द्रह, सोलह, "
+            "सत्रह, अठारह, उन्नीस, बीस, तीस, चालीस, पचास, साठ, सत्तर, अस्सी, नब्बे",
+        "ordinals": "पहला/प्रथम, दूसरा/द्वितीय, तीसरा/तृतीय, चौथा/चतुर्थ, पाँचवाँ/पांचवां/पंचम, छठा/षष्ठ, "
+            "सातवाँ/सातवां/सप्तम, आठवाँ/आठवां/अष्टम, नौवाँ/नौवां/नवम, दसवाँ/दसवां/दशम, ग्यारहवाँ/ग्यारहवां, "
+            "बारहवाँ/बारहवां, तेरहवाँ/तेरहवां, चौदहवाँ/चौदहवां, पंद्रहवाँ/पंद्रहवां, सोलहवाँ/सोलहवां, "
+            "सत्रहवाँ/सत्रहवां, अठारहवाँ/अठारहवां, उन्नीसवाँ/उन्नीसवां, बीसवाँ/बीसवां, तीसवाँ/तीसवां, "
+            "चालीसवाँ/चालीसवां, पचासवाँ/पचासवां, साठवाँ/साठवां, सत्तरवाँ/सत्तरवां, अस्सीवाँ/अस्सीवां, "
+            "नब्बेवाँ/नब्बेवां",
     },
 }

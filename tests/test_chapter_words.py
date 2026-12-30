@@ -168,7 +168,7 @@ def test_titles_that_are_the_same(one, two, same):
 
 @pytest.mark.parametrize("text, over", [
     ("End of The Long Road, Book Two, by A. Writer.", True), ("This has been an Example Audio production of The Long Road, volume 2, written", True),
-    ("You've been listening to The Long Road.", True), ("Example Audio hopes you have enjoyed this program.", True),
+    ("You've been listening to The Long Road.", True), ("We hope you've enjoyed this audiobook.", True), ("Example Audio hopes you have enjoyed this program.", True),
     ("Text copyright 2008 by A. Writer.", True), ("Recorded at Example Studios in Utrecht.", True), ("*music* The end.", True),
     ("End of part two.", False), ("The end of the road was near.", False), ("End of the road? He ran", False),
     ("This has been a long day.", False), ("The end was near.", False)])
@@ -180,3 +180,25 @@ def test_what_is_said_when_the_story_is_over(text, over):
                                         ("de", "Sie hörten Der lange Weg von A. Autor."), ("zh", "本书由某某朗读。"), ("ko", "지금까지 먼 길을 들으셨습니다.")])
 def test_the_end_in_other_languages(code, text):
     assert listening.Words(language=code).is_ending(text)
+
+
+@pytest.mark.parametrize("code", [code for code in chapter_words.LISTS if code in chapter_words._MADE])
+def test_every_number_is_there_and_read_right(code):
+    language = chapter_words.languages()[code]
+    lists = chapter_words.LISTS[code]
+    assert all(len(lists[key].split(", ")) == len(chapter_words.COUNTED) for key in ("numbers", "ordinals"))
+    firsts = {language.numbers[name] for name in language.firsts}
+    # Without accents, the Norwegian åttende and attende are the same, so that is the eighth.
+    assert set(range(1, 100)) - firsts == ({18} if code == "no" else set())
+    word = lists["words"]["chapter"].split("/")[0]
+    assert [listening.Words(language=code).heading(f"{word} {chapter_words.in_words(number, code)}.").number
+            for number in range(1, 100)] == [*range(1, 100)]
+
+
+@pytest.mark.parametrize("code, text, number", [
+    ("fr", "Chapitre septante et un.", 71), ("fr", "Nonante-neuvième chapitre.", 99), ("es", "Primer capítulo.", 1),
+    ("es", "Capítulo decimotercero.", 13), ("cs", "Kapitola třicátá první.", 31), ("el", "Κεφάλαιο εικοστό πρώτο.", 21),
+    ("ar", "الفصل الحادي والعشرون.", 21), ("ar", "الفصل الثاني عشر.", 12), ("hi", "अध्याय पंद्रह.", 15), ("hi", "प्रथम अध्याय.", 1),
+    ("ro", "Capitolul al doisprezecelea.", 12)])
+def test_numbers_of_other_languages(code, text, number):
+    assert listening.Words(language=code).heading(text).number == number

@@ -345,7 +345,7 @@ class Words:
 
     def is_ending(self, text):
         """Whether this is what comes after the last chapter, such as "This concludes" or "You have been listening to"."""
-        text = re.sub(r"^you['’]ve\b", "You have", _clean(text), flags=re.IGNORECASE)
+        text = re.sub(r"\byou['’]ve\b", "you have", _clean(text), flags=re.IGNORECASE)
         return not _NOT_YET.match(text) and bool(self.ending.match(text) or self.ending.match(self._righted(text)))
 
     def _righted(self, text):
