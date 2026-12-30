@@ -42,8 +42,9 @@ class CheckDialog(QDialog):
         self.kinds = set(checks.KINDS) - checks.USUALLY_OFF if kinds is None else set(kinds)
         self.found, self.ignored = [], []
         self.order = QComboBox()
-        self.order.addItems(["By what to do", "By book"])
-        self.order.setAccessibleName("Order")
+        self.order.addItems(["What to do", "Book"])
+        ordered = QLabel("Sort by:")
+        ordered.setBuddy(self.order)
         self.order.setCurrentIndex(settings.store.value("Check/by_book", 0, int) if settings.store is not None else 0)
         self.order.currentIndexChanged.connect(self._reorder)
         self.closed = {}            # {a header: whether the user closed or opened it}, for as long as the window is open
@@ -78,6 +79,8 @@ class CheckDialog(QDialog):
         for button in (self.fix, self.choose_fixes, self.open, self.ignore, self.what):
             button.setAutoDefault(False)
             bottom.addWidget(button)
+        bottom.addSpacing(8)
+        bottom.addWidget(ordered)
         bottom.addWidget(self.order)
         bottom.addStretch()
         bottom.addWidget(self.close_button)

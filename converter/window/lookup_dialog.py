@@ -706,7 +706,7 @@ class LookupDialog(QDialog):
             self.reader = None
 
     def _choose_page(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open a saved page", "",
+        path, _ = QFileDialog.getOpenFileName(self, "Open saved page", "",
                                               "Web pages (*.html *.htm)")
         if path:
             self.open_page(path)
@@ -739,7 +739,7 @@ class LookupDialog(QDialog):
     def _fill_menu(self):
         self.menu.clear()
         if self.source.reads_saved:
-            self.menu.addAction("Open a saved page…", self._choose_page)
+            self.menu.addAction("Open saved page…", self._choose_page)
         self.menu.addAction(f"Clear lookup cache ({size_text(lookup.Kept.size())})",
                             self.clear_cache)
 

@@ -2017,7 +2017,7 @@ class ChapterEditor(QWidget):
             self._stop_hearing()
             return
         if not (found := found or listen_dialog.engine_for_words(self.book)):
-            self.note.setText(f"{NO_MODEL}. If it is not there yet, download it there with Manage….")
+            self.note.setText(f"{NO_MODEL}. If it is not there yet, download it there with Speech models….")
             return
         if kind == HERE:            # the player can be a bit further than when the button was drawn
             at = self.unknown = self.place

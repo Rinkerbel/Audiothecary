@@ -73,7 +73,9 @@ class _DrawnButton(QAbstractButton):
 
 
 class RoundButton(_DrawnButton):
-    """play, back, on, previous or next, drawn in the colours of the app."""
+    """play, pause, stop, back, on, previous or next, drawn in the colours of the app."""
+
+    BIG = "play", "pause", "stop"
 
     def __init__(self, kind, name, action):
         super().__init__(name, "", action)
@@ -81,7 +83,7 @@ class RoundButton(_DrawnButton):
         self.setFixedSize(self.sizeHint())
 
     def sizeHint(self):
-        side = 44 if self.kind in ("play", "pause") else 34
+        side = 44 if self.kind in self.BIG else 34
         return QSize(side, side)
 
     def change(self, kind, name):
@@ -95,7 +97,7 @@ class RoundButton(_DrawnButton):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
         over = self.isEnabled() and self.underMouse()
-        if self.kind in ("play", "pause"):
+        if self.kind in self.BIG:
             self._paint_big(painter, over)
         else:
             if over or self.isDown() or self.hasFocus():
@@ -113,6 +115,8 @@ class RoundButton(_DrawnButton):
         if self.kind == "pause":
             for x in (15.5, 24):
                 painter.drawRoundedRect(QRectF(x, 13.5, 4.8, 17), 1.5, 1.5)
+        elif self.kind == "stop":
+            painter.drawRoundedRect(QRectF(15, 15, 14, 14), 2, 2)
         else:
             painter.setPen(QPen(Qt.white, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.drawPolygon(QPolygonF([QPointF(18, 14), QPointF(18, 30), QPointF(31, 22)]))

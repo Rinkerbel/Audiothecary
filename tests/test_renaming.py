@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QLineEdit
 
 from converter.audio import engine
 from converter.audio.engine import read_book
@@ -268,6 +269,16 @@ def test_the_preview(window, folder):  # noqa: F811
 
 
 # ---------------------------------------------------------------- folders from tags
+
+def test_the_insert_menu_has_the_ways_to_write_a_part():
+    line = QLineEdit()
+    menu = app.PlacesButton(line).menu()
+    parts = next(action.menu() for action in menu.actions() if action.menu())
+    assert all(action.isEnabled() for action in [*menu.actions(), *parts.actions()])
+    for action in parts.actions():
+        action.trigger()
+    assert line.text() == "{part}{part:0}{part:1}{part:2}"
+
 
 def test_the_output_folder(window, folder):  # noqa: F811
     assert window.result.full == "Choose an output folder." or window.result.note == "(made-up book)"

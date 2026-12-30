@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QSettings, QSocketNotifier, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, QSettings, QSocketNotifier, QStandardPaths, Qt, QTimer, QTranslator, QUrl
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut,
 )
@@ -338,11 +338,10 @@ class Window(QMainWindow):
         self.add_files.clicked.connect(self._choose_files)
         self.add_folder.clicked.connect(self._choose_folder)
         self.clear.clicked.connect(self._clear)
-        self.check = QPushButton("Check books…")
+        self.check = QPushButton("Check all books…")
         self.check.clicked.connect(lambda: self.check_books())
-        self.prepare_button = QPushButton("Prepare…")
-        self.prepare_button.setToolTip(widgets.wrap("File names, online lookup, covers and chapters in one go, for the selected "
-                                                    "books or for all of them"))
+        self.prepare_button = QPushButton("Prepare all books…")
+        self.prepare_button.setToolTip(widgets.wrap("File names, online lookup, covers and chapters in one go"))
         self.prepare_button.clicked.connect(lambda: self.prepare())
         self.many = QPushButton()
         self.many.setMenu(QMenu(self.many))
@@ -1587,6 +1586,8 @@ class Window(QMainWindow):
             return
         dialog = JoinDialog(files if old else joining.in_order(files),
                             old.chapters_from if old else "", self)
+        if old:
+            dialog.setWindowTitle("Order of the files")
         if not dialog.exec():
             return
         chosen, chapters_from = dialog.files, dialog.chapters_from
@@ -1706,7 +1707,7 @@ class Window(QMainWindow):
         menu.clear()
         for text, action, ready in (
                 ("Fill in from files…", self.fill_in, True), ("Look up online…", self.look_up_books, True),
-                ("Edit together…", self.edit_tags, True), ("Convert or shrink covers…", self.shrink_covers, tools),
+                ("Edit books…", self.edit_tags, True), ("Convert or shrink covers…", self.shrink_covers, tools),
                 ("Find chapters by listening…", self.find_chapters, tools),
                 ("Snap chapters to pauses…", self.snap_chapters, tools)):
             menu.addAction(text, lambda action=action: self._for_many(action)).setEnabled(ready)
@@ -2723,6 +2724,7 @@ class Window(QMainWindow):
         there = sum(row.status != MISSING for row in rows)
         self.many.setText(f"Change {there} books" if there > 1 else "Change all books")
         self.many.setEnabled(not self.running and any(row.status != MISSING for row in self.rows))
+        self.prepare_button.setText(f"Prepare {there} books…" if there > 1 else "Prepare all books…")
         self.prepare_button.setEnabled(self.many.isEnabled())
         show(self.selected_button, "Convert selected", sum(not self._why_not(row) for row in rows),
              self._why_no_convert(rows))
@@ -3704,8 +3706,20 @@ def color_boxes():
             QApplication.setPalette(QApplication.palette(), kind)
 
 
+class _QtTexts(QTranslator):
+    """Qt starts every word of its own texts with a capital, and the app only the first."""
+    OURS = {"Select All": "Select all", "Restore Defaults": "Restore defaults"}
+
+    def isEmpty(self):
+        return False
+
+    def translate(self, context, text, about=None, number=-1):
+        return self.OURS.get(text)
+
+
 def use_style(app, name="auto"):
     app.setStyle(Rounded())
+    app.installTranslator(_QtTexts(app))
     theme.use(name)
     color_boxes()
 

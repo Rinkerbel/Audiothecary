@@ -33,7 +33,7 @@ def clock(seconds):
 @dataclass(eq=False)
 class Row:
     book: engine.Book
-    status: str = "Ready"
+    status: str = look.READY
     detail: str = ""
     seconds: float = 0          # converted so far
     started: float = 0
@@ -82,7 +82,7 @@ class Row:
 def status(row):
     """What the list shows, which also says that a book has several files."""
     files = f", {len(row.book.files)} files" if row.book.files else ""
-    return row.status + (files if row.status == "Ready" else "")
+    return row.status + (files if row.status == look.READY else "")
 
 
 def by_need(row):
@@ -830,7 +830,6 @@ class BookTable(CellEditing, QTableView):
         self.setItemDelegate(TintedDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.begin_editing()
-        look.soften_selection(self)
         self.verticalHeader().setDefaultSectionSize(max(44, 2 * self.fontMetrics().height() + 8))
         self.setShowGrid(False)
         self.setWordWrap(False)
@@ -931,9 +930,7 @@ class BookTable(CellEditing, QTableView):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.PaletteChange:
-            look.soften_selection(self)
-        elif event.type() == QEvent.FontChange and hasattr(self, "needs"):
+        if event.type() == QEvent.FontChange and hasattr(self, "needs"):
             self._books_changed()
 
     def show_covers(self, thumbs):
@@ -993,7 +990,7 @@ class BookTable(CellEditing, QTableView):
             action.setEnabled(column.key != "title")
             action.toggled.connect(lambda on, i=index: self._show_column(i, on))
         menu.addSeparator()
-        menu.addAction("Reset columns", self.reset_columns)
+        menu.addAction("Restore default columns", self.reset_columns)
         menu.addAction("Customize columns…", self.customize.emit)
         return menu
 

@@ -30,8 +30,8 @@ class Line(QWidget):
         self.usual, self.edit, self.back = usual, QLineEdit(), QToolButton(autoRaise=True)
         self.edit.setAccessibleName(name)
         give_icon(self.back, "undo")
-        self.back.setAccessibleName(f"Back to the original: {name}")
-        self.back.setToolTip(wrap(f"Back to the original: {usual or 'nothing'}"))
+        self.back.setAccessibleName(f"Restore the default: {name}")
+        self.back.setToolTip(wrap(f"Restore the default: {usual or 'nothing'}"))
         keep = self.back.sizePolicy()
         keep.setRetainSizeWhenHidden(True)
         self.back.setSizePolicy(keep)
@@ -194,7 +194,7 @@ class WordsDialog(QDialog):
             return
         self._keep()
         own = self.code not in LISTS
-        self.reset.setText("Remove this language" if own else "Back to the original")
+        self.reset.setText("Remove this language" if own else "Restore defaults")
         self.reset.setEnabled(self._changed(self.code))
         self.try_it()
 

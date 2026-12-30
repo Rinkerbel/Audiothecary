@@ -617,7 +617,7 @@ class ListenDialog(QDialog):
         self.local_model, self.model = QComboBox(), QComboBox(editable=True)
         self.model.setInsertPolicy(QComboBox.NoInsert)
         self.model.lineEdit().setPlaceholderText("Name of the model")
-        self.manage = self._button("Manage…", self.manage_models)
+        self.manage = self._button("Speech models…", self.manage_models)
         self.manage.setAccessibleName("Manage the models and what they run on")
         self.get_list = self._button("Get list", self.ask_models)
         self.address = QLineEdit(placeholderText="https://example.com/v1 or http://localhost:8000/v1")

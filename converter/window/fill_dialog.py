@@ -428,7 +428,6 @@ class FillDialog(QDialog):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setItemDelegate(_Cells(self.table))
-        look.soften_selection(self.table)
         own = [name_parser.all_levels(book)[-1] + ("" if book.files else book.path.suffix) for book in books]
         same = self._same_start(own)
         for row, (book, name) in enumerate(zip(books, own)):

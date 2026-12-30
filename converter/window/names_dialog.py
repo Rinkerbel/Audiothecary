@@ -45,8 +45,6 @@ class ChangeNames(QDialog):
         line_up(self.table)
         self.note = QLabel(wordWrap=True)
         self.box = OkCancel(self)
-        about = ("All chapters are changed. Select some in the list first to change only those."
-                 if len(self.rows) == len(names) else f"Only the {len(self.rows)} selected chapters are changed.")
         inside = QWidget()
         inside.setLayout(self.parts)
         self.parts.setContentsMargins(0, 0, 8, 0)
@@ -63,7 +61,6 @@ class ChangeNames(QDialog):
         halves.addWidget(scroll)
         halves.addLayout(right, 1)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(about))
         layout.addLayout(halves, 1)
         layout.addWidget(self.box)
         self.resize(960, 640)
@@ -190,7 +187,8 @@ class ChangeNames(QDialog):
                 item.setFont(font)
                 self.table.setItem(number, column, item)
         changed = sum(a != b for a, b in zip(old, new))
-        self.note.setText(problem or f"{changed} of {len(old)} titles change.")
+        which = "titles" if len(old) == len(self.before) else "selected titles"
+        self.note.setText(problem or f"{changed} of {len(old)} {which} change.")
         self.box.button(OkCancel.Ok).setEnabled(bool(changed))
 
     def names(self):

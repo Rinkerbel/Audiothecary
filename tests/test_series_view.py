@@ -906,12 +906,34 @@ def test_all_details_have_the_full_colour(books, monkeypatch, request, name):
     view.viewport().grab()
     full = view.palette().color(QPalette.Active, QPalette.Text).name(QColor.HexArgb)
     assert full.startswith("#ff")
-    for text in ("A", "N", "Fantasy", "3 chapters", "Ready", "Waiting", "45%", "100x", "It could not be read", "10", "B10"):
+    for text in ("A", "N", "Fantasy", "3 chapters", "Waiting", "45%", "100x", "It could not be read", "10", "B10"):
         assert {color for some, color in texts if some == text} == {full}, text
     texts.clear()
     books.as_table.click()
     books.table.viewport().grab()
-    assert ("Ready", full) in texts and ("Waiting", full) in texts
+    assert ("Waiting", full) in texts
+
+
+def test_a_book_without_news_has_no_status(books, monkeypatch):
+    """Otherwise every line says the same, and a book with a remark does not stand out."""
+    said, row = [], books.rows[0]
+    monkeypatch.setattr(look, "paint_text", lambda painter, rect, text, *_: said.append(text))
+    picture = QImage(200, 40, QImage.Format_ARGB32)
+
+    def words():
+        said.clear()
+        picture.fill(0)
+        painter = QPainter(picture)
+        look.paint_status(painter, QRectF(picture.rect()), row, books.palette(), books.font(), books.font())
+        painter.end()
+        return said, any(picture.pixel(x, y) for x in range(30) for y in range(40))
+    assert row.status == "Ready" and not look.needs_attention(row) and words() == ([], False)
+    row.remarks = ["It has no title."]
+    assert words() == (["1 remark"], True)
+    row.remarks = ["It has no title.", "It has no cover."]
+    assert words() == (["2 remarks"], True)
+    row.status = "Done"
+    assert "Done" in words()[0]
 
 
 def test_progress_does_not_look_at_the_whole_library(books, monkeypatch):

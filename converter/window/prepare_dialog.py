@@ -410,7 +410,7 @@ class PrepareDialog(QDialog):
         left = time_left(now - self.began[step], share, step in self.shows_left)
         if left:
             self.shows_left.add(step)
-        self.bars[step].show_parts([(share, 1)], "Done" if done >= count else f"{done} of {journal.books(count)}. {left}".strip())
+        self.bars[step].show_parts([(share, 1)], "Done" if done >= count else ". ".join(filter(None, [f"{done} of {journal.books(count)}", left])))
         self._show_bar(step, True)
 
     def _finished(self, result, problem):

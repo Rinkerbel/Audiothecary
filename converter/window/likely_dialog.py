@@ -12,7 +12,7 @@ from converter.audio.engine import chapter_problem
 from converter.audio.listening import OPENING, Words, places_between, usual_weight
 from converter.audio.player import Player
 from converter.books import settings
-from converter.window.chapter_player import BookBar
+from converter.window.chapter_player import BookBar, RoundButton
 from converter.window.look import accent, faint
 from converter.window.table import clock
 from converter.window.widgets import CutTips, Ticks, WholeRows, line_up, quiet, wrap
@@ -98,9 +98,7 @@ class LikelyList(QWidget):
         self.table.itemChanged.connect(self._changed)
         self.table.itemSelectionChanged.connect(self._show_strip)
         self.slider.valueChanged.connect(self._slide)
-        self.play = QPushButton("Play")
-        self.play.setAutoDefault(False)
-        self.play.clicked.connect(self._play)
+        self.play = RoundButton("play", "Play", self._play)
         self.note = QLabel(wordWrap=True)
         self.bottom = QHBoxLayout()
         self.bottom.addWidget(self.play)
@@ -243,7 +241,7 @@ class LikelyList(QWidget):
             self.stop()
             self.note.setText(f"The sound could not be played. {problem}")
         self.playing = row
-        self.play.setText("Stop")
+        self.play.change("stop", "Stop")
         self.work.start(lambda stopped, _: pauses.clip(self.book, start, end, self.tools.until(stopped)), then)
 
     def _watch(self):
@@ -256,7 +254,7 @@ class LikelyList(QWidget):
         self.player.stop()
         self.playing = None
         self.note.setText("")
-        self.play.setText("Play")
+        self.play.change("play", "Play")
         self._show_strip()
 
 

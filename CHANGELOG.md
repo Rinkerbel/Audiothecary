@@ -1,5 +1,20 @@
 # Changes
 
+## 1.10
+
+### 🔧 Smaller changes
+
+- Everything that you select looks the same: a soft tint instead of the full blue, in all lists and menus of the app, and a list
+  that drops down below a field looks like any other menu. Where you can choose only one thing, the mark is round.
+- The list only says something in **Status** if there is news. A book that is ready has none, and one with a remark says how many.
+- **Prepare** and **Check books** say on their button how many books they are for.
+- **Stop** is always at the right, next to **OK** or **Cancel**. The line that says what happened is below the list, also in **Look up
+  all books** and in **Change titles**, and no longer explains what to do.
+- **Insert** has a menu for the part, with the ways to write it: 1, 01, 001, or as long as the series needs.
+- The places for a missing chapter have the same round button to play as the chapter editor.
+- Windows have the name of the button that opens them, such as **Find titles online**, **Speech models** and **Order of the files**,
+  and the same things have the same words everywhere, such as **Edit books** and **Restore defaults**.
+
 ## 1.9
 
 ### ⭐ Highlights

@@ -53,7 +53,7 @@ class NamesOnline(QDialog):
         """chapters are those of the book, if the user changed them. If it closes with listens, the user wants
         to find the titles of chosen() by listening."""
         super().__init__(parent)
-        self.setWindowTitle("Look online for chapter titles")
+        self.setWindowTitle("Find titles online")
         chapters = book.chapters if chapters is None else chapters
         self.starts, self.now = [start for start, _ in chapters], [name for _, name in chapters]
         self.count, self.region = len(chapters), region

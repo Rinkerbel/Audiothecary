@@ -57,7 +57,7 @@ class ManyBooks(QDialog):
         self.stop_button.hide()
         self.box = OkCancel(self)
         self.bottom = QHBoxLayout()
-        self.bottom.addStretch()
+        self.bottom.addStretch(1)       # more than the box asks for, or Stop would be in the middle
         self.bottom.addWidget(self.stop_button)
         self.bottom.addWidget(self.box)
         self.body = QHBoxLayout()
