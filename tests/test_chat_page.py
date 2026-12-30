@@ -340,6 +340,7 @@ def test_reading_a_page_without_a_window(kind, typed, tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(check_window, "folder", tmp_path / "profile")
     monkeypatch.setattr(chat_page, "STILL", 2)
+    monkeypatch.setattr(chat_page, "PATIENCE", 90)      # a browser can start slowly while other tests run
     asker, told = chat_asker.BrowserAsker(browsers), []
     asker.told.connect(lambda *values: told.append(values))
     address = f"http://127.0.0.1:{server.server_port}/"
@@ -347,7 +348,7 @@ def test_reading_a_page_without_a_window(kind, typed, tmp_path, monkeypatch):
     try:
         asker.ask(place, address if typed else ask_names.browser_address(place, "The Lamp", "")[0],
                   ask_names.for_browser("The Lamp", "") if typed else "")
-        wait(lambda: told, 60)
+        wait(lambda: told, 100)
         if told[0][0] == "failed":
             pytest.skip("that browser cannot be used here")
         assert told == [("answer", f"```\n{LIST}\n```")]

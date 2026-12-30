@@ -883,8 +883,9 @@ def test_room_for_names():
 
 
 @pytest.mark.parametrize("name", ["light", "dark"])
-def test_all_details_have_the_full_colour(books, monkeypatch, name):
+def test_all_details_have_the_full_colour(books, monkeypatch, request, name):
     """Only the count beside the name of a group and the percentage of the size are weaker."""
+    request.addfinalizer(lambda: app.theme.use("auto"))     # the tests after this one do not expect a dark theme
     app.use_style(QApplication.instance(), name)
     view, texts = books.series, []
     view.extra = ["genre"]

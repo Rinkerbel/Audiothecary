@@ -1662,6 +1662,8 @@ def test_what_snapping_did(numbers, text):
 @pytest.mark.parametrize("long", [False, True])
 def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, long):  # noqa: F811
     editor.show()
+    # On a busy computer, finding the pauses can take so long that the list does turn gray.
+    editor._know(pauses.everywhere(editor.book, TOOLS))
     snap, go_on = chapter_fit.snap, threading.Event()
     monkeypatch.setattr(chapter_fit, "snap", lambda *values: go_on.wait(30) and snap(*values))
     old, turned_gray = list(editor.chapters), []
