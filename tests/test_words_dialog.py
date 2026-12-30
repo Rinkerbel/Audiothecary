@@ -4,6 +4,7 @@ import json
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -343,3 +344,14 @@ def test_every_way_is_on_one_line(file):
     line = shown.fontMetrics().lineSpacing()
     assert shown.sizeHint().height() < line * (len(tag.ways) + 1)
     assert shown.sizeHint().width() >= shown.fontMetrics().horizontalAdvance(max(tag.ways, key=len))
+
+
+def test_nothing_outside_the_round_corners(file):
+    dialog = WordsDialog({}, "en")
+    dialog.show()
+    QApplication.processEvents()
+    box = dialog.lines["other"]
+    picture = dialog.grab().toImage()
+    corner, share = box.mapTo(dialog, box.rect().topLeft()), picture.devicePixelRatio()
+    outside, at_corner = (picture.pixelColor(round((corner.x() + by) * share), round((corner.y() + by) * share)) for by in (-2, 0))
+    assert outside == at_corner != box.palette().color(QPalette.Base)

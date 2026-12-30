@@ -8,31 +8,41 @@
   now, **Other titles**, and those for the credits and **Read by** are gone, because the app knows such sentences itself. Every
   word is a tag, and different ways to say the same are in one tag. Type a word and press Enter to add it. Words that you added
   before are still there.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - The words that come with the app always stay in the list now, so you also get the new ones of later versions. If you had removed
   one of them, it is back.
+  ([`8bfd56e`](https://github.com/Rinkerbel/Audiothecary/commit/8bfd56e))
 - **Export…** in **Words…** saves what you added to a language as a file, and **Import…** adds the words of somebody else to
   yours.
+  ([`8bfd56e`](https://github.com/Rinkerbel/Audiothecary/commit/8bfd56e))
 - Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
   were tested with many books, so better ones for your language are welcome.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - The list in **Words…** has its labels and explanations in the language that you choose there. **Try it** shows the chapter that
   a sentence makes, and which of the words it was found by.
+  ([`cb0d79e`](https://github.com/Rinkerbel/Audiothecary/commit/cb0d79e))
 - **The end** in **Words…** now has the sentences that tell the app that the story is over, such as “End of …” and “This has been
   … production”. … stands for any words, so you can add those of other readers and languages. Small mistakes in them do not matter
   either.
+  ([`f1e714d`](https://github.com/Rinkerbel/Audiothecary/commit/f1e714d))
 
 ### 🔧 Smaller changes
 
 - A usual title or word for a chapter is also found if one letter of it was not heard right, such as Interlud or Chaptar 3.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - The numbers in **Words…** are complete now up to 99 for every language that comes with the app, and were compared with those of
   Unicode. That adds many in Arabic, Czech, Greek and Hindi, and septante, huitante and nonante in French. They can only be
   changed for a language that you added yourself.
+  ([`3848b5e`](https://github.com/Rinkerbel/Audiothecary/commit/3848b5e))
 - Every title can have a number, such as Intermission 2. That only worked for a few of them.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - In the chapter editor, a chapter that was not found has a dashed label with only its title, without "gone:" in front of it.
   ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
 
 ### 🐛 Fixes
 
 - The end of the story is also found if the reader says the credits over music, without a pause before them.
+  ([`f1e714d`](https://github.com/Rinkerbel/Audiothecary/commit/f1e714d))
 - While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter
   stripes in it.
   ([`99afd16`](https://github.com/Rinkerbel/Audiothecary/commit/99afd16))
@@ -44,6 +54,7 @@
 - Finding chapters by listening keeps a chapter that only has a name, such as Sunset Road, if your book has it at that place and the
   reader says it there. It was removed as not found. If your book does not have it yet, it is found after the last chapter with a
   number, with a warning to look at it.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - In a book that begins at a later number, such as chapter 4 in a second volume, the ones before it are not missing anymore if there
   is clearly no room for them. That takes at least five chapters to say, so with fewer it still looks for them.
   ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
@@ -55,9 +66,12 @@
 - If everything in a book was heard before, finding its chapters goes straight to the result again. A stretch in which nobody
   says much, such as music, was listened to again every time, so the window with the transcript opened for a moment, and after
   **Stop** it offered to go on with a search that was done.
+  ([`9843bb2`](https://github.com/Rinkerbel/Audiothecary/commit/9843bb2))
 - The window for finding chapters no longer grows for a moment, with an empty strip at the bottom, before it shows the result.
+  ([`9843bb2`](https://github.com/Rinkerbel/Audiothecary/commit/9843bb2))
 - While the app gets the next pieces of the book ready to listen to, the bar moves along. It stayed at 100% until then. When it
   listens again where words were left out, the window now says so.
+  ([`f2d4815`](https://github.com/Rinkerbel/Audiothecary/commit/f2d4815))
 
 ## 1.9.1
 

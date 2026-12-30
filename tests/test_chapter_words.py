@@ -208,7 +208,7 @@ def test_numbers_of_other_languages(code, text, number):
 @pytest.mark.parametrize("text, over", [
     ("Example Audio hope you enjoyed this program.", True), ("Example Audio hopes you've enjoyed this audiobook.", True),
     ("We hope youve enjoyed this book.", True), ("This concluds The Long Road.", True), ("You have been listning to The Long Road.", True),
-    ("This has been an Example productoin.", True), ("This concluded the meeting.", False), ("She hoped you enjoyed this evening.", False),
+    ("This has been an Example productoin.", True), ("This concludet The Long Road.", True), ("This contains the meeting.", False),
     ("End of chaptar two.", False)])
 def test_small_mistakes_in_what_ends_a_book(text, over):
     assert all(listening.Words(language=code).is_ending(text) == over for code in ("en", "nl", ""))
@@ -217,3 +217,11 @@ def test_small_mistakes_in_what_ends_a_book(text, over):
 @pytest.mark.parametrize("text", ["Prolog. It was", "Epilog. It was", "Acknowledgments. I want"])
 def test_other_spellings_need_no_place_in_the_list(text):
     assert all(listening.Words(language=code).heading(text) for code in ("en", "ja", ""))
+
+
+@pytest.mark.parametrize("kinds, alone", [(("part",), False), (("other",), True), (("part", "other"), True)])
+def test_a_word_in_two_lines(kinds, alone):
+    lists = chapter_words.lists_of("en")
+    lists["words"] = lists["words"] | {kind: f"{lists['words'][kind]}, Canto" for kind in kinds}
+    words = listening.Words(language="en", there=chapter_words.built({"en": lists}))
+    assert words.heading("Canto 2. The Lake.").name == "Canto 2" and bool(words.heading("Canto. It was")) == alone

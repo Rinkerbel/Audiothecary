@@ -91,10 +91,9 @@ def misspelt(one, two):
 
 
 def slip(heard, right):
-    """The same for two folded words in a longer sentence, where shorter words are safe too. The last letter must be right, because
-    it often says who does something and when: "This concluded the day" is no end of a book. Only an s can be too much or missing."""
+    """The same for two folded words in a longer sentence, where shorter words are safe too. It does not tell concluded from
+    concludes, but who needs this only listens after the last chapter."""
     return (min(len(heard), len(right)) >= 4 and heard[0] == right[0]
-            and (heard[-1] == right[-1] or heard + "s" == right or right + "s" == heard)
             and (misspelt(heard, right) or SequenceMatcher(None, heard, right, autojunk=False).ratio() >= ALIKE))
 
 

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolic
 
 from converter.audio import chapter_words
 from converter.window.look import accent, faint
+from converter.window.rounded import ROUND, line, shape
 from converter.window.widgets import wrap
 
 GAP = 4             # pixels between two tags, and around them
@@ -72,8 +73,7 @@ class TagBox(QFrame):
     changed = Signal()
 
     def __init__(self, usual, name, add):
-        super().__init__(frameShape=QFrame.StyledPanel, autoFillBackground=True)
-        self.setBackgroundRole(QPalette.Base)
+        super().__init__(frameShape=QFrame.StyledPanel)
         self.setCursor(Qt.IBeamCursor)
         policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         policy.setHeightForWidth(True)
@@ -168,6 +168,10 @@ class TagBox(QFrame):
         for one, place in self._places(self.width())[0]:
             one.setGeometry(place)
         self.updateGeometry()
+
+    def paintEvent(self, event):
+        """Not with autoFillBackground, which also fills the corners outside the rounded line."""
+        shape(QPainter(self), self.rect(), ROUND, line(self.palette()), self.palette().brush(QPalette.Base))
 
     def hasHeightForWidth(self):
         return True
