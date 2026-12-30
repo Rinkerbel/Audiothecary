@@ -490,8 +490,9 @@ LISTS = {
             "al unsprezecelea/a unsprezecea, al doisprezecelea/a douăsprezecea, al treisprezecelea/a "
             "treisprezecea, al paisprezecelea/a paisprezecea, al cincisprezecelea/a cincisprezecea, al "
             "șaisprezecelea/a șaisprezecea, al șaptesprezecelea/a șaptesprezecea, al optsprezecelea/a "
-            "optsprezecea, al nouăsprezecelea/a nouăsprezecea, al douăzecilea/a douăzecea, al treizecilea, al "
-            "patruzecilea, al cincizecilea, al șaizecilea, al șaptezecilea, al optzecilea, al nouăzecilea",
+            "optsprezecea, al nouăsprezecelea/a nouăsprezecea, al douăzecilea/a douăzecea, al "
+            "treizecilea/a treizecea, al patruzecilea/a patruzecea, al cincizecilea/a cincizecea, al șaizecilea/a "
+            "șaizecea, al șaptezecilea/a șaptezecea, al optzecilea/a optzecea, al nouăzecilea/a nouăzecea",
     },
     "el": {
         "name": "Greek", "order": "both",
