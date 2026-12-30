@@ -689,6 +689,14 @@ def wheel(view, steps, keys=Qt.NoModifier):
                                              Qt.NoButton, keys, Qt.NoScrollPhase, False))
 
 
+def test_ten_minutes_fit_in_the_close_up(window):  # noqa: F811
+    view = CloseUp()
+    view.resize(600, view.height())
+    view.duration = 3600
+    wheel(view, -40, Qt.ControlModifier)
+    assert view.span == 600
+
+
 def test_looking_around_in_the_close_up(editor, played):  # noqa: F811
     view = editor.close_up
     editor.table.selectRow(3)

@@ -21,7 +21,7 @@ GRIP = 4                    # pixels that the mouse moves before a flag comes al
 PATIENCE = 4                # seconds after somebody looked around in which that stays, also if the player is in view
 BACK = "Back to the player"
 OLD = "old start"
-WIDEST = 130        # pixels, of the name of a chapter that is gone
+WIDEST_NAME = 130   # pixels, of the name of a chapter that is gone
 QUICK, CALM = 130, 260      # milliseconds of a change that is not a jump
 
 
@@ -478,7 +478,7 @@ class CloseUp(_Line):
 
     def __init__(self):
         super().__init__("Sound around this place")
-        self.setFixedHeight(round(self.TOP + 35))
+        self.setFixedHeight(round(self.TOP + 39))
         self.flags, self.selected, self.over = [], None, None
         self.olds = []          # (row, where it started before) of chapters that moved
         self.gone = []          # (where it started, its name) of chapters that are not there any more
@@ -705,7 +705,7 @@ class CloseUp(_Line):
         metrics, found = QFontMetricsF(gliding(smaller(self.font()))), []
         for start, name in self.gone:
             if self.begin <= start <= self.end:
-                x, text = self.x(start), metrics.elidedText(f"gone: {' '.join(name.split())}" if name else "gone", Qt.ElideRight, WIDEST)
+                x, text = self.x(start), metrics.elidedText(" ".join(name.split()) or "No title", Qt.ElideRight, WIDEST_NAME)
                 wide = metrics.horizontalAdvance(text) + 10
                 found.append((start, x, QRectF(x - wide if x + wide > self.width() else x, self.TOP + 19, wide,
                                                self.height() - self.TOP - 20), text))
@@ -904,7 +904,8 @@ class CloseUp(_Line):
         for x, place, text in marks:
             painter.setPen(QPen(color, 1.5, Qt.DashLine))
             painter.drawLine(QPointF(x, y), QPointF(x, place.top()))
-            painter.setPen(QPen(color, 1))
+            # Dashed like its line, because no chapter starts there now.
+            painter.setPen(QPen(color, 1, Qt.DashLine))
             painter.setBrush(self.palette().color(QPalette.Window))
             painter.drawRoundedRect(place.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
             metrics = QFontMetricsF(painter.font())

@@ -407,6 +407,17 @@ def test_what_arrives_late_about_an_earlier_book(window):  # noqa: F811
     shown.end()
 
 
+def test_pieces_that_overlap_are_one_stretch(window):  # noqa: F811
+    bar = ScanBar()
+    bar.resize(620, bar.height())
+    bar.begin(6000)             # ten seconds for every pixel
+    for mark, length in ((3024, 28), (3000, 28), (3048, 28), (1000, 8)):
+        bar.heard(mark, length)
+    (alone, after), (left, right) = bar.stretches()
+    assert after - alone == pytest.approx(1.2, abs=0.2) and left == bar.x(3000) - 0.5 and right == bar.x(3076)
+    bar.end()
+
+
 def test_the_bar_goes_to_where_it_listens(window):  # noqa: F811
     bar = ScanBar()
     bar.resize(620, bar.height())

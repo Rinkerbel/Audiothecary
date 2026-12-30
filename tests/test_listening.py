@@ -1337,7 +1337,7 @@ def test_a_chapter_that_is_gone_in_the_close_up(compared):
     editor.go_to(600, show_start=True)
     wait(lambda: not view.glide.moving)
     [(start, _, place, text)] = view.gone_marks()
-    assert start == 600 and text == "gone: Five" and editor.missed is None
+    assert start == 600 and text == "Five" and editor.missed is None
     QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, place.center().toPoint())
     assert editor.missed == 600 and editor.review.right_button.text() == "Leave it out"
     editor.review.right_button.click()

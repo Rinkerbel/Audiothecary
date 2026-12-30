@@ -160,6 +160,19 @@ class ScanBar(QWidget):
         self._paint_head(painter, palette, color)
         self._paint_times(painter, palette)
 
+    def stretches(self):
+        """[(left, right)] of what was heard, in pixels. Pieces that overlap or almost touch are one, because the edges of
+        each would look like stripes."""
+        found = []
+        for mark, length in sorted(self.places.items()):
+            left = self.x(mark) - 0.5
+            right = max(left + 1.2, self.x(mark + length))
+            if found and left - found[-1][1] < 1:
+                found[-1] = found[-1][0], max(right, found[-1][1])
+            else:
+                found.append((left, right))
+        return found
+
     def _paint_line(self, painter, palette, color, high):
         line = QRectF(self.EDGE, self.LINE - high, self.width() - 2 * self.EDGE, 2 * high)
         shape = QPainterPath()
@@ -171,14 +184,15 @@ class ScanBar(QWidget):
         painter.setClipPath(shape)
         for one, two in self.sure if self.swept is None else [(0, self.swept * self.duration)]:
             painter.fillRect(QRectF(self.x(one), line.top(), self.x(two) - self.x(one), line.height()), light)
-        painter.restore()
-        for mark in self.planned:
-            painter.fillRect(QRectF(self.x(mark) - 0.5, self.LINE - 2, 1, 4), faint(palette, 0.55))
-        # Not a half transparent one, which would get darker where two pieces overlap.
+        # Within the line, so that the chapters stay in front, also where a long stretch was heard.
         grey = mix(palette.color(QPalette.Text), palette.color(QPalette.Window), 0.42)
-        scale = line.width() / self.duration
-        for mark, length in self.places.items():
-            painter.fillRect(QRectF(self.x(mark) - 0.5, self.LINE - 7, max(1.2, length * scale), 14), grey)
+        stretches = self.stretches()
+        for left, right in stretches:
+            painter.fillRect(QRectF(left, line.top(), right - left, line.height()), grey)
+        painter.restore()
+        for x in map(self.x, self.planned):
+            if not any(left - 1 < x < right + 1 for left, right in stretches):
+                painter.fillRect(QRectF(x - 0.5, self.LINE - 2, 1, 4), faint(palette, 0.55))
 
     def _paint_chapters(self, painter, palette, color):
         starts = [self.x(start) for start, _ in self.chapters]
