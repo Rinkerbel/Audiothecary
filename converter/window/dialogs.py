@@ -1375,7 +1375,7 @@ class CoverDialog(QDialog):
 
     def __init__(self, original, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Cover")
+        self.setWindowTitle("Convert or shrink cover")
         self.data = original
         self.preview = Picture()
         self.preview.setMinimumSize(280, 280)

@@ -374,7 +374,7 @@ class SourcesDialog(QDialog):
         menu = QMenu(self)
         opened = menu.addAction("Open in browser", lambda: QDesktopServices.openUrl(QUrl(page)))
         opened.setEnabled(page.startswith("https://"))
-        menu.addAction("Copy address", lambda: QGuiApplication.clipboard().setText(address))
+        menu.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(address))
         return menu
 
     def show_checking(self):

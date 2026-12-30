@@ -161,11 +161,12 @@ def test_stopping_and_the_real_sound(window, four, monkeypatch):  # noqa: F811
 # ---------------------------------------------------------------- the button
 
 def test_the_button_for_many_books(window, four, monkeypatch):  # noqa: F811
-    assert window.many.text() == "Change 4 books"
+    assert window.many.text() == "Change 4 books" and window.prepare_button.text() == "Prepare 4 books…"
     window.table.select_rows(four[:2])
     assert window.many.text() == "Change 2 books" and window.many_rows() == four[:2]
     window.table.select_rows(four[:1])
     assert window.many.text() == "Change all books" and len(window.many_rows()) == 4
+    assert window.prepare_button.text() == "Prepare all books…"
     window._fill_many_menu()
     actions = {action.text(): action for action in window.many.menu().actions()}
     opened = []

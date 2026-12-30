@@ -993,7 +993,7 @@ class BookTable(CellEditing, QTableView):
             action.setEnabled(column.key != "title")
             action.toggled.connect(lambda on, i=index: self._show_column(i, on))
         menu.addSeparator()
-        menu.addAction("Reset columns", self.reset_columns)
+        menu.addAction("Restore default columns", self.reset_columns)
         menu.addAction("Customize columns…", self.customize.emit)
         return menu
 
