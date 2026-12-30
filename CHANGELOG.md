@@ -2,25 +2,43 @@
 
 ## 1.10
 
+### ✨ New features
+
+- **Words…** in **Find chapters by listening** is shorter and easier to change. Ten of its lines did the same, so they are one
+  now, **Other titles**, and those for the credits and **Read by** are gone, because the app knows such sentences itself. Every
+  word is a tag: type one and press Enter to add it, or remove it with its cross. Words that you added before are still there.
+- Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
+  were tested with many books, so better ones for your language are welcome.
+- The list in **Words…** has its labels and explanations in the language that you choose there.
+
 ### 🔧 Smaller changes
 
+- A usual title or word for a chapter is also found if one letter of it was not heard right, such as Interlud or Chaptar 3.
+- Every title can have a number, such as Intermission 2. That only worked for a few of them.
 - In the chapter editor, a chapter that was not found has a dashed label with only its title, without "gone:" in front of it.
+  ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
 
 ### 🐛 Fixes
 
 - While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter
   stripes in it.
+  ([`99afd16`](https://github.com/Rinkerbel/Audiothecary/commit/99afd16))
 - With Ctrl and the mouse wheel, the sound in the chapter editor can show ten minutes again, instead of about two.
+  ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
 - If finding chapters goes on with a long search for missing ones, the time left shows it right away. It stayed at a few seconds
   for a while.
-- Finding chapters by listening keeps a chapter that only has a name, such as Final Act, if your book has it at that place and the
+  ([`90a75e6`](https://github.com/Rinkerbel/Audiothecary/commit/90a75e6))
+- Finding chapters by listening keeps a chapter that only has a name, such as Sunset Road, if your book has it at that place and the
   reader says it there. It was removed as not found. If your book does not have it yet, it is found after the last chapter with a
   number, with a warning to look at it.
 - In a book that begins at a later number, such as chapter 4 in a second volume, the ones before it are not missing anymore if there
   is clearly no room for them. That takes at least five chapters to say, so with fewer it still looks for them.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
 - It no longer searches all of a long last part for more chapters if an ending such as an epilogue follows it and the pauses also
   say that there are none.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
 - While it listens, a chapter without a number, such as an intermission, is no longer in the list twice with a few seconds in between.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
 
 ## 1.9.1
 

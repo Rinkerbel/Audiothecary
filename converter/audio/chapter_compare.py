@@ -13,9 +13,8 @@ from converter.audio.listening import OPENING_NAME, has_no_title, never_said, us
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
 SAME = 0.5          # seconds that nobody would hear
 CLOSE = 1           # seconds. Two chapters are never that near to each other
-ALIKE = 0.86        # how much two titles must be alike to be one that was misheard. Daniel and Danielle are less
-SAME_KIND = 0.7     # the same for two words for one thing, such as Epilogue and Epilog
-SHORTEST = 5        # letters. In a shorter word, one other letter often makes another word
+SAME_TITLE = 0.8    # how much two usual titles must be alike to be the same one, such as Epilogue and Epilog. Prefazione and
+                    # Postfazione, the one before and the one after the book, are less
 
 
 @dataclass(frozen=True)
@@ -41,10 +40,10 @@ class Pair:
 # ---- names that say the same
 
 @lru_cache(1)
-def _kinds(version):
-    """{word: what it stands for} of the words for a prologue and an epilogue in all languages. Speech recognition mixes those up."""
-    return {chapter_words.folded(word): kind for kind in ("prologue", "epilogue")
-            for language in chapter_words.languages().values() for word in language.has(kind)}
+def _titles(version):
+    """The usual titles of one word in all languages. Speech recognition writes some of them as in another language."""
+    return {chapter_words.folded(word) for language in chapter_words.languages().values()
+            for word in language.has("other") if " " not in word}
 
 
 @lru_cache(4096)
@@ -69,7 +68,8 @@ def _parts(name, version):
     for one in said:
         if one.start >= at:
             add(name[at:one.start])
-            found += ["chapter" if one in words.chapters.all(name) else "part", one.number]
+            word = chapter_words.folded(one.name)       # Interlude 2 is another one than Part 2
+            found += ["chapter" if one in words.chapters.all(name) else word if word in _titles(version) else "part", one.number]
             at = one.end
     add(name[at:])
     return tuple(found)
@@ -100,15 +100,14 @@ def same_words(one, two):
         return True
     if len(one) != len(two):
         return False
-    kinds = _kinds(chapter_words.version)
+    titles = _titles(chapter_words.version)
     for mine, other in zip(one, two):
         if mine == other:
             continue
         if not isinstance(mine, str) or not isinstance(other, str) or re.search(r"\d", mine + other):
             return False
-        kind = kinds.get(mine)
-        if not (kind and kind == kinds.get(other) and _alike(mine, other, SAME_KIND)
-                or min(len(mine), len(other)) >= SHORTEST and mine[0] == other[0] and _alike(mine, other, ALIKE)):
+        if not (chapter_words.nearly(mine, other)
+                or mine in titles and other in titles and mine[0] == other[0] and _alike(mine, other, SAME_TITLE)):
             return False
     return True
 

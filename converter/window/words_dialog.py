@@ -7,17 +7,20 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import chapter_words, listening
-from converter.audio.chapter_words import COUNTED, KINDS, LISTS
+from converter.audio.chapter_words import COUNTED, KINDS, LISTS, ORDERS
 from converter.books import settings
-from converter.window.look import give_icon
+from converter.window.look import give_icon, icon_label
 from converter.window.widgets import MessageBox, OkCancel, WholeRows, line_up, wrap
+from converter.window.word_tags import TagBox
+from converter.window.word_texts import texts
 
-ORDERS = {"both": "Before or after the word", "word first": "After the word, as in “Chapter three”",
-          "number first": "Before the word, as in “Third chapter”", "around": "Inside the word, where N is"}
-TIPS = {"part": "Of a book in parts. They have numbers too, but do not count along with the chapters.",
-        "read_by": "What the reader says around the book. Such a text is no title of a chapter.",
-        "the_end": "What is said after the last chapter.",
-        "other": "Other titles of chapters without a number, such as Dedication."}
+TIPS = {"chapter": "These have a number that counts up, so the app knows if one is missing.",
+        "part": "Of a book in parts. They only count with a number, such as Part 2, but not along with the chapters.",
+        "other": "Titles of chapters without a number. If the reader says one, as in Interlude 2, that is fine too.",
+        "the_end": "What is said after the last chapter. Behind it, the app does not look for more of them."}
+ISSUES = "https://github.com/Rinkerbel/Audiothecary/issues"
+MISTAKES = ("Interlude is also found if Interlud was heard, so you do not have to add every spelling. Only words of fewer than five "
+            "letters must be right, because one other letter often makes another word of them.")
 
 
 class Line(QWidget):
@@ -25,22 +28,22 @@ class Line(QWidget):
 
     changed = Signal()
 
-    def __init__(self, usual, name):
+    def __init__(self, usual, name, add):
+        """add is what the place to type in says."""
         super().__init__()
-        self.usual, self.edit, self.back = usual, QLineEdit(), QToolButton(autoRaise=True)
-        self.edit.setAccessibleName(name)
+        self.usual, self.edit, self.back = usual, TagBox(usual, name, add), QToolButton(autoRaise=True)
         give_icon(self.back, "undo")
-        self.back.setAccessibleName(f"Back to the original: {name}")
-        self.back.setToolTip(wrap(f"Back to the original: {usual or 'nothing'}"))
+        self.back.setAccessibleName(f"Restore the default: {name}")
+        self.back.setToolTip(wrap(f"Restore the default: {usual or 'nothing'}"))
         keep = self.back.sizePolicy()
         keep.setRetainSizeWhenHidden(True)
         self.back.setSizePolicy(keep)
         self.back.clicked.connect(lambda: self.edit.setText(self.usual))
-        self.edit.textChanged.connect(self._look)
+        self.edit.changed.connect(self._look)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.edit, 1)
-        layout.addWidget(self.back)
+        layout.addWidget(self.back, 0, Qt.AlignTop)
 
     def _look(self):
         self.back.setVisible(self.edit.text().strip() != self.usual)
@@ -69,7 +72,12 @@ class WordsDialog(QDialog):
         top = QHBoxLayout()
         for part, stretch in ((self.language, 1), (self.add, 0), (self.reset, 0)):
             top.addWidget(part, stretch)
-        about = QLabel("Put commas between words. Capitals and accents do not matter.", wordWrap=True)
+        about, self.why = QHBoxLayout(), icon_label("question", "About spelling")
+        self.hint = QLabel()
+        about.addWidget(self.hint)
+        about.addWidget(self.why)
+        about.addStretch()
+        self.untested = QLabel(wordWrap=True, openExternalLinks=True)
         self.form = QFormLayout(fieldGrowthPolicy=QFormLayout.AllNonFixedFieldsGrow)
         self.lines = {}
         inside = QWidget()
@@ -79,7 +87,6 @@ class WordsDialog(QDialog):
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setWidget(inside)
         self.numbers = QTableWidget(len(COUNTED), 2)
-        self.numbers.setHorizontalHeaderLabels(["As in “three”", "As in “third”"])
         self.numbers.setVerticalHeaderLabels(list(map(str, COUNTED)))
         self.numbers.verticalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.numbers.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -89,7 +96,8 @@ class WordsDialog(QDialog):
         line_up(self.numbers)
         self.numbers.itemChanged.connect(self.refresh)
         right = QVBoxLayout()
-        right.addWidget(QLabel("<b>Numbers</b>"))
+        self.above_numbers = QLabel()
+        right.addWidget(self.above_numbers)
         right.addWidget(self.numbers, 1)
         halves = QHBoxLayout()
         halves.setSpacing(14)
@@ -107,11 +115,12 @@ class WordsDialog(QDialog):
         trying.setColumnStretch(1, 1)
         layout = QVBoxLayout(self)
         layout.addLayout(top)
-        layout.addWidget(about)
+        layout.addLayout(about)
+        layout.addWidget(self.untested)
         layout.addLayout(halves, 1)
         layout.addLayout(trying)
         layout.addWidget(OkCancel(self))
-        self.resize(900, 700)
+        self.resize(1000, 760)
         settings.keep_size(self, "chapter_words")
         self._fill_languages(code if code in self.lists else "en")
         self.language.currentIndexChanged.connect(lambda _: self.show_language(self.language.currentData()))
@@ -136,35 +145,48 @@ class WordsDialog(QDialog):
     def show_language(self, code):
         self._keep()
         self.code, lists, usual = None, self.lists[code], LISTS.get(code, {})
+        said, english = texts(code), texts("en")
+        self.hint.setText(said["hint"])
+        self.why.setToolTip(wrap("\n\n".join([said["mistakes"], *([] if said == english else [english["mistakes"]]), MISTAKES])))
+        self.untested.setText(said["untested"].replace("<a>", f'<a href="{ISSUES}">'))
+        self.untested.setVisible(code in LISTS and code != "en")
+        self.above_numbers.setText(f"<b>{said['numbers']}</b>")
+        # In English too, for who only knows this language a little.
+        for label, name in ((self.hint, "hint"), (self.untested, "untested"), (self.above_numbers, "numbers")):
+            label.setToolTip(wrap("" if said == english else english[name].replace("<a>", "").replace("</a>", "")))
         while self.form.rowCount():
             self.form.removeRow(0)
         self.order = QComboBox()
-        for key, name in ORDERS.items():
-            self.order.addItem(name, key)
+        for key in ORDERS:
+            self.order.addItem(said[key], key)
         self.order.setCurrentIndex(self.order.findData(lists["order"]))
         self.order.currentIndexChanged.connect(self.refresh)
         self.order.setToolTip(wrap("In some languages the number is in the middle of the word, as in the Japanese 第3章. Then write "
                                    "an N in the word where the number goes: 第N章."))
-        for kind, name in KINDS.items():
-            line = self.lines[kind] = Line(usual.get("words", {}).get(kind, ""), name)
+        for kind in TIPS:
+            name = said[kind]
+            line = self.lines[kind] = Line(usual.get("words", {}).get(kind, ""), name, said["add"])
             line.set(lists["words"].get(kind, ""))
             line.changed.connect(self.refresh)
             self.form.addRow(f"{name}:", line)
             for part in (self.form.labelForField(line), line.edit):
-                part.setToolTip(wrap(TIPS.get(kind, "")))
+                part.setToolTip(wrap(TIPS[kind] if said == english else f"{KINDS[kind]}: {TIPS[kind]}"))
             if kind == "part":
                 # As wide as the other fields, which have a button beside them.
                 room, back = QWidget(), line.back.sizeHint().width()
                 beside = QHBoxLayout(room)
                 beside.setContentsMargins(0, 0, back + max(0, line.layout().spacing()), 0)
                 beside.addWidget(self.order)
-                self.form.addRow("Number:", room)
+                self.form.addRow(f"{said['number']}:", room)
         self.numbers.blockSignals(True)
         for column, key in enumerate(("numbers", "ordinals")):
             parts = [part.strip() for part in lists[key].split(",")]
             for row in range(len(COUNTED)):
                 self.numbers.setItem(row, column, QTableWidgetItem(parts[row] if row < len(parts) else ""))
         self.numbers.blockSignals(False)
+        self.numbers.setHorizontalHeaderLabels([
+            f"“{three.split('/')[0]}”" if (three := self.numbers.item(2, column).text()) else usual_one
+            for column, usual_one in enumerate(("“three”", "“third”"))])
         words = chapter_words.split(lists["words"].get("chapter", "")) or [""]
         example = words[0].replace("N", "3") if chapter_words.around(words[0]) else f"{words[0]} 3"
         self.sentence.setPlaceholderText(f"What the reader says, such as: {example}.")
@@ -181,7 +203,7 @@ class WordsDialog(QDialog):
                               for row in range(len(COUNTED)))).rstrip(", ")
         self.lists[self.code] = {
             "name": self.lists[self.code]["name"], "order": self.order.currentData(), "numbers": column(0), "ordinals": column(1),
-            "words": {kind: line.text() for kind, line in self.lines.items()}}
+            "words": {**self.lists[self.code]["words"], **{kind: line.text() for kind, line in self.lines.items()}}}
 
     def _changed(self, code):
         """Whether this language is not as it came with the app."""
@@ -194,7 +216,9 @@ class WordsDialog(QDialog):
             return
         self._keep()
         own = self.code not in LISTS
-        self.reset.setText("Remove this language" if own else "Back to the original")
+        self.reset.setText("Remove this language" if own else "Restore defaults")
+        self.reset.setToolTip("" if own else wrap("All words and numbers of this language as they came with the app. Nothing is "
+                                                  "saved before you press OK."))
         self.reset.setEnabled(self._changed(self.code))
         self.try_it()
 

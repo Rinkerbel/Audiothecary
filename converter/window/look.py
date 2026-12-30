@@ -167,6 +167,13 @@ def _paint(painter, name, color):
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 11, 12, 16.5)
             painter.drawPoint(QPointF(12, 7.6))
+        case "question":
+            _circle(painter, 12, 12, 9)
+            path = QPainterPath(QPointF(9.2, 9.6))
+            path.cubicTo(9.2, 5.9, 14.8, 5.9, 14.8, 9.4)
+            path.cubicTo(14.8, 11.6, 12, 11.6, 12, 13.8)
+            painter.drawPath(path)
+            painter.drawPoint(QPointF(12, 16.8))
         case "new chapter":
             _line(painter, 5, 21, 5, 4, 15.5, 4, 13, 8, 15.5, 12, 5, 12)
             _line(painter, 18, 14, 18, 21)

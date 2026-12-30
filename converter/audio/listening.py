@@ -333,14 +333,21 @@ class Words:
         own = chapter_words.split(",".join(own))
         codes = chapter_words.in_order(language, there)
         self.chapters, self.parts = Counted("chapter", codes, own, there), Counted("part", codes, (), there)
-        kinds = [kind for kind in chapter_words.KINDS if kind not in ("chapter", "part", "read_by", "closing", "the_end")]
         after = rf"(?=\s*(?:[{END}{SILENT}]|$))"
-        self.alone = re.compile(f"({chapter_words.any_of([*own, *chapter_words.alone(kinds, language, there)])}){after}", re.IGNORECASE)
+        titles = [*own, *chapter_words.alone(("other", "opening"), language, there)]
+        self.alone = re.compile(f"({chapter_words.any_of(titles)}){after}", re.IGNORECASE)
         self.numbers = chapter_words.numbers_alone(language, there)
         self.ending = re.compile(chapter_words.any_of(chapter_words.alone(("closing", "the_end"), language, there)) + after, re.IGNORECASE)
         self.credits = re.compile(chapter_words.any_of(chapter_words.alone(("read_by",), language, there)), re.IGNORECASE)
         # The word with at most two others, as in "Chapter fawn." With more, it is a sentence.
         self.word_alone = re.compile(rf"({self.chapters.word.pattern})(?:\s+(?!\d)([\w'’-]+(?:\s+[\w'’-]+)?))?(?=\s*[{END}{SILENT}])", re.IGNORECASE)
+        # For what is not written right, only the language of the book and English. In 24 of them, too many words are like another.
+        self.near = {}      # {first letter: [(the folded words of one, how it is written)]}
+        kinds = [kind for kind in chapter_words.KINDS if kind != "read_by"]
+        for word in [*own, *(word for code in codes[:2] if code in (language, "en")
+                             for word in (there or chapter_words.languages())[code].has(*kinds))]:
+            if (parts := chapter_words.folded(word).split()) and not chapter_words.around(word):
+                self.near.setdefault(parts[0][0], []).append((parts, word))
         self.sounds = re.compile(rf"(?i:({self.chapters.word.pattern})\s+({'|'.join(SOUNDS_LIKE)}))(?=\s*[{END}{SILENT}]|\s+[A-Z]|\s*$)")
 
     def is_part(self, name):
@@ -349,7 +356,24 @@ class Words:
     def is_ending(self, text):
         """Whether this is what comes after the last chapter, such as "This concludes" or "You have been listening to"."""
         text = _clean(text)
-        return bool(_ENDING.match(text) or self.ending.match(text))
+        return bool(_ENDING.match(text) or self.ending.match(text) or self.ending.match(self._righted(text)))
+
+    def _righted(self, text):
+        """This text with the usual word at its start, if that has a small mistake in it, such as "Interlud." or "Chaptar 3." Otherwise
+        an empty text. It must be all that is said there, because more words are likely to be a sentence."""
+        said = list(re.finditer(rf"[^\s{END}{SILENT}]+", re.match(rf"[^{END}{SILENT}]{{0,60}}", text)[0]))
+        if not said:
+            return ""
+        heard = [chapter_words.folded(word[0]) for word in said]
+        for parts, word in self.near.get(heard[0][:1], ()):
+            if (len(parts) <= len(heard) and heard[:len(parts)] != parts
+                    and all(one == two or chapter_words.misspelt(one, two) for one, two in zip(parts, heard))):
+                right = word + text[said[len(parts) - 1].end():]
+                number = self.chapters.at_start(right) or self.parts.at_start(right)
+                # A comma is not enough: "Afterward, it was quiet" is no afterword.
+                if re.match(rf"\s*(?:[.:!。：！।{SILENT}]|$)", right[number.end if number else len(word):]):
+                    return right
+        return ""
 
     def has_credits(self, text):
         return bool(_CREDITS.search(text) or self.credits.search(text))
@@ -382,6 +406,11 @@ class Words:
     def heading(self, text, number=0):
         """The Heading that this text begins with, or None. With number, this is the one that it must be, whatever was heard."""
         text = self.introductions.before(_clean(text))
+        if not (found := self._heading(text, number)) and (right := self._righted(text)):
+            found = self._heading(right, number)
+        return found
+
+    def _heading(self, text, number):
         start = text[:90]
         chapter, part = self.chapters.search(text[:200]), self.parts.at_start(start)
         led = ""
@@ -1127,7 +1156,7 @@ class _Search:
         return found
 
     def own_name(self, mark, text):
-        """The Heading of a chapter that the book has here, if the reader says its name and that is no usual one, such as Final Act.
+        """The Heading of a chapter that the book has here, if the reader says its name and that is no usual one, such as Sunset Road.
         Only the place makes it sure, because the same words can be a sentence anywhere else."""
         said = None
         for start, name, words in self.own:

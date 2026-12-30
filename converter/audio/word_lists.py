@@ -1,7 +1,8 @@
 """How chapters are announced in every language, and its numbers. No window code in here.
 
-The words in Arabic, Hindi, Hungarian and Korean were never compared with real audiobooks. chapter_words.py makes the lists
-usable, also with the changes of the user.
+Only the English words were tried with many real audiobooks. Those in Arabic, Hindi, Hungarian and Korean were never compared
+with one. Better words from who speaks a language are welcome. chapter_words.py makes the lists usable, also with the changes
+of the user.
 
 Every language has its name, whether the number stands before or after the word, the words for every kind with commas between
 them, and its numbers from 1 to 20 and then 30, 40 and so on, as "three" and as "third". A / stands between two ways
@@ -13,24 +14,17 @@ LISTS = {
         "name": "English", "order": "both",
         "words": {
             "chapter": "Chapter",
-            "part": "Part, Book, Section, Story, Side story, Bonus story, Interlude",
-            "prologue": "Prologue",
-            "epilogue": "Epilogue",
-            "interlude": "Interlude, Intermission",
-            "foreword": "Foreword, Preface",
-            "introduction": "Introduction",
-            "afterword": "Afterword, Postscript",
-            "thanks": "Acknowledgements, Acknowledgments",
-            "note": "Author's note, A note from the author, Translator's note, A note from the translator, A note on "
-                "the translation, About the author",
-            "appendix": "Appendix, Glossary",
+            "part": "Part, Book, Section, Story",
+            "other": "Prologue, Prolog, Epilogue, Epilog, Interlude, Intermission, Foreword, Preface, Introduction, "
+                "Afterword, Postscript, Acknowledgements, Acknowledgments, Author's note, A note from the author,"
+                " Translator's note, A note from the translator, A note on the translation, About the author, "
+                "Appendix, Glossary, Dedication, Epigraph, Extra chapter, Bonus chapter, Final chapter, Final "
+                "act, Final story, Side story, Bonus story, Auxiliary, Auxiliary chapter, Auxiliary story, "
+                "Dramatis personae, Cast of characters",
             "opening": "Opening credits",
             "closing": "End credits, Closing credits",
-            "read_by": "read by, narrated by, performed by",
             "the_end": "The end",
-            "other": "Dedication, Epigraph, Extra chapter, Bonus chapter, Final chapter, Final story, Side story, "
-                "Bonus story, Auxiliary, Auxiliary chapter, Auxiliary story, Dramatis personae, Cast of "
-                "characters",
+            "read_by": "read by, narrated by, performed by",
         },
         "numbers": "one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, "
             "fifteen, sixteen, seventeen, eighteen, nineteen, twenty, thirty, forty, fifty, sixty, seventy, "
@@ -44,19 +38,15 @@ LISTS = {
         "words": {
             "chapter": "Kapitel",
             "part": "Teil, Buch",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Zwischenspiel, Intermezzo",
-            "foreword": "Vorwort, Geleitwort",
-            "introduction": "Einleitung, Einführung",
-            "afterword": "Nachwort",
-            "thanks": "Danksagung",
-            "note": "Anmerkung des Autors, Anmerkung der Autorin, Über den Autor",
-            "appendix": "Anhang",
+            "other": "Prolog, Epilog, Zwischenspiel, Intermezzo, Vorwort, Geleitwort, Einleitung, Einführung, "
+                "Nachwort, Danksagung, Anmerkung des Autors, Anmerkung der Autorin, Über den Autor, Anhang, "
+                "Widmung, Glossar, Zwischenkapitel, Bonuskapitel, Zusatzkapitel, Letztes Kapitel, Letzter Akt, "
+                "Letzte Geschichte, Nebengeschichte, Bonusgeschichte, Über die Autorin, Anmerkung des "
+                "Übersetzers, Anmerkung der Übersetzerin, Personenverzeichnis",
             "opening": "Vorspann",
             "closing": "Abspann",
-            "read_by": "gelesen von, aufgenommen von",
             "the_end": "Ende",
+            "read_by": "gelesen von, aufgenommen von",
         },
         "numbers": "eins, zwei, drei, vier, fünf, sechs, sieben, acht, neun, zehn, elf, zwölf, dreizehn, vierzehn, "
             "fünfzehn, sechzehn, siebzehn, achtzehn, neunzehn, zwanzig, dreißig, vierzig, fünfzig, sechzig, "
@@ -70,19 +60,15 @@ LISTS = {
         "words": {
             "chapter": "Capítulo",
             "part": "Parte, Libro",
-            "prologue": "Prólogo",
-            "epilogue": "Epílogo",
-            "interlude": "Interludio",
-            "foreword": "Prefacio",
-            "introduction": "Introducción",
-            "afterword": "Posfacio, Nota final",
-            "thanks": "Agradecimientos",
-            "note": "Nota del autor, Nota de la autora",
-            "appendix": "Apéndice",
+            "other": "Prólogo, Epílogo, Interludio, Prefacio, Introducción, Posfacio, Nota final, Agradecimientos, "
+                "Nota del autor, Nota de la autora, Apéndice, Intermedio, Dedicatoria, Epígrafe, Glosario, "
+                "Capítulo extra, Capítulo adicional, Capítulo final, Último capítulo, Acto final, Historia final,"
+                " Historia paralela, Historia extra, Nota del traductor, Nota de la traductora, Sobre el autor, "
+                "Sobre la autora, Lista de personajes",
             "opening": "Créditos iniciales",
             "closing": "Créditos finales",
-            "read_by": "narrado por, leído por, grabado por",
             "the_end": "Fin",
+            "read_by": "narrado por, leído por, grabado por",
         },
         "numbers": "uno, dos, tres, cuatro, cinco, seis, siete, ocho, nueve, diez, once, doce, trece, catorce, quince, "
             "dieciséis, diecisiete, dieciocho, diecinueve, veinte, treinta, cuarenta, cincuenta, sesenta, "
@@ -100,19 +86,15 @@ LISTS = {
         "words": {
             "chapter": "Chapitre",
             "part": "Partie, Livre, Tome",
-            "prologue": "Prologue",
-            "epilogue": "Épilogue",
-            "interlude": "Interlude, Intermède",
-            "foreword": "Préface, Avant-propos",
-            "introduction": "Introduction",
-            "afterword": "Postface",
-            "thanks": "Remerciements",
-            "note": "Note de l'auteur, Note de l'autrice",
-            "appendix": "Annexe, Appendice",
+            "other": "Prologue, Épilogue, Interlude, Intermède, Préface, Avant-propos, Introduction, Postface, "
+                "Remerciements, Note de l'auteur, Note de l'autrice, Annexe, Appendice, Entracte, Dédicace, "
+                "Épigraphe, Glossaire, Chapitre bonus, Chapitre final, Dernier chapitre, Acte final, Dernier "
+                "acte, Histoire parallèle, Histoire bonus, Note du traducteur, Note de la traductrice, À propos "
+                "de l'auteur, À propos de l'autrice, Liste des personnages",
             "opening": "Générique de début",
             "closing": "Générique de fin",
-            "read_by": "lu par, enregistré par",
             "the_end": "Fin",
+            "read_by": "lu par, enregistré par",
         },
         "numbers": "un, deux, trois, quatre, cinq, six, sept, huit, neuf, dix, onze, douze, treize, quatorze, quinze, "
             "seize, dix-sept, dix-huit, dix-neuf, vingt, trente, quarante, cinquante, soixante, soixante-dix, "
@@ -127,19 +109,15 @@ LISTS = {
         "words": {
             "chapter": "Capitolo",
             "part": "Parte, Libro",
-            "prologue": "Prologo",
-            "epilogue": "Epilogo",
-            "interlude": "Interludio, Intermezzo",
-            "foreword": "Prefazione, Premessa, Avvertenza",
-            "introduction": "Introduzione",
-            "afterword": "Postfazione",
-            "thanks": "Ringraziamenti",
-            "note": "Nota dell'autore, Nota dell'autrice",
-            "appendix": "Appendice",
+            "other": "Prologo, Epilogo, Interludio, Intermezzo, Prefazione, Premessa, Avvertenza, Introduzione, "
+                "Postfazione, Ringraziamenti, Nota dell'autore, Nota dell'autrice, Appendice, Dedica, Epigrafe, "
+                "Glossario, Capitolo extra, Capitolo bonus, Capitolo finale, Ultimo capitolo, Atto finale, Ultimo"
+                " atto, Storia finale, Storia parallela, Storia extra, Nota del traduttore, Nota della "
+                "traduttrice, Sull'autore, Sull'autrice, Elenco dei personaggi",
             "opening": "Titoli di testa",
             "closing": "Titoli di coda",
-            "read_by": "letto da, registrato da",
             "the_end": "Fine",
+            "read_by": "letto da, registrato da",
         },
         "numbers": "uno, due, tre, quattro, cinque, sei, sette, otto, nove, dieci, undici, dodici, tredici, quattordici, "
             "quindici, sedici, diciassette, diciotto, diciannove, venti, trenta, quaranta, cinquanta, sessanta, "
@@ -158,18 +136,14 @@ LISTS = {
         "words": {
             "chapter": "Hoofdstuk",
             "part": "Deel, Boek",
-            "prologue": "Proloog",
-            "epilogue": "Epiloog",
-            "interlude": "Intermezzo, Tussenspel",
-            "foreword": "Voorwoord",
-            "introduction": "Inleiding",
-            "afterword": "Nawoord",
-            "thanks": "Dankwoord",
-            "note": "Noot van de auteur, Over de auteur",
-            "appendix": "Bijlage, Appendix",
+            "other": "Proloog, Epiloog, Intermezzo, Tussenspel, Voorwoord, Inleiding, Nawoord, Dankwoord, Noot van de "
+                "auteur, Over de auteur, Bijlage, Appendix, Slotwoord, Opdracht, Woordenlijst, Verklarende "
+                "woordenlijst, Tussenhoofdstuk, Extra hoofdstuk, Bonushoofdstuk, Laatste hoofdstuk, Laatste akte,"
+                " Slotakte, Laatste verhaal, Nevenverhaal, Zijverhaal, Bonusverhaal, Over de schrijver, Noot van "
+                "de vertaler, Lijst van personages",
             "closing": "Aftiteling",
-            "read_by": "voorgelezen door, opname door",
             "the_end": "Einde",
+            "read_by": "voorgelezen door, opname door",
         },
         "numbers": "één/een, twee, drie, vier, vijf, zes, zeven, acht, negen, tien, elf, twaalf, dertien, veertien, "
             "vijftien, zestien, zeventien, achttien, negentien, twintig, dertig, veertig, vijftig, zestig, "
@@ -183,19 +157,15 @@ LISTS = {
         "words": {
             "chapter": "Capítulo",
             "part": "Parte, Livro",
-            "prologue": "Prólogo",
-            "epilogue": "Epílogo",
-            "interlude": "Interlúdio",
-            "foreword": "Prefácio, Advertência",
-            "introduction": "Introdução",
-            "afterword": "Posfácio",
-            "thanks": "Agradecimentos",
-            "note": "Nota do autor, Nota da autora",
-            "appendix": "Apêndice",
+            "other": "Prólogo, Epílogo, Interlúdio, Prefácio, Advertência, Introdução, Posfácio, Agradecimentos, Nota "
+                "do autor, Nota da autora, Apêndice, Dedicatória, Epígrafe, Glossário, Capítulo extra, Capítulo "
+                "bônus, Capítulo final, Último capítulo, Ato final, Último ato, História final, História "
+                "paralela, História extra, Nota do tradutor, Nota da tradutora, Sobre o autor, Sobre a autora, "
+                "Lista de personagens",
             "opening": "Créditos iniciais",
             "closing": "Créditos finais",
-            "read_by": "narrado por, lido por, gravado por",
             "the_end": "Fim",
+            "read_by": "narrado por, lido por, gravado por",
         },
         "numbers": "um, dois, três, quatro, cinco, seis, sete, oito, nove, dez, onze, doze, treze, catorze/quatorze, "
             "quinze, dezasseis/dezesseis, dezassete/dezessete, dezoito, dezanove/dezenove, vinte, trinta, "
@@ -213,17 +183,13 @@ LISTS = {
         "words": {
             "chapter": "Rozdział",
             "part": "Część, Księga, Tom",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Interludium, Intermedium",
-            "foreword": "Przedmowa",
-            "introduction": "Wstęp, Wprowadzenie",
-            "afterword": "Posłowie",
-            "thanks": "Podziękowania",
-            "note": "Od autora, Od autorki, Nota od autora",
-            "appendix": "Dodatek, Aneks",
-            "read_by": "czyta",
+            "other": "Prolog, Epilog, Interludium, Intermedium, Przedmowa, Wstęp, Wprowadzenie, Posłowie, "
+                "Podziękowania, Od autora, Od autorki, Nota od autora, Dodatek, Aneks, Dedykacja, Słowniczek, "
+                "Glosariusz, Rozdział dodatkowy, Rozdział bonusowy, Ostatni rozdział, Ostatni akt, Akt końcowy, "
+                "Historia poboczna, Opowiadanie dodatkowe, Od tłumacza, Od tłumaczki, O autorze, O autorce, Spis "
+                "postaci",
             "the_end": "Koniec",
+            "read_by": "czyta",
         },
         "numbers": "jeden, dwa, trzy, cztery, pięć, sześć, siedem, osiem, dziewięć, dziesięć, jedenaście, dwanaście, "
             "trzynaście, czternaście, piętnaście, szesnaście, siedemnaście, osiemnaście, dziewiętnaście, "
@@ -242,18 +208,13 @@ LISTS = {
         "words": {
             "chapter": "Kapitel, Kapitlet",
             "part": "Del, Bok",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Mellanspel",
-            "foreword": "Förord",
-            "introduction": "Inledning, Introduktion",
-            "afterword": "Efterord",
-            "thanks": "Författarens tack",
-            "note": "Författarens anmärkning",
-            "appendix": "Bilaga, Appendix",
+            "other": "Prolog, Epilog, Mellanspel, Förord, Inledning, Introduktion, Efterord, Författarens tack, "
+                "Författarens anmärkning, Bilaga, Appendix, Dedikation, Ordlista, Extrakapitel, Bonuskapitel, "
+                "Sista kapitlet, Sista akten, Sidoberättelse, Bonusberättelse, Översättarens anmärkning, Om "
+                "författaren, Personförteckning",
             "closing": "Eftertexter",
-            "read_by": "uppläst av, inläst av",
             "the_end": "Slut, Slutet",
+            "read_by": "uppläst av, inläst av",
         },
         "numbers": "ett/en, två, tre, fyra, fem, sex, sju, åtta, nio, tio, elva, tolv, tretton, fjorton, femton, sexton, "
             "sjutton, arton, nitton, tjugo, trettio, fyrtio, femtio, sextio, sjuttio, åttio, nittio",
@@ -266,17 +227,12 @@ LISTS = {
         "words": {
             "chapter": "Kapittel, Kapitlet",
             "part": "Del, Bok",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Mellomspill",
-            "foreword": "Forord",
-            "introduction": "Innledning, Introduksjon",
-            "afterword": "Etterord",
-            "thanks": "Takk",
-            "note": "Forfatterens merknad",
-            "appendix": "Tillegg, Appendiks",
-            "read_by": "lest av, innlest av",
+            "other": "Prolog, Epilog, Mellomspill, Forord, Innledning, Introduksjon, Etterord, Takk, Forfatterens "
+                "merknad, Tillegg, Appendiks, Dedikasjon, Ordliste, Ekstrakapittel, Bonuskapittel, Siste "
+                "kapittel, Siste akt, Sidehistorie, Bonushistorie, Oversetterens merknad, Om forfatteren, "
+                "Personoversikt",
             "the_end": "Slutt",
+            "read_by": "lest av, innlest av",
         },
         "numbers": "en/ett, to, tre, fire, fem, seks, syv/sju, åtte, ni, ti, elleve, tolv, tretten, fjorten, femten, "
             "seksten, sytten, atten, nitten, tjue/tyve, tretti/tredve, førti, femti, seksti, sytti, åtti, nitti",
@@ -289,17 +245,12 @@ LISTS = {
         "words": {
             "chapter": "Kapitel, Kapitlet",
             "part": "Del, Bog",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Mellemspil",
-            "foreword": "Forord",
-            "introduction": "Indledning, Introduktion",
-            "afterword": "Efterord, Efterskrift",
-            "thanks": "Tak",
-            "note": "Forfatterens note",
-            "appendix": "Appendiks, Tillæg",
-            "read_by": "oplæsning af, indlæst af",
+            "other": "Prolog, Epilog, Mellemspil, Forord, Indledning, Introduktion, Efterord, Efterskrift, Tak, "
+                "Forfatterens note, Appendiks, Tillæg, Dedikation, Ordliste, Ekstrakapitel, Bonuskapitel, Sidste "
+                "kapitel, Sidste akt, Sidehistorie, Bonushistorie, Oversætterens note, Om forfatteren, "
+                "Personliste",
             "the_end": "Slut",
+            "read_by": "oplæsning af, indlæst af",
         },
         "numbers": "et/en, to, tre, fire, fem, seks, syv, otte, ni, ti, elleve, tolv, tretten, fjorten, femten, seksten, "
             "sytten, atten, nitten, tyve, tredive, fyrre, halvtreds, treds/tres, halvfjerds, firs, halvfems",
@@ -313,17 +264,11 @@ LISTS = {
         "words": {
             "chapter": "Luku",
             "part": "Osa, Kirja",
-            "prologue": "Prologi",
-            "epilogue": "Epilogi",
-            "interlude": "Välisoitto",
-            "foreword": "Esipuhe",
-            "introduction": "Johdanto",
-            "afterword": "Jälkisanat",
-            "thanks": "Kiitokset",
-            "note": "Kirjailijan huomautus",
-            "appendix": "Liite",
-            "read_by": "lukijana",
+            "other": "Prologi, Epilogi, Välisoitto, Esipuhe, Johdanto, Jälkisanat, Kiitokset, Kirjailijan huomautus, "
+                "Liite, Omistuskirjoitus, Sanasto, Lisäluku, Bonusluku, Viimeinen luku, Viimeinen näytös, "
+                "Sivutarina, Bonustarina, Kääntäjän huomautus, Tietoa kirjailijasta, Henkilöluettelo",
             "the_end": "Loppu",
+            "read_by": "lukijana",
         },
         "numbers": "yksi, kaksi, kolme, neljä, viisi, kuusi, seitsemän, kahdeksan, yhdeksän, kymmenen, yksitoista, "
             "kaksitoista, kolmetoista, neljätoista, viisitoista, kuusitoista, seitsemäntoista, kahdeksantoista, "
@@ -339,17 +284,13 @@ LISTS = {
         "words": {
             "chapter": "Глава",
             "part": "Часть, Книга, Том",
-            "prologue": "Пролог",
-            "epilogue": "Эпилог",
-            "interlude": "Интерлюдия, Интермедия",
-            "foreword": "Предисловие",
-            "introduction": "Введение, Вступление",
-            "afterword": "Послесловие",
-            "thanks": "Благодарности",
-            "note": "От автора, Примечание автора",
-            "appendix": "Приложение",
-            "read_by": "читает, звукозапись сделана",
+            "other": "Пролог, Эпилог, Интерлюдия, Интермедия, Предисловие, Введение, Вступление, Послесловие, "
+                "Благодарности, От автора, Примечание автора, Приложение, Посвящение, Эпиграф, Глоссарий, Словарь"
+                " терминов, Дополнительная глава, Бонусная глава, Последняя глава, Финальная глава, Последний "
+                "акт, Финальный акт, Побочная история, Бонусная история, От переводчика, Примечание переводчика, "
+                "Об авторе, Действующие лица",
             "the_end": "Конец",
+            "read_by": "читает, звукозапись сделана",
         },
         "numbers": "один, два, три, четыре, пять, шесть, семь, восемь, девять, десять, одиннадцать, двенадцать, "
             "тринадцать, четырнадцать, пятнадцать, шестнадцать, семнадцать, восемнадцать, девятнадцать, двадцать, "
@@ -367,17 +308,13 @@ LISTS = {
         "words": {
             "chapter": "Kapitola",
             "part": "Část, Kniha, Díl",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Intermezzo, Mezihra",
-            "foreword": "Předmluva",
-            "introduction": "Úvod",
-            "afterword": "Doslov",
-            "thanks": "Poděkování",
-            "note": "Poznámka autora, Poznámka autorky",
-            "appendix": "Příloha, Dodatek",
-            "read_by": "čte",
+            "other": "Prolog, Epilog, Intermezzo, Mezihra, Předmluva, Úvod, Doslov, Poděkování, Poznámka autora, "
+                "Poznámka autorky, Příloha, Dodatek, Věnování, Glosář, Slovníček pojmů, Bonusová kapitola, "
+                "Poslední kapitola, Závěrečná kapitola, Poslední dějství, Závěrečné dějství, Vedlejší příběh, "
+                "Bonusový příběh, Poznámka překladatele, Poznámka překladatelky, O autorovi, O autorce, Seznam "
+                "postav",
             "the_end": "Konec",
+            "read_by": "čte",
         },
         "numbers": "jedna/jeden/jedno, dva/dvě, tři, čtyři, pět, šest, sedm, osm, devět, deset, jedenáct, dvanáct, "
             "třináct, čtrnáct, patnáct, šestnáct, sedmnáct, osmnáct, devatenáct, dvacet, třicet, čtyřicet, "
@@ -390,14 +327,8 @@ LISTS = {
         "words": {
             "chapter": "الفصل",
             "part": "الجزء, الباب",
-            "prologue": "تمهيد",
-            "epilogue": "خاتمة",
-            "interlude": "فاصل",
-            "foreword": "تقديم",
-            "introduction": "مقدمة",
-            "thanks": "شكر وتقدير",
-            "note": "ملاحظة المؤلف",
-            "appendix": "ملحق",
+            "other": "تمهيد, خاتمة, فاصل, تقديم, مقدمة, شكر وتقدير, ملاحظة المؤلف, ملحق, إهداء, مسرد المصطلحات, فصل "
+                "إضافي, الفصل الأخير, المشهد الأخير, قصة جانبية, كلمة المؤلف, ملاحظة المترجم, عن المؤلف",
             "the_end": "النهاية",
         },
         "numbers": "واحد, اثنان, ثلاثة, أربعة, خمسة, ستة, سبعة, ثمانية, تسعة, عشرة",
@@ -408,17 +339,10 @@ LISTS = {
         "words": {
             "chapter": "第N章, 第N回, 章节, 第N集",
             "part": "第N部, 第N卷",
-            "prologue": "序章, 楔子, 引子",
-            "epilogue": "尾声, 终章",
-            "interlude": "间章, 幕间",
-            "foreword": "前言, 序, 序言",
-            "introduction": "引言, 导言",
-            "afterword": "后记, 跋",
-            "thanks": "致谢",
-            "note": "作者的话",
-            "appendix": "附录",
-            "read_by": "朗读, 演播",
+            "other": "序章, 楔子, 引子, 尾声, 终章, 间章, 幕间, 前言, 序, 序言, 引言, 导言, 后记, 跋, 致谢, 作者的话, 附录, 献词, 番外, 番外篇, 外传, 特别篇, 最终章, "
+                "最后一章, 终幕, 最终幕, 后日谈, 译后记, 译者的话, 关于作者, 人物介绍, 人物表, 词汇表",
             "the_end": "完",
+            "read_by": "朗读, 演播",
         },
         "numbers": "一, 二, 三, 四, 五, 六, 七, 八, 九, 十",
         "ordinals": "",
@@ -428,16 +352,10 @@ LISTS = {
         "words": {
             "chapter": "第N章, 章, 第N話",
             "part": "第N部, 第N巻",
-            "prologue": "プロローグ, 序章",
-            "epilogue": "エピローグ, 終章",
-            "interlude": "幕間, 間章",
-            "foreword": "はじめに, まえがき, 序文",
-            "introduction": "序論",
-            "afterword": "あとがき, 後書き",
-            "thanks": "謝辞",
-            "appendix": "付録",
-            "read_by": "朗読, ナレーター",
+            "other": "プロローグ, 序章, エピローグ, 終章, 幕間, 間章, はじめに, まえがき, 序文, 序論, あとがき, 後書き, 謝辞, 付録, インタールード, 献辞, エピグラフ, 用語集, "
+                "番外編, 外伝, 特別編, 最終章, 最終話, 終幕, 最終幕, 後日談, 作者の言葉, 作者あとがき, 訳者あとがき, 著者について, 登場人物",
             "the_end": "終わり",
+            "read_by": "朗読, ナレーター",
         },
         "numbers": "一, 二, 三, 四, 五, 六, 七, 八, 九, 十",
         "ordinals": "",
@@ -447,17 +365,10 @@ LISTS = {
         "words": {
             "chapter": "제N장, N장",
             "part": "제N부, N부, N권",
-            "prologue": "프롤로그",
-            "epilogue": "에필로그",
-            "interlude": "막간",
-            "foreword": "서문, 머리말, 들어가는 글",
-            "introduction": "서론",
-            "afterword": "후기, 맺음말",
-            "thanks": "감사의 말",
-            "note": "작가의 말",
-            "appendix": "부록",
-            "read_by": "낭독",
+            "other": "프롤로그, 에필로그, 막간, 서문, 머리말, 들어가는 글, 서론, 후기, 맺음말, 감사의 말, 작가의 말, 부록, 인터루드, 헌사, 용어집, 외전, 번외편, 특별편, "
+                "최종장, 마지막 장, 종막, 후일담, 작가 후기, 옮긴이의 말, 역자 후기, 등장인물",
             "the_end": "끝",
+            "read_by": "낭독",
         },
         "numbers": "일, 이, 삼, 사, 오, 육, 칠, 팔, 구, 십",
         "ordinals": "",
@@ -467,16 +378,11 @@ LISTS = {
         "words": {
             "chapter": "Bölüm",
             "part": "Kısım, Kitap",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "foreword": "Önsöz",
-            "introduction": "Giriş",
-            "afterword": "Sonsöz",
-            "thanks": "Teşekkür",
-            "note": "Yazarın notu",
-            "appendix": "Ek",
-            "read_by": "seslendiren",
+            "other": "Prolog, Epilog, Önsöz, Giriş, Sonsöz, Teşekkür, Yazarın notu, Ek, Ara söz, Ara bölüm, İthaf, "
+                "Sözlükçe, Ek bölüm, Bonus bölüm, Son bölüm, Final bölümü, Son perde, Yan hikâye, Bonus hikâye, "
+                "Çevirmenin notu, Yazar hakkında, Karakter listesi",
             "the_end": "Son",
+            "read_by": "seslendiren",
         },
         "numbers": "bir, iki, üç, dört, beş, altı, yedi, sekiz, dokuz, on, on bir/onbir, on iki/oniki, on üç/onüç, on "
             "dört/ondört, on beş/onbeş, on altı/onaltı, on yedi/onyedi, on sekiz/onsekiz, on dokuz/ondokuz, "
@@ -492,17 +398,12 @@ LISTS = {
         "words": {
             "chapter": "Розділ, Глава",
             "part": "Частина, Книга",
-            "prologue": "Пролог",
-            "epilogue": "Епілог",
-            "interlude": "Інтерлюдія",
-            "foreword": "Передмова",
-            "introduction": "Вступ",
-            "afterword": "Післямова",
-            "thanks": "Подяки",
-            "note": "Від автора",
-            "appendix": "Додаток",
-            "read_by": "читає, звукозапис зробив",
+            "other": "Пролог, Епілог, Інтерлюдія, Передмова, Вступ, Післямова, Подяки, Від автора, Додаток, Присвята, "
+                "Епіграф, Глосарій, Додатковий розділ, Бонусний розділ, Останній розділ, Останній акт, Фінальний "
+                "акт, Побічна історія, Бонусна історія, Від перекладача, Примітка перекладача, Про автора, Дійові"
+                " особи",
             "the_end": "Кінець",
+            "read_by": "читає, звукозапис зробив",
         },
         "numbers": "один, два, три, чотири, п'ять, шість, сім, вісім, дев'ять, десять, одинадцять, дванадцять, "
             "тринадцять, чотирнадцять, п'ятнадцять, шістнадцять, сімнадцять, вісімнадцять, дев'ятнадцять, "
@@ -520,17 +421,12 @@ LISTS = {
         "words": {
             "chapter": "Fejezet",
             "part": "Rész, Könyv",
-            "prologue": "Prológus",
-            "epilogue": "Epilógus",
-            "interlude": "Közjáték",
-            "foreword": "Előszó",
-            "introduction": "Bevezetés, Bevezető",
-            "afterword": "Utószó",
-            "thanks": "Köszönetnyilvánítás",
-            "note": "A szerző megjegyzése",
-            "appendix": "Függelék",
-            "read_by": "felolvassa",
+            "other": "Prológus, Epilógus, Közjáték, Előszó, Bevezetés, Bevezető, Utószó, Köszönetnyilvánítás, A szerző"
+                " megjegyzése, Függelék, Ajánlás, Szójegyzék, Bónusz fejezet, Utolsó fejezet, Záró fejezet, "
+                "Utolsó felvonás, Záró felvonás, Melléktörténet, Bónusz történet, A fordító megjegyzése, A "
+                "fordító jegyzete, A szerzőről, Szereplők listája",
             "the_end": "Vége",
+            "read_by": "felolvassa",
         },
         "numbers": "egy, kettő/két, három, négy, öt, hat, hét, nyolc, kilenc, tíz, tizenegy, tizenkettő, tizenhárom, "
             "tizennégy, tizenöt, tizenhat, tizenhét, tizennyolc, tizenkilenc, húsz, harminc, negyven, ötven, "
@@ -545,17 +441,12 @@ LISTS = {
         "words": {
             "chapter": "Capitol, Capitolul",
             "part": "Partea, Cartea",
-            "prologue": "Prolog",
-            "epilogue": "Epilog",
-            "interlude": "Interludiu",
-            "foreword": "Prefață, Cuvânt înainte",
-            "introduction": "Introducere",
-            "afterword": "Postfață",
-            "thanks": "Mulțumiri",
-            "note": "Nota autorului",
-            "appendix": "Anexă, Apendice",
-            "read_by": "citit de, înregistrat de",
+            "other": "Prolog, Epilog, Interludiu, Prefață, Cuvânt înainte, Introducere, Postfață, Mulțumiri, Nota "
+                "autorului, Anexă, Apendice, Dedicație, Epigraf, Glosar, Capitol bonus, Capitolul final, Ultimul "
+                "capitol, Actul final, Ultimul act, Poveste secundară, Poveste bonus, Nota traducătorului, Despre"
+                " autor, Lista personajelor",
             "the_end": "Sfârșitul, Sfârșit",
+            "read_by": "citit de, înregistrat de",
         },
         "numbers": "unu, doi, trei, patru, cinci, șase, șapte, opt, nouă, zece, unsprezece, doisprezece, treisprezece, "
             "paisprezece, cincisprezece, șaisprezece, șaptesprezece, optsprezece, nouăsprezece, douăzeci, "
@@ -571,16 +462,12 @@ LISTS = {
         "words": {
             "chapter": "Κεφάλαιο",
             "part": "Μέρος, Βιβλίο",
-            "prologue": "Πρόλογος",
-            "epilogue": "Επίλογος",
-            "interlude": "Ιντερλούδιο",
-            "introduction": "Εισαγωγή",
-            "afterword": "Επίμετρο",
-            "thanks": "Ευχαριστίες",
-            "note": "Σημείωμα του συγγραφέα",
-            "appendix": "Παράρτημα",
-            "read_by": "διαβάζει",
+            "other": "Πρόλογος, Επίλογος, Ιντερλούδιο, Εισαγωγή, Επίμετρο, Ευχαριστίες, Σημείωμα του συγγραφέα, "
+                "Παράρτημα, Αφιέρωση, Γλωσσάρι, Επιπλέον κεφάλαιο, Τελευταίο κεφάλαιο, Τελική πράξη, Τελευταία "
+                "πράξη, Παράλληλη ιστορία, Σημείωμα της συγγραφέως, Σημείωμα του μεταφραστή, Σχετικά με τον "
+                "συγγραφέα, Πρόσωπα του έργου",
             "the_end": "Τέλος",
+            "read_by": "διαβάζει",
         },
         "numbers": "ένα, δύο, τρία, τέσσερα, πέντε, έξι, επτά/εφτά, οκτώ/οχτώ, εννέα/εννιά, δέκα, έντεκα, δώδεκα, "
             "δεκατρία, δεκατέσσερα, δεκαπέντε, δεκαέξι, δεκαεπτά, δεκαοκτώ, δεκαεννέα, είκοσι, "
@@ -592,12 +479,9 @@ LISTS = {
         "words": {
             "chapter": "अध्याय",
             "part": "भाग, खंड",
-            "prologue": "प्रस्तावना",
-            "epilogue": "उपसंहार",
-            "foreword": "भूमिका, प्राक्कथन",
-            "introduction": "परिचय",
-            "thanks": "आभार",
-            "appendix": "परिशिष्ट",
+            "other": "प्रस्तावना, उपसंहार, भूमिका, प्राक्कथन, परिचय, आभार, परिशिष्ट, समर्पण, शब्दावली, अतिरिक्त "
+                "अध्याय, अंतिम अध्याय, अंतिम अंक, उपकथा, लेखक की ओर से, लेखक का नोट, लेखक के बारे में, अनुवादक की"
+                " ओर से, पात्र परिचय",
             "the_end": "समाप्त",
         },
         "numbers": "एक, दो, तीन, चार, पाँच/पांच, छह, सात, आठ, नौ, दस",

@@ -9,20 +9,23 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from functools import lru_cache
 
 from converter.audio.word_lists import LISTS
 
-KINDS = {"chapter": "Chapter", "part": "Part", "prologue": "Prologue", "epilogue": "Epilogue", "interlude": "Interlude",
-         "foreword": "Foreword", "introduction": "Introduction", "afterword": "Afterword", "thanks": "Thanks",
-         "note": "Author’s note", "appendix": "Appendix", "opening": "Opening credits", "closing": "End credits",
-         "read_by": "Read by", "the_end": "The end", "other": "Other titles"}
-# These are no names of chapters.
-CREDITS, ENDINGS = ("read_by",), ("closing", "the_end")
+KINDS = {"chapter": "Chapter", "part": "Part", "other": "Other titles", "opening": "Opening credits", "closing": "End credits",
+         "the_end": "The end", "read_by": "Read by"}
+# The window does not show the words for the credits and for who reads the book. Readers rarely say the first ones, and the app
+# only needs the others to tell such a sentence from a title.
+# Changes of the user can still have these, from when each of them had a line of its own.
+_NOW_OTHER = ("prologue", "epilogue", "interlude", "foreword", "introduction", "afterword", "thanks", "note", "appendix")
 COUNTED = [*range(1, 21), *range(30, 100, 10)]      # the numbers that a list has
 ORDERS = ("both", "word first", "number first", "around")
 SURE = 5            # letters. A shorter word of another language, such as Tak or Son, is often an ordinary one in this book
 MOST_TOKENS = 8     # of a number, such as "nine hundred and ninety-nine"
+ALIKE = 0.86        # how much two words must be alike to be one that was misheard. Daniel and Danielle are less
+SHORTEST = 5        # letters. In a shorter word, one other letter often makes another word
 
 # How 21 is made: the ones first or last, what stands between them, and which of the two is said as "first" in "twenty-first".
 _MADE = {"en": ("last", "-", "ones"), "de": ("first", "und", "tens"), "nl": ("first", "en", "tens"), "da": ("first", "og", "tens"),
@@ -58,6 +61,19 @@ def folded(text):
     """Without capitals and accents, because speech recognition does not always write them."""
     found = "".join(letter for letter in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(letter))
     return found.replace("’", "'")
+
+
+def nearly(one, two):
+    """Whether two folded words are the same one with a small mistake in it, such as Interlude and Interlud."""
+    return (min(len(one), len(two)) >= SHORTEST and one[0] == two[0]
+            and SequenceMatcher(None, one, two, autojunk=False).ratio() >= ALIKE)
+
+
+def misspelt(one, two):
+    """The same for words that nearly() does not need to tell apart from others, because one of them is in a list. In a word of
+    seven letters, it already sees two of them as too many."""
+    return nearly(one, two) or (len(one) == len(two) >= 7 and one[0] == two[0]
+                                and sum(mine != other for mine, other in zip(one, two)) == 1)
 
 
 _TOKEN = re.compile(rf"[^\s\-‐–—{re.escape(END)}?;…\"“”„()\[\]‖\u200b]+")
@@ -213,14 +229,21 @@ def lists_of(code):
             "words": {**usual.get("words", {}), **own.get("words", {})}}
 
 
-def _checked(lists):
+def _checked(code, lists):
     """What can be used of the changes of one language. Raises ValueError if it is something else."""
     if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
         raise ValueError
     found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
-    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS}
+    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS or kind in _NOW_OTHER}
     if not all(isinstance(text, str) for text in [*found.values(), *words.values()]) or found.get("order", "both") not in ORDERS:
         raise ValueError
+    if older := [line for kind in _NOW_OTHER if (line := words.pop(kind, ""))]:
+        usual = LISTS.get(code, {}).get("words", {}).get("other", "")
+        line = words.get("other", usual)
+        there = {folded(word) for word in split(f"{line},{usual}")}
+        added = {folded(word): word for word in split(",".join(older)) if folded(word) not in there}
+        if added:
+            words["other"] = ", ".join(filter(None, [line, *added.values()]))
     return found | ({"words": words} if words else {})
 
 
@@ -241,7 +264,7 @@ def load(path):
         kept = json.loads(path.read_text(encoding="utf-8"))
         for code, lists in kept.items():
             try:
-                new[code] = _checked(lists)
+                new[code] = _checked(code, lists)
                 if code not in LISTS and not split(new[code].get("words", {}).get("chapter", "")):
                     raise ValueError
             except ValueError:
@@ -346,8 +369,8 @@ def _from_signs(text):
 
 
 class Counted:
-    """Words that have a number, such as chapter or part, in all languages at once. The language of the book goes first where
-    two of them do not agree."""
+    """Words that have a number, in all languages at once. The language of the book goes first where two of them do not agree.
+    kind is "chapter", or "part" for everything with a number that does not count along with the chapters, also Interlude 2."""
 
     def __init__(self, kind, codes, own=(), there=None):
         there = there or languages()
@@ -355,7 +378,7 @@ class Counted:
         plain = {}
         for code in codes:
             language = there[code]
-            for word in language.has(kind):
+            for word in [*language.has(kind), *(_sure(language.has("other"), code, codes[0]) if kind == "part" else ())]:
                 if around(word):
                     self.templates.append(word)
                     continue
@@ -454,10 +477,15 @@ def in_order(code="", there=None):
     return [*dict.fromkeys([*([code] if code in there else []), "en", *there])]
 
 
+def _sure(words, code, book):
+    """Those that say enough without anything else. Short ones only do in the language of the book."""
+    return [word for word in words
+            if code in (book, "en") or len(word) >= SURE or (len(word) > 1 and not word.isascii() and ord(word[0]) > 0x3000)]
+
+
 def alone(kinds, code="", there=None):
-    """The words that can stand alone. Short ones only count in the language of the book."""
-    return [word for other, language in (there or languages()).items() for word in language.has(*kinds)
-            if other in (code, "en") or len(word) >= SURE or (len(word) > 1 and not word.isascii() and ord(word[0]) > 0x3000)]
+    """The words that can stand alone."""
+    return [word for other, language in (there or languages()).items() for word in _sure(language.has(*kinds), other, code)]
 
 
 def numbers_alone(code="", there=None):

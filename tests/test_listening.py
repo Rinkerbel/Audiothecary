@@ -344,13 +344,13 @@ def test_a_book_that_begins_at_a_later_number():
 
 def test_a_last_chapter_that_only_has_a_name():
     """Chapter 9 is so long that others could follow it, but the pauses and the name after it say that there are none."""
-    chapters, end = later_volume((1000, "Final Act. Then")), 3500
+    chapters, end = later_volume((1000, "Sunset Road. Then")), 3500
     sure = Reader(chapters, end)
-    found = sure.find(thorough=Thorough(), own=[(0, "Opening Credits"), (2100, "Chapter 9"), (3099, "Final Act")])
-    assert found.chapters[-1][1] == "Final Act" and not found.doubtful and abs(found.chapters[-1][0] - 3100) < 1
+    found = sure.find(thorough=Thorough(), own=[(0, "Opening Credits"), (2100, "Chapter 9"), (3099, "Sunset Road")])
+    assert found.chapters[-1][1] == "Sunset Road" and not found.doubtful and abs(found.chapters[-1][0] - 3100) < 1
     assert not any(spot.length == listening.LONG for spot in sure.asked)
-    for own in ([(500, "Final Act")], [(3099, "The Long Road")]):       # it is said somewhere else, or something else is
-        assert Reader(chapters, end).find(own=own).chapters[-1][1] != "Final Act"
+    for own in ([(500, "Sunset Road")], [(3099, "The Long Road")]):       # it is said somewhere else, or something else is
+        assert Reader(chapters, end).find(own=own).chapters[-1][1] != "Sunset Road"
 
 
 def test_a_name_in_the_middle_does_not_end_the_search():

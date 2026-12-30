@@ -3,9 +3,12 @@
 import json
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from converter.audio import chapter_words, listening
-from converter.window import words_dialog
+from converter.window import word_texts, words_dialog
 from converter.window.words_dialog import WordsDialog
 from test_app import window  # noqa: F401
 
@@ -92,3 +95,70 @@ def test_opening_every_language_changes_nothing(file):
         assert not dialog.reset.isEnabled(), dialog.language.currentText()
     dialog.accept()
     assert not chapter_words.changes
+
+
+def test_adding_and_removing_a_word(file):
+    dialog = WordsDialog({}, "en")
+    box = dialog.lines["other"].edit
+    dialog.show()
+    QTest.keyClicks(box.typing, "Nachspiel")
+    QTest.keyClick(box.typing, Qt.Key_Return)
+    assert dialog.isVisible() and box.tags[-1].word == "Nachspiel" and box.tags[-1].own and not box.typing.text()
+    many = len(box.tags)
+    QTest.keyClicks(box.typing, "final ACT, Coda,")        # the first one is there already
+    assert [tag.word for tag in box.tags[many:]] == ["Coda"]
+    next(tag for tag in box.tags if tag.word == "Nachspiel").button.click()
+    QTest.keyClick(box.typing, Qt.Key_Backspace)
+    assert box.typing.text() == "Coda" and box.tags[-1].word == "Cast of characters"
+    dialog.accept()                 # what was typed counts without Enter too
+    assert listening.heading("Coda. It was").name == "Coda" and not listening.heading("Nachspiel. It was")
+
+
+def test_every_tag_has_room(file):
+    dialog = WordsDialog({}, "ru")
+    dialog.show()
+    QApplication.processEvents()
+    for name, line in dialog.lines.items():
+        places = [tag.geometry() for tag in line.edit.tags] + [line.edit.typing.geometry()]
+        assert all(line.edit.rect().contains(place) for place in places), name
+        assert not any(one.intersects(two) for n, one in enumerate(places) for two in places[:n]), name
+
+
+def test_only_english_was_tested(file):
+    dialog = WordsDialog({}, "en")
+    assert dialog.untested.isHidden()
+    dialog.language.setCurrentIndex(dialog.language.findData("nl"))
+    assert not dialog.untested.isHidden()
+
+
+def test_words_from_when_every_kind_had_a_line(file):
+    file.parent.mkdir()
+    file.write_text('{"en": {"words": {"foreword": "Foreword, Preface, Overture", "interlude": "Interlude, Entremets"}}, '
+                    '"hr": {"name": "Croatian", "words": {"chapter": "Poglavlje", "epilogue": "Pogovor"}}}', encoding="utf-8")
+    assert chapter_words.load(file) == ""
+    assert [listening.heading(f"{word}. It was").name for word in ("Overture", "Entremets", "Pogovor", "Epilogue")] == [
+        "Overture", "Entremets", "Pogovor", "Epilogue"]
+    words = chapter_words.lists_of("en")["words"]["other"].split(", ")
+    assert words[-2:] == ["Entremets", "Overture"] and words.count("Preface") == 1
+
+
+def test_the_list_speaks_the_language_that_it_shows(file):
+    dialog = WordsDialog({"hr": "Croatian"}, "nl")
+    assert dialog.form.labelForField(dialog.lines["other"]).text() == "Andere titels:"
+    assert "Other titles" in dialog.lines["other"].edit.toolTip() and "Enter" in dialog.hint.text()
+    assert dialog.numbers.horizontalHeaderItem(0).text() == "“drie”" and 'href="https' in dialog.untested.text()
+    dialog.add_code("hr", "Croatian")
+    assert dialog.form.labelForField(dialog.lines["other"]).text() == "Other titles:"
+    assert all(word_texts.texts(code)["untested"].count("<a>") == 1 for code in chapter_words.LISTS)
+    assert set(word_texts._TEXTS) == set(chapter_words.LISTS)
+
+
+def test_a_kind_without_a_line_keeps_its_words(file):
+    file.parent.mkdir()
+    file.write_text('{"nl": {"words": {"read_by": "voorgedragen door"}}}', encoding="utf-8")
+    chapter_words.load(file)
+    dialog = WordsDialog({}, "nl")
+    assert "read_by" not in dialog.lines
+    dialog.lines["part"].edit.setText("Deel")
+    dialog.accept()
+    assert chapter_words.changes["nl"]["words"] == {"read_by": "voorgedragen door", "part": "Deel"}
