@@ -158,9 +158,9 @@ def test_playing_a_place(window, tmp_path, monkeypatch):  # noqa: F811
     assert not likely.play.isEnabled()
     likely.table.selectRow(2)
     likely.play.click()
-    assert asked == [2] and likely.play.text() == "Stop"
+    assert asked == [2] and (likely.play.text(), likely.play.kind) == ("Stop", "stop")
     likely.play.click()
-    assert likely.playing is None and likely.play.text() == "Play"
+    assert likely.playing is None and (likely.play.text(), likely.play.kind) == ("Play", "play")
 
 
 @pytest.mark.parametrize("pauses, least", [([], 0), ([3, 3.1, 2.9, 3, 3, 0.9, 1, 1], 2.7)])

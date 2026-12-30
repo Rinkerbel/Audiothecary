@@ -263,6 +263,8 @@ class BatchDialog(QDialog):
         inside = QVBoxLayout(left)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.addWidget(self.rules_table, 1)
+        self.note = QLabel(wordWrap=True)       # about the rules
+        inside.addWidget(self.note)
         inside.addWidget(self.usual, 0, Qt.AlignLeft)
         self.right = QSplitter(Qt.Vertical, childrenCollapsible=False)
         self.right.addWidget(self.table)
@@ -273,15 +275,13 @@ class BatchDialog(QDialog):
         self.sides.addWidget(self.right)
         self.sides.setStretchFactor(1, 1)
         self.sides.setSizes([390 if self.rules_table.sites else 260, 960])
-        self.note = QLabel()
         bottom = QHBoxLayout()
-        bottom.addWidget(self.note, 1)
+        bottom.addWidget(self.status, 1)
         bottom.addWidget(self.stop_button)
         bottom.addWidget(self.box)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.status)
-        layout.addWidget(self.bar)
         layout.addWidget(self.sides, 1)
+        layout.addWidget(self.bar)
         layout.addLayout(bottom)
         self.resize(1360, 740)
         settings.keep_size(self, "all_matches_3", right=self.right, sides=self.sides)
@@ -439,7 +439,7 @@ class BatchDialog(QDialog):
         said = (f"{'Stopped. ' if self.stopped.is_set() else ''}{clear} of {journal.books(len(self.books))} "
                 f"{'has' if len(self.books) == 1 else 'have'} a clear match")
         journal.say(f"{said} on {self.source.name}")
-        text = f"{said}. Tick others only if the title and the narrator are right."
+        text = f"{said}."
         if self.failed:
             text += "\nNot every site answered each time. " + " ".join(dict.fromkeys(self.failed.values()))
         if not self.covering:

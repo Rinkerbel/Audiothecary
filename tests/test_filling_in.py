@@ -913,7 +913,7 @@ def test_the_check_has_a_header_for_every_book_or_kind_of_remark(window, monkeyp
         book.set("PUBLISHER", "")
         book.has_cover = False
     dialog = CheckDialog(books, None, (), window)
-    assert dialog.order.currentText() == "By what to do"
+    assert dialog.order.currentText() == "What to do"
     dialog.order.setCurrentIndex(1)
     opened, tree = [], dialog.list
     dialog.edit.connect(lambda which, field: opened.append((which, field)))
