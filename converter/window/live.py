@@ -212,10 +212,10 @@ class Live(QWidget):
         if book == self.book:
             self.bar.plan(marks)
 
-    def begins_chapter(self, book, mark, text):
-        """Whether a piece begins like a chapter. text has the silences in it, if they are known. For the thread that listens,
-        because comparing it with a list of names takes too long for the window."""
-        return self._so_far(book).add(mark, text)
+    def begins_chapter(self, book, mark, text, length=0):
+        """Whether a piece begins like a chapter. text has the silences in it, if they are known. length is that of a searched()
+        piece. For the thread that listens, because comparing it with a list of names takes too long for the window."""
+        return self._so_far(book).add(mark, text, length)
 
     def said(self, book, name, mark, text, length, is_chapter, before=False):
         """before is for a piece that was heard in an earlier search. It has chapters, but says nothing about the speed."""

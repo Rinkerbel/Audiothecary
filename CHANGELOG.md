@@ -43,6 +43,8 @@
 
 - If you find chapters with a list of titles and the reader pauses between "Chapter One" and its title, the chapter starts at
   "Chapter One" now. It started a few seconds late, at the title.
+- While the app listens, the list shows the right time for a chapter that has no pause before it. It could be up to half a minute
+  early there. The chapters that you got in the end were right.
 - The end of the story is also found if the reader says the credits over music, without a pause before them.
   ([`f1e714d`](https://github.com/Rinkerbel/Audiothecary/commit/f1e714d))
 - While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter

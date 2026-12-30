@@ -397,6 +397,41 @@ def test_the_known_chapters_end_as_the_search_does(only_names):
     assert [one.start for one in so_far.known() if one.heard] == result.right
 
 
+@pytest.mark.parametrize("names", [(), ("The Hill", "The Boy", "The Mill", "The Lake", "The Road")])
+def test_a_chapter_without_a_pause_has_the_same_time_as_in_the_end(names):
+    """The search through a whole stretch hears it in long pieces that begin anywhere, and then in short ones."""
+    titles, at, words, pauses, starts = ("The Hill", "The Boy", "The Mill", "The Lake", "The Road"), 0, [], [], []
+    for number, title in enumerate(titles, 1):
+        if number == 3:
+            at += 9         # music
+        else:
+            pauses.append(Pause(at, at + 2))
+            at += 2
+        starts.append(at)
+        for text, silence in ((f"Chapter {number}.", 0.1), (f"{title}.", 1.5), *[("He went on and on with it.", 0.5)] * 40):
+            for word in text.split():
+                words.append((at, at + 0.3, word))
+                at += 0.4
+            pauses.append(Pause(at, at + silence))
+            at += silence
+        pauses.pop()
+    so_far = listening.SoFar(names=names)
+
+    def hear(spots, progress):
+        said = []
+        for spot in spots:
+            some = [(begin - spot.listen, end - spot.listen, word) for begin, end, word in words
+                    if spot.listen <= begin and end <= spot.listen + spot.length]
+            said.append(speech.Heard.of(" ".join(word for *_, word in some), some))
+            so_far.add(spot.mark, listening.with_silences(spot, said[-1], pauses), spot.length if listening.searched(spot) else 0)
+        return said
+    result = listening.find(pauses, at, hear, names=names, thorough=listening.Thorough(hear))
+    known = so_far.known()
+    shown = [one.start for one in known] if known else [start for start, _ in so_far.found()[0]]
+    assert shown == [start for start, _ in result.chapters]
+    assert abs(shown[2] - starts[2]) < listening.CLIP
+
+
 def test_what_arrives_late_about_an_earlier_book(window):  # noqa: F811
     shown = Live()
     shown.begin(lengths=[1000, 2000])

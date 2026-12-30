@@ -318,8 +318,8 @@ class _Task:
         kept_heard.load(book, memory)
         self.others, self.began, self.found, self.locked = (), None, (), listening.Locked() if check else locked
         self.keeps_begun = None
-        for start, name in self.locked.chapters:        # so that the window has them too
-            self.tell_known(listening.Spot(start, start), name + ".")
+        for spot, (_, name) in zip(listening.start_spots(self.locked.chapters), self.locked.chapters):  # so that the window has them too
+            self.tell_known(spot, name + ".")
         self.forecast.next(book)
         show = tell
 
@@ -1685,7 +1685,8 @@ class ListenDialog(QDialog):
         def heard(spot, text):
             if not stopped.is_set():
                 # The silence after a title is often all that tells where it ends.
-                begins = self.live.begins_chapter(row, spot.mark, listening.with_silences(spot, text, task.found))
+                begins = self.live.begins_chapter(row, spot.mark, listening.with_silences(spot, text, task.found),
+                                                  spot.length if listening.searched(spot) else 0)
                 self.one_heard.emit(row, spot.mark, text, spot.length, begins, before)
         return heard
 

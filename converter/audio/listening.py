@@ -997,6 +997,17 @@ def inside(text, by, only_sure=True, words=None):
     return found
 
 
+def searched(spot):
+    """Whether this piece is from the search through a whole stretch. It begins anywhere, so a chapter in it does not start where the
+    piece does. The pieces for one place, such as after a pause, begin a little before their mark."""
+    return spot.mark == spot.listen > 0
+
+
+def _how_far(place, text, length):
+    """About how many seconds after the start of a piece something is said, going by its place in the text."""
+    return place / max(1, len(text)) * length
+
+
 def share_of_titles(heads):
     """How many of the chapters with a number seem to have a title, from 0 to 1."""
     heads = [head for head in heads if head.number]
@@ -1436,26 +1447,26 @@ class _Search:
             text = _clean(text)
             for place, head in inside(text, self.by, only_sure, self.words):
                 if head.number in wanted:
-                    found.setdefault(head.number, []).append((spot, place / max(1, len(text)), text[place:], head))
+                    found.setdefault(head.number, []).append((spot, _how_far(place, text, spot.length), text[place:], head))
         close = {near: None for some in found.values() for spot, *_ in some for near in self._near(spot)}
         said = self.ask(close, "Looking for the exact start of what was found", hear)
         exact, places, first = {pause.mark for pause in self.pauses}, [], self.names_first
         for near, text in said:
             text = _clean(text)
             for place, head in inside(text, self.by, only_sure, self.words):
-                later = place / max(1, len(text)) * CLIP
+                later = _how_far(place, text, CLIP)
                 if later < GRID:
                     after = near.mark in exact and not place
                     mark = near.mark if after or not place else near.mark + max(0, later - BEFORE)
                     places.append((after, first and bool(head.led), mark, text[place:], head.number, near.listen))
         for number, some in found.items():
-            for spot, share, text, _ in some:
+            for spot, later, text, _ in some:
                 right = [near[:4] for near in places
                          if near[4] == number and spot.listen <= near[5] <= spot.listen + LONG]
                 if right:       # the last one, because the others heard it further on
                     _, _, mark, text = max(right)
                 else:
-                    mark = spot.listen + share * LONG
+                    mark = spot.listen + later
                     self.unsure.add(mark)
                 self.texts.append((mark, text))
         self.look()
@@ -1535,24 +1546,61 @@ class SoFar:
         self.first, last = _spoken(self.names)
         self.listed = Names(self.names[self.first:last], self.words, openings[self.first:last]) if last else None
         self.plain, self.ours = [], []
+        self.rough = {}         # {Words.heading or Names.find: [(about when, whether the piece begins there, Heading)]}
 
-    def add(self, mark, text):
-        """Whether this begins like a chapter."""
+    def add(self, mark, text, length=0):
+        """Whether this begins like a chapter. length is that of a searched() piece, and then also whether there is one in it."""
         text = in_sentences(text)
-        if head := self.words.heading(text):
-            self.plain.append((mark, head))
-        if own := self.listed and self.listed.find(text):
-            self.ours.append((mark, own))
+        if length:
+            return self._add_searched(mark, _clean(text), length)
+        head, own = self.words.heading(text), self.listed.find(text) if self.listed else None
+        for found, exact in ((head, self.plain), (own, self.ours)):
+            # The search also listens after the pauses in the last sentences before a chapter, and those are no name of it.
+            if found and not (self.rough and found.led and not names_first([head for _, head in exact])):
+                exact.append((mark, found))
         return bool(head or own)
+
+    def _add_searched(self, mark, text, length):
+        found = False
+        if (head := self.words.heading(text)) and not head.number:      # only numbers are missing, so nothing looks closer at others
+            self.plain.append((mark, head))
+            found = True
+        for by, exact in ((self.words.heading, self.plain), (self.listed and self.listed.find, self.ours)):
+            for place, head in inside(text, by, any(head.sure for _, head in exact), self.words) if by else ():
+                later = _how_far(place, text, length)
+                if head.led and not names_first([head for _, head in exact]):
+                    head = replace(head, led="")
+                # As through() does: the short pieces only say where it is if they begin with it.
+                if length > CLIP or later < GRID:
+                    at = mark + (max(0, later - BEFORE) if place and length <= CLIP else later)
+                    self.rough.setdefault(by, []).append((at, length <= CLIP, head))
+                    found = True
+        return found
+
+    def _hits(self, by, exact):
+        """All (start, Heading). Where a chapter was only found by the search through a stretch, this has its best time up to now."""
+        exact, rough = list(exact), {}      # another thread adds to them
+        for at, close, head in list(self.rough.get(by, ())):
+            if not any(other.number == head.number and abs(start - at) < LONG for start, other in exact):
+                rough.setdefault(head.number, []).append((close, at, head))
+        for some in rough.values():
+            # The last of the short ones, because the others heard it further on.
+            close, at, head = max(some, key=lambda one: one[:2])
+            exact.append((at, head))
+        return exact
+
+    def _all_hits(self):
+        return self._hits(self.words.heading, self.plain), self._hits(self.listed.find, self.ours) if self.listed else []
 
     def found(self):
         """(the chapters as (start, name), where some are missing as (from, to, which)). They are named as at the end, as far as
         that can be known yet."""
-        links, with_list = _links(self.plain, self.ours)
+        plain, ours = self._all_hits()
+        links, with_list = _links(plain, ours)
         names = self.listed.names if with_list else ()
         missing = [(begin, end, [names[number - 1] if names else str(number) for number in numbers])
                    for begin, end, numbers in lacking(links, with_list)]
-        result = result_of(self.ours if with_list else self.plain, 0, names)
+        result = result_of(ours if with_list else plain, 0, names)
         chapters = [chapter for chapter in result.chapters if chapter[0] not in result.made_up]
         return chapters or [(start, head.name) for start, head in links], missing
 
@@ -1561,11 +1609,12 @@ class SoFar:
         chapters, so until then the list counts."""
         if not self.listed:
             return None
-        links, with_list = _links(self.plain, self.ours)
+        plain, ours = self._all_hits()
+        links, with_list = _links(plain, ours)
         if not with_list:
             if len(links) >= FEWEST:
                 return None
-            links = chain_of(_once(self.ours))
+            links = chain_of(_once(ours))
         starts = {self.first + head.number - 1: 0 if start <= OPENING else start for start, head in links}
         return [Known(starts.get(place), name, True if place in starts else None, not never_said(name))
                 for place, name in enumerate(self.names)]
@@ -1582,8 +1631,8 @@ class CheckedSoFar:
         self.texts = [None] * len(self.chapters)        # what was heard at every start
         self.starts = [None] * len(self.chapters)       # where the title was heard
 
-    def add(self, mark, text):
-        """Whether this begins like a chapter."""
+    def add(self, mark, text, length=0):
+        """Whether this begins like a chapter. Nobody searches whole stretches here."""
         rows = [row for row, (start, _) in enumerate(self.chapters) if start == mark]
         if self.only_names:
             for row in rows:
