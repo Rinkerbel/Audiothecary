@@ -334,3 +334,12 @@ def test_every_language_shows_an_example(file):
         assert "3" in dialog.found.text() and not dialog.found.isEnabled() and not lit(dialog), dialog.language.currentText()
     dialog.add_code("hr", "Croatian")
     assert not dialog.found.text()
+
+
+def test_every_way_is_on_one_line(file):
+    dialog = WordsDialog({}, "en")
+    tag = next(tag for tag in dialog.lines["ending"].tags if tag.word.startswith("You have been"))
+    shown = QLabel(tag.toolTip(), wordWrap=True)      # as Qt shows a tooltip
+    line = shown.fontMetrics().lineSpacing()
+    assert shown.sizeHint().height() < line * (len(tag.ways) + 1)
+    assert shown.sizeHint().width() >= shown.fontMetrics().horizontalAdvance(max(tag.ways, key=len))

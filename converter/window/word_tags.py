@@ -9,6 +9,7 @@ from converter.window.look import accent, faint
 from converter.window.widgets import wrap
 
 GAP = 4             # pixels between two tags, and around them
+LONGEST = 120       # letters of a word in a tooltip
 TYPING = 110        # pixels that the place to type in needs. With less, it goes to the next line
 
 
@@ -30,7 +31,8 @@ class Tag(QWidget):
             more = QLabel(f"+{len(ways) - 1}")
             more.setEnabled(False)          # only to make it gray
             layout.addWidget(more)
-            self.setToolTip(wrap("\n".join(ways)))
+            # Every way on a line of its own, which Qt would break in two otherwise.
+            self.setToolTip(wrap("\n".join(way[:LONGEST] for way in ways)).replace("<p>", '<p style="white-space: nowrap">'))
             label.setAccessibleName(", ".join(ways))
         if own:
             self.button = QToolButton(text="✕", autoRaise=True, focusPolicy=Qt.NoFocus)
