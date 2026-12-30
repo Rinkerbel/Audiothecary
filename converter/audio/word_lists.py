@@ -18,21 +18,20 @@ LISTS = {
         "words": {
             "chapter": "Chapter",
             "part": "Part, Book, Section, Story",
-            "other": "Prologue/Prolog, Epilogue/Epilog, Interlude, Intermission, Foreword, Preface, Introduction, "
-                "Afterword, Postscript, Acknowledgements/Acknowledgments, Author's note/A note from the author, "
-                "Translator's note/A note from the translator/A note on the translation, About the author, "
-                "Appendix, Glossary, Dedication, Epigraph, Extra chapter/Bonus chapter, Final chapter, Final "
-                "act, Final story, Side story, Bonus story, Auxiliary/Auxiliary chapter/Auxiliary story, "
-                "Dramatis personae/Cast of characters",
+            "other": "Prologue, Epilogue, Interlude, Intermission, Foreword, Preface, Introduction, Afterword, "
+                "Postscript, Acknowledgements, Author's note/A note from the author, Translator's note/A note "
+                "from the translator/A note on the translation, About the author, Appendix, Glossary, "
+                "Dedication, Epigraph, Extra chapter/Bonus chapter, Final chapter, Final act, Final story, Side "
+                "story, Bonus story, Auxiliary/Auxiliary chapter/Auxiliary story, Dramatis personae/Cast of "
+                "characters",
             "opening": "Opening credits",
             "closing": "End credits, Closing credits",
             "ending": "The end, End of …/This is the end of …, This concludes …/That concludes …, Here ends …, This "
                 "has been … production/This has been … presentation/This has been … recording/This has been … "
-                "audiobook, You have been listening to …/You have just heard …, … hopes you have enjoyed this "
-                "…/… hopes you enjoyed this …/… hope you have enjoyed this …/… hope you enjoyed this …, This "
-                "audiobook was …/This book was recorded …/This program was …/This recording is …, Copyright "
-                "…/Text copyright …/Recording copyright …, Recorded by …/Recorded at …, Produced by …, Narrated "
-                "by …",
+                "audiobook, You have been listening to …/You have just heard …, … hope you have enjoyed this "
+                "…/… hope you enjoyed this …, This audiobook was …/This book was recorded …/This program was "
+                "…/This recording is …, Copyright …/Text copyright …/Recording copyright …, Recorded by "
+                "…/Recorded at …, Produced by …, Narrated by …",
             "read_by": "read by, narrated by, performed by",
         },
         "numbers": "one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, "
@@ -277,10 +276,10 @@ LISTS = {
         },
         "numbers": "et/en, to, tre, fire, fem, seks, syv, otte, ni, ti, elleve, tolv, tretten, fjorten, femten, seksten, "
             "sytten, atten, nitten, tyve, tredive, fyrre, halvtreds, treds/tres, halvfjerds, firs, halvfems",
-        "ordinals": "første, anden, tredje, fjerde, femte, sjette, syvende, ottende, niende, tiende, ellevte, tolvte, "
-            "trettende, fjortende, femtende, sekstende, syttende, attende, nittende, tyvende, tredivte, "
-            "fyrretyvende, halvtredsindstyvende, tresindstyvende, halvfjerdsindstyvende, firsindstyvende, "
-            "halvfemsindstyvende",
+        "ordinals": "første, anden/andet, tredje, fjerde, femte, sjette, syvende, ottende, niende, tiende, ellevte, "
+            "tolvte, trettende, fjortende, femtende, sekstende, syttende, attende, nittende, tyvende, tredivte, "
+            "fyrretyvende/fyrrende, halvtredsindstyvende, tresindstyvende, halvfjerdsindstyvende, "
+            "firsindstyvende, halvfemsindstyvende",
     },
     "fi": {
         "name": "Finnish", "order": "both",
@@ -487,7 +486,7 @@ LISTS = {
             "optsprezece, nouăsprezece, douăzeci, treizeci, patruzeci, cincizeci, șaizeci, șaptezeci, optzeci, "
             "nouăzeci",
         "ordinals": "primul/întâi/prima, al doilea/a doua, al treilea/a treia, al patrulea/a patra, al cincilea/a cincea, "
-            "al șaselea/a șasea, al șaptelea/a șaptea, al optlea/a opta, al nouălea/a noua, al zecelea/a zecea, "
+            "al șaselea/a șasea, al șaptelea/a șaptea, al optulea/a opta, al nouălea/a noua, al zecelea/a zecea, "
             "al unsprezecelea/a unsprezecea, al doisprezecelea/a douăsprezecea, al treisprezecelea/a "
             "treisprezecea, al paisprezecelea/a paisprezecea, al cincisprezecelea/a cincisprezecea, al "
             "șaisprezecelea/a șaisprezecea, al șaptesprezecelea/a șaptesprezecea, al optsprezecelea/a "
@@ -527,7 +526,7 @@ LISTS = {
             "सत्रह, अठारह, उन्नीस, बीस, तीस, चालीस, पचास, साठ, सत्तर, अस्सी, नब्बे",
         "ordinals": "पहला/प्रथम, दूसरा/द्वितीय, तीसरा/तृतीय, चौथा/चतुर्थ, पाँचवाँ/पांचवां/पंचम, छठा/षष्ठ, "
             "सातवाँ/सातवां/सप्तम, आठवाँ/आठवां/अष्टम, नौवाँ/नौवां/नवम, दसवाँ/दसवां/दशम, ग्यारहवाँ/ग्यारहवां, "
-            "बारहवाँ/बारहवां, तेरहवाँ/तेरहवां, चौदहवाँ/चौदहवां, पंद्रहवाँ/पंद्रहवां, सोलहवाँ/सोलहवां, "
+            "बारहवाँ/बारहवां, तेरहवाँ/तेरहवां, चौदहवाँ/चौदहवां, पंद्रहवाँ/पन्द्रहवाँ/पंद्रहवां, सोलहवाँ/सोलहवां, "
             "सत्रहवाँ/सत्रहवां, अठारहवाँ/अठारहवां, उन्नीसवाँ/उन्नीसवां, बीसवाँ/बीसवां, तीसवाँ/तीसवां, "
             "चालीसवाँ/चालीसवां, पचासवाँ/पचासवां, साठवाँ/साठवां, सत्तरवाँ/सत्तरवां, अस्सीवाँ/अस्सीवां, "
             "नब्बेवाँ/नब्बेवां",

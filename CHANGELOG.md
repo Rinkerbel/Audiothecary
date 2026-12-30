@@ -16,13 +16,15 @@
   were tested with many books, so better ones for your language are welcome.
 - The list in **Words…** has its labels and explanations in the language that you choose there. The box to try a sentence is gone.
 - **The end** in **Words…** now has the sentences that tell the app that the story is over, such as “End of …” and “This has been
-  … production”. … stands for any words, so you can add those of other readers and languages.
+  … production”. … stands for any words, so you can add those of other readers and languages. Small mistakes in them do not matter
+  either.
 
 ### 🔧 Smaller changes
 
 - A usual title or word for a chapter is also found if one letter of it was not heard right, such as Interlud or Chaptar 3.
-- The numbers in **Words…** are complete now for Arabic, Czech, Greek and Hindi up to 20 and for the tens, and also know septante,
-  huitante and nonante in French. They can only be changed for a language that you added yourself.
+- The numbers in **Words…** are complete now up to 99 for every language that comes with the app, and were compared with those of
+  Unicode. That adds many in Arabic, Czech, Greek and Hindi, and septante, huitante and nonante in French. They can only be
+  changed for a language that you added yourself.
 - Every title can have a number, such as Intermission 2. That only worked for a few of them.
 - In the chapter editor, a chapter that was not found has a dashed label with only its title, without "gone:" in front of it.
   ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))

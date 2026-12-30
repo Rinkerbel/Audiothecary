@@ -188,17 +188,32 @@ def test_every_number_is_there_and_read_right(code):
     lists = chapter_words.LISTS[code]
     assert all(len(lists[key].split(", ")) == len(chapter_words.COUNTED) for key in ("numbers", "ordinals"))
     firsts = {language.numbers[name] for name in language.firsts}
-    # Without accents, the Norwegian åttende and attende are the same, so that is the eighth.
-    assert set(range(1, 100)) - firsts == ({18} if code == "no" else set())
+    assert set(range(1, 100)) <= firsts
     word = lists["words"]["chapter"].split("/")[0]
-    assert [listening.Words(language=code).heading(f"{word} {chapter_words.in_words(number, code)}.").number
-            for number in range(1, 100)] == [*range(1, 100)]
+    words = listening.Words(language=code)
+    assert [words.heading(f"{word} {chapter_words.in_words(number, code)}.").number for number in range(1, 100)] == [*range(1, 100)]
 
 
 @pytest.mark.parametrize("code, text, number", [
     ("fr", "Chapitre septante et un.", 71), ("fr", "Nonante-neuvième chapitre.", 99), ("es", "Primer capítulo.", 1),
     ("es", "Capítulo decimotercero.", 13), ("cs", "Kapitola třicátá první.", 31), ("el", "Κεφάλαιο εικοστό πρώτο.", 21),
     ("ar", "الفصل الحادي والعشرون.", 21), ("ar", "الفصل الثاني عشر.", 12), ("hi", "अध्याय पंद्रह.", 15), ("hi", "प्रथम अध्याय.", 1),
-    ("ro", "Capitolul al doisprezecelea.", 12)])
+    ("ro", "Capitolul al doisprezecelea.", 12), ("ro", "Capitolul al douăzeci și unulea.", 21), ("hi", "अध्याय सैंतीस.", 37), ("it", "Ventitreesimo capitolo.", 23),
+    ("da", "Andet kapitel.", 2), ("no", "Åttende kapittel.", 8), ("no", "Attende kapittel.", 18), ("no", "Kapittel atte.", 8),
+    ("uk", "Розділ пʼять.", 5)])
 def test_numbers_of_other_languages(code, text, number):
     assert listening.Words(language=code).heading(text).number == number
+
+
+@pytest.mark.parametrize("text, over", [
+    ("Example Audio hope you enjoyed this program.", True), ("Example Audio hopes you've enjoyed this audiobook.", True),
+    ("We hope youve enjoyed this book.", True), ("This concluds The Long Road.", True), ("You have been listning to The Long Road.", True),
+    ("This has been an Example productoin.", True), ("This concluded the meeting.", False), ("She hoped you enjoyed this evening.", False),
+    ("End of chaptar two.", False)])
+def test_small_mistakes_in_what_ends_a_book(text, over):
+    assert all(listening.Words(language=code).is_ending(text) == over for code in ("en", "nl", ""))
+
+
+@pytest.mark.parametrize("text", ["Prolog. It was", "Epilog. It was", "Acknowledgments. I want"])
+def test_other_spellings_need_no_place_in_the_list(text):
+    assert all(listening.Words(language=code).heading(text) for code in ("en", "ja", ""))

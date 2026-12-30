@@ -328,6 +328,10 @@ class Words:
         if not language:        # these are short, but they are no words of another language
             endings += [word for code in ("de", "fr") if code in codes for word in (there or chapter_words.languages())[code].has("ending")]
         self.ending = re.compile(chapter_words.sentences(dict.fromkeys(endings)), re.IGNORECASE)
+        # As with self.near, only for the language of the book and English.
+        self.of_ending = {part for code in codes[:2] if code in (language, "en")
+                          for word in (there or chapter_words.languages())[code].has("closing", "ending", "chapter", "part")
+                          for part in chapter_words.folded(word).split() if len(part) >= 4}
         self.credits = re.compile(chapter_words.any_of(chapter_words.alone(("read_by",), language, there)), re.IGNORECASE)
         # The word with at most two others, as in "Chapter fawn." With more, it is a sentence.
         self.word_alone = re.compile(rf"({self.chapters.word.pattern})(?:\s+(?!\d)([\w'’-]+(?:\s+[\w'’-]+)?))?(?=\s*[{END}{SILENT}])", re.IGNORECASE)
@@ -345,8 +349,16 @@ class Words:
 
     def is_ending(self, text):
         """Whether this is what comes after the last chapter, such as "This concludes" or "You have been listening to"."""
-        text = re.sub(r"\byou['’]ve\b", "you have", _clean(text), flags=re.IGNORECASE)
-        return not _NOT_YET.match(text) and bool(self.ending.match(text) or self.ending.match(self._righted(text)))
+        text = re.sub(r"\byou['’]?ve\b", "you have", _clean(text), flags=re.IGNORECASE)
+        better = re.sub(r"[^\W\d_][\w'’]{3,}", self._word_of_ending, text)
+        return not _NOT_YET.match(better) and any(self.ending.match(one) for one in (text, better, self._righted(text)))
+
+    def _word_of_ending(self, match):
+        """What a word is without a small mistake, if that is one of a sentence at the end of a book. Otherwise the word itself."""
+        heard = chapter_words.folded(match[0])
+        if heard in self.of_ending:
+            return match[0]
+        return next((right for right in sorted(self.of_ending) if chapter_words.slip(heard, right)), match[0])
 
     def _righted(self, text):
         """This text with the usual word at its start, if that has a small mistake in it, such as "Interlud." or "Chaptar 3." Otherwise

@@ -34,7 +34,17 @@ _MADE = {"en": ("last", "-", "ones"), "de": ("first", "und", "tens"), "nl": ("fi
          "pl": ("last", " ", "both"), "sv": ("last", "", "ones"), "no": ("last", "", "ones"), "fi": ("last", "", "both"),
          "ru": ("last", " ", "ones"), "uk": ("last", " ", "ones"), "cs": ("last", " ", "both"), "tr": ("last", " ", "ones"),
          "hu": ("last", "", "ones"), "ro": ("last", " și ", "ones"), "el": ("last", " ", "both"),
-         "ar": ("first", " و", "both")}
+         "ar": ("first", " و", "both"), "hi": ("last", " ", "ones")}
+# In Hindi, all of 21 to 99 have a word of their own. These are from the number lists of Unicode (CLDR).
+_HINDI = """
+    इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस
+    इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस
+    इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास
+    इक्यावन बावन तिरेपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ
+    इकसठ बासठ तिरेसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर
+    इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी
+    इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी
+    इक्यानबे बानबे तिरानबे चौरानबे पंचानबे छियानबे सत्तानबे अट्ठानबे निन्यानबे""".split()
 # How 100 is said, and what stands before the rest of 101 to 199.
 _HUNDRED = {"de": (("hundert", "einhundert"), ("hundert", "einhundert", "hundertund")),
             "nl": (("honderd",), ("honderd", "honderd ", "honderden", "honderd en ")),
@@ -64,7 +74,7 @@ SOUNDS_LIKE = {"won": 1, "wan": 1, "to": 2, "too": 2, "tu": 2, "tree": 3, "free"
 def folded(text):
     """Without capitals and accents, because speech recognition does not always write them."""
     found = "".join(letter for letter in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(letter))
-    return found.replace("’", "'")
+    return found.replace("’", "'").replace("ʼ", "'")
 
 
 def nearly(one, two):
@@ -80,11 +90,20 @@ def misspelt(one, two):
                                 and sum(mine != other for mine, other in zip(one, two)) == 1)
 
 
+def slip(heard, right):
+    """The same for two folded words in a longer sentence, where shorter words are safe too. The last letter must be right, because
+    it often says who does something and when: "This concluded the day" is no end of a book. Only an s can be too much or missing."""
+    return (min(len(heard), len(right)) >= 4 and heard[0] == right[0]
+            and (heard[-1] == right[-1] or heard + "s" == right or right + "s" == heard)
+            and (misspelt(heard, right) or SequenceMatcher(None, heard, right, autojunk=False).ratio() >= ALIKE))
+
+
 _TOKEN = re.compile(rf"[^\s\-‐–—{re.escape(END)}?;…\"“”„()\[\]‖\u200b]+")
 
 
 def _key(text):
-    return " ".join(_TOKEN.findall(folded(text)))
+    """A number as it is looked up. In Norwegian, only the å tells åttende, the eighth, from attende, the eighteenth."""
+    return " ".join(_TOKEN.findall(folded(unicodedata.normalize("NFC", text.casefold()).replace("å", "aa"))))
 
 
 def groups(text):
@@ -182,7 +201,7 @@ def _names(code, ones, firsts):
     ordinals = {number: list(names) for number, names in firsts.items()}
     # "The first" has a word of its own, which is not always the one in "twenty-first".
     in_ordinal = {number: names[:] for number, names in ordinals.items()}
-    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea"], "ar": ["الحادي"]}.get(code, in_ordinal.get(1, []))
+    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea", "una"], "ar": ["الحادي"]}.get(code, in_ordinal.get(1, []))
     in_ordinal[2] = {"hu": ["kettedik"]}.get(code, in_ordinal.get(2, []))
     if code == "ro":
         in_ordinal = {number: [re.sub("^al? ", "", name) for name in names] for number, names in in_ordinal.items()}
@@ -201,6 +220,15 @@ def _names(code, ones, firsts):
     if code == "es":
         for one in range(1, 10):
             cards[20 + one][:0] = ["veinti" + {"dos": "dós", "tres": "trés", "seis": "séis"}.get(name, name) for name in ones.get(one, ())]
+    if code == "ro":        # "al douăzeci și unulea", with the word in front only once
+        for number in (ten + one for ten in range(20, 100, 10) for one in range(1, 10)):
+            ordinals[number] = [start + name for name in ordinals.get(number, ()) for start in ("al ", "a ", "")]
+    if code == "it":        # ventitreesimo and ventiseiesimo keep the last letter
+        for number in (ten + one for ten in range(20, 100, 10) for one in (3, 6)):
+            ordinals[number] += [re.sub("é$", "e", text) + end for text in cards.get(number, ()) for end in ("esimo", "esima")]
+    if code == "hi":
+        for number, word in zip((number for number in range(21, 100) if number % 10), _HINDI, strict=True):
+            cards[number], ordinals[number] = [word], [word + "वाँ", word + "वां"]
     if code == "cs":
         ordinals |= {ten + one: ordinals.get(ten + one, []) + [f"{t} {o}" for t in ones.get(ten, ()) for o in firsts.get(one, ())]
                      for ten in range(20, 100, 10) for one in range(1, 10)}
@@ -234,8 +262,12 @@ def _names(code, ones, firsts):
 
 def _made(code, ones, firsts):
     """({folded number: its value}, the same as "first") of all numbers of a language."""
-    return tuple({_key(name): number for number, names in reversed(table.items()) for name in names}
-                 for table in _names(code, ones, firsts))
+    found = []
+    for table in _names(code, ones, firsts):
+        said = [(name, number) for number, names in reversed(table.items()) for name in names]
+        plain = {_key(folded(name)): number for name, number in said}       # also without any accents
+        found.append(plain | {_key(name): number for name, number in said})
+    return tuple(found)
 
 
 @lru_cache(8)

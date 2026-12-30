@@ -222,9 +222,10 @@ def test_a_default_that_was_removed_before_is_back(file):
 def test_ways_to_say_the_same_are_one_tag(file):
     dialog = WordsDialog({}, "en")
     box = dialog.lines["other"]
-    assert box.tags[0].ways == ["Prologue", "Prolog"] and "Prolog<" in box.tags[0].toolTip()
+    extra = next(tag for tag in box.tags if tag.word == "Extra chapter")
+    assert extra.ways == ["Extra chapter", "Bonus chapter"] and "Bonus chapter<" in extra.toolTip()
     assert not box.toolTip() and not next(tag for tag in box.tags if tag.word == "Glossary").toolTip()
-    QTest.keyClicks(box.typing, "Coda / Prolog/Closing words")        # one of them is there already
+    QTest.keyClicks(box.typing, "Coda / Bonus chapter/Closing words")        # one of them is there already
     QTest.keyClick(box.typing, Qt.Key_Return)
     assert box.tags[-1].ways == ["Coda", "Closing words"]
     dialog.accept()
