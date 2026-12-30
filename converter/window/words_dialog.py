@@ -5,11 +5,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QPushButton, QScrollArea,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QSpacerItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_words
+from converter.audio import chapter_words, listening
 from converter.audio.chapter_words import COUNTED, LISTS, ORDERS
 from converter.books import settings
 from converter.window.look import HelpMark
@@ -126,6 +126,17 @@ class WordsDialog(QDialog):
             self.form.labelForField(line).setToolTip(wrap(said.get(f"{kind} tip", "")))
             if kind == "part":
                 self.form.addRow(f"{said['number']}:", self.order)
+        self.example = next(filter(None, examples(code).values())).rpartition(" = ")[2].strip("“”") if usual else ""
+        self.sentence = QLineEdit(placeholderText=self.example)
+        self.sentence.textChanged.connect(self.try_it)
+        self.found = QLabel(wordWrap=True, textFormat=Qt.PlainText)
+        trying = QVBoxLayout()
+        trying.addWidget(self.sentence)
+        trying.addWidget(self.found)
+        name = QLabel(f"{said['try']}:")
+        name.setBuddy(self.sentence)
+        self.form.addItem(QSpacerItem(0, 8))
+        self.form.addRow(name, trying)
         self._fill_numbers(lists)
         self.numbers.setEditTriggers(QTableWidget.NoEditTriggers if usual else self.editing)
         # The app makes all numbers of Chinese, Japanese and Korean out of the first ten.
@@ -167,6 +178,40 @@ class WordsDialog(QDialog):
         self.remove.setVisible(usual is None)
         own = chapter_words.different(self.code, now)
         self.share.setEnabled(bool(own.keys() - {"name", *([] if usual else ["order"])}))
+        self.try_it()
+
+    def try_it(self):
+        """What the app makes of a sentence, and the tag that it knows it by. Without one, what it makes of the example."""
+        typed, said = self.sentence.text().strip(), texts(self.code)
+        text, tag = typed or self.example, None
+        if not text:
+            self.found.setText("")
+            return
+        words = listening.Words(language=self.code, there=chapter_words.built({code: self.lists[code] for code in ("en", self.code)}))
+        # As if the reader is silent after it, because then all that follows the number is the title.
+        text = text if text[-1] in chapter_words.END else text + "."
+        if head := words.heading(f"{text} {listening.SILENT} Then"):
+            told = head.name if head.sure else f"{head.name}\n{said['not sure']}"
+            tag = self._tag_of(head.name)
+        elif words.is_ending(text):
+            told = said["ending"]
+            tag = next((tag for tag in self.lines["ending"].tags if any(
+                re.match(chapter_words.sentences(tag.ways), one, re.IGNORECASE) for one in words.as_ending(text))), None)
+        else:
+            told = said["nothing"]
+        self.found.setText(told)
+        self.found.setEnabled(bool(typed))
+        for line in self.lines.values():
+            line.light(tag if typed else None)
+
+    def _tag_of(self, name):
+        """The tag with the word that the name of a chapter begins with. The longest one, because of Auxiliary chapter."""
+        def begins(way):
+            said = re.escape(chapter_words.folded(way.replace("N", "0") if chapter_words.around(way) else way))
+            return re.match(said.replace("0", r"\d+") + r"(?!\w)", chapter_words.folded(name))
+        found = [(len(way), tag) for kind in ("chapter", "part", "other") for tag in self.lines[kind].tags
+                 for way in tag.ways if begins(way)]
+        return max(found, key=lambda one: one[0])[1] if found else None
 
     def remove_language(self):
         code, self.code = self.code, None

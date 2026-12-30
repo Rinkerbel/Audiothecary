@@ -14,7 +14,8 @@
   yours.
 - Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
   were tested with many books, so better ones for your language are welcome.
-- The list in **Words…** has its labels and explanations in the language that you choose there. The box to try a sentence is gone.
+- The list in **Words…** has its labels and explanations in the language that you choose there. **Try it** shows the chapter that
+  a sentence makes, and which of the words it was found by.
 - **The end** in **Words…** now has the sentences that tell the app that the story is over, such as “End of …” and “This has been
   … production”. … stands for any words, so you can add those of other readers and languages. Small mistakes in them do not matter
   either.

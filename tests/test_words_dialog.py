@@ -138,7 +138,7 @@ def test_the_list_speaks_the_language_that_it_shows(file):
     dialog.add_code("hr", "Croatian")
     assert dialog.form.labelForField(dialog.lines["other"]).text() == "Other titles:"
     assert all(word_texts.texts(code)["untested"].count("<a>") == 1 for code in chapter_words.LISTS)
-    assert set(word_texts._TEXTS) == set(word_texts._TIPS) == set(chapter_words.LISTS)
+    assert set(word_texts._TEXTS) == set(word_texts._TIPS) == set(word_texts._TRYING) == set(chapter_words.LISTS)
 
 
 def test_a_kind_without_a_line_keeps_its_words(file):
@@ -298,3 +298,39 @@ def test_the_question_mark_answers_at_once(file):
     assert [label.text() for label in bubble.findChildren(QLabel)] == [word_texts.texts("en")[name] for name in ("mistakes", "two ways")]
     QApplication.sendEvent(dialog.why, QEvent(QEvent.Leave))
     assert dialog.why.bubble is None and bubble.isHidden()
+
+
+def lit(dialog):
+    return [tag.word for line in dialog.lines.values() for tag in line.tags if tag.lit]
+
+
+@pytest.mark.parametrize("code, text, told, by", [
+    ("de", "Drittes Kapitel. Der Hafen.", "Kapitel 3: Der Hafen", ["Kapitel"]), ("en", "Interlud 2", "Interlude 2", ["Interlude"]),
+    ("en", "Bonus chapter", "Bonus chapter", ["Extra chapter"]), ("en", "Part two", "Part 2", ["Part"]),
+    ("en", "This has been an Example productoin", "The end", ["This has been … production"]),
+    ("en", "Then he left", "Does not begin a chapter", []), ("ja", "第三章", "第3章", ["第N章"]), ("nl", "Chapter 3", "Chapter 3", [])])
+def test_trying_a_sentence(file, code, text, told, by):
+    dialog = WordsDialog({}, code)
+    dialog.sentence.setText(text)
+    assert dialog.found.text() == told and lit(dialog) == by
+    dialog.sentence.clear()
+    assert not lit(dialog)
+
+
+def test_trying_a_word_before_it_is_saved(file):
+    dialog = WordsDialog({}, "de")
+    dialog.sentence.setText("Drittes Stück")
+    assert not lit(dialog)
+    dialog.lines["chapter"].setText("Stück")
+    assert dialog.found.text() == "Stück 3" and lit(dialog) == ["Stück"]
+    dialog.reject()
+    assert not file.exists() and not listening.heading("Drittes Stück.")
+
+
+def test_every_language_shows_an_example(file):
+    dialog = WordsDialog({"hr": "Croatian"}, "en")
+    for row in range(dialog.language.count()):
+        dialog.language.setCurrentIndex(row)
+        assert "3" in dialog.found.text() and not dialog.found.isEnabled() and not lit(dialog), dialog.language.currentText()
+    dialog.add_code("hr", "Croatian")
+    assert not dialog.found.text()

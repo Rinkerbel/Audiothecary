@@ -6,6 +6,7 @@ Only the English texts were checked by somebody who speaks the language. Better 
 NAMES = ("chapter", "part", "other", "ending", "number", "both", "word first", "number first", "around",
          "add", "numbers", "hint", "mistakes", "untested")
 TIPS = ("two ways", "part tip", "other tip", "ending tip", "numbers tip")
+TRYING = ("try", "nothing", "not sure")
 _TEXTS = {
     "en": ("Chapter", "Part", "Other titles", "The end", "Number",
            "Before or after the word", "After the word", "Before the word",
@@ -204,6 +205,32 @@ _TIPS = {
            "शीर्षक के बाद की संख्या भी पहचानी जाती है।", "… किसी भी शब्द की जगह है, जैसे किताब का नाम।",
            "बाकी संख्याएँ, जैसे 21, ऐप खुद बनाता है।"),
 }
+_TRYING = {
+    "en": ("Try it", "Does not begin a chapter", "Not sure, because it is only a number"),
+    "de": ("Ausprobieren", "Beginnt kein Kapitel", "Unsicher, weil es nur eine Zahl ist"),
+    "es": ("Pruébalo", "No empieza un capítulo", "No es seguro, porque solo es un número"),
+    "fr": ("Essayer", "Ne commence pas un chapitre", "Pas sûr, car ce n'est qu'un numéro"),
+    "it": ("Prova", "Non inizia un capitolo", "Non è sicuro, perché è solo un numero"),
+    "nl": ("Probeer het", "Begint geen hoofdstuk", "Niet zeker, omdat het alleen een getal is"),
+    "pt": ("Experimentar", "Não começa um capítulo", "Não é certo, porque é só um número"),
+    "pl": ("Wypróbuj", "Nie zaczyna rozdziału", "Niepewne, bo to tylko liczba"),
+    "sv": ("Prova", "Inleder inget kapitel", "Osäkert, eftersom det bara är ett tal"),
+    "no": ("Prøv", "Begynner ikke et kapittel", "Usikkert, fordi det bare er et tall"),
+    "da": ("Prøv", "Begynder ikke et kapitel", "Usikkert, fordi det kun er et tal"),
+    "fi": ("Kokeile", "Ei aloita lukua", "Epävarma, koska se on pelkkä numero"),
+    "ru": ("Проверить", "Не начинает главу", "Не точно, потому что это только число"),
+    "cs": ("Vyzkoušet", "Nezačíná kapitolu", "Není jisté, protože je to jen číslo"),
+    "ar": ("جرّب", "لا يبدأ فصلًا", "غير مؤكد، لأنه مجرد رقم"),
+    "zh": ("试一试", "不是章节的开头", "不确定，因为只有数字"),
+    "ja": ("試す", "章の始まりではありません", "数字だけなので確実ではありません"),
+    "ko": ("시험해 보기", "장의 시작이 아닙니다", "숫자뿐이라 확실하지 않습니다"),
+    "tr": ("Dene", "Bir bölüm başlatmıyor", "Kesin değil, çünkü yalnızca bir sayı"),
+    "uk": ("Спробувати", "Не починає розділ", "Не точно, бо це лише число"),
+    "hu": ("Próbáld ki", "Nem kezd fejezetet", "Bizonytalan, mert csak egy szám"),
+    "ro": ("Încearcă", "Nu începe un capitol", "Nesigur, pentru că este doar un număr"),
+    "el": ("Δοκιμή", "Δεν αρχίζει κεφάλαιο", "Αβέβαιο, γιατί είναι μόνο αριθμός"),
+    "hi": ("आज़माएँ", "इससे अध्याय शुरू नहीं होता", "पक्का नहीं, क्योंकि यह केवल संख्या है"),
+}
 # What a reader says if the number is after the word, and if it is before it.
 _EXAMPLES = {
     "en": ("Chapter three", "Third chapter"), "de": ("Kapitel drei", "Drittes Kapitel"),
@@ -228,6 +255,6 @@ def examples(code):
 
 
 def texts(code):
-    """{one of NAMES or TIPS: the text}, in English for a language that is not here."""
+    """{one of NAMES, TIPS or TRYING: the text}, in English for a language that is not here."""
     code = code if code in _TEXTS else "en"
-    return dict(zip(NAMES + TIPS, _TEXTS[code] + _TIPS[code], strict=True))
+    return dict(zip(NAMES + TIPS + TRYING, _TEXTS[code] + _TIPS[code] + _TRYING[code], strict=True))

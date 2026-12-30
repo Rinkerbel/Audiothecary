@@ -19,7 +19,7 @@ class Tag(QWidget):
         """ways are the ways to say it. The tag shows the first one, and how many others there are. own is for one that did not
         come with the app."""
         super().__init__(parent)
-        self.word, self.ways, self.own = ways[0], ways, own
+        self.word, self.ways, self.own, self.lit = ways[0], ways, own, False
         label = QLabel(self.word, textFormat=Qt.PlainText)
         side = label.fontMetrics().height()
         layout = QHBoxLayout(self)
@@ -44,7 +44,10 @@ class Tag(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(accent() if self.own else faint(self.palette(), 0.2), 1))
-        painter.setBrush(faint(self.palette(), 0.07))
+        fill = accent() if self.lit else faint(self.palette(), 0.07)
+        if self.lit:
+            fill.setAlphaF(0.4)
+        painter.setBrush(fill)
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
 
 
@@ -109,6 +112,13 @@ class TagBox(QFrame):
         tag.deleteLater()
         self._place_again()
         self.changed.emit()
+
+    def light(self, tag):
+        """Only this tag stands out, or none."""
+        for one in self.tags:
+            if one.lit != (one is tag):
+                one.lit = one is tag
+                one.update()
 
     def _new(self):
         there = chapter_words.joined(tag.ways for tag in self.tags)

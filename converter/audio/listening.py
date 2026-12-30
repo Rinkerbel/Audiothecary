@@ -349,9 +349,13 @@ class Words:
 
     def is_ending(self, text):
         """Whether this is what comes after the last chapter, such as "This concludes" or "You have been listening to"."""
+        return any(self.ending.match(one) for one in self.as_ending(text))
+
+    def as_ending(self, text):
+        """The ways to read a text as the end of the book: as it was heard, and without small mistakes."""
         text = re.sub(r"\byou['’]?ve\b", "you have", _clean(text), flags=re.IGNORECASE)
         better = re.sub(r"[^\W\d_][\w'’]{3,}", self._word_of_ending, text)
-        return not _NOT_YET.match(better) and any(self.ending.match(one) for one in (text, better, self._righted(text)))
+        return () if _NOT_YET.match(better) else (text, better, self._righted(text))
 
     def _word_of_ending(self, match):
         """What a word is without a small mistake, if that is one of a sentence at the end of a book. Otherwise the word itself."""
