@@ -1,6 +1,10 @@
 """Changes many chapter names at once. No window code in here."""
 
 import re
+from dataclasses import dataclass
+from functools import lru_cache
+
+from converter.audio import chapter_words
 
 _ROMAN = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
           (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
@@ -48,6 +52,131 @@ def number_all(names, pattern, first=1, style="1, 2, 3", keep=()):
         # Without a title, what would have been before it is not needed either.
         found.append(re.sub(r"[\s:.,–—-]+$", "", text) if not name else text)
     return found
+
+
+# ---- the numbers that are in the names already
+
+# Chapter 4.5, Chapter 3-4 and Chapter 3 & 4 have more than one number, which cannot be written in another way together.
+_MORE = re.compile(r"[.,\-–/]\d|\s*[–&/+-]\s*\d{1,3}\s*(?:[.:,]|$)")
+_SENTENCE = re.compile(r"\s+[^\W\d_A-Z]*[a-z]")         # "Chapter one of my life" is a title, "Chapter One of my life" is not
+_LETTERS = {"L": 50, "C": 100}      # which can also come after K and B
+_BARE = re.compile(r"\s*$|\s*[.:)](?!\d)|\s+[–—-]\s")    # what follows a number without the word
+
+
+@dataclass(frozen=True)
+class _Number:
+    start: int
+    end: int
+    value: int
+    beside: str         # what decides whether it is in capitals
+    code: str           # the language for a number in words, or empty if there are none
+
+    def written(self, style):
+        """None if it cannot be written like that."""
+        if style != "One, Two, Three":
+            # A Roman number above 399 could not be read again, so there would be no way back.
+            return None if style == "I, II, III" and (not self.code or self.value > 399) else NUMBERS[style](self.value)
+        if not self.code:
+            return None
+        text = words(self.value) if self.code == "en" else chapter_words.in_words(self.value, self.code) or str(self.value)
+        text = text[0].upper() + text[1:]
+        beside = re.sub(r"[\W\d_]", "", self.beside)
+        return text.upper() if len(beside) > 1 and beside.isupper() else text
+
+
+@lru_cache(8)
+def _counted(kind, code, version):
+    return chapter_words.Counted(kind, chapter_words.in_order(code))
+
+
+@lru_cache(8)
+def _alone(code, version):
+    return chapter_words.numbers_alone(code)
+
+
+def _language(word, kind, code):
+    """The one that has this word, first that of the book. Empty if its numbers cannot be written in words."""
+    there, word = chapter_words.languages(), chapter_words.folded(word)
+    found = next((one for one in chapter_words.in_order(code) if word in map(chapter_words.folded, there[one].has(kind))), "")
+    return found if chapter_words.in_words(1, found) else ""
+
+
+def _after_word(name, kind, code):
+    """The number after the word for a chapter or a part, or None."""
+    parts, words_of_kind = (_counted(one, code, chapter_words.version) for one in ("part", kind))
+    letters = [chapter_words.Said(match.start(), letter.end(), match[0], _LETTERS[letter[1]], place=letter.span(1))
+               for match in words_of_kind.word.finditer(name) if (letter := re.compile(r"\s+([LC])(?!\w)").match(name, match.end()))]
+    for said in [*words_of_kind.all(name), *letters]:
+        before, rest = name[:said.start].strip(), name[said.end:]
+        if before and before[-1] not in ".:,;–—-|)" and not ((part := parts.at_start(name)) and part.end >= len(before)):
+            continue
+        if not said.place or not said.template and _MORE.match(rest):
+            continue
+        start, end = said.place
+        if name[start].islower() and not said.template and _SENTENCE.match(rest):
+            continue
+        return _Number(start, end, said.number, said.name, "" if said.template else _language(said.name, kind, code))
+    return None
+
+
+def _bare(name, code):
+    """The number that a name begins with, or that is all of it."""
+    if match := re.match(r"\d{1,3}(?!\w)", name):
+        value, end = int(match[0]), match.end()
+    elif (match := re.match(r"[IVXLC]{1,15}(?!\w)", name)) and (value := _LETTERS.get(match[0]) or chapter_words.roman(match[0])):
+        end = match.end()
+    elif read := chapter_words.number_at(name, 0, _alone(code, chapter_words.version)):
+        value, end = read
+    else:
+        return None
+    if not value or not _BARE.match(name, end) or _MORE.match(name, end):
+        return None
+    return _Number(0, end, value, name[end:], code if chapter_words.in_words(1, code) else "en")
+
+
+def _read(names, read):
+    """{place: _Number} of what read() finds in the names. L is only 50 if there is also a 49 or a 51."""
+    found = {place: number for place, name in enumerate(names) if (number := read(name))}
+    values = {number.value for number in found.values()}
+    return {place: number for place, number in found.items() if names[place][number.start:number.end] not in _LETTERS
+            or values & {number.value - 1, number.value + 1}}
+
+
+def _numbers(names, code):
+    """{place: _Number} of the names with the number of a chapter."""
+    found = _read(names, lambda name: _after_word(name, "chapter", code))
+    # Without the word, one number can also be a title, such as Seven. Several that count up are those of chapters.
+    bare, last = {}, 0
+    others = ["" if place in found else name for place, name in enumerate(names)]
+    for place, number in _read(others, lambda name: _bare(name, code)).items():
+        if number.value != 1 and number.value <= last:
+            bare = {}
+            break
+        bare[place], last = number, number.value
+    if len(bare) > 1:
+        found |= bare
+    # Part II can stay as it is above Chapter 3, but not if the book only has parts.
+    return found or _read(names, lambda name: _after_word(name, "part", code))
+
+
+def write_numbers(names, style, code="", only=None):
+    """The names with the numbers of their chapters in one of NUMBERS. Everything else in them stays, and so do names without such a
+    number. code is the language of the book, for those in words. only has the places that can change, if that is not all."""
+    names = list(names)
+    for place, number in _numbers(names, code).items():
+        if (only is None or place in only) and (text := number.written(style)):
+            names[place] = names[place][:number.start] + text + names[place][number.end:]
+    return names
+
+
+def number_style(names, code="", only=None):
+    """The one of NUMBERS that these numbers of the chapters are written in, an empty text if there are several, and None if there
+    are no numbers. From 10 on, 1, 2, 3 and 01, 02, 03 are the same. code and only are as in write_numbers()."""
+    found = {place: number for place, number in _numbers(names, code).items() if only is None or place in only}
+    if not found:
+        return None
+    return next((style for style in NUMBERS if all((number.written(style) or "").casefold()
+                 == names[place][number.start:number.end].casefold() for place, number in found.items())), "")
 
 
 def chapters_in(text):

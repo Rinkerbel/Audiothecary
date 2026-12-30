@@ -11,10 +11,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.audio import chapter_fit, chapter_import, pauses
+from converter.audio import chapter_fit, chapter_import, chapter_words, pauses
 from converter.audio.chapter_compare import differences
 from converter.audio.chapter_names import (
-    Unusable, change_case, chapters_in, cut, move, number_all, replace_text, roman, shift_numbers, words,
+    NUMBERS, Unusable, change_case, chapters_in, cut, move, number_all, number_style, replace_text, roman, shift_numbers, words,
+    write_numbers,
 )
 from converter.audio.engine import Book
 from converter.books import kept_pauses
@@ -439,6 +440,82 @@ def test_a_click_edits_a_name(editor):
     assert not editing()
     QTest.mouseDClick(view, Qt.LeftButton, Qt.NoModifier, middle(2, NAME))
     assert editing()
+
+
+def test_write_numbers():
+    names = ["Prologue", "Chapter One", "Chapter Twenty-One: The Storm", "CHAPTER III. THE LAKE", "Part Two, Chapter 05 - 24 Hours",
+             "Epilogue"]
+    assert number_style(names) == ""
+    assert write_numbers(names, "1, 2, 3") == [
+        "Prologue", "Chapter 1", "Chapter 21: The Storm", "CHAPTER 3. THE LAKE", "Part Two, Chapter 5 - 24 Hours", "Epilogue"]
+    assert write_numbers(names, "01, 02, 03")[1:3] == ["Chapter 01", "Chapter 21: The Storm"]
+    assert write_numbers(names, "One, Two, Three")[2:5] == [
+        "Chapter Twenty-one: The Storm", "CHAPTER THREE. THE LAKE", "Part Two, Chapter Five - 24 Hours"]
+    assert write_numbers(names, "I, II, III")[1:3] == ["Chapter I", "Chapter XXI: The Storm"]
+    assert write_numbers(names, "1, 2, 3", only={1})[1:4] == ["Chapter 1", *names[2:4]]
+    # None of these is one number of a chapter.
+    others = ["Chapter 4.5: Extra", "Chapter 3-4", "Chapter one of my life", "In chapter 3 we saw", "Chapter C", "Seven", "3-D"]
+    assert all(write_numbers(others, style) == others for style in NUMBERS) and number_style(others) is None
+
+
+def test_write_numbers_without_the_word():
+    """A few that count up are chapters. Parts only count if there is nothing else."""
+    assert write_numbers(["Intro", "1. The Lamp", "02 - Salt", "III", "Four"], "One, Two, Three") == [
+        "Intro", "One. The Lamp", "Two - Salt", "Three", "Four"]
+    assert write_numbers(["Part I", "Part II: The Sea"], "1, 2, 3") == ["Part 1", "Part 2: The Sea"]
+    assert write_numbers(["Part I", "Chapter I"], "1, 2, 3") == ["Part I", "Chapter 1"]
+
+
+def test_write_numbers_in_other_languages():
+    names = ["Hoofdstuk 21: De Storm", "Kapitel 3", "Capítulo 22", "第1章 始まり"]
+    assert write_numbers(names, "One, Two, Three") == [
+        "Hoofdstuk Eenentwintig: De Storm", "Kapitel Drei", "Capítulo Veintidós", "第1章 始まり"]
+    assert write_numbers(["1", "2"], "One, Two, Three", "de") == ["Eins", "Zwei"]
+
+
+@pytest.mark.parametrize("code", ["en", "de", "nl", "fr", "es", "it", "ru", "tr"])
+def test_every_number_can_be_changed_back(code):
+    word = chapter_words.languages()[code].has("chapter")[0]
+    for pattern in (f"{word} {{}}", f"{word} {{}} the end", "{}. The End"):
+        names = [pattern.format(number) for number in range(1, 420)]
+        for style in NUMBERS:
+            there = write_numbers(names, style, code)
+            assert write_numbers(there, "1, 2, 3", code) == names
+
+
+def test_number_format_button(window):  # noqa: F811
+    book = Book("book.m4b", duration=4000)
+    book.file_chapters = book.chapters = [(0, "Prologue"), (600, "Chapter One"), (1200, "Chapter Two"), (1800, "Chapter Three")]
+    book.untimed = [(1800, "Chapter Four")]
+    editor = ChapterEditor(book)
+
+    def names():
+        return [name for _, name in [*editor.chapters, *editor.untimed]]
+
+    def entries():
+        editor.numbers_button.menu().aboutToShow.emit()
+        return editor.numbers_button.menu().actions()
+    assert [action.text() for action in entries() if action.isChecked()] == ["One, Two, Three"]
+    editor.lock_all()
+    entries()[0].trigger()
+    assert names() == ["Prologue", "Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
+    assert editor.note.text() == "Changed the number in 4 titles." and entries()[0].isChecked()
+    assert editor.table.isColumnHidden(chapter_editor.DIFFERENCE) and not editor.doubtful and len(editor.locked) == 4
+    editor.go_back()
+    assert names()[1:] == ["Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"]
+    # Only the selected ones, if there are several.
+    editor.table.selectRow(1)
+    editor.table.selectionModel().select(editor.table.model().index(2, 0), chapter_editor.QItemSelectionModel.Select
+                                         | chapter_editor.QItemSelectionModel.Rows)
+    editor.write_numbers("I, II, III")
+    assert names()[1:] == ["Chapter I", "Chapter II", "Chapter Three", "Chapter Four"]
+    # A title that is what it was before again is not different any more.
+    editor.table.clearSelection()
+    editor.set_names(["Prologue", "Chapter 1", "Chapter 2", "The Lake"], from_list=True)
+    editor.write_numbers("I, II, III")
+    assert [old.name for old in editor.was.values()] == ["Chapter Three"]
+    editor.show_chapters([(0, "Prologue"), (600, "The Lake")], untimed=())
+    assert [action.isEnabled() for action in entries()] == [False]
 
 
 def test_change_names_window(window):  # noqa: F811

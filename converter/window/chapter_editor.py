@@ -8,19 +8,19 @@ from pathlib import Path
 from typing import NamedTuple
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QActionGroup, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
+from converter.audio import chapter_fit, chapter_import, chapter_names, durations, ears, pauses, speech, transcript
 from converter.audio import untimed as waiting_titles
 from converter.audio.chapter_compare import (
     SAME, Was, compare, difference, differences, settled, summary, with_own_number, with_own_numbers,
 )
 from converter.audio.chapter_import import seconds as read_time
-from converter.audio.engine import EXTENSIONS, OPENING_NAME, chapter_problem, from_the_start, processors, read_book
+from converter.audio.engine import EXTENSIONS, OPENING_NAME, audio_language, chapter_problem, from_the_start, processors, read_book
 from converter.audio.listening import ESTIMATED, FEWEST, SHORT_PAUSE, Spot
 from converter.books import checks, kept_heard, kept_pauses, transcripts
 from converter.window import listen_dialog, look, widgets
@@ -244,6 +244,11 @@ class ChapterEditor(QWidget):
         self.table.itemSelectionChanged.connect(self._chose)
         self.change_button = self._button("Change titles…", self.change_names,
                                           "Numbers, finds and replaces, and more, for all chapters or the selected ones")
+        self.numbers_button = self._button("Number format", lambda: None,
+                                           "How the chapter numbers are written, in all titles or in the selected ones")
+        self.numbers_button.setMenu(QMenu(self.numbers_button))
+        self.number_formats = QActionGroup(self)        # only one of them can be marked
+        self.numbers_button.menu().aboutToShow.connect(self._fill_numbers_menu)
         self.names_button = self._button("Edit as text…", self.ask_names,
                                          "All titles in one text, with a line for each chapter. You can paste a list there too.")
         self.file_button = self._button("From a file…", self.choose_file,
@@ -259,7 +264,7 @@ class ChapterEditor(QWidget):
         self.listen_button = self._button(LISTEN, self.find_by_listening, ABOUT_LISTENING)
         self.undo_button = self._button("Undo all", self.undo, "Back to the chapters that the file has")
         side = QVBoxLayout()
-        for buttons in ((self.change_button, self.names_button), (self.file_button, self.online_button),
+        for buttons in ((self.change_button, self.numbers_button, self.names_button), (self.file_button, self.online_button),
                         (self.fit_button, self.listen_button)):
             for button in buttons:
                 side.addWidget(button)
@@ -646,6 +651,7 @@ class ChapterEditor(QWidget):
         self.add_button.setEnabled(not busy)
         self.remove_button.setEnabled(bool(self.table.selectedIndexes()) and not busy)
         self.change_button.setEnabled(some and not busy)
+        self.numbers_button.setEnabled(bool(self.lines) and not busy)
         for button in (self.names_button, self.file_button, self.online_button):
             button.setEnabled(not busy)
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
@@ -1061,6 +1067,45 @@ class ChapterEditor(QWidget):
         dialog = ChangeNames([name for _, name in self.chapters], rows if len(rows) > 1 else None, self)
         if dialog.exec():
             self.set_names(dialog.names())
+
+    @property
+    def _language(self):
+        return speech.language_of(audio_language(self.book))
+
+    def _fill_numbers_menu(self):
+        """The ways to write a number. The one that the titles have now is marked."""
+        menu, lines = self.numbers_button.menu(), self._numbered_lines()
+        menu.clear()
+        now = chapter_names.number_style(waiting_titles.titles(self.chapters, self.untimed), self._language, lines)
+        if now is None:
+            menu.addAction("These titles have no chapter numbers" if lines else "No title has a chapter number").setEnabled(False)
+            return
+        for style in chapter_names.NUMBERS:
+            action = menu.addAction(style, lambda style=style: self.write_numbers(style))
+            action.setCheckable(True)
+            action.setChecked(style == now)
+            self.number_formats.addAction(action)
+
+    def _numbered_lines(self):
+        """The lines of the list that this is about if several are selected, or None for all."""
+        chosen = self._chosen()
+        return {place for place, row in enumerate(self.lines) if row in chosen} if len(chosen) > 1 else None
+
+    def write_numbers(self, style):
+        """The numbers of the chapters in one of chapter_names.NUMBERS, also in titles that have no time yet."""
+        self.finish()
+        before = waiting_titles.titles(self.chapters, self.untimed)
+        names = chapter_names.write_numbers(before, style, self._language, self._numbered_lines())
+        by_row = dict(zip(self.lines, names))
+        chapters = [(start, by_row[row]) for row, (start, _) in enumerate(self.chapters)]
+        # One that has its old title again is not different any more.
+        was = {start: old._replace(name=None) if old.name == name else old
+               for start, name in chapters if (old := self.was.get(start))}
+        changed = sum(old != new for old, new in zip(before, names))
+        self.show_chapters(chapters, say=f"Changed the number in {changed} title{'' if changed == 1 else 's'}." if changed else
+                           "No title changed.", what="chapter numbers", gone=self.gone,
+                           was={start: old for start, old in was.items() if self._differs(old, start)},
+                           untimed=[(start, by_row[~n]) for n, (start, _) in enumerate(self.untimed)])
 
     def choose_file(self):
         """Begins in the folder of the book, with the most likely file there."""

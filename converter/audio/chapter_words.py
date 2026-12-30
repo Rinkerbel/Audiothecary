@@ -8,7 +8,7 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from converter.audio.word_lists import LISTS
@@ -111,8 +111,9 @@ def _english():
     return found
 
 
-def _made(code, ones, firsts):
-    """({folded number: its value}, the same as "first") of all numbers of a language, out of those in its list."""
+def _names(code, ones, firsts):
+    """({number: how it is written}, the same as "first") of all numbers of a language, out of those in its list. The usual way
+    is first."""
     cards = {number: list(names) for number, names in ones.items()}
     order, usual, first = _MADE.get(code, ("last", " ", "ones"))
 
@@ -122,10 +123,12 @@ def _made(code, ones, firsts):
         if order == "first":
             if code == "de":
                 unit = "ein" if unit == "eins" else unit
+            unit = "een" if unit == "één" else unit
             middle = "ën" if code == "nl" and unit.endswith("e") else between
             return [unit + middle + ten]
         if code == "it":        # ventuno, not ventiuno
             ten = ten[:-1] if unit[0] in "uo" and ten[-1] in "aei" else ten
+            unit = "tré" if unit == "tre" else unit
         if code == "hu":
             ten = {"húsz": "huszon"}.get(ten, ten)
         return [ten + between + unit] + ([f"{ten} {unit}", ten + unit] if code not in _MADE else [])
@@ -150,7 +153,7 @@ def _made(code, ones, firsts):
                 ordinals[number] = [text for t in tens for o in units for text in both(t, o, first == "both" and code != "fi")]
     if code == "es":
         for one in range(1, 10):
-            cards[20 + one] += ["veinti" + name for name in ones.get(one, ())]
+            cards[20 + one][:0] = ["veinti" + {"dos": "dós", "tres": "trés", "seis": "séis"}.get(name, name) for name in ones.get(one, ())]
     if code == "cs":
         ordinals |= {ten + one: ordinals.get(ten + one, []) + [f"{t} {o}" for t in ones.get(ten, ()) for o in firsts.get(one, ())]
                      for ten in range(20, 100, 10) for one in range(1, 10)}
@@ -172,7 +175,25 @@ def _made(code, ones, firsts):
             cards[100 + number] = [start + name for start in before for name in cards.get(number, ())]
     if code == "de":        # erstes, erster, ersten
         ordinals = {number: [name + end for name in names for end in ("", *"rsnm")] for number, names in ordinals.items()}
-    return tuple({_key(name): number for number, names in reversed(table.items()) for name in names} for table in (cards, ordinals))
+    return cards, ordinals
+
+
+def _made(code, ones, firsts):
+    """({folded number: its value}, the same as "first") of all numbers of a language."""
+    return tuple({_key(name): number for number, names in reversed(table.items()) for name in names}
+                 for table in _names(code, ones, firsts))
+
+
+@lru_cache(8)
+def _written(code, version):
+    lists = lists_of(code)
+    return {number: names[0] for number, names in _names(code, _listed(lists["numbers"]), {})[0].items() if names}
+
+
+def in_words(number, code):
+    """A number as a word of this language, such as "einundzwanzig", or an empty text if that is not known. In a language that is
+    not in _MADE, those above 20 are only a guess that is good enough for reading them."""
+    return _written(code, version).get(number, "") if code in _MADE else ""
 
 
 file = None         # with the changes of the user. The app says where. Without one, nothing is kept
@@ -296,6 +317,7 @@ class Said:
     name: str           # as it is written, without a number inside it
     number: int = 0     # 0 if it could not be read
     template: str = ""
+    place: tuple = field(default=(), compare=False)     # (start, end) of the number, if it follows the word or is inside it
 
     def written(self, number=None):
         number = self.number if number is None else number
@@ -360,7 +382,7 @@ class Counted:
     def all(self, text):
         """Every Said in a text, in order."""
         found = [Said(match.start(), match.end(), match[0], _from_signs(match[match.lastindex]),
-                      self.templates[match.lastindex - 1]) for match in self.inside.finditer(text)]
+                      self.templates[match.lastindex - 1], match.span(match.lastindex)) for match in self.inside.finditer(text)]
         for match in self.word.finditer(text):
             if said := self._after(text, match) or self._before(text, match):
                 found.append(said)
@@ -377,13 +399,13 @@ class Counted:
             return None
         at = space.end()
         if digits := re.compile(r"\d{1,3}(?!\w)").match(text, at):
-            return Said(match.start(), digits.end(), match[0], int(digits[0]))
+            return Said(match.start(), digits.end(), match[0], int(digits[0]), place=digits.span())
         if read := number_at(text, at, self.numbers[folded(match[0])]):
-            return Said(match.start(), read[1], match[0], read[0])
+            return Said(match.start(), read[1], match[0], read[0], place=(at, read[1]))
         # In small letters only before a full stop or "of", because "the chapter I wrote" can be without capitals too.
-        letters = re.compile(rf"[IVXLC]{{1,8}}(?!\w)|[ivxlc]{{1,8}}(?=\s*(?:[{END}‖]|$|of\b))").match(text, at)
+        letters = re.compile(rf"[IVXLC]{{1,15}}(?!\w)|[ivxlc]{{1,15}}(?=\s*(?:[{END}‖]|$|of\b))").match(text, at)
         value = letters and roman(letters[0].upper())
-        return Said(match.start(), letters.end(), match[0], value) if value else None
+        return Said(match.start(), letters.end(), match[0], value, place=letters.span()) if value else None
 
     def _before(self, text, match):
         """Third chapter, if nothing follows it, because "The third chapter was long" is an ordinary sentence."""

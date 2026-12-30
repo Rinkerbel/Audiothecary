@@ -14,6 +14,8 @@
 - The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
   it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
   ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
+- **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
+  selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
 
 ### 🔧 Smaller changes
 
