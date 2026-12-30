@@ -4,7 +4,7 @@ import math
 import re
 import sys
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -1715,8 +1715,10 @@ class ListenDialog(QDialog):
 
     def _look_busy(self):
         if self.work.busy and not self.asking and self.hears:
-            self._show_step(self.stage_name, self.row, self.stage_share)
-            self._refresh()
+            # The line with the step would make the window grow first. Several books have that in their list.
+            with self._one_size() if self.FOR_ONE else nullcontext():
+                self._show_step(self.stage_name, self.row, self.stage_share)
+                self._refresh()
 
     def _show_step(self, text, row, share=0):
         """What it does now. Without a time, because that for everything is right above, and in the last step both would say the

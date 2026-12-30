@@ -589,7 +589,8 @@ def test_it_only_gets_another_size_with_everything_in_its_place(listener):  # no
     listener._refresh = lambda: (refresh(), painted and seen.append((painted[-1] == listener.size(), True)))
     listener._begin(job, lambda *_: listener._refresh())
     wait(lambda: not listener.live.isHidden())
-    assert len(seen) > 1 and all(map(all, seen)) and painted[-1] == listener.size() and listener.bar.value() == 300
+    assert len(seen) == 2 and all(map(all, seen))       # one change of size, and what was painted after it
+    assert painted[-1] == listener.size() and listener.bar.value() == 300
     go_on.set()
     wait(lambda: not listener.work.busy)
     assert all(map(all, seen)) and painted[-1] == listener.size()
