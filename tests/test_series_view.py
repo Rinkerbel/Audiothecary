@@ -32,6 +32,7 @@ def make(title, series="", part="", chapters=3, status="Ready", detail=""):
 @pytest.fixture
 def books(window):  # noqa: F811
     window.resize(1200, 900)
+    window.check_files = lambda: None       # these have no files, which it would see if the window becomes active late
     window.model.add(make("Lone"), make("B10", "Tales", "10"), make("Z", "alpha", "1"), make("B2", "tales", "2"))
     window._refresh()
     window.as_series.click()

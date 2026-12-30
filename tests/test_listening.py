@@ -2299,7 +2299,8 @@ def test_the_list_shows_which_book_it_works_on(several, monkeypatch, busy_with, 
     several.show()
     small = several.size()
     several.start()
-    wait(lambda: several.working == 2 and several.large)
+    # It can say that it is at the third book a moment before the answer about the second one arrives.
+    wait(lambda: several.working == 2 and several.large and several.found.problems)
     assert [several._state(row) for row in range(3)] == ["good", "bad", "start"]
     wait(lambda: cells(several, listen_books.REMARK)[2].startswith(busy_with) and "%" in cells(several, listen_books.REMARK)[2])
     assert several.note.isHidden() and several.bar.isHidden()       # the list says it already
