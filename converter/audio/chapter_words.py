@@ -86,10 +86,36 @@ def _key(text):
     return " ".join(_TOKEN.findall(folded(text)))
 
 
+def groups(text):
+    """The words of a line in a list, each with the other ways to say it: "Prologue/Prolog, Glossary" is [["Prologue", "Prolog"],
+    ["Glossary"]]. "Canto N" says no more than "Canto"."""
+    found = []
+    for part in re.split(r"[,،，、]", re.sub(r"\.{3,}", GAP, text)):
+        ways = (re.sub(r"\s+N$", "", " ".join(way.split())) for way in part.split("/"))
+        if some := [way for way in ways if way.strip(f"{GAP} ")]:
+            found.append(some)
+    return found
+
+
 def split(text):
-    """The words of a line in a list. "Canto N" says no more than "Canto"."""
-    parts = (re.sub(r"\s+N$", "", " ".join(part.split())) for part in re.split(r"[,،，、]", re.sub(r"\.{3,}", GAP, text)))
-    return [word for word in parts if word.strip(f"{GAP} ")]
+    """All words of a line in a list."""
+    return [word for ways in groups(text) for word in ways]
+
+
+def joined(found):
+    """The line of what groups() gives."""
+    return ", ".join("/".join(ways) for ways in found)
+
+
+def added(line, usual):
+    """What a line has besides the usual one, and nothing twice."""
+    there, found = {folded(word) for word in split(usual)}, []
+    for ways in groups(line):
+        new = {folded(word): word for word in ways if folded(word) not in there}
+        there |= new.keys()
+        if new:
+            found.append([*new.values()])
+    return joined(found)
 
 
 @dataclass(frozen=True)
@@ -217,7 +243,8 @@ def in_words(number, code):
 
 
 file = None         # with the changes of the user. The app says where. Without one, nothing is kept
-changes = {}        # {code: {"words": {kind: line}, "numbers": line, ...}} with only what is different from LISTS
+changes = {}        # {code: {"words": {kind: line}, "numbers": line, ...}} with only the words that LISTS does not have, and the
+                    # numbers and the order if they are different. So who added a word also gets the new ones of a later version
 version = 0         # goes up with every change, for what is made of these words
 
 
@@ -230,7 +257,8 @@ def lists_of(code):
     """The lines of a language, with the changes of the user. Empty for one that is unknown."""
     own, usual = changes.get(code, {}), LISTS.get(code, {})
     return {"name": "", "order": "both", "numbers": "", "ordinals": "", **usual, **own,
-            "words": {**usual.get("words", {}), **own.get("words", {})}}
+            "words": usual.get("words", {}) | {kind: ", ".join(filter(None, [usual.get("words", {}).get(kind), line]))
+                                               for kind, line in own.get("words", {}).items()}}
 
 
 def _checked(code, lists):
@@ -238,15 +266,15 @@ def _checked(code, lists):
     if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
         raise ValueError
     found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
-    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS or kind in _OLDER}
+    # A word list to share has every word on its own.
+    words = {kind: ",".join(map(str, line)) if isinstance(line, list) else line for kind, line in lists.get("words", {}).items()
+             if kind in KINDS or kind in _OLDER}
     if not all(isinstance(text, str) for text in [*found.values(), *words.values()]) or found.get("order", "both") not in ORDERS:
         raise ValueError
     for older, now in _OLDER.items():
-        usual = LISTS.get(code, {}).get("words", {}).get(now, "")
-        line = words.get(now, usual)
-        there = {folded(word) for word in split(f"{line},{usual}")}
-        if added := {folded(word): word for word in split(words.pop(older, "")) if folded(word) not in there}:
-            words[now] = ", ".join(filter(None, [line, *added.values()]))
+        words[now] = ",".join([words.get(now, ""), words.pop(older, "")])
+    usual = LISTS.get(code, {}).get("words", {})
+    words = {kind: own for kind, line in words.items() if (own := added(line, usual.get(kind, "")))}
     return found | ({"words": words} if words else {})
 
 
@@ -281,17 +309,40 @@ def load(path):
     return f"Some of your words for chapters could not be used ({', '.join(wrong)}). They are in {path}." if wrong else ""
 
 
+def different(code, lists):
+    """What the lines of a language have that is not in LISTS, as in changes."""
+    usual = LISTS.get(code, {})
+    found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if lists[key] != usual.get(key, "")}
+    words = {kind: own for kind, line in lists["words"].items() if (own := added(line, usual.get("words", {}).get(kind, "")))}
+    return found | ({"words": words} if words else {})
+
+
+def to_share(code, lists):
+    """The text of a file with the words that somebody added to a language, for who wants them too."""
+    own = different(code, lists)
+    if words := own.get("words"):
+        own["words"] = {kind: list(map("/".join, groups(line))) for kind, line in words.items()}
+    return json.dumps({code: {"name": lists["name"], **own}}, ensure_ascii=False, indent=2) + "\n"
+
+
+def shared(text):
+    """{code: what a file of to_share() has for that language}. Raises ValueError if it is something else."""
+    kept = json.loads(text)
+    if not isinstance(kept, dict) or not kept:
+        raise ValueError
+    found = {code: _checked(code, lists) for code, lists in kept.items()}
+    if any(code not in LISTS and not (re.fullmatch(r"[a-z]{2,3}", code) and one.get("name")) for code, one in found.items()):
+        raise ValueError
+    return found
+
+
 def change(code, lists):
     """The lines of a language from now on. Only what is different from the usual ones is kept. None gives the usual ones back,
     and removes a language of the user."""
-    usual, new = LISTS.get(code), dict(changes)
+    new = dict(changes)
     new.pop(code, None)
-    if lists is not None:
-        before = usual or {}
-        different = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if lists[key] != before.get(key, "")}
-        words = {kind: line for kind, line in lists["words"].items() if line != before.get("words", {}).get(kind, "")}
-        if different or words:
-            new[code] = different | ({"words": words} if words else {})
+    if lists is not None and (own := different(code, lists)):
+        new[code] = own
     if file is not None:
         file.parent.mkdir(parents=True, exist_ok=True)
         part = file.with_name(file.name + ".part")

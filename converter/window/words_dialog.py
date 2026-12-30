@@ -1,9 +1,12 @@
 """The window with the words and numbers that announce a chapter, for every language."""
 
-from PySide6.QtCore import Qt, Signal
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from converter.audio import chapter_words, listening
@@ -21,47 +24,18 @@ TIPS = {"chapter": "These have a number that counts up, so the app knows if one 
                   "is also found with the title of the book after it."}
 ISSUES = "https://github.com/Rinkerbel/Audiothecary/issues"
 MISTAKES = ("Interlude is also found if Interlud was heard, so you do not have to add every spelling. Only words of fewer than five "
-            "letters must be right, because one other letter often makes another word of them.")
+            "letters must be right, because one other letter often makes another word of them.\n\nIf something can be said in two "
+            "ways, you can put a / between them.")
+MOST_BYTES = 1_000_000      # of a word list. A larger file is something else
 
 
 def undo_button(name, action):
-    """It brings back what came with the app. Its room stays if it is hidden, so that nothing moves."""
+    """It brings back what came with the app."""
     button = QToolButton(autoRaise=True)
     give_icon(button, "undo")
     button.setAccessibleName(f"Restore the default: {name}")
-    keep = button.sizePolicy()
-    keep.setRetainSizeWhenHidden(True)
-    button.setSizePolicy(keep)
     button.clicked.connect(lambda: action())
     return button
-
-
-class Line(QWidget):
-    """A line with words that can go back to what it was."""
-
-    changed = Signal()
-
-    def __init__(self, usual, name, add):
-        """add is what the place to type in says."""
-        super().__init__()
-        self.usual, self.edit = usual, TagBox(usual, name, add)
-        self.back = undo_button(name, lambda: self.edit.setText(self.usual))
-        self.edit.changed.connect(self._look)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.edit, 1)
-        layout.addWidget(self.back, 0, Qt.AlignTop)
-
-    def _look(self):
-        self.back.setVisible(self.edit.text().strip() != self.usual)
-        self.changed.emit()
-
-    def set(self, text):
-        self.edit.setText(text)
-        self._look()
-
-    def text(self):
-        return self.edit.text().strip()
 
 
 class WordsDialog(QDialog):
@@ -76,8 +50,9 @@ class WordsDialog(QDialog):
         self.language.setAccessibleName("Language")
         self.add = self._button("Add a language…", self.add_language)
         self.remove = self._button("Remove this language", self.remove_language)
+        self.bring, self.share = self._button("Import…", self.import_words), self._button("Export…", self.export_words)
         top = QHBoxLayout()
-        for part, stretch in ((self.language, 1), (self.add, 0), (self.remove, 0)):
+        for part, stretch in ((self.language, 1), (self.add, 0), (self.remove, 0), (self.bring, 0), (self.share, 0)):
             top.addWidget(part, stretch)
         about, self.why = QHBoxLayout(), icon_label("question", "About spelling")
         self.hint = QLabel()
@@ -108,6 +83,7 @@ class WordsDialog(QDialog):
         above = QHBoxLayout()
         above.addWidget(self.above_numbers, 1)
         above.addWidget(self.numbers_back)
+        above.addStrut(self.numbers_back.sizeHint().height())       # so that the table does not move when the button comes
         right.addLayout(above)
         right.addWidget(self.numbers, 1)
         halves = QHBoxLayout()
@@ -135,7 +111,7 @@ class WordsDialog(QDialog):
         settings.keep_size(self, "chapter_words")
         self._fill_languages(code if code in self.lists else "en")
         self.language.currentIndexChanged.connect(lambda _: self.show_language(self.language.currentData()))
-        self.lines["chapter"].edit.setFocus()
+        self.lines["chapter"].setFocus()
 
     @staticmethod
     def _button(text, action):
@@ -176,12 +152,12 @@ class WordsDialog(QDialog):
                                    "an N in the word where the number goes: 第N章."))
         for kind in TIPS:
             name = said[kind]
-            line = self.lines[kind] = Line(usual.get("words", {}).get(kind, ""), name, said["add"])
-            line.set(lists["words"].get(kind, ""))
+            line = self.lines[kind] = TagBox(usual.get("words", {}).get(kind, ""), name, said["add"])
+            line.setText(lists["words"].get(kind, ""))
             line.changed.connect(self.refresh)
             self.form.addRow(f"{name}:", line)
-            for part in (self.form.labelForField(line), line.edit):
-                part.setToolTip(wrap(TIPS[kind] if said == english else f"{KINDS[kind]}: {TIPS[kind]}"))
+            # Not at the field, because it would come up over every tag.
+            self.form.labelForField(line).setToolTip(wrap(TIPS[kind] if said == english else f"{KINDS[kind]}: {TIPS[kind]}"))
             if kind == "part":
                 room = QWidget()
                 beside = QHBoxLayout(room)
@@ -228,6 +204,9 @@ class WordsDialog(QDialog):
         self._keep()
         now, usual = self.lists[self.code], LISTS.get(self.code)
         self.remove.setVisible(usual is None)
+        own = chapter_words.different(self.code, now)
+        self.share.setEnabled(bool(own.keys() - {"name", *([] if usual else ["order"])}))
+        self.share.setToolTip("" if self.share.isEnabled() else wrap(f"You have not added anything to {now['name']} yet."))
         self.order_back.setVisible(usual is not None and now["order"] != usual["order"])
         self.numbers_back.setVisible(usual is not None and any(now[key] != usual.get(key, "") for key in ("numbers", "ordinals")))
         self.try_it()
@@ -268,7 +247,45 @@ class WordsDialog(QDialog):
         self._keep()
         self.lists[code] = {"name": name, "order": "both", "numbers": "", "ordinals": "", "words": {}}
         self._fill_languages(code)
-        self.lines["chapter"].edit.setFocus()
+        self.lines["chapter"].setFocus()
+
+    def export_words(self):
+        self._keep()
+        lists = self.lists[self.code]
+        name = f"audiothecary-wordlist-{re.sub(r'[^\w]+', '-', lists['name'].lower()).strip('-')}.json"
+        path, _ = QFileDialog.getSaveFileName(self, "Export words", str(Path(QStandardPaths.writableLocation(
+            QStandardPaths.DocumentsLocation)) / name), "Word lists (*.json)")
+        if path:
+            try:
+                Path(path).write_text(chapter_words.to_share(self.code, lists), encoding="utf-8")
+            except OSError as error:
+                MessageBox.warning(self, self.windowTitle(), f"Your words could not be saved. {error}")
+
+    def import_words(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import words", QStandardPaths.writableLocation(
+            QStandardPaths.DocumentsLocation), "Word lists (*.json)")
+        if not path:
+            return
+        try:
+            if Path(path).stat().st_size > MOST_BYTES:
+                raise ValueError
+            found = chapter_words.shared(Path(path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, RecursionError):
+            MessageBox.warning(self, self.windowTitle(), f"{Path(path).name} is not a word list that the app can read.")
+            return
+        self._keep()
+        before = {code: chapter_words.different(code, lists) for code, lists in self.lists.items()}
+        for code, new in found.items():
+            lists = self.lists.setdefault(code, {**chapter_words.lists_of(code), "name": new.get("name", "")})
+            lists |= {key: new[key] for key in ("order", "numbers", "ordinals") if key in new}
+            for kind, line in new.get("words", {}).items():
+                there = lists["words"].get(kind, "")
+                lists["words"][kind] = ", ".join(filter(None, [there, chapter_words.added(line, there)]))
+        changed = [code for code in found if chapter_words.different(code, self.lists[code]) != before.get(code)]
+        self.code = None        # what the fields have is older now
+        self._fill_languages(changed[0] if changed else next(iter(found)))
+        if not changed:
+            MessageBox.information(self, self.windowTitle(), "You have all words of this list already.")
 
     def accept(self):
         self._keep()
@@ -276,7 +293,7 @@ class WordsDialog(QDialog):
             if not chapter_words.split(lists["words"].get("chapter", "")):
                 self.language.setCurrentIndex(self.language.findData(code))
                 MessageBox.warning(self, self.windowTitle(), f"{lists['name']} needs a word for “Chapter”.")
-                self.lines["chapter"].edit.setFocus()
+                self.lines["chapter"].setFocus()
                 return
         try:
             for code in {*self.lists, *chapter_words.changes}:

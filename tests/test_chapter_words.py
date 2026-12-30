@@ -156,7 +156,7 @@ def test_every_language_has_the_same_kinds():
         assert set(words) <= set(chapter_words.KINDS) and words["chapter"] and words["part"] and words["other"], code
         for kind, line in words.items():
             there = [chapter_words.folded(word) for word in chapter_words.split(line)]
-            assert ", ".join(chapter_words.split(line)) == line and len(there) == len(set(there)), (code, kind)
+            assert chapter_words.joined(chapter_words.groups(line)) == line and len(there) == len(set(there)), (code, kind)
         assert not {*chapter_words.split(words["part"])} & {*chapter_words.split(words["other"])}, code
 
 

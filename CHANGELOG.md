@@ -6,7 +6,12 @@
 
 - **Words…** in **Find chapters by listening** is shorter and easier to change. Ten of its lines did the same, so they are one
   now, **Other titles**, and those for the credits and **Read by** are gone, because the app knows such sentences itself. Every
-  word is a tag: type one and press Enter to add it, or remove it with its cross. Words that you added before are still there.
+  word is a tag, and different ways to say the same are in one tag. Type a word and press Enter to add it. Words that you added
+  before are still there.
+- The words that come with the app always stay in the list now, so you also get the new ones of later versions. If you had removed
+  one of them, it is back.
+- **Export…** in **Words…** saves what you added to a language as a file, and **Import…** adds the words of somebody else to
+  yours.
 - Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
   were tested with many books, so better ones for your language are welcome.
 - The list in **Words…** has its labels and explanations in the language that you choose there.

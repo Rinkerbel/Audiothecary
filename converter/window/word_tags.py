@@ -1,4 +1,4 @@
-"""A field with words as tags. Enter adds what was typed, and every tag has a button that removes it."""
+"""A field with words as tags. Enter adds what was typed, and a tag that was added has a button that removes it."""
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPalette, QPen
@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolic
 
 from converter.audio import chapter_words
 from converter.window.look import accent, faint
+from converter.window.widgets import wrap
 
 GAP = 4             # pixels between two tags, and around them
 TYPING = 110        # pixels that the place to type in needs. With less, it goes to the next line
@@ -14,21 +15,30 @@ TYPING = 110        # pixels that the place to type in needs. With less, it goes
 class Tag(QWidget):
     removed = Signal()
 
-    def __init__(self, word, own, parent):
+    def __init__(self, ways, own, parent):
+        """ways are the ways to say it. The tag shows the first one, and how many others there are. own is for one that did not
+        come with the app."""
         super().__init__(parent)
-        self.word, self.own = word, own         # own is for one that did not come with the app
-        label, button = QLabel(word, textFormat=Qt.PlainText), QToolButton(text="✕", autoRaise=True, focusPolicy=Qt.NoFocus)
+        self.word, self.ways, self.own = ways[0], ways, own
+        label = QLabel(self.word, textFormat=Qt.PlainText)
         side = label.fontMetrics().height()
-        button.setFixedSize(side, side)
-        button.setAccessibleName(f"Remove {word}")
-        button.setToolTip("Remove")
-        button.clicked.connect(self.removed)
-        self.button = button
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(7, 2, 3, 2)
+        layout.setContentsMargins(7, 2, 3 if own else 7, 2)
         layout.setSpacing(3)
         layout.addWidget(label)
-        layout.addWidget(button)
+        if len(ways) > 1:
+            more = QLabel(f"+{len(ways) - 1}")
+            more.setEnabled(False)          # only to make it gray
+            layout.addWidget(more)
+            self.setToolTip(wrap("\n".join(ways)))
+            label.setAccessibleName(", ".join(ways))
+        if own:
+            self.button = QToolButton(text="✕", autoRaise=True, focusPolicy=Qt.NoFocus)
+            self.button.setFixedSize(side, side)
+            self.button.setAccessibleName(f"Remove {self.word}")
+            self.button.clicked.connect(self.removed)
+            layout.addWidget(self.button)
+        self.setMinimumHeight(side + 4)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -52,7 +62,7 @@ class _Typing(QLineEdit):
 
 
 class TagBox(QFrame):
-    """usual are the words that came with the app."""
+    """usual are the words that came with the app. They always stay, so that a later version can have better ones."""
 
     changed = Signal()
 
@@ -63,7 +73,7 @@ class TagBox(QFrame):
         policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
-        self.usual, self.tags = {chapter_words.folded(word) for word in chapter_words.split(usual)}, []
+        self.usual, self.tags = usual, []
         self.typing = _Typing(self, frame=False, placeholderText=add)
         self.typing.setAccessibleName(f"{name}: {add}")
         self.typing.entered.connect(self.take)
@@ -73,22 +83,24 @@ class TagBox(QFrame):
 
     def text(self):
         """With what was typed and not added yet, because it is easy to forget the Enter."""
-        return ", ".join([*(tag.word for tag in self.tags), *self._new()])
+        return chapter_words.joined([*(tag.ways for tag in self.tags), *self._new()])
 
     def setText(self, text):
+        """The usual words, and what this text has besides them."""
         for tag in self.tags:
             tag.hide()
             tag.deleteLater()
         self.tags = []
         self.typing.clear()
-        self._add(chapter_words.split(text))
+        self._add(chapter_words.groups(self.usual), False)
+        self._add(chapter_words.groups(chapter_words.added(text, self.usual)), True)
         self.changed.emit()
 
     def take(self):
         """What was typed becomes a tag."""
         new = self._new()
         self.typing.clear()
-        self._add(new)
+        self._add(new, True)
         self.changed.emit()
 
     def remove(self, tag):
@@ -99,13 +111,12 @@ class TagBox(QFrame):
         self.changed.emit()
 
     def _new(self):
-        there = {chapter_words.folded(tag.word) for tag in self.tags}
-        return list({key: word for word in chapter_words.split(self.typing.text())
-                     if (key := chapter_words.folded(word)) not in there}.values())
+        there = chapter_words.joined(tag.ways for tag in self.tags)
+        return chapter_words.groups(chapter_words.added(self.typing.text(), there))
 
-    def _add(self, words):
-        for word in words:
-            tag = Tag(word, chapter_words.folded(word) not in self.usual, self)
+    def _add(self, found, own):
+        for ways in found:
+            tag = Tag(ways, own, self)
             tag.setCursor(Qt.ArrowCursor)
             tag.removed.connect(lambda tag=tag: self.remove(tag))
             tag.show()
@@ -120,8 +131,8 @@ class TagBox(QFrame):
 
     def _take_back(self):
         """The last tag can be typed again, to change it."""
-        if self.tags:
-            word = self.tags[-1].word
+        if self.tags and self.tags[-1].own:
+            word = "/".join(self.tags[-1].ways)
             self.remove(self.tags[-1])
             self.typing.setText(word)
             self.changed.emit()
