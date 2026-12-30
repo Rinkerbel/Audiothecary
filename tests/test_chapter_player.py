@@ -1497,6 +1497,7 @@ def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
     editor.go_to(100)
     QTest.mouseClick(editor.words.viewport(), Qt.RightButton, Qt.NoModifier, find(editor.words, HERE))
     assert "+ 30s from here" in shown and shown["> Small"].isChecked() and not used
+    assert shown["> Small"].actionGroup().isExclusive()     # so it has a dot, because only one can be chosen
     shown["> Large && new"].trigger()
     editor.words.show_busy(None)
     press(editor, HERE)

@@ -994,10 +994,12 @@ class ChapterEditor(QWidget):
             menu.addAction(NO_MODEL).setEnabled(False)
         elif len(engines) > 1:
             others = QMenu(menu)
+            one = QActionGroup(others)
             for name in engines_by_name:
                 choice = others.addAction(name.replace("&", "&&"), lambda name=name: take(name))
                 choice.setCheckable(True)
                 choice.setChecked(name == usual)
+                one.addAction(choice)
             entry.setMenu(others)
 
     # ---- names

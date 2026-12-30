@@ -16,6 +16,7 @@
   ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
 - **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
   selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
+  ([`7f8288a`](https://github.com/Rinkerbel/Audiothecary/commit/7f8288a))
 
 ### 🔧 Smaller changes
 
@@ -46,6 +47,9 @@
 - While it listens for titles that are already known, the window shows all of them from the start, and each one gets its time once it is
   heard. If it checks the chapters that your book has, they are in the list and on the bar with their own times, with a green sign for each
   one that is right and a warning sign where the title was not heard.
+  ([`e185dc9`](https://github.com/Rinkerbel/Audiothecary/commit/e185dc9))
+- The menus for the speech model in **Transcribe again** and for the site that a tag comes from mark your choice with a dot, like the
+  other menus in which only one thing can be chosen.
 
 ### 🐛 Fixes
 

@@ -338,16 +338,21 @@ def test_chapters_come_from_the_first_site_that_has_them():
     assert chapters.names == ["Start", "Middle", "End"] and chapters.note.startswith("From Named.")
 
 
-def test_the_window_offers_the_values_of_all_sites(window):
+def test_the_window_offers_the_values_of_all_sites(window, monkeypatch):
     sites = [Site("One", (600, {**TALE, "PUBLISHER": "Pod"})), Site("Two", (600, {**TALE, "PUBLISHER": "Other"}))]
     mine = book()
     dialog = LookupDialog([mine], default_fields(), Online(sources={s.name: s for s in sites}, source="Several sites"), window)
     wait(lambda: dialog.values.rowCount() > 0)
     assert dialog.place.itemText(0) == "Several sites" and not dialog.values.isColumnHidden(FROM)
     row = next(r for r in range(dialog.values.rowCount()) if dialog._field(r).name == "PUBLISHER")
-    choices = dialog.values.item(row, FROM).data(256)
+    menus = []
+    monkeypatch.setattr("converter.window.widgets.open_menu", lambda menu, point: menus.append(menu))
     assert [dialog.values.cellWidget(r, FROM).text() for r in range(dialog.values.rowCount())] == ["One ▾"] * 4
-    dialog._choose_other(row, "Other", "Two", choices)
+    dialog.values.cellWidget(row, FROM).click()
+    one, two = menus[0].actions()
+    assert one.isChecked() and not two.isChecked() and one.actionGroup().isExclusive()      # so it has a dot
+    two.trigger()
+    assert not one.isChecked()
     assert dialog.ticked()["PUBLISHER"] == "Other" and dialog.values.cellWidget(row, FROM).text() == "Two ▾"
     dialog.place.setCurrentIndex(1)
     wait(lambda: dialog.values.rowCount() > 0 and not dialog.waiting)
