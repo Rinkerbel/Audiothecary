@@ -323,6 +323,49 @@ def test_a_longer_last_chapter_is_searched():
     assert reader.find().chapters[-1][1] == "Chapter 8: The Road"
 
 
+def later_volume(*ends, first=100, long=400):
+    """Chapters 4 to 9 without titles, with an intermission before them and these (seconds after chapter 9, what is said) after it."""
+    last = first + 5 * long
+    return [(50, "Intermission. Then", True), *((first + n * long, f"Chapter {n + 4}. Then", True) for n in range(6)),
+            *((last + after, said, True) for after, said in ends)]
+
+
+def test_a_book_that_begins_at_a_later_number():
+    reader = Reader(later_volume(), 2500)
+    found = reader.find(thorough=Thorough())
+    assert [name for _, name in found.chapters] == ["Opening", "Intermission", *(f"Chapter {n}" for n in range(4, 10))]
+    assert not found.missing and not found.doubtful and not any(spot.length == listening.LONG for spot in reader.asked)
+    # With more room before chapter 4, the others can be there.
+    assert Reader(later_volume(first=1300), 3700).find().missing == [1, 2, 3]
+    assert listening.lacking(hits(4, 5, 6), listed=True)        # places in a list, which has the first ones too
+    few = [(20 + n * 400, Heading("", n + 4)) for n in range(5)]
+    assert not listening.lacking(few) and listening.lacking(few[:4])    # four say too little about how long they usually are
+
+
+def test_a_last_chapter_that_only_has_a_name():
+    """Chapter 9 is so long that others could follow it, but the pauses and the name after it say that there are none."""
+    chapters, end = later_volume((1000, "Final Act. Then")), 3500
+    sure = Reader(chapters, end)
+    found = sure.find(thorough=Thorough(), own=[(0, "Opening Credits"), (2100, "Chapter 9"), (3099, "Final Act")])
+    assert found.chapters[-1][1] == "Final Act" and not found.doubtful and abs(found.chapters[-1][0] - 3100) < 1
+    assert not any(spot.length == listening.LONG for spot in sure.asked)
+    for own in ([(500, "Final Act")], [(3099, "The Long Road")]):       # it is said somewhere else, or something else is
+        assert Reader(chapters, end).find(own=own).chapters[-1][1] != "Final Act"
+
+
+def test_a_name_in_the_middle_does_not_end_the_search():
+    reader = Reader([*later_volume((400, "Interlude. Then")), (2900, "Chapter 10. Then", False), (3300, "Chapter 11. Then", False)], 3700)
+    assert [name for _, name in reader.find(thorough=Thorough()).chapters[-3:]] == ["Interlude", "Chapter 10", "Chapter 11"]
+
+
+def test_a_name_is_there_once_if_two_pieces_begin_with_it():
+    so_far = listening.SoFar()
+    for start, text in [(46.2, "Intermission. The town"), (43.9, "Intermission. The town was"), (190, "Chapter 1. He"),
+                        (900, "Chapter 2. He"), (1800, "Chapter 3. He"), (2700, "Intermission. The road")]:
+        so_far.add(start, text)
+    assert [start for start, name in so_far.found()[0] if name == "Intermission"] == [46.2, 2700]
+
+
 def test_all_chapters_start_after_music():
     """The music follows the speech at once, so the only pauses are those between sentences."""
     reader = Reader(book(range(1, 11)), 4000)
@@ -1750,6 +1793,19 @@ def test_the_descriptions_keep_their_room(listener):
     dialog.names.setCurrentIndex(1)
     assert not dialog.keeps_names
     dialog.reject()
+
+
+def test_the_names_of_the_book_help_to_find_its_chapters(several, listener, monkeypatch):
+    given, real = [], listening.find
+    monkeypatch.setattr(listening, "find", lambda *args, own=(), **more: given.append(list(own)) or real(*args, own=own, **more))
+    for dialog in (several, ListenDialog(listener.book, TOOLS, chapters=[(0, "Opening"), (20, "Final Act")])):
+        given.clear()
+        dialog.what.setCurrentIndex(0)
+        choose(dialog, "groq")
+        dialog.key.setText("made-up")
+        dialog.start()
+        wait(lambda dialog=dialog: not dialog.work.busy, 20)
+        assert given and given[-1] == list(dialog.chapters if dialog is not several else several.books[-1].chapters)
 
 
 def test_a_wrong_key_stops_all_books(several, monkeypatch):

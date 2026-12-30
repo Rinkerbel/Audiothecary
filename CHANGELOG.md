@@ -13,6 +13,14 @@
 - With Ctrl and the mouse wheel, the sound in the chapter editor can show ten minutes again, instead of about two.
 - If finding chapters goes on with a long search for missing ones, the time left shows it right away. It stayed at a few seconds
   for a while.
+- Finding chapters by listening keeps a chapter that only has a name, such as Final Act, if your book has it at that place and the
+  reader says it there. It was removed as not found. If your book does not have it yet, it is found after the last chapter with a
+  number, with a warning to look at it.
+- In a book that begins at a later number, such as chapter 4 in a second volume, the ones before it are not missing anymore if there
+  is clearly no room for them. That takes at least five chapters to say, so with fewer it still looks for them.
+- It no longer searches all of a long last part for more chapters if an ending such as an epilogue follows it and the pauses also
+  say that there are none.
+- While it listens, a chapter without a number, such as an intermission, is no longer in the list twice with a few seconds in between.
 
 ## 1.9.1
 

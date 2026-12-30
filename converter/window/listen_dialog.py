@@ -291,9 +291,9 @@ class _Task:
             kept_heard.save(book, memory)
         return memory["language"]
 
-    def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=(), locked=listening.Locked()):
+    def listen(self, book, known, memory, tools, tell, names=(), check=(), openings=(), locked=listening.Locked(), own=()):
         """(pauses, result, problem). The pauses are there even if the listening went wrong. With check, a list of
-        (start, name), it only looks whether those are right."""
+        (start, name), it only looks whether those are right. own are the chapters that the book has now."""
         kept_heard.load(book, memory)
         self.others, self.began, self.found, self.locked = (), None, (), listening.Locked() if check else locked
         for start, name in self.locked.chapters:        # so that the window has them too
@@ -380,10 +380,10 @@ class _Task:
                       if check and self.only_names else
                       listening.check(found, book.duration, check, hearing(usual), tell, self.words, engine.language, about) if check else
                       listening.find(found, book.duration, hearing(usual), tell, self.words, names, thorough,
-                                     engine.language, openings, about, self.locked))
+                                     engine.language, openings, about, self.locked, own=own))
         except (speech.ConversionError, OSError) as error:
             if not check:
-                self.so_far(book, found, memory, names, openings)       # which keeps how many chapters there are
+                self.so_far(book, found, memory, names, openings, own)      # which keeps how many chapters there are
             return found, None, error
         if not check and not self.only_known:
             kept_heard.finished(book)
@@ -400,7 +400,7 @@ class _Task:
             self.shares.append(self.forecast.share())
         return found, result, None
 
-    def so_far(self, book, known, memory, names=(), openings=()):
+    def so_far(self, book, known, memory, names=(), openings=(), own=()):
         """(pauses, result, None) from only what was heard until it was stopped, without listening."""
         found = known or kept_pauses.load(book)
         if found is None:
@@ -414,7 +414,8 @@ class _Task:
         better = heard_by(self._engine(book, self.better, language)) if self.better else None
         thorough = listening.Thorough(better, lambda progress: memory.get("voiceless")) if self.missing else None
         result = listening.find(found, book.duration, heard_by(engine, self.others), words=self.words, names=names, thorough=thorough,
-                                language=engine.language, openings=openings, about=(book.title, book.author), locked=self.locked)
+                                language=engine.language, openings=openings, about=(book.title, book.author), locked=self.locked,
+                                own=own)
         if engine.language in ("", "en"):
             result.chapters = [(start, name if name in names else heard_title(name)) for start, name in result.chapters]
         result.heard, result.places = [(mark, text) for mark, text in result.heard if text], []
@@ -1500,7 +1501,7 @@ class ListenDialog(QDialog):
             return
         if not (task := self._task()):
             return
-        known, book, memory, names = self.pauses, self.book, self.memory, self.titles
+        known, book, memory, names, own = self.pauses, self.book, self.memory, self.titles, self.chapters
         check, openings = self.chapters if self.checks else (), self.openings.get(tuple(names), ())
         ended = threading.Event()
         self.half_way = None if check else lambda: self._show_so_far(task, ended, names, openings)
@@ -1510,7 +1511,7 @@ class ListenDialog(QDialog):
             task.tell_heard, task.tell_known = self._hearer(task, stopped), self._hearer(task, stopped, before=True)
             task.tell_asked = self._planner(stopped)
             try:
-                return task.listen(book, known, memory, tools, tell, names, check, openings, self._locked_of(book))
+                return task.listen(book, known, memory, tools, tell, names, check, openings, self._locked_of(book), own)
             finally:
                 ended.set()
 
@@ -1541,11 +1542,11 @@ class ListenDialog(QDialog):
 
     def _show_so_far(self, task, ended, names, openings):
         """After Stop: the chapters that were found until then can be used."""
-        book, known, memory = self.book, self.pauses, self.memory
+        book, known, memory, own = self.book, self.pauses, self.memory, self.chapters
 
         def job(*_):
             ended.wait(10)          # it still keeps the last pieces that it heard
-            return task.so_far(book, known, memory, names, openings)
+            return task.so_far(book, known, memory, names, openings, own)
 
         def then(answer, problem):
             if answer and answer[0]:

@@ -241,7 +241,8 @@ class ListenToBooks(ListenDialog):
                 book = self.books[row]
                 try:
                     answer = task.listen(book, self.known.get(row), memories[row], tools, lambda *_: None,
-                                         check=book.chapters if checks and _has_chapters(book) else (), locked=self._locked_of(book))
+                                         check=book.chapters if checks and _has_chapters(book) else (), locked=self._locked_of(book),
+                                         own=book.chapters)
                 except NotKnown:
                     continue
                 if answer[1]:
@@ -410,7 +411,7 @@ class ListenToBooks(ListenDialog):
                 try:
                     answer = task.listen(book, self.known.get(row), self.heard_of.setdefault(row, {}), tools, self._teller(stopped, row),
                                          check=book.chapters if checks and _has_chapters(book) else (),
-                                         locked=self._locked_of(book))
+                                         locked=self._locked_of(book), own=book.chapters)
                 except (speech.ConversionError, OSError) as error:      # a file that cannot be read
                     answer = None, None, error
                 if not stopped.is_set():
@@ -437,7 +438,7 @@ class ListenToBooks(ListenDialog):
 
         def job(*_):
             ended.wait(10)          # it still keeps the last pieces that it heard
-            answer = task.so_far(book, self.known.get(row), memory)
+            answer = task.so_far(book, self.known.get(row), memory, own=book.chapters)
             transcripts.keep(book, memory, answer[0] or ())
             return answer
 

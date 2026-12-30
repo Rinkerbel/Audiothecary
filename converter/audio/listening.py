@@ -29,6 +29,10 @@ THE_END = 15 * 60       # seconds at the end of the book in which it looks for t
 END_SPOTS = 25
 LAST_SPOTS = 15
 ROOM_FOR_ONE = 1.2      # times the usual length of a chapter, from the start of the last one to the end of the book
+NO_ROOM = 0.1           # of the usual length of a chapter: with less for each number before the first one, they are not in this book
+FOR_USUAL = 5           # chapters with a number, before their usual length can say that others are not there. With less, one odd
+                        # chapter changes it too much, and a needless search only costs time
+AT_OWN = 2              # seconds between the start that a chapter has and where its name was heard
 AT_LOCK = 2             # seconds around the start of a locked chapter in which nobody has to listen either
 BEGINNING = 60          # seconds in which also shorter pauses count, because of what comes before chapter 1
 LONG, STEP = 28, 24     # seconds of a piece when a whole stretch is searched, and from one to the next. They overlap
@@ -731,6 +735,12 @@ def expected(duration):
     return min(most, 2 * ROUND) + END_SPOTS, most + MORE_SPOTS + END_SPOTS
 
 
+def _steps(chain):
+    """How long the chapters are, going by the numbers. Those of a new part that counts from one again say nothing."""
+    return [(after - start) / (later.number - head.number) for (start, head), (after, later) in zip(chain, chain[1:])
+            if later.number > head.number]
+
+
 def gaps(chain, duration):
     """(from, to, numbers) where chapters are missing between those that were found."""
     found, before, begin = [], 0, 0
@@ -738,6 +748,18 @@ def gaps(chain, duration):
         if head.number > before + 1:
             found.append((begin, start, list(range(before + 1, head.number))))
         before, begin = head.number, start
+    return found
+
+
+def lacking(chain, listed=False):
+    """The same without the numbers before the first chapter if they clearly cannot fit there, because a later volume of a story can
+    go on with the numbers of the one before it. That takes FOR_USUAL chapters to say. With listed,
+    the numbers are places in a list, and that has all of them."""
+    found = gaps(chain, 0)
+    if found and not listed and found[0][1] == chain[0][0] and len(steps := _steps(chain)) >= FOR_USUAL - 1:
+        _, until, numbers = found[0]
+        if until < NO_ROOM * median(steps) * len(numbers):
+            del found[0]
     return found
 
 
@@ -761,7 +783,7 @@ def after_last(chain, duration, count=0):
 
 
 def stretches(chain, duration, count=0):
-    return gaps(chain, duration) + after_last(chain, duration, count)
+    return lacking(chain, bool(count)) + after_last(chain, duration, count)
 
 
 def more_spots(pauses, chain, heard, duration, count=0):
@@ -961,8 +983,12 @@ def result_of(hits, duration, names=()):
     if len(chain) < FEWEST:
         return Result([], {}, [], "No chapters were heard. The reader may not announce them.")
     others = [(start, head) for start, head in hits if not head.number]
+    # A longer piece can begin in the pause before the same word. The later one is right after that pause.
+    others = [(start, head) for start, head in others
+              if not any(0 < later - start < CLIP and other.name == head.name for later, other in others)]
     found = sorted({start: head for start, head in [*others, *chain]}.items())
-    after_gap = {end: numbers for _, end, numbers in gaps(chain, duration)}
+    gone = lacking(chain, bool(names))
+    after_gap = {end: numbers for _, end, numbers in gone}
     doubtful = {start: _why(head, after_gap.get(start), names) for start, head in found
                 if not head.sure or start in after_gap}
     heads = [head for _, head in found]
@@ -978,7 +1004,7 @@ def result_of(hits, duration, names=()):
     else:
         chapters.insert(0, (0, OPENING_NAME))
         made_up = {0}
-    missing = [number for _, _, numbers in gaps(chain, duration) for number in numbers]
+    missing = [number for _, _, numbers in gone for number in numbers]
     if names:
         missing += range(chain[-1][1].number + 1, len(names) + 1)
     note = f"{counts.chapters(len(chapters))} were found."
@@ -1074,10 +1100,12 @@ class _Search:
     """What was heard in one book, and what follows from it."""
 
     def __init__(self, pauses, duration, hear, progress, words, names, language="", openings=(), about=("", ""),
-                 locked=Locked()):
+                 locked=Locked(), own=()):
         self.locked = locked
         self.pauses, self.duration, self.hear, self.progress = pauses, duration, hear, progress
         self.words, self.listed = Words(words, language, about=about), None
+        self.own = [(start, name, _bare(name)) for start, name in own
+                    if not never_said(name) and not has_no_title(name) and not self.words.heading(name + ".")]
         self.numbers, self.guesses = {}, {}         # what misread() found
         if names:
             self.listed = Names(names, self.words, openings)
@@ -1093,10 +1121,22 @@ class _Search:
             number = self.numbers.get((mark, text), 0) if by == self.words.heading else 0
             key = by, mark, text, number
             if key not in self.heads:       # it is asked for again after every round
-                self.heads[key] = self.words.heading(text, number) if number else by(text)
+                self.heads[key] = (self.words.heading(text, number) if number else by(text)) or self.own_name(mark, text)
             if head := self.heads[key]:
                 found.append((mark, head))
         return found
+
+    def own_name(self, mark, text):
+        """The Heading of a chapter that the book has here, if the reader says its name and that is no usual one, such as Final Act.
+        Only the place makes it sure, because the same words can be a sentence anywhere else."""
+        said = None
+        for start, name, words in self.own:
+            if abs(start - mark) <= AT_OWN:
+                if said is None:
+                    said = _bare(re.split(rf"[.:;!?…{SILENT}]", _clean(text), maxsplit=1)[0])
+                if said and SequenceMatcher(None, " ".join(words), " ".join(said), autojunk=False).ratio() >= ALIKE:
+                    return Heading(name)
+        return None
 
     @property
     def by(self):
@@ -1184,8 +1224,7 @@ class _Search:
     def only_names(self):
         """{start: name} of what comes after the last number and only has a name, such as an appendix. Its pause must be as
         long as those of the chapters, and the silence after it as that after a title."""
-        heads = [head for _, head in self.links]
-        if self.with_list or not (names_first(heads) or share_of_titles(heads) >= TITLED) or not (usual := self.usual()):
+        if self.with_list or not (usual := self.usual()):
             return {}
         length, known = {pause.mark: pause.length for pause in self.pauses}, [mark for mark, _ in self.hits(self.by)]
         found = {}
@@ -1308,7 +1347,8 @@ class _Search:
     def through(self, hear):
         """Listens to all of the stretches where chapters are missing, also where there is no pause at all."""
         windows, wanted, left = [], set(), MOST_THROUGH
-        for begin, end, numbers in sorted(self.missing(), key=lambda part: (part[1] - part[0]) / len(part[2])):
+        parts = [part for part in self.missing() if part[0] != self.links[-1][0] or not self.has_its_end()]
+        for begin, end, numbers in sorted(parts, key=lambda part: (part[1] - part[0]) / len(part[2])):
             if end - begin > left:
                 continue
             left -= end - begin
@@ -1345,6 +1385,24 @@ class _Search:
                     self.unsure.add(mark)
                 self.texts.append((mark, text))
         self.look()
+
+    def has_its_end(self):
+        """Whether it is only the length of the last chapter with a number that says that others follow it, and the rest says that
+        they do not: a chapter with only a name comes after it, such as an epilogue, and all chapters begin after a pause that is
+        longer than nearly all others, so another one would have been heard."""
+        if self.with_list or len(steps := _steps(self.links)) < FOR_USUAL - 1:
+            return False
+        last, usual = self.links[-1][0], median(steps)
+        named = [*(mark for mark, head in self.hits(self.by) if not head.number), *self.only_names()]
+        if not any(mark > last and self.duration - mark < ROOM_FOR_ONE * usual for mark in named):
+            return False
+        length, starts = {pause.mark: pause.length for pause in self.pauses}, {start for start, _ in self.links}
+        least = NAME_ALONE * min(length.get(start, 0) for start in starts)
+        others = [pause for pause in self.pauses if self.links[0][0] < pause.mark < last and pause.length >= least
+                  and pause.mark not in starts]
+        unheard = {pause.mark for pause in self.pauses if last < pause.mark and pause.end < self.duration - 5
+                   and pause.length >= least} - {spot.mark for spot in self.heard}
+        return least >= LONG_PAUSE and len(others) <= len(starts) / 2 and not unheard
 
     def _windows(self, begin, end):
         """The whole stretch in pieces that begin and end in a pause, so that no word is cut in two. Where there is none,
@@ -1419,7 +1477,7 @@ class SoFar:
         links, with_list = _links(self.plain, self.ours)
         names = self.listed.names if with_list else ()
         missing = [(begin, end, [names[number - 1] if names else str(number) for number in numbers])
-                   for begin, end, numbers in gaps(links, 0)]
+                   for begin, end, numbers in lacking(links, with_list)]
         result = result_of(self.ours if with_list else self.plain, 0, names)
         chapters = [chapter for chapter in result.chapters if chapter[0] not in result.made_up]
         return chapters or [(start, head.name) for start, head in links], missing
@@ -1501,19 +1559,20 @@ class CheckedSoFar:
 
 
 def find(pauses, duration, hear, progress=lambda text, share: None, words=(), names=(), thorough=None,
-         language="", openings=(), about=("", ""), locked=Locked()):
+         language="", openings=(), about=("", ""), locked=Locked(), own=()):
     """Listens where it is worth it. hear(spots, progress) gives the text for each of them.
 
     words are more words that announce a chapter. names is a list with the names of all chapters, if there is one, and
     openings the first words of each, if they are known.
     language is that of the book, such as "de", if it is known, and about its title and author. With thorough, it does not give up
-    on chapters that are missing. It does not listen between those that are Locked and follow each other.
+    on chapters that are missing. It does not listen between those that are Locked and follow each other. own are the chapters
+    that the book has, as (start, name), whose names count where they are said.
     """
     # Such titles would only be missing, and make the chapters beside them look doubtful.
     first, last = _spoken(names)
     before, after = names[:first], names[last:] if last else ()
     names, openings = names[first:last], openings[first:last]
-    search = _Search(pauses, duration, hear, progress, words, names, language, openings, about, locked)
+    search = _Search(pauses, duration, hear, progress, words, names, language, openings, about, locked, own)
     # The pauses between chapters are among the longest, so usually the first rounds are enough.
     search.rounds(first_spots(pauses, duration, locked), "Listening after the longest pauses")
     if thorough and thorough.voiceless and len(search.links) < FEWEST:
