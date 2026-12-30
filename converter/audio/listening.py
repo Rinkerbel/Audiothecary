@@ -100,6 +100,7 @@ class Heading:
     short: str = field(default="", compare=False)   # what follows the number, if it could be a title without capitals
     led: str = field(default="", compare=False)     # what was said before the number, if that can be the name
     introduced: bool = field(default=False, compare=False)      # whether something about the book was said after the number
+    announced: bool = field(default=False, compare=False)       # for a title of a list: whether "Chapter 5" was said here, before the title
 
 
 @dataclass(frozen=True)
@@ -477,6 +478,11 @@ class Words:
                 return Heading(named[1].capitalize(), led=led)
         return None
 
+    def announces(self, text):
+        """Whether a text begins with what announces a chapter, such as "Chapter 5", and not with a title or another sentence."""
+        text = self.introductions.before(_clean(text))
+        return bool(self.chapters.at_start(text) or self.parts.at_start(text) or self.alone.match(text) or self._number_alone(text))
+
     def _after_same(self, text, chapter):
         """What follows the number of this chapter, if that is said or written again right after it."""
         while (again := self.chapters.search(text)) and again.number == chapter.number and not re.search(r"\w", text[:again.start]):
@@ -584,9 +590,11 @@ class Names:
             if alike > best:
                 best, place = alike, number
         if place is not None and best >= ALIKE:
-            return Heading(self.names[place], place + 1, led=head.led if head else "", introduced=bool(head and head.introduced))
+            return Heading(self.names[place], place + 1, led=head.led if head else "", introduced=bool(head and head.introduced),
+                           announced=self.words.announces(text))
         if head and head.number and (place := self.numbers.get(head.number)) is not None:
-            return Heading(self.names[place], place + 1, head.sure and not self.titles[place], led=head.led, introduced=head.introduced)
+            return Heading(self.names[place], place + 1, head.sure and not self.titles[place], led=head.led, introduced=head.introduced,
+                           announced=self.words.announces(text))
         if (place := self._opening(spoken)) is not None:
             return Heading(self.names[place], place + 1)
         return None
@@ -941,6 +949,20 @@ def _said_twice(hits):
     return found
 
 
+def _from_number(hits):
+    """Without the title that is said after "Chapter 5" and a pause. A list has it, so it is heard as that chapter once more, but the
+    chapter begins at its number. If that is said again there too, it is the same word, and nothing goes."""
+    found = []
+    for start, head in hits:
+        before, other = found[-1] if found else (0, None)
+        if (other and head.number and other.number == head.number and start - before < CLIP
+                and other.announced and not head.announced):
+            found[-1] = before, replace(other, sure=other.sure or head.sure)
+        else:
+            found.append((start, head))
+    return found
+
+
 def _once(hits):
     """Without those that heard the same as the next one, because a piece goes on after the next pause. If the name comes
     first, the chapter begins there, so then it is the next one that goes."""
@@ -953,7 +975,7 @@ def _once(hits):
                        for at, other in found[-4:]):
                 found.append((start, head))
         return found
-    hits = [hit for hit in hits if hit[1].number or not hit[1].led]
+    hits = _from_number(hit for hit in hits if hit[1].number or not hit[1].led)
     return [hit for hit, later in zip(hits, [*hits[1:], None])
             if not (later and hit[1].number and hit[1].number == later[1].number and later[0] - hit[0] < CLIP
                     and hit[1].sure <= later[1].sure        # "Chapter 1", and then "One" at the start of its text

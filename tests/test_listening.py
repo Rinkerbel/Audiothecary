@@ -131,6 +131,26 @@ def test_names_of_a_list(text, place):
     assert (found.number, found.name) == (place, LIST[place - 1]) if place else found is None
 
 
+@pytest.mark.parametrize("before, first", [
+    ("", "Chapter {}. ‖"), ("", "{}. ‖"), ("", "Part one. Chapter {}. ‖"),
+    ("Chapter {}. ‖ {title}", "Chapter {}. ‖ {title}"),      # a pause with a click in it: the same words after both halves
+    ("And so he left. Chapter {}. ‖", "Chapter {}. ‖ {title}")])
+def test_a_chapter_of_a_list_starts_at_its_number(before, first):
+    """The title after it is in the list, so that is heard as the same chapter once more."""
+    names, said = ["The Lake", "Sunset Road", "The Old Mill", "Winter"], {}
+    for place, (number, title) in enumerate(zip(("one", "two", "three", "four"), names)):
+        at = 100 * place + 50
+        if before and place == 2:
+            said[at] = before.format(number, title=title)
+        said[at + 2] = first.format(number, title=title)
+        said[at + 5] = f"{title}. ‖ It was a long day"
+    pauses = [Pause(mark - 1, mark) for mark in said]
+    texts = {pause.mark: text for pause, text in zip(pauses, said.values())}
+    result = find(pauses, 450, lambda spots, progress: [texts.get(spot.mark, "") for spot in spots], names=names)
+    assert [round(at, 2) for at, name in result.chapters if name in names] == [100 * place + 51.75 for place in range(4)]
+    assert not result.doubtful
+
+
 def test_find_with_a_list():
     """The names are read without a number, and one of them is missing."""
     found = [Pause(n * 100, n * 100 + 3) for n in range(9)]
