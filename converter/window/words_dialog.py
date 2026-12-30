@@ -10,22 +10,15 @@ from PySide6.QtWidgets import (
 )
 
 from converter.audio import chapter_words, listening
-from converter.audio.chapter_words import COUNTED, KINDS, LISTS, ORDERS
+from converter.audio.chapter_words import COUNTED, LISTS, ORDERS
 from converter.books import settings
-from converter.window.look import give_icon, icon_label
+from converter.window.look import HelpMark, give_icon
 from converter.window.widgets import MessageBox, OkCancel, WholeRows, line_up, wrap
 from converter.window.word_tags import TagBox
 from converter.window.word_texts import texts
 
-TIPS = {"chapter": "These have a number that counts up, so the app knows if one is missing.",
-        "part": "Of a book in parts. They only count with a number, such as Part 2, but not along with the chapters.",
-        "other": "Titles of chapters without a number. If the reader says one, as in Interlude 2, that is fine too.",
-        "ending": "What is said when the story is over. The app then ends the last chapter there. … stands for any words, so End of … "
-                  "is also found with the title of the book after it."}
+ROWS = ("chapter", "part", "other", "ending")
 ISSUES = "https://github.com/Rinkerbel/Audiothecary/issues"
-MISTAKES = ("Interlude is also found if Interlud was heard, so you do not have to add every spelling. Only words of fewer than five "
-            "letters must be right, because one other letter often makes another word of them.\n\nIf something can be said in two "
-            "ways, you can put a / between them.")
 MOST_BYTES = 1_000_000      # of a word list. A larger file is something else
 
 
@@ -54,7 +47,7 @@ class WordsDialog(QDialog):
         top = QHBoxLayout()
         for part, stretch in ((self.language, 1), (self.add, 0), (self.remove, 0), (self.bring, 0), (self.share, 0)):
             top.addWidget(part, stretch)
-        about, self.why = QHBoxLayout(), icon_label("question", "About spelling")
+        about, self.why = QHBoxLayout(), HelpMark("About spelling")
         self.hint = QLabel()
         about.addWidget(self.hint)
         about.addWidget(self.why)
@@ -73,8 +66,6 @@ class WordsDialog(QDialog):
         self.numbers.verticalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.numbers.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.numbers.setItemDelegate(WholeRows(self.numbers))
-        self.numbers.setToolTip(wrap("If a number can be said in two ways, put a / between them. The app makes the numbers in "
-                                     "between, such as twenty-one."))
         line_up(self.numbers)
         self.numbers.itemChanged.connect(self.refresh)
         right = QVBoxLayout()
@@ -132,15 +123,13 @@ class WordsDialog(QDialog):
     def show_language(self, code):
         self._keep()
         self.code, lists, usual = None, self.lists[code], LISTS.get(code, {})
-        said, english = texts(code), texts("en")
+        said = texts(code)
         self.hint.setText(said["hint"])
-        self.why.setToolTip(wrap("\n\n".join([said["mistakes"], *([] if said == english else [english["mistakes"]]), MISTAKES])))
+        self.why.setToolTip(wrap(f"{said['mistakes']}\n\n{said['two ways']}"))
         self.untested.setText(said["untested"].replace("<a>", f'<a href="{ISSUES}">'))
         self.untested.setVisible(code in LISTS and code != "en")
         self.above_numbers.setText(f"<b>{said['numbers']}</b>")
-        # In English too, for who only knows this language a little.
-        for label, name in ((self.hint, "hint"), (self.untested, "untested"), (self.above_numbers, "numbers")):
-            label.setToolTip(wrap("" if said == english else english[name].replace("<a>", "").replace("</a>", "")))
+        self.above_numbers.setToolTip(wrap(said["numbers tip"]))
         while self.form.rowCount():
             self.form.removeRow(0)
         self.order = QComboBox()
@@ -148,16 +137,14 @@ class WordsDialog(QDialog):
             self.order.addItem(said[key], key)
         self.order.setCurrentIndex(self.order.findData(lists["order"]))
         self.order.currentIndexChanged.connect(self.refresh)
-        self.order.setToolTip(wrap("In some languages the number is in the middle of the word, as in the Japanese 第3章. Then write "
-                                   "an N in the word where the number goes: 第N章."))
-        for kind in TIPS:
+        for kind in ROWS:
             name = said[kind]
             line = self.lines[kind] = TagBox(usual.get("words", {}).get(kind, ""), name, said["add"])
             line.setText(lists["words"].get(kind, ""))
             line.changed.connect(self.refresh)
             self.form.addRow(f"{name}:", line)
             # Not at the field, because it would come up over every tag.
-            self.form.labelForField(line).setToolTip(wrap(TIPS[kind] if said == english else f"{KINDS[kind]}: {TIPS[kind]}"))
+            self.form.labelForField(line).setToolTip(wrap(said.get(f"{kind} tip", "")))
             if kind == "part":
                 room = QWidget()
                 beside = QHBoxLayout(room)
@@ -206,7 +193,6 @@ class WordsDialog(QDialog):
         self.remove.setVisible(usual is None)
         own = chapter_words.different(self.code, now)
         self.share.setEnabled(bool(own.keys() - {"name", *([] if usual else ["order"])}))
-        self.share.setToolTip("" if self.share.isEnabled() else wrap(f"You have not added anything to {now['name']} yet."))
         self.order_back.setVisible(usual is not None and now["order"] != usual["order"])
         self.numbers_back.setVisible(usual is not None and any(now[key] != usual.get(key, "") for key in ("numbers", "ordinals")))
         self.try_it()

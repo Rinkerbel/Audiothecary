@@ -5,6 +5,7 @@ Only the English texts were checked by somebody who speaks the language. Better 
 
 NAMES = ("chapter", "part", "other", "ending", "number", "both", "word first", "number first", "around",
          "add", "numbers", "hint", "mistakes", "untested")
+TIPS = ("two ways", "part tip", "other tip", "ending tip", "numbers tip")
 _TEXTS = {
     "en": ("Chapter", "Part", "Other titles", "The end", "Number",
            "Before or after the word", "After the word, as in “Chapter three”", "Before the word, as in “Third chapter”",
@@ -136,8 +137,76 @@ _TEXTS = {
            "छोटी गलतियों से फ़र्क नहीं पड़ता।",
            "केवल अंग्रेज़ी शब्द कई किताबों के साथ जाँचे गए हैं। अगर आप इस भाषा के बेहतर शब्द जानते हैं, तो <a>GitHub पर बताएँ</a>।"),
 }
+_TIPS = {
+    "en": ("Put a / between two ways to say the same.", "Only counts with a number.", "A number after the title is found too.",
+           "… stands for any words, such as the title of the book.", "The app makes the others itself, such as 21."),
+    "de": ("Setze einen / zwischen zwei Arten, dasselbe zu sagen.", "Zählt nur mit einer Zahl.",
+           "Eine Zahl nach dem Titel wird auch erkannt.", "… steht für beliebige Wörter, zum Beispiel den Titel des Buches.",
+           "Die anderen bildet die App selbst, zum Beispiel 21."),
+    "es": ("Pon una / entre dos formas de decir lo mismo.", "Solo cuenta con un número.",
+           "También se reconoce un número después del título.", "… representa cualquier texto, como el título del libro.",
+           "La aplicación forma los demás, como el 21."),
+    "fr": ("Mettez un / entre deux façons de dire la même chose.", "Ne compte qu'avec un numéro.",
+           "Un numéro après le titre est aussi reconnu.", "… remplace n'importe quels mots, comme le titre du livre.",
+           "L'application forme les autres elle-même, comme 21."),
+    "it": ("Metti una / tra due modi di dire la stessa cosa.", "Conta solo con un numero.",
+           "Viene riconosciuto anche un numero dopo il titolo.", "… sta per qualsiasi parola, come il titolo del libro.",
+           "L'app forma gli altri da sola, come 21."),
+    "nl": ("Zet een / tussen twee manieren om hetzelfde te zeggen.", "Telt alleen met een nummer.",
+           "Een nummer na de titel wordt ook herkend.", "… staat voor willekeurige woorden, zoals de titel van het boek.",
+           "De app maakt de andere zelf, zoals 21."),
+    "pt": ("Ponha uma / entre duas formas de dizer o mesmo.", "Só conta com um número.",
+           "Um número depois do título também é reconhecido.", "… representa quaisquer palavras, como o título do livro.",
+           "A aplicação forma os outros sozinha, como o 21."),
+    "pl": ("Wstaw / między dwa sposoby powiedzenia tego samego.", "Liczy się tylko z numerem.",
+           "Numer po tytule też jest rozpoznawany.", "… zastępuje dowolne słowa, na przykład tytuł książki.",
+           "Pozostałe, na przykład 21, aplikacja tworzy sama."),
+    "sv": ("Sätt ett / mellan två sätt att säga samma sak.", "Räknas bara med ett nummer.",
+           "Ett nummer efter titeln känns också igen.", "… står för vilka ord som helst, till exempel bokens titel.",
+           "Appen bildar de andra själv, till exempel 21."),
+    "no": ("Sett en / mellom to måter å si det samme på.", "Teller bare med et nummer.",
+           "Et nummer etter tittelen blir også gjenkjent.", "… står for hvilke som helst ord, for eksempel bokens tittel.",
+           "Appen lager de andre selv, for eksempel 21."),
+    "da": ("Sæt en / mellem to måder at sige det samme på.", "Tæller kun med et nummer.",
+           "Et nummer efter titlen genkendes også.", "… står for vilkårlige ord, for eksempel bogens titel.",
+           "Appen danner selv de andre, for eksempel 21."),
+    "fi": ("Laita / kahden samaa tarkoittavan ilmauksen väliin.", "Lasketaan vain numeron kanssa.",
+           "Myös otsikon jälkeinen numero tunnistetaan.", "… tarkoittaa mitä tahansa sanoja, kuten kirjan nimeä.",
+           "Sovellus muodostaa muut itse, esimerkiksi luvun 21."),
+    "ru": ("Ставьте / между двумя способами сказать одно и то же.", "Учитывается только с номером.",
+           "Номер после названия тоже распознаётся.", "… заменяет любые слова, например название книги.",
+           "Остальные, например 21, приложение составляет само."),
+    "cs": ("Mezi dva způsoby, jak říct totéž, dejte /.", "Počítá se jen s číslem.", "Rozpozná se i číslo za názvem.",
+           "… zastupuje libovolná slova, například název knihy.", "Ostatní, například 21, si aplikace vytvoří sama."),
+    "ar": ("ضع / بين طريقتين لقول الشيء نفسه.", "لا يُحتسب إلا مع رقم.", "يُتعرّف أيضًا على رقم بعد العنوان.",
+           "… تعني أي كلمات، مثل عنوان الكتاب.", "يكوّن التطبيق بقية الأرقام بنفسه، مثل 21."),
+    "zh": ("同一意思的两种说法之间用 / 隔开。", "只有带数字时才算。", "标题后面的数字也能识别。", "… 代表任意词语，例如书名。", "其余的数字由应用自动生成，例如 21。"),
+    "ja": ("同じ意味の言い方が二つあるときは、間に / を入れます。", "番号が付いている場合だけ数えます。", "見出しの後の番号も認識します。", "… は本の題名など、任意の言葉を表します。",
+           "21 など、ほかの数字はアプリが自動で作ります。"),
+    "ko": ("같은 뜻의 두 표현 사이에 / 를 넣으세요.", "번호가 있을 때만 인식합니다.", "제목 뒤의 번호도 인식합니다.", "… 는 책 제목처럼 아무 말이나 나타냅니다.",
+           "21 같은 나머지 숫자는 앱이 직접 만듭니다."),
+    "tr": ("Aynı şeyi söylemenin iki yolu arasına / koyun.", "Yalnızca bir sayıyla geçerlidir.",
+           "Başlıktan sonraki sayı da tanınır.", "… kitabın adı gibi herhangi bir sözün yerini tutar.",
+           "21 gibi diğer sayıları uygulama kendisi oluşturur."),
+    "uk": ("Ставте / між двома способами сказати те саме.", "Враховується лише з номером.",
+           "Номер після назви теж розпізнається.", "… замінює будь-які слова, наприклад назву книжки.",
+           "Решту, наприклад 21, застосунок утворює сам."),
+    "hu": ("Tegyél / jelet két azonos jelentésű kifejezés közé.", "Csak számmal együtt számít.",
+           "A cím utáni számot is felismeri.", "A … bármilyen szöveget jelenthet, például a könyv címét.",
+           "A többit, például a 21-et, az alkalmazás maga képzi."),
+    "ro": ("Pune / între două moduri de a spune același lucru.", "Contează doar cu un număr.",
+           "Este recunoscut și un număr după titlu.", "… ține locul oricăror cuvinte, de exemplu titlul cărții.",
+           "Aplicația le formează singură pe celelalte, de exemplu 21."),
+    "el": ("Βάλτε / ανάμεσα σε δύο τρόπους να πείτε το ίδιο.", "Μετράει μόνο με αριθμό.",
+           "Αναγνωρίζεται και αριθμός μετά τον τίτλο.", "Το … αντιστοιχεί σε οποιεσδήποτε λέξεις, όπως ο τίτλος του βιβλίου.",
+           "Η εφαρμογή σχηματίζει μόνη της τους υπόλοιπους, όπως το 21."),
+    "hi": ("एक ही बात कहने के दो तरीकों के बीच / लगाएँ।", "केवल संख्या के साथ गिना जाता है।",
+           "शीर्षक के बाद की संख्या भी पहचानी जाती है।", "… किसी भी शब्द की जगह है, जैसे किताब का नाम।",
+           "बाकी संख्याएँ, जैसे 21, ऐप खुद बनाता है।"),
+}
 
 
 def texts(code):
-    """{one of NAMES: the text}, in English for a language that is not here."""
-    return dict(zip(NAMES, _TEXTS.get(code, _TEXTS["en"]), strict=True))
+    """{one of NAMES or TIPS: the text}, in English for a language that is not here."""
+    code = code if code in _TEXTS else "en"
+    return dict(zip(NAMES + TIPS, _TEXTS[code] + _TIPS[code], strict=True))

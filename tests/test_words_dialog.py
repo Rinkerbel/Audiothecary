@@ -3,12 +3,12 @@
 import json
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import chapter_words, listening
-from converter.window import word_texts, words_dialog
+from converter.window import look, word_texts, words_dialog
 from converter.window.words_dialog import WordsDialog
 from test_app import window  # noqa: F401
 
@@ -146,12 +146,13 @@ def test_words_from_when_every_kind_had_a_line(file):
 def test_the_list_speaks_the_language_that_it_shows(file):
     dialog = WordsDialog({"hr": "Croatian"}, "nl")
     assert dialog.form.labelForField(dialog.lines["other"]).text() == "Andere titels:"
-    assert "Other titles" in dialog.form.labelForField(dialog.lines["other"]).toolTip() and "Enter" in dialog.hint.text()
+    assert "nummer na de titel" in dialog.form.labelForField(dialog.lines["other"]).toolTip() and "Enter" in dialog.hint.text()
+    assert "Hoofdletters" in dialog.why.toolTip() and not dialog.form.labelForField(dialog.lines["chapter"]).toolTip()
     assert dialog.numbers.horizontalHeaderItem(0).text() == "“drie”" and 'href="https' in dialog.untested.text()
     dialog.add_code("hr", "Croatian")
     assert dialog.form.labelForField(dialog.lines["other"]).text() == "Other titles:"
     assert all(word_texts.texts(code)["untested"].count("<a>") == 1 for code in chapter_words.LISTS)
-    assert set(word_texts._TEXTS) == set(chapter_words.LISTS)
+    assert set(word_texts._TEXTS) == set(word_texts._TIPS) == set(chapter_words.LISTS)
 
 
 def test_a_kind_without_a_line_keeps_its_words(file):
@@ -280,3 +281,12 @@ def test_a_file_that_is_no_word_list(file, tmp_path, monkeypatch, text):
     dialog = WordsDialog({}, "en")
     dialog.import_words()
     assert "list.json is not a word list" in told[0] and dialog.language.currentText() == "English"
+
+
+def test_the_question_mark_answers_at_once(file, monkeypatch):
+    shown = []
+    monkeypatch.setattr(look.QToolTip, "showText", lambda place, text, *_: shown.append(text))
+    dialog = WordsDialog({}, "en")
+    QApplication.sendEvent(dialog.why, QEvent(QEvent.Enter))
+    QApplication.sendEvent(dialog.why, QEvent(QEvent.ToolTip))
+    assert len(shown) == 1 and "small mistakes" in shown[0]

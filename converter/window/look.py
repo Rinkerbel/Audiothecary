@@ -344,6 +344,38 @@ def icon_label(name, about):
     return label
 
 
+class HelpMark(QLabel):
+    """A question mark that shows its tooltip at once and right below it, because that is all it is for. Also for the keyboard."""
+
+    def __init__(self, about):
+        super().__init__(focusPolicy=Qt.TabFocus)
+        self.setAccessibleName(about)
+        self.setCursor(Qt.WhatsThisCursor)
+        self.bright = False
+        follow(self, self._draw)
+
+    def _draw(self):
+        role = QPalette.Text if self.bright else QPalette.PlaceholderText
+        self.setPixmap(icon("question", self.palette().color(role)).pixmap(18, 18))
+
+    def _show(self, shown):
+        self.bright = shown
+        self._draw()
+        if shown:
+            QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.toolTip(), self, self.rect(), 60_000)
+        else:
+            QToolTip.hideText()
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip:      # it is there already, and would move to the mouse
+            return True
+        if event.type() in (QEvent.Enter, QEvent.FocusIn):
+            self._show(True)
+        elif event.type() in (QEvent.Leave, QEvent.FocusOut):
+            self._show(False)
+        return super().event(event)
+
+
 # ---------------------------------------------------------------- colours
 
 TONES = {"good": ("#1d7a43", "#66c98b"), "bad": ("#b3261e", "#ff9382"), "odd": ("#8a5a00", "#e9b657")}
