@@ -47,7 +47,7 @@ class ScanBar(QWidget):
         """Another book."""
         self.duration, self.swept = max(0.001, duration), None
         self.planned, self.places = [], {}          # {where it listened: seconds}
-        self.chapters, self.sure, self.new = [], [], {}
+        self.chapters, self.sure, self.new, self.waiting = [], [], {}, []
         self.head.jump(0)
         self.calm, self.listens = is_calm(), False
         if not self.calm:
@@ -93,10 +93,10 @@ class ScanBar(QWidget):
         self.head.jump(share * self.duration)
         self.update()
 
-    def show_chapters(self, chapters, missing, new=()):
+    def show_chapters(self, chapters, missing, new=(), waiting=()):
         """chapters are (start, name), and missing the (from, to, …) in which there are more of them. new are the starts of
-        those that get a ring."""
-        self.chapters = list(chapters)
+        those that get a ring, and waiting are the chapters that the book has at a time where they were not heard yet."""
+        self.chapters, self.waiting = list(chapters), list(waiting)
         starts = [start for start, _ in chapters]
         self.sure = [(one, two) for one, two in zip(starts, starts[1:])
                      if not any(begin < two and one < end for begin, end, *_ in missing)]
@@ -127,7 +127,7 @@ class ScanBar(QWidget):
         """(time, title) of the chapter at x, or only the time. What was heard is in the text below, so it is not here too."""
         wide = max(1, self.width() - 2 * self.EDGE)
         time = min(1, max(0, (x - self.EDGE) / wide)) * self.duration
-        start, name = min(self.chapters, key=lambda chapter: abs(chapter[0] - time), default=(None, ""))
+        start, name = min([*self.chapters, *self.waiting], key=lambda chapter: abs(chapter[0] - time), default=(None, ""))
         if start is not None and abs(start - time) <= NEAR / wide * self.duration:
             return start, " ".join(name.split())
         return time, ""
@@ -156,7 +156,7 @@ class ScanBar(QWidget):
         painter.setPen(Qt.NoPen)
         color, high = working(palette), self.THICK / 2
         self._paint_line(painter, palette, color, high)
-        self._paint_chapters(painter, color, high)
+        self._paint_chapters(painter, palette, color)
         self._paint_head(painter, palette, color)
         self._paint_times(painter, palette)
 
@@ -180,10 +180,19 @@ class ScanBar(QWidget):
         for mark, length in self.places.items():
             painter.fillRect(QRectF(self.x(mark) - 0.5, self.LINE - 7, max(1.2, length * scale), 14), grey)
 
-    def _paint_chapters(self, painter, color, high):
+    def _paint_chapters(self, painter, palette, color):
         starts = [self.x(start) for start, _ in self.chapters]
-        closest = min((two - one for one, two in zip(starts, starts[1:])), default=99)
+        every = sorted([*starts, *(self.x(start) for start, _ in self.waiting)])
+        closest = min((two - one for one, two in zip(every, every[1:])), default=99)
         size = min(4, max(1.6, closest / 2 - 0.5))          # the heads of many chapters must not become one line
+        grey = mix(palette.color(QPalette.Text), palette.color(QPalette.Window), 0.5)
+        for start, _ in self.waiting:
+            x = self.x(start)
+            painter.fillRect(QRectF(x - 0.5, self.PIN + size, 1, self.LINE + 7 - self.PIN - size), grey)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(grey, 1.2))
+            painter.drawEllipse(QPointF(x, self.PIN), size - 0.4, size - 0.4)
+            painter.setPen(Qt.NoPen)
         for (start, _), x in zip(self.chapters, starts):
             painter.fillRect(QRectF(x - 1, self.PIN, 2, self.LINE + 7 - self.PIN), color)
             painter.setBrush(color)

@@ -425,7 +425,7 @@ class ListenToBooks(ListenDialog):
             self._end(str(problem) if problem else "")
             journal.say(f"Listening failed: {problem}" if problem else self.said or "No book could be heard")
         self._say_start(task, [book for _, book in to_do], checks)
-        self._begin(job, then)
+        self._begin(job, then, checked={row: book.chapters for row, book in to_do if checks and _has_chapters(book)})
 
     def _show_so_far(self, task, ended, names, openings):
         """After Stop: also the chapters of the book that it was busy with, but without a tick."""

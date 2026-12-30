@@ -52,6 +52,8 @@ class Bar(QWidget):
         painter.setClipPath(shape)
         painter.fillRect(area, faint(self.palette(), 0.18))
         for kind, first, last in self.parts:
+            if first == last:
+                continue
             left = area.width() * max(0, min(1, first))
             # A little is still something.
             painter.fillRect(QRectF(left, 0, max(3, area.width() * max(0, min(1, last)) - left), area.height()), colours[kind])

@@ -1371,12 +1371,37 @@ class _Search:
         return after + [Spot(at, at) for at in grid if at < self.duration - 1]
 
 
+@dataclass(frozen=True)
+class Known:
+    """A chapter that is known before anybody listens, for who watches."""
+    start: float | None         # None as long as nobody knows it
+    name: str
+    heard: bool | None = None   # False if it was not heard where it should be, and None if nobody listened there yet
+    said: bool = True           # whether it can be heard at all, see never_said()
+    was: tuple = ()             # its (start, name) in the book, if it is one of the book
+
+    @property
+    def moved(self):
+        return bool(self.was) and self.start != self.was[0]
+
+    @property
+    def renamed(self):
+        return bool(self.was) and self.name != self.was[1]
+
+
+def _spoken(names):
+    """(first, last) of the names without those around the book that nobody says."""
+    said = [place for place, name in enumerate(names) if not never_said(name)]
+    return (said[0], said[-1] + 1) if said else (0, 0)
+
+
 class SoFar:
     """The chapters in what was heard up to now, for who watches."""
 
-    def __init__(self, words=(), names=(), language=""):
-        self.words = Words(words, language)
-        self.listed = Names(names, self.words) if names else None
+    def __init__(self, words=(), names=(), language="", openings=()):
+        self.words, self.names = Words(words, language), list(names)
+        self.first, last = _spoken(self.names)
+        self.listed = Names(self.names[self.first:last], self.words, openings[self.first:last]) if last else None
         self.plain, self.ours = [], []
 
     def add(self, mark, text):
@@ -1399,6 +1424,81 @@ class SoFar:
         chapters = [chapter for chapter in result.chapters if chapter[0] not in result.made_up]
         return chapters or [(start, head.name) for start, head in links], missing
 
+    def known(self):
+        """The list as Known, or None if there is none or it does not seem to be of this book. That is only clear after some
+        chapters, so until then the list counts."""
+        if not self.listed:
+            return None
+        links, with_list = _links(self.plain, self.ours)
+        if not with_list:
+            if len(links) >= FEWEST:
+                return None
+            links = chain_of(_once(self.ours))
+        starts = {self.first + head.number - 1: 0 if start <= OPENING else start for start, head in links}
+        return [Known(starts.get(place), name, True if place in starts else None, not never_said(name))
+                for place, name in enumerate(self.names)]
+
+
+class CheckedSoFar:
+    """The same while check() listens to the chapters that a book has, or names_at() with only_names."""
+
+    def __init__(self, chapters, duration, words=(), language="", only_names=False):
+        self.chapters, self.duration, self.only_names = list(chapters), duration, only_names
+        self.words = Words(words, language)
+        self.right = _Right(self.chapters, self.words)
+        self.said = [not never_said(name) for _, name in self.chapters]
+        self.texts = [None] * len(self.chapters)        # what was heard at every start
+        self.starts = [None] * len(self.chapters)       # where the title was heard
+
+    def add(self, mark, text):
+        """Whether this begins like a chapter."""
+        rows = [row for row, (start, _) in enumerate(self.chapters) if start == mark]
+        if self.only_names:
+            for row in rows:
+                self.texts[row] = self._better(self.texts[row], text, mark)
+            return bool(self.words.heading(text))
+        text, good = in_sentences(_shown(text)), False
+        for row in rows:
+            self.texts[row] = text
+        for row, (start, _) in enumerate(self.chapters):
+            low, high = _around(self.chapters, row, self.duration)
+            if self.said[row] and self.starts[row] != start and (start == mark or low < mark < high) and self.right(row, text):
+                good = True
+                if self.starts[row] is None or abs(mark - start) < abs(self.starts[row] - start):
+                    self.starts[row] = mark
+        return good or bool(self.words.heading(text))
+
+    def _better(self, old, new, mark):
+        """What names_at() uses if it listens to the same start again."""
+        if old is None or self.words.heading(old):
+            return new if old is None else with_title(self.words.heading, old, [new])
+        one, other = (_name_in(mark, text, self.words, self.duration) for text in (old, new))
+        return new if other and not one.casefold().startswith(other.casefold()) else old
+
+    def found(self):
+        """None of them is missing, and those that were heard are in known()."""
+        return [], []
+
+    def known(self):
+        return self._with_names() if self.only_names else self._with_starts()
+
+    def _with_starts(self):
+        moved = {row: start for row, start in enumerate(self.starts) if start is not None and start != self.chapters[row][0]}
+        new, moved = _with_moved(self.chapters, moved)
+        return [Known(*chapter, True if was[0] == at or row in moved else None if text is None or not said else False, said, was)
+                for row, (chapter, was, at, text, said) in enumerate(zip(new, self.chapters, self.starts, self.texts, self.said))]
+
+    def _with_names(self):
+        texts = list(self.texts)        # another thread adds to them
+        heads = [self.words.heading(text) if text else None for text in texts]
+        given, found = _titles_of(heads), []
+        for (start, old), text, head in zip(self.chapters, texts, heads):
+            name, said = old, None
+            if text is not None:
+                name, said = _name_of(old, text, head, given.get(id(head)), place_of(start, 0, text, self.words, self.duration))
+            found.append(Known(start, name, said, said is not None or not never_said(old), (start, old)))
+        return found
+
 
 def find(pauses, duration, hear, progress=lambda text, share: None, words=(), names=(), thorough=None,
          language="", openings=(), about=("", ""), locked=Locked()):
@@ -1410,9 +1510,8 @@ def find(pauses, duration, hear, progress=lambda text, share: None, words=(), na
     on chapters that are missing. It does not listen between those that are Locked and follow each other.
     """
     # Such titles would only be missing, and make the chapters beside them look doubtful.
-    said = [place for place, name in enumerate(names) if not never_said(name)]
-    first, last = (said[0], said[-1] + 1) if said else (0, 0)
-    before, after = names[:first], names[last:] if said else ()
+    first, last = _spoken(names)
+    before, after = names[:first], names[last:] if last else ()
     names, openings = names[first:last], openings[first:last]
     search = _Search(pauses, duration, hear, progress, words, names, language, openings, about, locked)
     # The pauses between chapters are among the longest, so usually the first rounds are enough.
@@ -1492,6 +1591,28 @@ def _short_sentence(text):
     return name if re.search(r"\w", name) and len(name.split()) <= FIRST_WORDS + 2 else ""
 
 
+def _name_in(start, text, words, duration):
+    """The name that the reader says at the start of a chapter, or an empty text."""
+    head, place = words.heading(text), place_of(start, 0, text, words, duration)
+    return place.name if head and head.sure or place.sure else ""
+
+
+def _titles_of(heads):
+    """{id of a Heading: the name to use} for those that are sure."""
+    sure = [head for head in heads if head and head.sure]
+    return {id(head): name for head, name in zip(sure, titled(sure)[0])}
+
+
+def _name_of(old, text, head, given, place):
+    """(the name for a chapter that the book calls old, whether the reader said it) from what was heard at its start. None is for
+    one that nobody says."""
+    if head is None and old.strip() and never_said(old):       # what is said there is no title
+        return old, None
+    if given or place.sure or place.credits and _NO_NAME.fullmatch(old):
+        return given or place.name, True
+    return _NO_NAME.fullmatch(old) and _short_sentence(text) or old, False
+
+
 def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None, words=(), language="", about=("", "")):
     """The names that the reader says at the starts that the book has. The starts stay."""
     words = Words(words, language, about=about)
@@ -1500,8 +1621,7 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
     texts = [with_silences(spot, text, pauses) for spot, text in zip(spots, said)]
 
     def name_in(start, text):
-        head, place = words.heading(text), place_of(start, 0, text, words, duration)
-        return place.name if head and head.sure or place.sure else ""
+        return _name_in(start, text, words, duration)
     # In a longer piece, a model sometimes leaves out the title and begins with the sentence after it. The usual piece then
     # has it, so that is heard too where there is no name, or one that is as long as a sentence.
     again = [row for row, (start, _) in enumerate(chapters) if not words.heading(texts[row])
@@ -1525,24 +1645,17 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
     for row, some in others.items():
         texts[row] = with_title(words.heading, texts[row], some)
         heads[row] = words.heading(texts[row])
-    sure = [head for head in heads if head and head.sure]
-    given = {id(head): name for head, name in zip(sure, titled(sure)[0])}
+    given = _titles_of(heads)
     length, new, doubtful = {pause.mark: pause.length for pause in pauses}, [], {}
     right = []
     for (start, old), text, head in zip(chapters, texts, heads):
         place = place_of(start, length.get(start, 0), text, words, duration)
-        name = given.get(id(head)) or place.name
-        if head is None and old.strip() and never_said(old):       # what is said there is no title
-            new.append((start, old))
-            continue
-        if not (id(head) in given or place.sure or place.credits and _NO_NAME.fullmatch(old)):
-            name = old
-            if _NO_NAME.fullmatch(old) and (first := _short_sentence(text)):
-                name, doubtful[start] = first, "This can also be the first sentence of the chapter."
-            elif _NO_NAME.fullmatch(old):
-                doubtful[start] = f"No title was heard here, but “{_shown(text)[:100]}”." if _shown(text) else "Nothing was heard here."
-        else:
+        name, said = _name_of(old, text, head, given.get(id(head)), place)
+        if said:
             right.append(start)
+        elif said is False and _NO_NAME.fullmatch(old):
+            doubtful[start] = ("This can also be the first sentence of the chapter." if _short_sentence(text) else
+                               f"No title was heard here, but “{_shown(text)[:100]}”." if _shown(text) else "Nothing was heard here.")
         new.append((start, name))
     heard = [(start, _shown(text)) for (start, _), text in zip(chapters, texts)]
     changed = sum(one != two for one, two in zip(new, chapters))
@@ -1554,11 +1667,49 @@ def names_at(pauses, duration, chapters, hear, progress=lambda text, share: None
     return Result(new, doubtful, [], note, heard, right)
 
 
+class _Right:
+    """Whether what was heard is the name of a chapter that the book has."""
+
+    def __init__(self, chapters, words):
+        self.words, self.listed = words, Names([name for _, name in chapters], words)
+        self.own = [words.heading(name + ".") for _, name in chapters]
+
+    def __call__(self, row, text):
+        head, mine = self.words.heading(text), self.own[row]
+        if head and mine and head.sure and (head.number == mine.number if mine.number else head.name == mine.name):
+            return True
+        if mine and mine.number and (unread := self.words.unread(text)) and unread[1] == mine.number:
+            return True
+        other = self.listed.find(text)
+        return bool(other and other.sure and other.number == row + 1)
+
+
+def _around(chapters, row, duration):
+    """(from, to) where the real start of this chapter can be."""
+    start = chapters[row][0]
+    return (max(start - NEAR, chapters[row - 1][0] + 1 if row else 0),
+            min(start + NEAR, chapters[row + 1][0] - 1 if row + 1 < len(chapters) else duration))
+
+
+def _with_moved(chapters, moved):
+    """(the chapters with the starts in moved, as {row: start}, and what is left of moved)."""
+    moved = dict(moved)
+    new = [(moved.get(row, start), name) for row, (start, name) in enumerate(chapters)]
+    for row in range(1, len(new)):          # two that were moved towards each other
+        if new[row][0] <= new[row - 1][0]:
+            for one in (row - 1, row):
+                moved.pop(one, None)
+                new[one] = chapters[one]
+    moved = {row: start for row, start in moved.items() if row or start > OPENING}
+    if chapters and 0 not in moved:
+        new[0] = chapters[0]
+    return new, moved
+
+
 def check(pauses, duration, chapters, hear, progress=lambda text, share: None, words=(), language="", about=("", "")):
     """Whether the reader says every name where its chapter starts. One that is said nearby gets its start there."""
     words = Words(words, language, about=about)
-    listed = Names([name for _, name in chapters], words)
-    own = [words.heading(name + ".") for _, name in chapters]
+    right = _Right(chapters, words)
     said_by = [not never_said(name) for _, name in chapters]
     texts, moved = [], {}
 
@@ -1567,24 +1718,13 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
         said = [in_sentences(text) for text in said]
         texts.extend((spot.mark, _shown(text)) for spot, text in zip(places, said))
         return said
-
-    def right(row, text):
-        head, mine = words.heading(text), own[row]
-        if head and mine and head.sure and (head.number == mine.number if mine.number else head.name == mine.name):
-            return True
-        if mine and mine.number and (unread := words.unread(text)) and unread[1] == mine.number:
-            return True
-        other = listed.find(text)
-        return bool(other and other.sure and other.number == row + 1)
     rows = [row for row in range(len(chapters)) if said_by[row]]
     said = ask(start_spots([chapters[row] for row in rows]), "Listening to every chapter")
     good = {row for row, text in zip(rows, said) if right(row, text)}
     places = []
     for row in rows:
         if row not in good:
-            start = chapters[row][0]
-            low = max(start - NEAR, chapters[row - 1][0] + 1 if row else 0)
-            high = min(start + NEAR, chapters[row + 1][0] - 1 if row + 1 < len(chapters) else duration)
+            start, (low, high) = chapters[row][0], _around(chapters, row, duration)
             near = [pause for pause in pauses if low < pause.mark < high]
             some = {*sorted(near, key=lambda pause: abs(pause.mark - start))[:3],
                     *sorted(near, key=lambda pause: -pause.length)[:8]}
@@ -1595,15 +1735,7 @@ def check(pauses, duration, chapters, hear, progress=lambda text, share: None, w
             start = chapters[row][0]
             if row not in moved or abs(spot.mark - start) < abs(moved[row] - start):
                 moved[row] = spot.mark
-    new = [(moved.get(row, start), name) for row, (start, name) in enumerate(chapters)]
-    for row in range(1, len(new)):          # two that were moved towards each other
-        if new[row][0] <= new[row - 1][0]:
-            for one in (row - 1, row):
-                moved.pop(one, None)
-                new[one] = chapters[one]
-    moved = {row: start for row, start in moved.items() if row or start > OPENING}
-    if 0 not in moved:
-        new[0] = chapters[0]
+    new, moved = _with_moved(chapters, moved)
     lost = [row for row in rows if row not in good and row not in moved]
     if len(good) + len(moved) < max(min(FEWEST, len(rows)), len(rows) * 0.3) or not rows:
         few = len(good) + len(moved)

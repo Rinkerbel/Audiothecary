@@ -1537,7 +1537,7 @@ class ListenDialog(QDialog):
         self.heard.hide()
         self._drop_likely()
         self._say_start(task, [book], check)
-        self._begin(job, then, names if not check else [name for _, name in check])
+        self._begin(job, then, names, openings, {0: check})
 
     def _show_so_far(self, task, ended, names, openings):
         """After Stop: the chapters that were found until then can be used."""
@@ -1660,12 +1660,14 @@ class ListenDialog(QDialog):
         """Of a book, if there are several."""
         return ""
 
-    def _begin(self, job, then, names=()):
+    def _begin(self, job, then, names=(), openings=(), checked=None):
+        """checked has the chapters of each book, as {row: chapters}, if it only listens to those."""
         self.asking, self.hears, self.result_, self.stage_name = False, False, None, "Starting"
         self.looking_back.stop()
         self.bar.setValue(0)
         self.live.begin(self.words.text().split(","), names, self.language.currentData() or "", self.forecast,
-                        [book.duration for book in self._books()], self.card if self.is_local else None, self._cost())
+                        [book.duration for book in self._books()], self.card if self.is_local else None, self._cost(),
+                        openings, checked, self.checks == ONLY_NAMES)
         self.work.start(job, then)
         self.waits.start()
 

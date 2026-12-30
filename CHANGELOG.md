@@ -41,11 +41,15 @@
 - The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
   **Look up online…** for the whole book.
   ([`a33ce1e`](https://github.com/Rinkerbel/Audiothecary/commit/a33ce1e))
+- While it listens for titles that are already known, the window shows all of them from the start, and each one gets its time once it is
+  heard. If it checks the chapters that your book has, they are in the list and on the bar with their own times, with a green sign for each
+  one that is right and a warning sign where the title was not heard.
 
 ### 🐛 Fixes
 
 - Titles that only write the number in another way, such as **Chapter 1** for **Chapter One**, no longer count as a change. Your book
   keeps its own way, in **Look online for chapter titles**, after listening and with chapters from a site or a file.
+  ([`22ddbbf`](https://github.com/Rinkerbel/Audiothecary/commit/22ddbbf))
 - After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.
   ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
 - A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.

@@ -279,12 +279,109 @@ def test_the_chapters_have_a_list_of_their_own(window):  # noqa: F811
     shown.end()
 
 
-def test_missing_titles_of_a_list_have_their_names(window):  # noqa: F811
+def test_a_list_of_titles_is_there_from_the_start(window):  # noqa: F811
     shown = Live()
-    shown.begin(names=["The Hill", "The Boy", "The Mill", "The Sea"], lengths=[1000])
-    hear(shown, (100, "The Hill. It was"), (500, "The Mill. A"), (900, "The Sea. He"))
-    assert listed(shown)[1] == "The Boy: not heard yet"
+    shown.begin(names=["Opening Credits", "The Hill", "The Boy", "The Mill", "The Sea"], lengths=[1000])
+    shown.plan(0, [100, 500, 900])
+    assert shown.about_list.text() == "Titles to find"
+    assert listed(shown) == ["– Opening Credits", "– The Hill", "– The Boy", "– The Mill", "– The Sea"]
+    wide = shown.list.columnWidth(0)
+    hear(shown, (500, "The Mill. A"))
+    assert shown.list.columnWidth(0) == wide >= shown.list.sizeHintForColumn(0)      # so nothing moves
+    assert listed(shown)[3] == "0:08:20 The Mill" and shown.list.item(3, 1).font().bold()
+    hear(shown, (100, "The Hill. It was"), (900, "The Sea. He"))
+    assert listed(shown) == ["– Opening Credits", "0:01:40 The Hill", "– The Boy", "0:08:20 The Mill", "0:15:00 The Sea"]
+    fact = named(shown, "Chapters")         # nobody announces the credits, so they are not missing
+    assert (fact.value, fact.more, fact.detail) == ("3", "of 4 heard", "All are listed below")
+    assert shown.bar.sure == [(500, 900)] and [start for start, _ in shown.bar.chapters] == [100, 500, 900]
     shown.end()
+
+
+def test_a_list_of_another_book_makes_place_for_what_is_heard(window):  # noqa: F811
+    shown = Live()
+    shown.begin(names=["Chapter 11: The Hill", "Chapter 12: The Boy", "Chapter 13: The Mill"], lengths=[1000])
+    hear(shown, *((number * 100, f"Chapter {number}. He went") for number in (1, 2, 3)))
+    assert shown.about_list.text() == "Chapters found"
+    assert listed(shown) == ["0:01:40 Chapter 1", "0:03:20 Chapter 2", "0:05:00 Chapter 3"]
+    shown.end()
+
+
+BOOK = [(0, "Opening Credits"), (100, "Chapter 1: The Hill"), (300, "Chapter 2: The Boy"), (500, "Chapter 3: The Mill"), (700, "Chapter 4: The Sea")]
+
+
+def signs(shown):
+    """What the sign beside each chapter says, if it has one."""
+    row = {shown._list_icon(kind).cacheKey(): kind for kind in (True, False)}
+    return [row.get(shown.list.item(row_, 0).icon().cacheKey()) for row_ in range(shown.list.rowCount())]
+
+
+def test_the_chapters_of_the_book_are_there_while_they_are_checked(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000], checked={0: BOOK})
+    shown.plan(0, [100, 300, 500, 700])
+    assert shown.about_list.text() == "Chapters to check"
+    assert listed(shown)[1] == "0:01:40 Chapter 1: The Hill" and signs(shown) == [None] * 5
+    assert [start for start, _ in shown.bar.waiting] == [0, 100, 300, 500, 700] and shown.bar.chapters == []
+    hear(shown, (100, "Chapter 1. The Hill. He"), (300, "and then he went"))
+    assert signs(shown) == [None, True, False, None, None] and shown.bar.chapters == [(100, "Chapter 1: The Hill")]
+    hear(shown, (330, "Chapter 2. The Boy. He"), (320, "Chapter 2. The Boy. He"), (500, "Chapter 3. The Mill. He"), (650, "Chapter 9. He"))
+    assert signs(shown) == [None, True, True, True, None] and shown.list.columnWidth(0) >= shown.list.sizeHintForColumn(0)
+    assert listed(shown)[2] == "0:05:20 Chapter 2: The Boy" and shown.list.item(2, 0).font().bold()
+    assert "0:05:00" in shown.list.item(2, 0).toolTip() and shown.bar.sure == [(100, 320), (320, 500)]
+    fact = named(shown, "Chapters")
+    assert (fact.value, fact.more, fact.detail) == ("3", "of 4 heard", "1 moved")
+    shown.end()
+
+
+def test_the_titles_of_the_book_make_place_for_those_that_are_heard(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000], checked={0: [(0, "Track 1"), (300, "Track 2"), (600, "The Mill"), (800, "Track 4")]}, only_names=True)
+    shown.plan(0, [0, 300, 600])
+    assert shown.about_list.text() == "Titles of the chapters" and listed(shown)[0] == "0:00:00 Track 1"
+    hear(shown, (0, "Chapter 1. The Hill. He went"), (300, "Chapter 2. The Boy. He went"), (600, "and then he went to the other side of it"))
+    assert listed(shown) == ["0:00:00 Chapter 1: The Hill", "0:05:00 Chapter 2: The Boy", "0:10:00 The Mill", "0:13:20 Track 4"]
+    assert signs(shown) == [True, True, False, None] and "Track 1" in shown.list.item(0, 1).toolTip()
+    assert named(shown, "Chapters").detail == "2 renamed, 1 without a title"
+    shown.end()
+
+
+def test_a_number_that_is_written_in_another_way_is_no_other_title(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000], checked={0: [(0, "Chapter One"), (300, "Chapter Two"), (600, "Chapter Three")]}, only_names=True)
+    hear(shown, (0, "Chapter 1. He went"), (300, "Chapter 2. He went"))
+    assert listed(shown)[:2] == ["0:00:00 Chapter One", "0:05:00 Chapter Two"] and signs(shown) == [True, True, None]
+    assert not any(one.renamed for one in shown.known)
+    shown.end()
+
+
+def test_every_book_shows_what_is_known_about_it(window):  # noqa: F811
+    shown = Live()
+    shown.begin(lengths=[1000, 1000], checked={1: BOOK})
+    hear(shown, (100, "Chapter 1. The Hill. He went"))
+    assert shown.about_list.text() == "Chapters found" and len(listed(shown)) == 1
+    shown.plan(1, [100])
+    assert shown.about_list.text() == "Chapters to check" and len(listed(shown)) == 5
+    shown.end()
+
+
+@pytest.mark.parametrize("only_names", [False, True])
+def test_the_known_chapters_end_as_the_search_does(only_names):
+    """What is shown while it listens must be what comes out in the end."""
+    texts = {100: "Chapter 1. The Hill. He", 300: "and then he went on with it", 318: "Chapter 2. The Boy. He", 500: "Chapter 3. The Mill. He",
+             700: "Chapter 4. The Lake. He"}
+    pauses = [Pause(mark - 2, mark) for mark in texts]
+    marks = {pause.mark: text for pause, text in zip(pauses, texts.values())}
+    book = [(0, BOOK[0][1]), *((pauses[place].mark, name) for place, (_, name) in zip((0, 1, 3, 4), BOOK[1:]))]
+    so_far = listening.CheckedSoFar(book, 1000, only_names=only_names)
+
+    def hear(spots, progress):
+        said = [marks.get(spot.mark, "") for spot in spots]
+        for spot, text in zip(spots, said):
+            so_far.add(spot.mark, listening.with_silences(spot, text, pauses))
+        return said
+    result = (listening.names_at if only_names else listening.check)(pauses, 1000, book, hear)
+    assert [(one.start, one.name) for one in so_far.known()] == (result.chapters or book)
+    assert [one.start for one in so_far.known() if one.heard] == result.right
 
 
 def test_what_arrives_late_about_an_earlier_book(window):  # noqa: F811
