@@ -184,12 +184,13 @@ class ScanBar(QWidget):
         painter.setClipPath(shape)
         for one, two in self.sure if self.swept is None else [(0, self.swept * self.duration)]:
             painter.fillRect(QRectF(self.x(one), line.top(), self.x(two) - self.x(one), line.height()), light)
-        # Within the line, so that the chapters stay in front, also where a long stretch was heard.
-        grey = mix(palette.color(QPalette.Text), palette.color(QPalette.Window), 0.42)
+        painter.restore()
+        # Taller than the line, so that it is not mistaken for what is still to come.
+        painter.setBrush(mix(palette.color(QPalette.Text), palette.color(QPalette.Window), 0.42))
         stretches = self.stretches()
         for left, right in stretches:
-            painter.fillRect(QRectF(left, line.top(), right - left, line.height()), grey)
-        painter.restore()
+            corner = min(2, (right - left) / 4)
+            painter.drawRoundedRect(QRectF(left, self.LINE - 7, right - left, 14), corner, corner)
         for x in map(self.x, self.planned):
             if not any(left - 1 < x < right + 1 for left, right in stretches):
                 painter.fillRect(QRectF(x - 0.5, self.LINE - 2, 1, 4), faint(palette, 0.55))

@@ -8,8 +8,8 @@
 
 ### 🐛 Fixes
 
-- While the app listens to a long stretch of a book, the bar shows it as one even part of the line, no longer as gray blocks that
-  stick out and run through the lines of the chapters.
+- While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter
+  stripes in it.
 - With Ctrl and the mouse wheel, the sound in the chapter editor can show ten minutes again, instead of about two.
 - If finding chapters goes on with a long search for missing ones, the time left shows it right away. It stayed at a few seconds
   for a while.
