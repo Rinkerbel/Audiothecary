@@ -2,29 +2,66 @@
 
 ## 1.9
 
-### ✨ New features
+### ⭐ Highlights
 
-- If **Look online for chapter titles** has more titles than your book has chapters, **Find times by listening…** looks for them in
-  the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
-  ([`1368063`](https://github.com/Rinkerbel/Audiothecary/commit/1368063))
-- The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your
-  book has chapters, and those that listening did not find. Play the book and press **Starts here**, type the time, or let
-  **Find all by listening…** look for them. They are kept with your edits, but never written into a file.
-  ([`6497079`](https://github.com/Rinkerbel/Audiothecary/commit/6497079))
-- The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
-  it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
-  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
-- **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
-  selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
-  ([`7f8288a`](https://github.com/Rinkerbel/Audiothecary/commit/7f8288a))
-- **Look online for chapter titles** can read the answers of chatbots by itself, so there is nothing to copy and paste. The pages of
+#### The app asks chatbots for you
+
+**Press Ask, and the titles come into the list. There is nothing to copy and paste.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/ask.webp" width="800" alt="The app asks chatbots for you">
+
+**Look online for chapter titles** can read the answers of chatbots by itself, so there is nothing to copy and paste. The pages of
   the chatbots stay hidden, and only show if a site asks for something that only you can do, such as a check that you are a person.
   This uses the web view of Windows, or else an installed browser such as Chrome, Edge, Firefox or
   LibreWolf. Every question begins in an empty profile, which is deleted after it. Some sites do not allow this and can block you.
   The window says for which, and asks once before it starts. **Open in browser** opens the chatbot in your own browser as before.
   While it searches, books, pages and letters fly around the mortar of the logo, and a check mark shows when it found something.
+  ([`207bac0`](https://github.com/Rinkerbel/Audiothecary/commit/207bac0))
+
+#### Find chapter titles online: a new window
+
+**See which title each chapter gets, next to the one that it has now.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/titles-online.webp" width="800" alt="Find chapter titles online: a new window">
+
+**Look online for chapter titles** has a calmer layout. Each list shows where it is from and how many chapters it has, in green
+  if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
+  below that, either without a key or with your own.
+  ([`936024f`](https://github.com/Rinkerbel/Audiothecary/commit/936024f))
+
+#### Titles that have no time yet
+
+**Chapters that are still missing stay in the list until you find where they start.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/no-time-yet.webp" width="640" alt="Titles that have no time yet">
+
+The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your
+  book has chapters, and those that listening did not find. Play the book and press **Starts here**, type the time, or let
+  **Find all by listening…** look for them. They are kept with your edits, but never written into a file.
+  ([`6497079`](https://github.com/Rinkerbel/Audiothecary/commit/6497079))
+
+#### And also
+
+- **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
+  selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
+  ([`7f8288a`](https://github.com/Rinkerbel/Audiothecary/commit/7f8288a))
+
+### ✨ New features
+
+- If **Look online for chapter titles** has more titles than your book has chapters, **Find times by listening…** looks for them in
+  the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
+  ([`1368063`](https://github.com/Rinkerbel/Audiothecary/commit/1368063))
+- The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
+  it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
+  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
 
 ### 🔧 Smaller changes
+
+There are more chatbots to ask for titles, and the question to them is better. The chapter editor shows in one column what a
+  list from elsewhere changed, and a release only has the two apps to download.
+
+<details>
+<summary>All other smaller changes</summary>
 
 - Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
   release ends with links to the source of the parts in it.
@@ -32,20 +69,19 @@
 - The question for a chatbot about the titles of the chapters says where to look and when a list is good enough, so the answer
   should be “Not found” less often. In the browser, the chatbot then also says why.
   ([`4ad4177`](https://github.com/Rinkerbel/Audiothecary/commit/4ad4177))
-- **Look online for chapter titles** has a calmer layout. Each list shows where it is from and how many chapters it has, in green
-  if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
-  below that, either in the browser or with your own key.
-  ([`936024f`](https://github.com/Rinkerbel/Audiothecary/commit/936024f))
 - There are more chatbots to ask in the browser for the titles of the chapters: Lumo, Duck.ai, Brave and Bing are new, next to
   Gemini, ChatGPT and Google. All of them work without signing in, and all but Gemini open with the question filled in. Claude and
   Perplexity are gone, because they only answer if you are signed in.
   ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
 - The list of what was found says which chatbot an answer is from. If a chatbot did not find the chapters, that is in the list
   too, with the reason. The question now also asks for the numbers of the chapters, and they are always written like “Chapter 3: The Storm”.
+  ([`5645d8f`](https://github.com/Rinkerbel/Audiothecary/commit/5645d8f))
 - **Look online for chapter titles** can also ask DeepSeek and Grok with your own key. For DeepSeek, it is the same key as for finding
   chapters by listening.
+  ([`523aefd`](https://github.com/Rinkerbel/Audiothecary/commit/523aefd))
 - The window for sites that check for a person also works with Firefox and LibreWolf. On Windows, it uses an installed browser if
   there is no web view.
+  ([`207bac0`](https://github.com/Rinkerbel/Audiothecary/commit/207bac0))
 - The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
   after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
   ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
@@ -61,8 +97,17 @@
   ([`e185dc9`](https://github.com/Rinkerbel/Audiothecary/commit/e185dc9))
 - The menus for the speech model in **Transcribe again** and for the site that a tag comes from mark your choice with a dot, like the
   other menus in which only one thing can be chosen.
+  ([`1767a73`](https://github.com/Rinkerbel/Audiothecary/commit/1767a73))
+
+</details>
 
 ### 🐛 Fixes
+
+Titles that were found online go to the chapters that they belong to, a list of titles is always used or the window says why not,
+  and books whose first chapter starts later than 0:00 can be converted.
+
+<details>
+<summary>All fixes</summary>
 
 - Titles that only write the number in another way, such as **Chapter 1** for **Chapter One**, no longer count as a change. Your book
   keeps its own way, in **Look online for chapter titles**, after listening and with chapters from a site or a file.
@@ -81,6 +126,8 @@
   times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
   **OK**, and the chapter editor says afterwards how many titles were filled in.
   ([`4114984`](https://github.com/Rinkerbel/Audiothecary/commit/4114984))
+
+</details>
 
 ## 1.8
 
