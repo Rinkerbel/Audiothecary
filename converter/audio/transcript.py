@@ -467,7 +467,7 @@ class Transcript:
         """What finding chapters by listening heard: {engine: {Spot: Heard}}. The last engine is the best one."""
         new = False
         for name in reversed(list(memory)):
-            if name not in ("voiceless", "language"):       # these are no texts
+            if name not in ("voiceless", "language", "gaps"):       # these are no texts
                 for spot, text in sorted(memory[name].items(), key=lambda item: item[0].listen):
                     new |= self.add(spot.listen, spot.listen + spot.length, text, pauses, begins_well=True)
         return new

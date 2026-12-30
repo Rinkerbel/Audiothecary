@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from converter.audio import listening, room, speech
 from converter.audio.pauses import Pause
+from converter.books import kept_heard
 from converter.window import live, progress
 from converter.window.listen_books import ListenToBooks
 from converter.window.listen_dialog import ListenDialog
@@ -487,10 +488,9 @@ def test_nothing_is_shown_if_everything_was_heard_before(listener, monkeypatch):
         dialog.key.setText("made-up")
         dialog.known = dict.fromkeys(range(2), listener.pauses)
         dialog.heard_of = {row: listener.memory for row in range(2)}
-        monkeypatch.setattr(dialog, "_refresh", lambda dialog=dialog, refresh=dialog._refresh: (refresh(), seen.append(dialog.live.isHidden())))
         dialog.show()
         dialog.start()
-        wait(lambda: not dialog.work.busy)
+        wait(lambda: seen.append(dialog.live.isHidden()) or not dialog.work.busy)
         dialog.hide()
     assert seen and all(seen)
 
@@ -512,3 +512,85 @@ def test_the_live_view_grows_with_the_window(listener, monkeypatch):  # noqa: F8
     dialog.reject()
     wait(lambda: not dialog.looking_back.busy)
     dialog.hide()
+
+
+def test_the_window_stays_the_same_if_there_is_nothing_left_to_hear(listener, tmp_path, monkeypatch):  # noqa: F811
+    """A search is written down as not finished while it runs, and the settings say so for the next one."""
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    listener.start()
+    wait(lambda: not listener.work.busy)
+    go_on, real = threading.Event(), listening.find
+    monkeypatch.setattr(listening, "find", lambda *given, **more: go_on.wait(20) and real(*given, **more))
+    dialog = ListenDialog(listener.book, TOOLS, listener.pauses, listener.memory)
+    choose(dialog, "groq")
+    dialog.key.setText("made-up")
+    dialog.show()
+    QApplication.processEvents()
+    size, texts = dialog.size(), (dialog.go.text(), dialog.told())
+    dialog.start()
+    wait(lambda: not dialog.settings.isEnabled())       # it takes long, so nothing can be chosen
+    assert (dialog.size(), (dialog.go.text(), dialog.told())) == (size, texts) and dialog.live.isHidden()
+    assert dialog.about_stopped.isHidden() and not kept_heard.stopped(listener.book) and dialog.cancel.text() == "Stop"
+    dialog.reject()
+    assert not dialog._goes_on()        # there is nothing to go on with
+    go_on.set()
+    wait(lambda: not dialog.looking_back.busy)
+    dialog.hide()
+
+
+def test_a_gap_without_words_is_only_heard_once(listener, tmp_path, monkeypatch):  # noqa: F811
+    """Otherwise every search for chapters would listen there again, and never be known from the start."""
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    asked, steps = [], []
+
+    def hear(self, book, spots, tools, progress):
+        asked.extend(spots)
+        progress(1)
+        # Words only at the start of a piece, and one in what is left.
+        return [speech.Heard.of("Chapter 1.", [(0.5, 0.8, "Chapter"), (0.9, 1.2, "1.")]) if spot.listen == 0 and spot.length == 30 else
+                speech.Heard.of("Yeah.", [(1, 1.4, "Yeah.")]) for spot in spots]
+    monkeypatch.setattr(speech.Cloud, "hear", hear)
+    monkeypatch.setattr(listening, "find", lambda pauses, duration, hear, progress, *_, **more: (
+        hear([listening.Spot(0, 0, 30)], lambda share: progress("Listening longer for the titles", share)), listening.Result([], {}, [], ""))[1])
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    task = listener._task()
+    for memory in ({}, {}):         # the second one only has what was kept
+        found, _, problem = task.listen(listener.book, None, memory, TOOLS, lambda text, share: steps.append(text))
+        assert found and not problem
+    assert len(asked) > 1 and len(asked) == len(set(asked)) and asked[0].length == 30
+    assert any("left out" in step for step in steps)
+    before = len(asked)
+    task.only_known = True
+    task.listen(listener.book, found, {}, TOOLS, lambda *_: None)
+    assert len(asked) == before
+
+
+def test_it_only_gets_another_size_with_everything_in_its_place(listener):  # noqa: F811
+    """What is drawn during a change of size stays on the screen as long as the computer is busy."""
+    seen, resized = [], listener.resizeEvent
+
+    def look(event):
+        resized(event)
+        seen.append((listener.layout().isEnabled(), listener.live.width() > listener.width() - 40 or listener.live.isHidden()))
+    listener.resizeEvent = look
+    listener.show()
+    QApplication.processEvents()
+    seen.clear()
+    go_on, painted = threading.Event(), []
+
+    def job(stopped, _):
+        listener.stage.emit("Listening", 0.3, 0)
+        go_on.wait(20)
+    listener.paintEvent = lambda event: painted.append(listener.size())
+    refresh = listener._refresh
+    listener._refresh = lambda: (refresh(), painted and seen.append((painted[-1] == listener.size(), True)))
+    listener._begin(job, lambda *_: listener._refresh())
+    wait(lambda: not listener.live.isHidden())
+    assert len(seen) > 1 and all(map(all, seen)) and painted[-1] == listener.size() and listener.bar.value() == 300
+    go_on.set()
+    wait(lambda: not listener.work.busy)
+    assert all(map(all, seen)) and painted[-1] == listener.size()
+    listener.hide()

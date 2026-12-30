@@ -39,6 +39,11 @@
   ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
 - While it listens, a chapter without a number, such as an intermission, is no longer in the list twice with a few seconds in between.
   ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
+- If everything in a book was heard before, finding its chapters goes straight to the result again. A stretch in which nobody
+  says much, such as music, was listened to again every time, so the window with the transcript opened for a moment, and after
+  **Stop** it offered to go on with a search that was done.
+- The window for finding chapters no longer grows for a moment, with an empty strip at the bottom, before it shows the result.
+- When it listens again where words were left out, the window says so. It stayed at "Starting…" with 0%, or at 100%.
 
 ## 1.9.1
 

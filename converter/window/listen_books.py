@@ -346,6 +346,8 @@ class ListenToBooks(ListenDialog):
         if large:
             self.layout().activate()
             self._divide()
+        if self.isVisible():
+            self.repaint()          # as in _one_size
 
     def _usual_size(self):
         """As high as its settings and its books."""
