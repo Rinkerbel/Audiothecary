@@ -291,7 +291,8 @@ def test_without_links_the_file_is_copied(window, m4b, temp, tmp_path, monkeypat
 def test_nothing_is_added_without_a_folder(window, m4b, temp, tmp_path, monkeypatch):  # noqa: F811
     said = []
     shutil.copyfile(m4b, temp / "a.m4b")
-    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda *_: "")
+    # While somebody thinks about the question, the line at the bottom shows what is going on.
+    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda here, *_: here._show_adding_now() or "")
     drop(window, temp / "a.m4b")
     assert not window.rows and files(temp) == ["a.m4b"] and "Nothing was copied" in window.left.text()
     monkeypatch.setattr(MessageBox, "warning", lambda *given: said.append(given[2]))

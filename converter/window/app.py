@@ -951,10 +951,10 @@ class Window(QMainWindow):
             journal.say(f"Not everything could be copied: {problem}")
             MessageBox.warning(self, NAME, f"Not everything could be copied, so it was left out.\n\n{problem}")
         stopped = bool(self.adding) and self.adding.stop.is_set()
+        self._reading_done(drop.saw or bool(drop.problems) or stopped)
         if drop.known.is_set() and not drop.folder:
             journal.say("The files were not copied to this computer, because no folder was chosen")
-            self.left.setText("Nothing was copied to this computer.")
-        self._reading_done(drop.saw or bool(drop.problems) or stopped)
+            self.left.setText("Nothing was copied to this computer.")       # only now, because the line is cleared at the end
 
     def _held(self, found, gone):
         """Temporary files that were dropped, see phone.hold()."""
