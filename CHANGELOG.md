@@ -109,6 +109,9 @@ Titles that were found online go to the chapters that they belong to, a list of 
 <details>
 <summary>All fixes</summary>
 
+- If you add files from a phone and choose no folder to copy them to, the app keeps saying that nothing was copied. Before, that
+  text was gone at once.
+  ([`933308d`](https://github.com/Rinkerbel/Audiothecary/commit/933308d))
 - Titles that only write the number in another way, such as **Chapter 1** for **Chapter One**, no longer count as a change. Your book
   keeps its own way, in **Look online for chapter titles**, after listening and with chapters from a site or a file.
   ([`22ddbbf`](https://github.com/Rinkerbel/Audiothecary/commit/22ddbbf))
