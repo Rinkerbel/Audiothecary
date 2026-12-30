@@ -196,6 +196,7 @@ def minutes(low, high):
 READING = "Reading the book to find its pauses"
 MUSIC = "Looking for music between the chapters"
 LEFT_OUT = "Listening again where words were left out"
+CUTTING = 0.2       # of the progress bar, for cutting the pieces out of the book before the model can listen
 
 
 def languages_by_name():
@@ -266,9 +267,22 @@ class _Task:
         self.forecast.begin("hear", sum(sizes), other)
         self.tell_asked(spots)
 
+        cut = heard = 0
+
+        def show():
+            progress(CUTTING * cut + (1 - CUTTING) * heard if cut else heard)      # a site gets its pieces one by one
+
+        def tell_cut(share):
+            nonlocal cut
+            cut = share
+            show()
+
         def tell(share):
-            self.forecast.progress(share)
-            progress(share)
+            nonlocal heard
+            heard = share
+            self.forecast.progress(share)       # without the cutting, or the model would seem quicker than it is
+            show()
+        engine.tell_cut = tell_cut
         said = engine.hear(book, spots, tools, tell)
         self.forecast.end(-(-len(spots) // speech.TOGETHER))
         self.without_card = self.without_card or bool(self.card) and engine.used_card is False

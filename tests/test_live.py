@@ -595,3 +595,14 @@ def test_it_only_gets_another_size_with_everything_in_its_place(listener):  # no
     wait(lambda: not listener.work.busy)
     assert all(map(all, seen)) and painted[-1] == listener.size()
     listener.hide()
+
+
+@needs_scripts
+def test_the_bar_also_moves_while_the_pieces_are_cut(listener, tmp_path, fake):  # noqa: F811
+    """Otherwise it would stand still between two rounds. How quick the model is does not count that."""
+    task, seen, told = listener._new_task(None), [], []
+    task.forecast.progress = told.append
+    engine = speech.Local(fake, speech.MODELS[0])
+    task._hear(engine, listener.book, [listening.Spot(at, at) for at in (0, 22, 43, 65)], TOOLS, seen.append)
+    assert seen == sorted(seen) and seen[-1] == 1 and told[-1] == 1
+    assert [round(share, 2) for share in seen[:4]] == [0.05, 0.1, 0.15, 0.2] and len(told) == len(seen) - 4

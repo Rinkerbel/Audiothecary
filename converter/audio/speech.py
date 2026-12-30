@@ -813,6 +813,7 @@ class Local:
     together = TOGETHER
     model_of = None         # the Model
     tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
+    tell_cut = staticmethod(lambda share: None)     # and this while the pieces are cut out of the book, before it can hear them
 
     def __init__(self, shelf, model, language="", card=None):
         self.program, self.model, self.model_of = shelf.program(card, model.program), shelf.model(model, language), model
@@ -830,17 +831,19 @@ class Local:
         for first in range(0, len(spots), TOGETHER):
             some = spots[first:first + TOGETHER]
             said += self._some(book, some, tools,
-                               lambda done, first=first: progress((first + done) / len(spots)))
+                               lambda done, first=first: progress((first + done) / len(spots)),
+                               lambda done, first=first: self.tell_cut((first + done) / len(spots)))
         return said
 
-    def _some(self, book, spots, tools, progress):
+    def _some(self, book, spots, tools, progress, cut=lambda done: None):
         with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
             texts = [self._text_of(path) for path in sounds]
             with ThreadPoolExecutor(min(4, processors())) as pool:
-                for path, content in zip(sounds, pool.map(lambda spot: piece(book, spot, tools), spots)):
-                    path.write_bytes(content)
+                for number, content in enumerate(pool.map(lambda spot: piece(book, spot, tools), spots)):
+                    sounds[number].write_bytes(content)
+                    cut(number + 1)
             command, times = self._command(spots, sounds)
             options = _options(self.card)
             said = []
