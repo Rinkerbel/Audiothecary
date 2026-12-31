@@ -2,7 +2,8 @@
 
     python heading_fix.py <word_times.py as it was> [names of sources to leave out ...]
 
-The code of BENCH_BRANCH (or /home/claude/audiothecary) is the new one. Nothing is listened to again.
+The code of BENCH_BRANCH (or /home/claude/audiothecary) is the new one. Nothing is listened to again. The first run finds
+the pieces that have such a word. Later runs only look at those, and ask the speech finder about them as the app does.
 """
 import importlib.util
 import sys
@@ -34,6 +35,19 @@ def none_left(words, about, samples, model):
 
 import json  # noqa: E402
 
+from vad_pieces import spoken as finder  # noqa: E402
+
+HEARD = Path("/tmp/heading-vad.json")       # where the speech finder hears somebody in those pieces, as the app asks it
+heard = json.loads(HEARD.read_text()) if HEARD.exists() else {}
+
+
+def spoken_in(folder, key):
+    name = f"{folder}/{key}"
+    if name not in heard:
+        heard[name] = finder(final.CACHE / folder / f"{key}.wav")
+    return [tuple(one) for one in heard[name]]
+
+
 KEPT = Path("/tmp/heading-open.json")       # the pieces that have such a word, so that a second run only looks at those
 only = json.loads(KEPT.read_text()) if KEPT.exists() else None
 seen = {}
@@ -49,8 +63,9 @@ for source in sources():
         words, about = piece["words"], about_of(source, piece)
         if not words:
             continue
-        was = old.begun(words, about, samples, source.model)
-        now = word_times.begun(words, about, samples, source.model)
+        spoken = spoken_in(source.folder, piece["key"]) if only is not None else None
+        was = old.begun(words, about, samples, source.model, spoken)
+        now = word_times.begun(words, about, samples, source.model, spoken, piece["listen"] <= 0)
         open_ones = none_left(words, about, samples, source.model) if source.model != word_times.PARAKEET else []
         hit += len(open_ones)
         if open_ones:
@@ -74,5 +89,6 @@ for source in sources():
                             ("better", abs(b) < abs(a) - 0.02), ("worse", abs(b) > abs(a) + 0.02)):
             total[name] = total.get(name, 0) + value
 print(total)
+HEARD.write_text(json.dumps(heard))
 if only is None:
     KEPT.write_text(json.dumps(seen))

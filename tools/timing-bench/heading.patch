@@ -1,18 +1,79 @@
+diff --git a/converter/audio/speech.py b/converter/audio/speech.py
+index a5bc654..a994f5e 100644
+--- a/converter/audio/speech.py
++++ b/converter/audio/speech.py
+@@ -827,7 +827,7 @@ class Local:
+             def tell(count):
+                 # The moments of the words take a while to work out, so that is done while the program listens on.
+                 for spot, path in zip(spots[len(said):count], texts[len(said):count]):
+-                    said.append(self._heard(path))
++                    said.append(self._heard(path, spot.listen <= 0))
+                     self.unfinished[spot] = said[-1]
+                     self.tell_heard(spot, said[-1])
+                     if tools.stopped():
+@@ -897,14 +897,15 @@ class Local:
+         """Where somebody speaks in a sound that the speech finder got, or None without an answer."""
+         return self.finding[sound].result() if sound in self.finding else None
+ 
+-    def _heard(self, path):
++    def _heard(self, path, opens=False):
++        """What was Heard in a sound. opens: it is the start of the book."""
+         text = _said(path)
+         try:
+             content = path.with_suffix(".json").read_bytes()
+             words, about = _timed_words(content)
+             if self.timed:
+                 sound = path.with_suffix(".wav")
+-                words = begun(words, about, _samples(sound), self.timed, self._spoken(sound))
++                words = begun(words, about, _samples(sound), self.timed, self._spoken(sound), opens)
+             heard = Heard.of(text, words)
+             if not self.language:
+                 heard.language = json.loads(content.decode("latin-1")).get("result", {}).get("language", "")
+@@ -983,7 +984,7 @@ class Parakeet(Local):
+             command += ["-f", str(path)]
+         return command, []
+ 
+-    def _heard(self, path):
++    def _heard(self, path, opens=False):
+         return Heard(_said(path))
+ 
+     def _all_heard(self, said, messages, sounds):
 diff --git a/converter/audio/word_times.py b/converter/audio/word_times.py
-index d34355c..df02044 100644
+index d34355c..dda1a14 100644
 --- a/converter/audio/word_times.py
 +++ b/converter/audio/word_times.py
-@@ -31,6 +31,9 @@ REACH, MANY = 24, 90             # frames from the expected place where a word m
+@@ -9,6 +9,7 @@ which the times were known, and is in word_weights. No window code in here.
+ """
+ 
+ import math
++import os
+ from itertools import accumulate
+ from operator import add, mul, sub
+ 
+@@ -31,6 +32,13 @@ REACH, MANY = 24, 90             # frames from the expected place where a word m
  # ms from where a mark ends to where the word after it begins, and the frames around that, for Whisper and for Parakeet.
  # Parakeet puts a mark right after the word before it, so the pause comes after the mark.
  AFTER_MARK = {False: (-50, 40), True: (100, 60)}
 +# Frames of sound between the end of the part before a word and a pause in which the model left that word: so few that the
 +# word comes after the pause, and so many that it was said before it.
 +NO_ROOM, ROOM = 20, 70
++LATE = 30                       # frames before the end of that pause. A first part that ends later says nothing of the two
++# Frames at the start and at the end of a pause in which the speech finder may hear somebody: it ends a word later than
++# the loudness does, and it hears a word that begins softly before the loudness shows it.
++STILL, ALREADY = 50, 50
  FIRST_PART = 0.6                # seconds that the first part of a word takes at most: speech.py cuts it there
  PAUSE_IN_IT = 1.0               # seconds. A first part that takes longer than this has a pause in it
  PARAKEET, PARAKEET_STEP = "parakeet", 0.08      # its name here, and the seconds that it counts in
-@@ -276,16 +279,41 @@ def expected(words, about, model):
+@@ -165,6 +173,8 @@ class Sound:
+         self.count = count = len(samples) // FRAME
+         self.bands = _bands(samples, count) if count else []
+         low, quiet = _quiet(samples, count)
++        # shown: in a quiet stretch that the loudness itself shows. Where only the speech finder hears nobody, music plays.
++        self.shown = quiet
+         if spoken and _hidden(quiet, spoken, count):
+             low, quiet = _without_speech(low, spoken, count)
+         self.stretches = _stretches(quiet)
+@@ -276,16 +286,76 @@ def expected(words, about, model):
      return found
  
  
@@ -26,19 +87,54 @@ index d34355c..df02044 100644
 +    return next(((first, after) for first, after in sound.stretches if first <= max(0, first_end - 5) < after), None)
 +
 +
-+def around(pause, before, sound):
-+    """The frames where a word may begin that the model left deep in a pause, where no word begins. before is the frame at
-+    which the part before it ended, and None for the first word of a piece. Empty if nothing tells where it is."""
++def silence(pause, sound, spoken, music=False):
++    """Whether nobody speaks in a quiet stretch for sure: the loudness shows all of it, and the speech finder hears nobody
++    in it either. A word that is said softly is quiet as well, and where music plays, the model writes words that
++    nobody says. spoken is where the finder hears somebody, or None without one. music: the loudness need not show it."""
 +    first, after = pause
-+    if before is None or first - before <= NO_ROOM:
-+        # Nothing was said between the part before it and the pause, so the word comes after the pause: the model left
-+        # it in the silence, as it does with the first word after a heading. Not if the piece ends in that silence.
-+        return list(range(max(first, after - EDGE), min(sound.count, after + 3))) if after < sound.count else []
-+    if first - before >= ROOM:
++    if spoken is None or not music and not all(sound.shown[first:after]):
++        return False
++    return not any(start * RATE / FRAME < after - ALREADY and end * RATE / FRAME > first + STILL for start, end in spoken)
++
++
++def around(pause, before, word, sound):
++    """The frames where a word may begin that the model left deep in a silence. before is the frame at which the part
++    before it ended, and None for the first word of a piece. Empty if nothing tells where it is."""
++    first, after = pause
++    fix = os.environ.get("WORD_FIX", "s23")
++    if before is None or first - before <= NO_ROOM and "2" in fix:
++        # Nothing was said between the part before it and the silence, so the word comes after it: where the silence
++        # ends, as far as the piece shows that. Not a word that closes a sentence: the silence comes after that.
++        if after == sound.count or before is not None and _closes(word[2]) and "c" not in fix:
++            return []
++        return list(range(max(first, after - EDGE), min(sound.count, after + 3)))
++    late = int(os.environ.get("WORD_LATE", LATE))
++    if first - before >= ROOM and after - round(word[1] * RATE / FRAME) > late and "3" in fix:
 +        # There is sound for a whole word between them. That is this word, and the model ended it late: the last word
 +        # of a heading.
 +        return [n for n in range(max(0, before - REACH), min(first, before + 3 * REACH)) if not sound.inner[n]]
 +    return []
++
++
++_NOTES = {"(": ")", "[": "]", "*": "*", "♪": "♪"}
++
++
++def _notes(words):
++    """For every word whether it is a note of the model, and nothing that somebody says: (upbeat music), [Music], a note
++    sign or a dash. The words between its brackets belong to it, if they close within a few words."""
++    texts = [text.strip() for _, _, text in words]
++    found, number = [False] * len(texts), 0
++    while number < len(texts):
++        text, last = texts[number], None
++        if close := _NOTES.get(text[:1]):
++            last = next((n for n in range(number, min(number + 6, len(texts)))
++                         if texts[n].rstrip(".,!?;:").endswith(close) and (n > number or len(text) > 1)), None)
++        if last is None:
++            found[number], last = not _letters(text), number
++        else:
++            found[number:last + 1] = [True] * (last + 1 - number)
++        number = last + 1
++    return found
 +
 +
 +def places(word, expect, sound, among=()):
@@ -57,23 +153,47 @@ index d34355c..df02044 100644
          order = [abs(n - centre) for n in frames]
          far = None
      else:
-@@ -409,8 +437,13 @@ def begun(words, about, samples, model, spoken=None):
+@@ -400,17 +470,33 @@ def _hears(spoken, words):
+     return inside >= 0.8 * len(words)
+ 
+ 
+-def begun(words, about, samples, model, spoken=None):
++def begun(words, about, samples, model, spoken=None, opens=False):
+     """The words, as (start, end of the first part, word), with the moment when each really begins. about is what
+     expected() wants to know of them, samples the sound of the piece at 16000 a second, and model what whisper.cpp calls
+     the model, or PARAKEET. spoken is where the speech finder hears somebody in the piece, as (start, end) in seconds, if
+-    there is one: with it, the pauses are also found where music plays under the voice."""
+-    sound = Sound(samples, spoken if spoken and _hears(spoken, words) else None)
++    there is one: with it, the pauses are also found where music plays under the voice. opens: the piece is the start of
++    the book, so nothing was said before it."""
++    spoken = spoken if spoken and _hears(spoken, words) else None
++    sound = Sound(samples, spoken)
      if not words or not sound.count:
          return list(words)
-     expect, frames, values = expected(words, about, model), [], []
+-    expect, frames, values = expected(words, about, model), [], []
++    fix = os.environ.get("WORD_FIX", "s23")
++    expect, frames, values, notes = expected(words, about, model), [], [], _notes(words)
 +    pause = among = None
      for number, word in enumerate(words):
 -        some, far = places(word, expect[number], sound)
-+        was, pause = pause, left_in(word, sound) if expect[number] is None else None
-+        if pause and pause != was:
++        # A note stays where the model has it: it has no sound to look for.
++        left = None if notes[number] or expect[number] is not None else left_in(word, sound)
++        if left and left != pause:
 +            # A word that was left in the same pause as the word before it is on the same side of that pause.
-+            among = around(pause, round(about[number][1] * RATE / FRAME) if number else None, sound)
-+        some, far = places(word, expect[number], sound, among if pause else ())
++            first = all(notes[:number])
++            before = None if first else round(about[number][1] * RATE / FRAME)
++            # At the start of a book nothing was said before the piece, so there its first word is no rest of another
++            # one, also if music plays.
++            music = first and opens and not left[0] and "m" in fix
++            among = around(left, before, word, sound) if silence(left, sound, spoken, music) else []
++        if not notes[number]:
++            pause = left
++        some, far = places(word, expect[number], sound, among if left else ())
          frames.append(some)
          values.append(scores(word[2], words[number - 1][2] if number else "", expect[number], some, far, sound, model))
      sizes = [max(1, _letters(text)) for _, _, text in words]
 diff --git a/tests/test_word_times.py b/tests/test_word_times.py
-index 4767f6f..685df37 100644
+index 4767f6f..7c9c72c 100644
 --- a/tests/test_word_times.py
 +++ b/tests/test_word_times.py
 @@ -17,13 +17,13 @@ SPOKEN = (0.30, 0.62), (0.70, 1.00), (1.40, 1.75), (1.80, 1.95)
@@ -93,34 +213,47 @@ index 4767f6f..685df37 100644
          hum = math.sin(n / 9) + 0.5 * math.sin(n / 4.5) + 0.3 * math.sin(n / 2.1)
          tune = (math.sin(n / 23) + 0.6 * math.sin(n / 13.7)) * (0.75 + 0.25 * math.sin(at * 31))
          found.append(round(6000 * loud * hum + hiss * chance.uniform(-1, 1) + music * tune))
-@@ -108,6 +108,32 @@ def test_the_last_word_of_a_sentence_stays_before_the_pause(model):
+@@ -108,6 +108,45 @@ def test_the_last_word_of_a_sentence_stays_before_the_pause(model):
      assert fitted(found, 0, [Pause(1, 1.4)])[1] == (pytest.approx(found[1][0], abs=0.006), "two.")
  
  
 +def test_a_word_that_the_model_left_in_a_long_silence():
 +    """Around a heading, Whisper can end the first part of a word deep in the silence, where no word begins. The first
 +    word after the silence is then where the silence ends, and the last word of the heading where it was said."""
-+    # Two words, a silence of a second and a half, and two words.
-+    spoken = (0.30, 0.62), (0.70, 1.00), (2.60, 2.95), (3.00, 3.15)
-+    opening, heading = voice(spoken=((0.93, 1.25), (1.33, 1.63), (1.70, 1.95))), voice(spoken=spoken, seconds=4)
-+    ending = voice(spoken=spoken[:2], seconds=3)
++    # Two words, a silence of a second and a half, and three words.
++    spoken = (0.30, 0.62), (0.70, 1.00), (2.60, 2.95), (3.00, 3.15), (3.25, 3.55)
++    opening = voice(spoken=((0.93, 1.25), (1.33, 1.63), (1.70, 1.95), (2.05, 2.35), (2.45, 2.75)), seconds=3)
++    heading, ending = voice(spoken=spoken, seconds=4), voice(spoken=spoken[:2], seconds=3)
++    # What the speech finder hears in them. It only counts if it hears most of the words.
++    heard, heard_first = [(0.28, 1.08), (2.58, 3.58)], [(0.9, 2.78)]
 +    for model in WHISPER:
 +        # A piece that begins in the silence after a heading. Its first word would be marked a second early.
-+        words, about = speech._timed_words(told((" One", 16), (" two", 163), (" three", 196)))
-+        found = word_times.begun(words, about, opening, model)
++        words, about = speech._timed_words(told((" One", 16), (" two", 163), (" three", 196), (" four", 235), (" five", 275)))
++        found = word_times.begun(words, about, opening, model, heard_first)
 +        assert starts(found)[:2] == pytest.approx([0.93, 1.33], abs=0.08), model
 +        # The model ended the second word where it ends, and left the third in the silence.
-+        words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 102), (" Three", 230), (" four", 316)))
-+        found = word_times.begun(words, about, heading, model)
++        after = speech._timed_words(told((" One", 64), (" two", 100), (".", 102), (" Three", 230), (" four", 316), (" five", 355)))
++        found = word_times.begun(*after, heading, model, heard)
 +        assert found[2][0] == pytest.approx(2.6, abs=0.08) and starts(found) == sorted(starts(found)), model
 +        # It ended the second word in the silence. There is sound for that word before the silence, so it was said there.
-+        words, about = speech._timed_words(told((" One", 60), (" two", 190), (" Three", 296), (" four", 316)))
-+        found = word_times.begun(words, about, heading, model)
++        words, about = speech._timed_words(told((" One", 60), (" two", 190), (" Three", 296), (" four", 316), (" five", 355)))
++        found = word_times.begun(words, about, heading, model, heard)
 +        assert starts(found)[1:3] == pytest.approx([0.7, 2.6], abs=0.08), model
 +        # A piece that ends in the silence does not tell where the silence ends, so such a word stays where the model
 +        # has it.
 +        words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 102), (" Three", 230)))
-+        assert word_times.begun(words, about, ending, model)[2][0] == pytest.approx(2.1, abs=0.01), model
++        assert word_times.begun(words, about, ending, model, heard[:1])[2][0] == pytest.approx(2.1, abs=0.01), model
++        # So it does if the speech finder hears somebody in the silence: a word that is said softly is quiet too.
++        assert word_times.begun(*after, heading, model, [heard[0], (1.6, 1.9), heard[1]])[2][0] == pytest.approx(2.1, abs=0.01)
++        # And without a speech finder, and where the loudness shows no silence because music plays.
++        assert word_times.begun(*after, heading, model)[2][0] == pytest.approx(2.1, abs=0.01), model
++        music = voice(music=2500, spoken=spoken, seconds=4)
++        assert word_times.begun(*after, music, model, heard)[2][0] == pytest.approx(2.1, abs=0.01), model
++        # A note of the model has no sound to look for. It stays where it is, and the word after it is the first one.
++        words, about = speech._timed_words(told((" (", 4), ("music", 12), (")", 16), (" One", 120), (" two", 163), (" three", 196),
++                                                (" four", 235), (" five", 275)))
++        found = word_times.begun(words, about, opening, model, heard_first)
++        assert found[0][0] == 0 and starts(found)[1:3] == pytest.approx([0.93, 1.33], abs=0.08), model
 +
 +
  @pytest.mark.parametrize("parts", [
