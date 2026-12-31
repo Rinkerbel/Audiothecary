@@ -56,7 +56,7 @@ def cached(model, language="en"):
             (folder / "flags.txt").write_text(" ".join(flags))
             return folder
 
-        def _some(self, book, spots, tools, progress):
+        def _some(self, book, spots, tools, progress, cut=lambda done: None):       # cut: main since 1.8
             contents = [speech.piece(book, spot, tools) for spot in spots]
             command, times = self._command(spots, [Path("x.wav")] * 0)
             flags = [*command[1:], *times]
