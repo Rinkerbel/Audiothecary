@@ -17,13 +17,13 @@ SPOKEN = (0.30, 0.62), (0.70, 1.00), (1.40, 1.75), (1.80, 1.95)
 BEGINS = [start for start, _ in SPOKEN]
 
 
-def voice(hiss=0, music=0):
+def voice(hiss=0, music=0, spoken=SPOKEN, seconds=2):
     """Two seconds: a hum with overtones for every word, that swells in 20 ms, and silence, a hiss or music around it.
     The music is two tones that beat, as loud as music under them."""
     chance, found = random.Random(1), array("h")
-    for n in range(2 * word_times.RATE):
+    for n in range(seconds * word_times.RATE):
         at = n / word_times.RATE
-        loud = max((min(1, (at - start) / 0.02, (end - at) / 0.03) for start, end in SPOKEN if start <= at < end), default=0)
+        loud = max((min(1, (at - start) / 0.02, (end - at) / 0.03) for start, end in spoken if start <= at < end), default=0)
         hum = math.sin(n / 9) + 0.5 * math.sin(n / 4.5) + 0.3 * math.sin(n / 2.1)
         tune = (math.sin(n / 23) + 0.6 * math.sin(n / 13.7)) * (0.75 + 0.25 * math.sin(at * 31))
         found.append(round(6000 * loud * hum + hiss * chance.uniform(-1, 1) + music * tune))
@@ -106,6 +106,46 @@ def test_the_last_word_of_a_sentence_stays_before_the_pause(model):
     # Its first part ends before the pause too, so that the transcript does not put the word after the pause.
     assert found[1][1] == pytest.approx(1, abs=0.05)
     assert fitted(found, 0, [Pause(1, 1.4)])[1] == (pytest.approx(found[1][0], abs=0.006), "two.")
+
+
+def test_a_word_that_the_model_left_in_a_long_silence():
+    """Around a heading, Whisper can end the first part of a word deep in the silence, where no word begins. The first
+    word after the silence is then where the silence ends, and the last word of the heading where it was said."""
+    # Two words, a silence of a second and a half, and three words.
+    spoken = (0.30, 0.62), (0.70, 1.00), (2.60, 2.95), (3.00, 3.15), (3.25, 3.55)
+    opening = voice(spoken=((0.93, 1.25), (1.33, 1.63), (1.70, 1.95), (2.05, 2.35), (2.45, 2.75)), seconds=3)
+    heading, ending = voice(spoken=spoken, seconds=4), voice(spoken=spoken[:2], seconds=3)
+    # What the speech finder hears in them. It only counts if it hears most of the words.
+    heard, heard_first = [(0.28, 1.08), (2.58, 3.58)], [(0.9, 2.78)]
+    for model in WHISPER:
+        # A piece that begins in the silence after a heading. Its first word would be marked a second early.
+        first = (" One", 16), (" two", 163), (" three", 196), (" four", 235), (" five", 275)
+        found = word_times.begun(*speech._timed_words(told(*first)), opening, model, heard_first)
+        assert starts(found)[:2] == pytest.approx([0.93, 1.33], abs=0.08), model
+        # The model ended the second word where it ends, and left the third in the silence.
+        after = speech._timed_words(told((" One", 64), (" two", 100), (".", 102), (" Three", 230), (" four", 316),
+                                         (" five", 355)))
+        found = word_times.begun(*after, heading, model, heard)
+        assert found[2][0] == pytest.approx(2.6, abs=0.08) and starts(found) == sorted(starts(found)), model
+        # It ended the second word in the silence. There is sound for that word before the silence, so it was said there.
+        late = (" One", 60), (" two", 190), (" Three", 296), (" four", 316), (" five", 355)
+        found = word_times.begun(*speech._timed_words(told(*late)), heading, model, heard)
+        assert starts(found)[1:3] == pytest.approx([0.7, 2.6], abs=0.08), model
+        # A piece that ends in the silence does not tell where the silence ends, so such a word stays where the model
+        # has it.
+        words, about = speech._timed_words(told((" One", 64), (" two", 100), (".", 102), (" Three", 230)))
+        assert word_times.begun(words, about, ending, model, heard[:1])[2][0] == pytest.approx(2.1, abs=0.01), model
+        # So it does if the speech finder hears somebody in the silence: a word that is said softly is quiet too.
+        soft = [heard[0], (1.6, 1.9), heard[1]]
+        assert word_times.begun(*after, heading, model, soft)[2][0] == pytest.approx(2.1, abs=0.01), model
+        # And without a speech finder, and where the loudness shows no silence because music plays.
+        assert word_times.begun(*after, heading, model)[2][0] == pytest.approx(2.1, abs=0.01), model
+        music = voice(music=2500, spoken=spoken, seconds=4)
+        assert word_times.begun(*after, music, model, heard)[2][0] == pytest.approx(2.1, abs=0.01), model
+        # A note of the model has no sound to look for. It stays where it is, and the word after it is the first one.
+        found = word_times.begun(*speech._timed_words(told((" (", 4), ("music", 12), (")", 16), (" One", 120), *first[1:])),
+                                 opening, model, heard_first)
+        assert found[0][0] == 0 and starts(found)[1:3] == pytest.approx([0.93, 1.33], abs=0.08), model
 
 
 @pytest.mark.parametrize("parts", [

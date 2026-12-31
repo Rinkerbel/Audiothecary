@@ -31,6 +31,13 @@ REACH, MANY = 24, 90             # frames from the expected place where a word m
 # ms from where a mark ends to where the word after it begins, and the frames around that, for Whisper and for Parakeet.
 # Parakeet puts a mark right after the word before it, so the pause comes after the mark.
 AFTER_MARK = {False: (-50, 40), True: (100, 60)}
+# Frames of sound between the end of the part before a word and a pause in which the model left that word: so few that the
+# word comes after the pause, and so many that it was said before it.
+NO_ROOM, ROOM = 20, 70
+LATE = 30                       # frames before the end of that pause: a first part that ends later can be of either kind
+# Frames at the start and at the end of a pause in which the speech finder may hear somebody: it ends a word later than
+# the loudness does, and it hears a word that begins softly before the loudness shows it.
+STILL, ALREADY = 50, 50
 FIRST_PART = 0.6                # seconds that the first part of a word takes at most: speech.py cuts it there
 PAUSE_IN_IT = 1.0               # seconds. A first part that takes longer than this has a pause in it
 PARAKEET, PARAKEET_STEP = "parakeet", 0.08      # its name here, and the seconds that it counts in
@@ -165,6 +172,8 @@ class Sound:
         self.count = count = len(samples) // FRAME
         self.bands = _bands(samples, count) if count else []
         low, quiet = _quiet(samples, count)
+        # shown: in a quiet stretch that the loudness itself shows. Where only the speech finder hears nobody, music plays.
+        self.shown = quiet
         if spoken and _hidden(quiet, spoken, count):
             low, quiet = _without_speech(low, spoken, count)
         self.stretches = _stretches(quiet)
@@ -276,16 +285,77 @@ def expected(words, about, model):
     return found
 
 
-def places(word, expect, sound):
+def left_in(word, sound):
+    """The quiet stretch in which the model left a word of unknown start, as (first frame, the frame after it): all of the
+    0.6 s before the end of its first part lies deep in that stretch. None for every other word."""
+    first_end = min(sound.count - 1, round(word[1] * RATE / FRAME))
+    if not all(sound.inner[n] for n in range(max(0, first_end - BEFORE_END), max(1, first_end - 4))):
+        return None
+    return next(((first, after) for first, after in sound.stretches if first <= max(0, first_end - 5) < after), None)
+
+
+def silence(pause, sound, spoken):
+    """Whether nobody speaks in a quiet stretch for sure: the loudness shows all of it, and the speech finder hears nobody
+    in it either. A word that is said softly is quiet as well, and where music plays, the model writes words that
+    nobody says. spoken is where the finder hears somebody, or None without one."""
+    first, after = pause
+    if spoken is None or not all(sound.shown[first:after]):
+        return False
+    return not any(start * RATE / FRAME < after - ALREADY and end * RATE / FRAME > first + STILL for start, end in spoken)
+
+
+def around(pause, before, word, sound, spoken):
+    """The frames where a word may begin that the model left deep in a silence. before is the frame at which the part
+    before it ended, and None for the first word of a piece. Empty if nothing tells where it is."""
+    first, after = pause
+    if before is None or first - before <= NO_ROOM:
+        # Nothing was said between the part before it and the silence, so the word comes after it: where the silence
+        # ends, as far as the piece shows that. Not a word that closes a sentence: the silence comes after that.
+        if after == sound.count or before is not None and _closes(word[2]):
+            return []
+        # A word that begins softly is heard by the speech finder before the loudness shows it.
+        again = min((frame for frame in (round(start * RATE / FRAME) for start, _ in spoken) if after - ALREADY <= frame),
+                    default=after)
+        return list(range(max(first, min(after - EDGE, again)), min(sound.count, after + 3)))
+    if first - before >= ROOM and after - round(word[1] * RATE / FRAME) > LATE:
+        # There is sound for a whole word between them. That is this word, and the model ended it late: the last word
+        # of a heading.
+        return [n for n in range(max(0, before - REACH), min(first, before + 3 * REACH)) if not sound.inner[n]]
+    return []
+
+
+_NOTES = {"(": ")", "[": "]", "*": "*", "♪": "♪"}
+
+
+def _notes(words):
+    """For every word whether it is a note of the model, and nothing that somebody says: (upbeat music), [Music], a note
+    sign or a dash. The words between its brackets belong to it, if they close within a few words."""
+    texts = [text.strip() for _, _, text in words]
+    found, number = [False] * len(texts), 0
+    while number < len(texts):
+        text, last = texts[number], None
+        if close := _NOTES.get(text[:1]):
+            last = next((n for n in range(number, min(number + 6, len(texts)))
+                         if texts[n].rstrip(".,!?;:").endswith(close) and (n > number or len(text) > 1)), None)
+        if last is None:
+            found[number], last = not _letters(text), number
+        else:
+            found[number:last + 1] = [True] * (last + 1 - number)
+        number = last + 1
+    return found
+
+
+def places(word, expect, sound, among=()):
     """Where a word may begin: (frames, how far each is from the expected place in tenths of a second of speech), or
-    (frames, None) for a word of which only the end of its first part is known."""
+    (frames, None) for a word of which only the end of its first part is known. among is what around() gives, for a
+    word that the model left in a pause."""
     start, end, _ = word
     count, inner, last = sound.count, sound.inner, sound.count - 1
     first_end = min(last, round(end * RATE / FRAME))
     if expect is None:
         # It begins somewhere in the 0.6 s before the end of its first part.
         centre = max(0, first_end - 40)
-        frames = [n for n in range(max(0, first_end - BEFORE_END), max(1, first_end - 4)) if not inner[n]]
+        frames = list(among) or [n for n in range(max(0, first_end - BEFORE_END), max(1, first_end - 4)) if not inner[n]]
         order = [abs(n - centre) for n in frames]
         far = None
     else:
@@ -405,12 +475,25 @@ def begun(words, about, samples, model, spoken=None):
     expected() wants to know of them, samples the sound of the piece at 16000 a second, and model what whisper.cpp calls
     the model, or PARAKEET. spoken is where the speech finder hears somebody in the piece, as (start, end) in seconds, if
     there is one: with it, the pauses are also found where music plays under the voice."""
-    sound = Sound(samples, spoken if spoken and _hears(spoken, words) else None)
+    spoken = spoken if spoken and _hears(spoken, words) else None
+    sound = Sound(samples, spoken)
     if not words or not sound.count:
         return list(words)
-    expect, frames, values = expected(words, about, model), [], []
+    expect, frames, values, notes = expected(words, about, model), [], [], _notes(words)
+    pause = among = None
     for number, word in enumerate(words):
-        some, far = places(word, expect[number], sound)
+        # A note stays where the model has it: it has no sound to look for.
+        left = None if notes[number] or expect[number] is not None else left_in(word, sound)
+        if left and left != pause:
+            before = None if all(notes[:number]) else round(about[number][1] * RATE / FRAME)
+            among = around(left, before, word, sound, spoken) if silence(left, sound, spoken) else []
+        elif left and among and among[-1] >= left[1]:
+            # A word that was left in the same silence as the word before it is on the same side of that silence. After
+            # it, that is a word later.
+            among = among + list(range(among[-1] + 1, min(sound.count, among[-1] + 1 + MOST)))
+        if not notes[number]:
+            pause = left
+        some, far = places(word, expect[number], sound, among if left else ())
         frames.append(some)
         values.append(scores(word[2], words[number - 1][2] if number else "", expect[number], some, far, sound, model))
     sizes = [max(1, _letters(text)) for _, _, text in words]
