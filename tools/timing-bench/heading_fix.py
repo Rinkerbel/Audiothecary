@@ -65,7 +65,7 @@ for source in sources():
             continue
         spoken = spoken_in(source.folder, piece["key"]) if only is not None else None
         was = old.begun(words, about, samples, source.model, spoken)
-        now = word_times.begun(words, about, samples, source.model, spoken, piece["listen"] <= 0)
+        now = word_times.begun(words, about, samples, source.model, spoken)
         open_ones = none_left(words, about, samples, source.model) if source.model != word_times.PARAKEET else []
         hit += len(open_ones)
         if open_ones:
