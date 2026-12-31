@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCalendarWidget, QCheckBox, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QLayout, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSplitterHandle, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionHeader, QStyleOptionHeaderV2,
     QStyleOptionViewItem, QStylePainter,
-    QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
+    QToolButton, QToolTip, QTreeView, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from converter.books.sizes import size_text
@@ -56,6 +56,15 @@ def settle(window):
     for layout in reversed(window.findChildren(QLayout)):
         layout.invalidate()
     window.layout().activate()
+
+
+def keep_on_screen(window, middle):
+    """After it got another size: around the same middle, but not beyond the edges of its screen."""
+    room, frame = window.screen().availableGeometry(), window.frameGeometry()
+    frame.moveCenter(middle)
+    frame.moveLeft(max(room.left(), min(frame.left(), room.right() - frame.width() + 1)))
+    frame.moveTop(max(room.top(), min(frame.top(), room.bottom() - frame.height() + 1)))
+    window.move(frame.topLeft())
 
 
 def picture_info(data):
@@ -314,8 +323,9 @@ class AllBox(QCheckBox):
     """The checkbox in the header of a column with ticks. It lies on the header, so it never sorts."""
 
     def __init__(self, table, column=0):
-        super().__init__(table.horizontalHeader())
-        self.header, self.column = table.horizontalHeader(), column
+        header = table.header() if isinstance(table, QTreeView) else table.horizontalHeader()
+        super().__init__(header)
+        self.header, self.column = header, column
         self.setFocusPolicy(Qt.StrongFocus)
         self.header.sectionResized.connect(self.place)
         self.header.geometriesChanged.connect(self.place)
@@ -624,6 +634,30 @@ class DirectMenu(QMenu):
             super().keyPressEvent(event)
 
 
+class StayingMenu(QMenu):
+    """Stays open after a click on a checkbox, because the next one is often wanted too."""
+    pressed = False
+
+    def _tick(self, action):
+        if action and action.isEnabled() and action.isCheckable():
+            action.trigger()
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        self.pressed = True         # the button can also be let go here after it opened the menu
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        pressed, self.pressed = self.pressed, False
+        if not (pressed and self._tick(self.actionAt(event.position().toPoint()))):
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() not in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) or not self._tick(self.activeAction()):
+            super().keyPressEvent(event)
+
+
 def open_menu(menu, point):
     """All menus open here, because tests cannot replace QMenu.exec."""
     menu.exec(point)
@@ -669,6 +703,10 @@ class Header(QHeaderView):
     def padding(self):
         return PADDING
 
+    def room_before(self, index):
+        """What a heading has in front of its text, besides the padding."""
+        return 0
+
     def room_after(self, index):
         """What a heading has behind its text, besides the padding."""
         return 0
@@ -698,7 +736,7 @@ class Header(QHeaderView):
             self.style().drawControl(QStyle.CE_Header, option, painter, self)
         heading(painter, rect, self.line(), draw_it, self.viewport().width())
         right, inside = self._is_right(index), rect.adjusted(
-            self.padding(), 0, -self.padding() - self.room_after(index), 0)
+            self.padding() + self.room_before(index), 0, -self.padding() - self.room_after(index), 0)
         text = option.fontMetrics.elidedText(self._text(index), Qt.ElideRight, inside.width())
         self.style().drawItemText(
             painter, inside, int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter),
@@ -876,18 +914,18 @@ class CutTips(QObject):
         self.table = table
         table.viewport().installEventFilter(self)
 
-    def repeats(self, item):
+    def repeats(self, index):
         """Whether the tooltip is the text of the cell, and all of it can be seen."""
-        room = self.table.visualItemRect(item).width() - 8
-        if not item.icon().isNull():
+        room, text = self.table.visualRect(index).width() - 8, index.data() or ""
+        if index.data(Qt.DecorationRole):
             room -= self.table.iconSize().width() + 8
-        return (item.toolTip() == wrap(item.text())
-                and QFontMetrics(item.font()).horizontalAdvance(item.text()) <= room)
+        return (index.data(Qt.ToolTipRole) == wrap(text)
+                and QFontMetrics(index.data(Qt.FontRole) or self.table.font()).horizontalAdvance(text) <= room)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.ToolTip:
-            item = self.table.itemAt(event.pos())
-            if item and self.repeats(item):
+            index = self.table.indexAt(event.pos())
+            if index.isValid() and self.repeats(index):
                 QToolTip.hideText()
                 return True
         return False

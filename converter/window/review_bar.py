@@ -18,6 +18,7 @@ class Choices(NamedTuple):
     name: str = ""              # the same for its old name
     start: bool = False         # whether it had another start
     change: bool = False        # whether nothing can go back, so that it can only be changed or deleted
+    ready: bool = True          # whether the first button can be used where the player is
 
 
 class ReviewBar(QWidget):
@@ -30,6 +31,7 @@ class ReviewBar(QWidget):
     next_one = Signal()
     all_right = Signal()
     all_back = Signal()
+    listen = Signal()           # for the titles that have no time yet
 
     def __init__(self):
         super().__init__()
@@ -44,13 +46,14 @@ class ReviewBar(QWidget):
         self.next_button = self._button("Next", self.next_one)
         self.all_right_button = self._button("All are right", self.all_right)
         self.all_back_button = self._button("Put all back", self.all_back)
+        self.listen_button = self._button("Find all by listening…", self.listen)
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
         for button in (self.right_button, self.back_button, self.name_button, self.other_button, self.change_button,
                        self.delete_button):
             buttons.addWidget(button)
         buttons.addStretch()
-        for button in (self.next_button, self.all_right_button, self.all_back_button):
+        for button in (self.next_button, self.all_right_button, self.all_back_button, self.listen_button):
             buttons.addWidget(button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 6, 8, 6)
@@ -67,10 +70,11 @@ class ReviewBar(QWidget):
         button.clicked.connect(lambda: signal.emit())
         return button
 
-    def show_chapter(self, text, choices, at_old=False, others=0, all_back=False, ready=False, tips=None):
-        """others is how many more there are to look at, and all_back whether any of them was different before.
+    def show_chapter(self, text, choices, at_old=False, others=0, all_back=False, ready=False, tips=None, all_right=True, listen=""):
+        """others is how many more there are to look at, all_right whether they can be accepted, and all_back whether any of them
+        was different before. listen is what the button for that says, if there are titles without a time to listen for.
         tips has what each button does to this chapter: right, back, name, start, change, delete, next, all_right and all_back."""
-        said = text, choices, at_old, others, all_back, ready, tips
+        said = text, choices, at_old, others, all_back, ready, tips, all_right, listen
         if said == self.said:
             return
         self.said = said
@@ -88,9 +92,12 @@ class ReviewBar(QWidget):
             button.setToolTip(wrap((tips or {}).get(key, "")))
         self.next_button.setText(f"Next ({others})")
         self.next_button.setVisible(others > 0)
+        self.all_right_button.setVisible(all_right)
         self.all_back_button.setVisible(all_back)
+        self.listen_button.setText(listen or self.listen_button.text())
+        self.listen_button.setVisible(bool(listen))
         for button in self.findChildren(QPushButton):
-            button.setEnabled(ready)
+            button.setEnabled(ready and (choices.ready or button is not self.right_button))
         self.setVisible(bool(text))
 
     def paintEvent(self, event):

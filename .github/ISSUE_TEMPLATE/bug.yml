@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work, or not as you expected.
+title: "bug: "
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What to do to see it happen, from the start of the app.
+      placeholder: |
+        1. Add a folder with mp3 files
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the app
+      description: Click **Log** at the bottom of the app. The version is on the first line.
+      placeholder: "1.7"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: upload
+    id: files
+    attributes:
+      label: Log and pictures
+      description: >-
+        The log helps the most. Click **Log**, tick **Debug log** and do it again. Then click **Open log file** and add
+        that file here. Look through it first, because it has the names of your books and folders, and everyone can read
+        it here.
+  - type: checkboxes
+    id: wiki
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked in the [wiki](https://github.com/Rinkerbel/audiothecary/wiki), and it does not solve this.
+          required: true

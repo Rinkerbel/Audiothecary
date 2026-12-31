@@ -5,10 +5,11 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from typing import NamedTuple
 
 from converter.audio import chapter_fit
 from converter.audio.engine import SEPARATOR
-from converter.books import suggestions
+from converter.books import kept_heard, suggestions
 from converter.books.fields import as_shown
 from converter.online.lookup import volume
 
@@ -48,9 +49,25 @@ _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 class Remark:
     kind: str
     text: str
-    field: str = ""         # the field of the tag editor that it is about, or "chapters"
+    field: str = ""         # the field of the tag editor that it is about, "chapters", or "listen" for finding those
     fix: tuple = ()         # what would solve it, as (field, new value) pairs
-    asks: str = ""          # "unsure" or "lost", what of a book it is about if somebody only has to listen
+    lacks: bool = False     # whether something is not there at all, and not only odd
+
+
+# What there is to do about remarks, in the order in which they are shown.
+FIX, LOOK, GO_ON, FILL_IN, FIND = range(5)
+TO_DO = {FIX: "Can be fixed for you", LOOK: "Needs your check", GO_ON: "Not finished", FILL_IN: "Missing data", FIND: "Missing books"}
+
+
+def to_do(remark):
+    if remark.fix:
+        return FIX
+    if remark.kind == "gaps":
+        return FIND
+    # The kinds that are not in KINDS are from preparing, about what it could not do.
+    if remark.field == "listen" or remark.kind not in KINDS:
+        return GO_ON
+    return FILL_IN if remark.lacks else LOOK
 
 
 def _clock(seconds):
@@ -66,9 +83,9 @@ def _alone(book):
     """What can be said about a book without the others."""
     title = book.title
     if not title:
-        yield Remark("title", "It has no title.", "title")
+        yield Remark("title", "It has no title.", "title", lacks=True)
     elif suggestions.simple(title) in _NOBODY:
-        yield Remark("title", f"The title is “{title}”.", "title")
+        yield Remark("title", f"The title is “{title}”.", "title", lacks=True)
     elif match := _LEFTOVERS.search(title):
         yield Remark("title", f"The title has “{match[0]}” in it.", "title")
     elif re.match(r"0\d\b", title):
@@ -76,9 +93,9 @@ def _alone(book):
     for name in ("author", "narrator"):
         value = book.get(name)
         if not value.strip():
-            yield Remark(name, f"It has no {name}.", name)
+            yield Remark(name, f"It has no {name}.", name, lacks=True)
         elif suggestions.simple(value) in _NOBODY:
-            yield Remark(name, f"The {name} is “{value}”.", name)
+            yield Remark(name, f"The {name} is “{value}”.", name, lacks=True)
     said, part = suggestions.number(volume(title)), suggestions.number(book.part)
     if said is not None and part is not None and said != part:
         yield Remark("series", f"The title says {volume(title)}, but the part is {book.part}.", "part",
@@ -86,20 +103,20 @@ def _alone(book):
     if book.looks_swapped():
         yield Remark("swapped", "The author and the narrator seem to be swapped.", "author", _swap(book))
     if not book.has_cover:
-        yield Remark("cover", "It has no cover.", "cover")
+        yield Remark("cover", "It has no cover.", "cover", lacks=True)
     elif 0 < book.cover_size < SMALL_COVER:
         yield Remark("cover", f"The cover is only {max(1, book.cover_size // 1000)} kB, so it is probably small.",
                      "cover")
     if book.series and not book.part:
-        yield Remark("series", "It has a series but no part.", "part")
+        yield Remark("series", "It has a series but no part.", "part", lacks=True)
     elif book.part and not book.series:
-        yield Remark("series", "It has a part but no series.", "series")
+        yield Remark("series", "It has a part but no series.", "series", lacks=True)
     elif book.part and not re.match(r"\d", book.part):
         yield Remark("series", f"The part is “{book.part}”, which is no number.", "part")
     if not book.genre:
-        yield Remark("genre", "It has no genre.", "GENRE")
+        yield Remark("genre", "It has no genre.", "GENRE", lacks=True)
     if not book.get("DESCRIPTION").strip():
-        yield Remark("description", "It has no description.", "DESCRIPTION")
+        yield Remark("description", "It has no description.", "DESCRIPTION", lacks=True)
     yield from _chapters(book)
 
 
@@ -110,30 +127,57 @@ def _chapters(book):
         if set(doubts.values()) <= {chapter_fit.UNCHECKED, chapter_fit.MOST_ARE_OFF, chapter_fit.ALL_ARE_OFF}:
             what = ("do not seem to fit this recording" if chapter_fit.UNCHECKED not in doubts.values() else
                     "come from somewhere else and were not compared with this recording yet")
-            yield Remark("chapters", f"The times of the chapters {what}.", "chapters", asks="unsure")
+            yield Remark("chapters", f"The times of the chapters {what}.", "chapters")
             unsure = []
         more = f" and {len(unsure) - 6} more" if len(unsure) > 6 else ""
         if unsure:
-            yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters", asks="unsure")
+            yield Remark("chapters", f"Not sure about {', '.join(unsure[:6])}{more}.", "chapters")
     if book.not_heard:
-        yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters", asks="lost")
+        yield Remark("chapters", f"Chapters that were n{book.not_heard[1:]}", "chapters")
+    if book.untimed:
+        names = [title for _, title in book.untimed]
+        more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+        yield Remark("chapters", f"Without a time: {', '.join(names[:6])}{more}.", "chapters")
+    if stopped := kept_heard.stopped(book):
+        yield Remark("chapters", str(stopped), "listen")
     if len(starts) < 2:
-        if book.duration > LONG_BOOK:
-            yield Remark("chapters", f"It is {_clock(book.duration)} long and has no chapters.", "chapters")
+        if book.duration > LONG_BOOK and not stopped:       # which says enough
+            yield Remark("chapters", f"It is {_clock(book.duration)} long and has no chapters.", "chapters", lacks=True)
         return
-    lengths = [end - start for start, end in zip(starts, [*starts[1:], book.duration or starts[-1] + 60])]
-    longest = max(range(len(lengths)), key=lengths.__getitem__)
-    if lengths[longest] > LONG_CHAPTER and lengths[longest] > 4 * sorted(lengths)[len(lengths) // 2]:
-        yield Remark("chapters", f"Chapter {longest + 1} is {_clock(lengths[longest])} long, so some may be missing.",
-                     "chapters")
-    short = [number + 1 for number, length in enumerate(lengths) if length < SHORT_CHAPTER]
-    if short:
-        yield Remark("chapters", f"{len(short)} chapter{' is' if len(short) == 1 else 's are'} shorter than "
-                                 f"{SHORT_CHAPTER} seconds, the first is number {short[0]}.", "chapters")
-    if starts[0] > 1:
-        yield Remark("chapters", f"The first chapter starts at {_clock(starts[0])}.", "chapters")
+    odd = odd_chapters(book.chapters, book.duration, book.locks)
+    if odd.long:
+        row, length = odd.long
+        yield Remark("chapters", f"Chapter {row + 1} is {_clock(length)} long, so some may be missing.", "chapters")
+    if odd.short:
+        yield Remark("chapters", f"{len(odd.short)} chapter{' is' if len(odd.short) == 1 else 's are'} shorter than "
+                                 f"{SHORT_CHAPTER} seconds, the first is number {odd.short[0] + 1}.", "chapters")
     if all(_NUMBERED.fullmatch(name) for name in names):
         yield Remark("names", f"All {len(names)} chapters have only a number.", "chapters")
+
+
+class Odd(NamedTuple):
+    """The rows of chapters that somebody should look at because of their times."""
+    long: tuple = ()        # (row, seconds) of the longest one, if others may be missing in it
+    short: tuple = ()
+
+    def why(self, chapters):
+        """{start: why} for the chapter editor."""
+        found = {chapters[row][0]: f"It is shorter than {SHORT_CHAPTER} seconds." for row in self.short}
+        if self.long:
+            found[chapters[self.long[0]][0]] = f"It is {_clock(self.long[1])} long, so some chapters may be missing in it."
+        return found
+
+
+def odd_chapters(chapters, duration, verified=()):
+    """verified has the starts of those that somebody found right already."""
+    starts = [start for start, _ in chapters]
+    if len(starts) < 2:
+        return Odd()
+    lengths = [end - start for start, end in zip(starts, [*starts[1:], duration or starts[-1] + 60])]
+    waiting = [row for row, start in enumerate(starts) if start not in verified]
+    longest = max(waiting, key=lengths.__getitem__, default=None)
+    is_long = longest is not None and lengths[longest] > max(LONG_CHAPTER, 4 * sorted(lengths)[len(lengths) // 2])
+    return Odd((longest, lengths[longest]) if is_long else (), tuple(row for row in waiting if lengths[row] < SHORT_CHAPTER))
 
 
 # ---------------------------------------------------------------- among the others
@@ -420,7 +464,7 @@ def _in_series(groups):
                 if not value:
                     yield book, Remark("missing", f"It has no {label}, but {of_others(len(there))} have one"
                                                   f"{f': “{shown}”' if shared else ''}.", name,
-                                       ((name, usual),) if shared else ())
+                                       ((name, usual),) if shared else (), lacks=True)
                 elif (name in _ALIKE and value != usual and count >= max(FEWEST, NEARLY_ALL * others)
                       and not _nearly_same(_sorted(value), _sorted(usual))):
                     yield book, Remark("differs", f"The {label} is “{' / '.join(as_shown(name, value).split(SEPARATOR))}”, but “{shown}” in "

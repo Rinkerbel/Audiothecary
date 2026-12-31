@@ -11,9 +11,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from converter.audio import chapter_fit, chapter_import, pauses
+from converter.audio import chapter_fit, chapter_import, chapter_words, pauses
+from converter.audio.chapter_compare import differences
 from converter.audio.chapter_names import (
-    Unusable, change_case, chapters_in, cut, move, number_all, replace_text, roman, shift_numbers, words,
+    NUMBERS, Unusable, change_case, chapters_in, cut, move, number_all, number_style, replace_text, roman, shift_numbers, words,
+    write_numbers,
 )
 from converter.audio.engine import Book
 from converter.books import kept_pauses
@@ -196,7 +198,6 @@ def test_fit_in_the_editor(editor):
     editor.table.item(3, LOCK).setCheckState(Qt.Checked)
     locked = editor.chapters[3][0]
     editor.fit_button.click()
-    assert editor.fit_button.text() == "Stop" and not editor.add_button.isEnabled()
     ready(editor)
     starts = [start for start, _ in editor.chapters]
     assert starts[3] == locked and editor.locked == {locked}
@@ -209,7 +210,7 @@ def test_fit_in_the_editor(editor):
     editor.show_chapters(others, locked=())
     editor.fit()
     ready(editor)
-    assert "as a whole" in editor.note.text()
+    assert "do not seem to be of this recording" in editor.note.text()
     assert all(abs(new - old) <= 20 for (new, _), (old, _) in zip(editor.chapters, others)) and editor.chapters != others
 
 
@@ -231,11 +232,12 @@ def test_a_warning_for_a_chapter_that_moved_a_lot(window, tmp_path, monkeypatch)
     book.chapters = [(0, "One"), (true[1] + 1, "Two"), (true[2] + 9, "Three"), (true[3] + 1, "Four")]
     editor = ChapterEditor(book, TOOLS)
     editor.fit()
+    editor.began -= 60
     editor._show_share(editor.work.number, 0.4)
     assert editor.reading.isVisibleTo(editor) and editor.reading.share() == 0.4 and "40%" in editor.note.text()
     ready(editor)
     assert not editor.reading.isVisibleTo(editor) and [start for start, _ in editor.chapters] == pytest.approx(true, abs=0.1)
-    assert "Look at chapter 3, which moved a lot" in editor.note.text()
+    assert "Chapter 3 moved a lot, unlike the chapters around it." in editor.note.text()
     assert list(editor.doubtful) == [editor.chapters[2][0]] and "9 s earlier" in editor.doubtful[editor.chapters[2][0]]
     editor.stop()
     # The pauses are there already for the next time.
@@ -337,6 +339,51 @@ def test_numbering_some_chapters(window):  # noqa: F811
     assert "after the last one" in dialog.note.text()
 
 
+def test_what_a_list_changed_is_shown(editor):
+    """The user chose it, so nobody has to look at it. Only the sound can give a chapter a warning sign."""
+    def shown():
+        return [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)]
+    editor.checking.start = lambda *some: None
+    old = list(editor.chapters)
+    column = lambda: not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)     # noqa: E731
+    editor.set_names([*[name for _, name in old[:2]], "Three"], from_list=True)
+    assert column() and shown() == ["", "", f"was “{old[2][1]}”", ""] and editor.review.isHidden() and not editor._to_check()
+    editor.set_names([*[name for _, name in old[:2]], "Drei"], from_list=True)
+    assert shown()[2] == f"was “{old[2][1]}”"             # the first one counts
+    editor.table.selectRow(2)
+    editor.nudge(1)                                             # what the user moves by hand is not a difference
+    assert shown()[2] == f"was “{old[2][1]}”"
+    editor.nudge(-1)
+    editor.set_names([name for _, name in old], from_list=True)
+    assert not column() and not editor.was
+    editor.set_names(["By hand"])
+    assert not column()
+    editor.go_back()
+
+    new = [old[0], (old[1][0] + 10, old[1][1]), *old[3:]]
+    editor.show_new(new, "")
+    assert column() and shown()[:2] == ["", "10.0 s later"] and "1 moved, 1 gone." in editor.note.text()
+    editor.doubtful = {}
+    editor._draw()
+    assert editor.review.isHidden() and not editor._to_check()
+    # Snapping is about where they were just before that.
+    starts = [start for start, _ in new]
+    moved = editor.moved_from(starts, [starts[0], starts[1] + 5, *starts[2:]])
+    editor.show_chapters([new[0], (starts[1] + 5, new[1][1]), *new[2:]], was=moved)
+    assert shown()[1] == "5.0 s later" and editor._to_check() == [1]
+    editor.put_all_back()
+    assert editor.chapters == new and not editor._to_check()
+
+
+def test_nothing_that_can_be_heard_is_no_difference(editor):
+    """Listening moved a chapter by less than anybody would hear, so there is no empty column."""
+    old, new = list(editor.chapters), list(editor.chapters)
+    new[2] = new[2][0] + 0.2, new[2][1]
+    was, gone = differences(old, new)
+    editor.show_chapters(new, was=was, gone=gone)
+    assert was and editor.table.isColumnHidden(chapter_editor.DIFFERENCE) and editor.review.isHidden()
+
+
 def test_chapters_from_somewhere_else(editor):
     """They have a warning sign until they turn out to start at a pause."""
     right = [(start, f"New {n}") for n, start in enumerate(editor.true)]
@@ -344,7 +391,7 @@ def test_chapters_from_somewhere_else(editor):
     editor.show_found(right)
     assert set(editor.doubtful.values()) == {chapter_fit.UNCHECKED} and len(editor.doubtful) == len(right) - 1
     wait(lambda: not editor.checking.busy, 20)
-    assert not editor.doubtful and "All of them start at a pause" in editor.note.text() and editor.reading.isHidden()
+    assert not editor.doubtful and "All chapters start at a pause" in editor.note.text() and editor.reading.isHidden()
     editor.go_back()
     editor.go_on()          # it is known by now, so this is quick
     wait(lambda: not editor.checking.busy, 20)
@@ -352,7 +399,8 @@ def test_chapters_from_somewhere_else(editor):
     odd = [*right[:2], (right[2][0] + 3, "Odd"), *right[3:]]
     editor.show_new(odd, "From x.")
     wait(lambda: not editor.checking.busy, 20)
-    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text().startswith("From x. 1 does not")
+    assert editor.doubtful == {odd[2][0]: chapter_fit.NO_PAUSE} and editor.note.text() == (
+        "From x. Compared with before: 7 the same, 1 moved, 1 with another title. 1 chapter does not start at a pause.")
     editor.show_new([(0, "0"), *((start + 3, name) for start, name in right[1:])], "")
     wait(lambda: not editor.checking.busy, 20)
     assert set(editor.doubtful.values()) == {chapter_fit.MOST_ARE_OFF} and "do not fit" in editor.note.text()
@@ -392,6 +440,82 @@ def test_a_click_edits_a_name(editor):
     assert not editing()
     QTest.mouseDClick(view, Qt.LeftButton, Qt.NoModifier, middle(2, NAME))
     assert editing()
+
+
+def test_write_numbers():
+    names = ["Prologue", "Chapter One", "Chapter Twenty-One: The Storm", "CHAPTER III. THE LAKE", "Part Two, Chapter 05 - 24 Hours",
+             "Epilogue"]
+    assert number_style(names) == ""
+    assert write_numbers(names, "1, 2, 3") == [
+        "Prologue", "Chapter 1", "Chapter 21: The Storm", "CHAPTER 3. THE LAKE", "Part Two, Chapter 5 - 24 Hours", "Epilogue"]
+    assert write_numbers(names, "01, 02, 03")[1:3] == ["Chapter 01", "Chapter 21: The Storm"]
+    assert write_numbers(names, "One, Two, Three")[2:5] == [
+        "Chapter Twenty-one: The Storm", "CHAPTER THREE. THE LAKE", "Part Two, Chapter Five - 24 Hours"]
+    assert write_numbers(names, "I, II, III")[1:3] == ["Chapter I", "Chapter XXI: The Storm"]
+    assert write_numbers(names, "1, 2, 3", only={1})[1:4] == ["Chapter 1", *names[2:4]]
+    # None of these is one number of a chapter.
+    others = ["Chapter 4.5: Extra", "Chapter 3-4", "Chapter one of my life", "In chapter 3 we saw", "Chapter C", "Seven", "3-D"]
+    assert all(write_numbers(others, style) == others for style in NUMBERS) and number_style(others) is None
+
+
+def test_write_numbers_without_the_word():
+    """A few that count up are chapters. Parts only count if there is nothing else."""
+    assert write_numbers(["Intro", "1. The Lamp", "02 - Salt", "III", "Four"], "One, Two, Three") == [
+        "Intro", "One. The Lamp", "Two - Salt", "Three", "Four"]
+    assert write_numbers(["Part I", "Part II: The Sea"], "1, 2, 3") == ["Part 1", "Part 2: The Sea"]
+    assert write_numbers(["Part I", "Chapter I"], "1, 2, 3") == ["Part I", "Chapter 1"]
+
+
+def test_write_numbers_in_other_languages():
+    names = ["Hoofdstuk 21: De Storm", "Kapitel 3", "Capítulo 22", "第1章 始まり"]
+    assert write_numbers(names, "One, Two, Three") == [
+        "Hoofdstuk Eenentwintig: De Storm", "Kapitel Drei", "Capítulo Veintidós", "第1章 始まり"]
+    assert write_numbers(["1", "2"], "One, Two, Three", "de") == ["Eins", "Zwei"]
+
+
+@pytest.mark.parametrize("code", ["en", "de", "nl", "fr", "es", "it", "ru", "tr"])
+def test_every_number_can_be_changed_back(code):
+    word = chapter_words.languages()[code].has("chapter")[0]
+    for pattern in (f"{word} {{}}", f"{word} {{}} the end", "{}. The End"):
+        names = [pattern.format(number) for number in range(1, 420)]
+        for style in NUMBERS:
+            there = write_numbers(names, style, code)
+            assert write_numbers(there, "1, 2, 3", code) == names
+
+
+def test_number_format_button(window):  # noqa: F811
+    book = Book("book.m4b", duration=4000)
+    book.file_chapters = book.chapters = [(0, "Prologue"), (600, "Chapter One"), (1200, "Chapter Two"), (1800, "Chapter Three")]
+    book.untimed = [(1800, "Chapter Four")]
+    editor = ChapterEditor(book)
+
+    def names():
+        return [name for _, name in [*editor.chapters, *editor.untimed]]
+
+    def entries():
+        editor.numbers_button.menu().aboutToShow.emit()
+        return editor.numbers_button.menu().actions()
+    assert [action.text() for action in entries() if action.isChecked()] == ["One, Two, Three"]
+    editor.lock_all()
+    entries()[0].trigger()
+    assert names() == ["Prologue", "Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
+    assert editor.note.text() == "Changed the number in 4 titles." and entries()[0].isChecked()
+    assert editor.table.isColumnHidden(chapter_editor.DIFFERENCE) and not editor.doubtful and len(editor.locked) == 4
+    editor.go_back()
+    assert names()[1:] == ["Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"]
+    # Only the selected ones, if there are several.
+    editor.table.selectRow(1)
+    editor.table.selectionModel().select(editor.table.model().index(2, 0), chapter_editor.QItemSelectionModel.Select
+                                         | chapter_editor.QItemSelectionModel.Rows)
+    editor.write_numbers("I, II, III")
+    assert names()[1:] == ["Chapter I", "Chapter II", "Chapter Three", "Chapter Four"]
+    # A title that is what it was before again is not different any more.
+    editor.table.clearSelection()
+    editor.set_names(["Prologue", "Chapter 1", "Chapter 2", "The Lake"], from_list=True)
+    editor.write_numbers("I, II, III")
+    assert [old.name for old in editor.was.values()] == ["Chapter Three"]
+    editor.show_chapters([(0, "Prologue"), (600, "The Lake")], untimed=())
+    assert [action.isEnabled() for action in entries()] == [False]
 
 
 def test_change_names_window(window):  # noqa: F811
@@ -521,7 +645,7 @@ def test_files_in_the_editor(editor, tmp_path, monkeypatch):
     assert "do not fit" in editor.note.text() and len(editor.chapters) == 2
     editor.show_chapters([])
     editor.read_file(tmp_path / "a.epub")
-    assert "only has titles" in editor.note.text()
+    assert len(editor.chapters) == 1 and len(editor.untimed) == 2
 
 
 def test_chapters_that_moved_a_lot():

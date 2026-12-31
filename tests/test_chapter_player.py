@@ -2,16 +2,17 @@
 
 import math
 import subprocess
+import threading
 import time
 import wave
 from array import array
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton
 
 from converter.audio import chapter_fit, durations, pauses, transcript
 from converter.audio.engine import Book
@@ -20,7 +21,7 @@ from converter.audio.pauses import Nearby, Pause
 from converter.audio.speech import Heard
 from converter.audio.stream import Stream
 from converter.audio.transcript import Run, Transcript, timed
-from converter.books import transcripts
+from converter.books import checks, transcripts
 from converter.books.checks import Remark
 from converter.window import chapter_editor, listen_dialog, sound, widgets
 from converter.window.chapter_editor import LOCK, ChapterEditor
@@ -623,6 +624,13 @@ def test_dragging_the_flag(editor, played):  # noqa: F811
     before = editor.chapters[2][0]
     drag(before + 20, before + 25)              # not the flag, so the player goes there
     assert editor.place == pytest.approx(before + 25, abs=0.1) and editor.chapters[2][0] == before
+    editor.table.selectRow(0)           # the first one too, and what comes before it is an opening then
+    wait(lambda: not view.glide.moving, 20)
+    name = editor.chapters[0][1]
+    drag(0, 9, Qt.ShiftModifier)
+    assert editor.chapters[0] == (0, "Opening") and editor.chapters[1] == (pytest.approx(9, abs=0.1), name)
+    drag(editor.chapters[1][0], 0, Qt.ShiftModifier)
+    assert editor.chapters[0] == (0, name)
 
 
 def test_the_close_up_turns(editor):  # noqa: F811
@@ -686,6 +694,14 @@ def wheel(view, steps, keys=Qt.NoModifier):
     point = QPointF(view.width() / 2, 20)
     QApplication.sendEvent(view, QWheelEvent(point, view.mapToGlobal(point), QPoint(), QPoint(0, 120 * steps),
                                              Qt.NoButton, keys, Qt.NoScrollPhase, False))
+
+
+def test_ten_minutes_fit_in_the_close_up(window):  # noqa: F811
+    view = CloseUp()
+    view.resize(600, view.height())
+    view.duration = 3600
+    wheel(view, -40, Qt.ControlModifier)
+    assert view.span == 600
 
 
 def test_looking_around_in_the_close_up(editor, played):  # noqa: F811
@@ -1512,6 +1528,7 @@ def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
     editor.go_to(100)
     QTest.mouseClick(editor.words.viewport(), Qt.RightButton, Qt.NoModifier, find(editor.words, HERE))
     assert "+ 30s from here" in shown and shown["> Small"].isChecked() and not used
+    assert shown["> Small"].actionGroup().isExclusive()     # so it has a dot, because only one can be chosen
     shown["> Large && new"].trigger()
     editor.words.show_busy(None)
     press(editor, HERE)
@@ -1524,6 +1541,17 @@ def test_the_model_that_was_clicked_stays(editor, monkeypatch):  # noqa: F811
     editor.words.show_busy(None)
     press(editor, HERE)
     assert used[-1] == "Small"
+
+
+def test_the_box_in_the_heading_stays_there(editor):  # noqa: F811
+    editor.show()
+    old = list(editor.chapters)
+    for gone in ({old[1][0]: (old[1], "")}, None, {old[1][0]: (old[1], "")}):
+        editor.show_chapters(old, gone=gone)            # with it, there is a column before that of the box
+        QTest.qWait(50)
+        header = editor.table.horizontalHeader()
+        middle = header.sectionViewportPosition(LOCK) + header.sectionSize(LOCK) / 2
+        assert abs(editor.all_box.geometry().center().x() - middle) <= 2
 
 
 def test_ticks_in_the_middle(editor):  # noqa: F811
@@ -1638,7 +1666,7 @@ def test_an_old_start_stays_while_its_chapter_is_changed(editor):  # noqa: F811
     editor.nudge(1)
     assert editor.was[editor.chapters[3][0]][0] == old[3][0] and "“Name 4”" in editor.review.text.text()
     editor.show_new([(0, "One"), (90, "Two")], "")
-    assert not editor.was
+    assert all(was.chosen for was in editor.was.values())
 
 
 def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
@@ -1647,6 +1675,87 @@ def test_snapping_says_what_can_be_heard(editor):  # noqa: F811
     wait(lambda: not editor.work.busy, 30)
     assert editor.note.text().startswith("6 chapters moved to a pause. 1 other moved less than half a second.")
     assert len(editor.close_up.olds) == 6 and not editor.review.isHidden()
+
+
+@pytest.mark.parametrize("numbers, text", [     # chapters, verified, moved, little, unclear, far, whole
+    ((9, set(range(1, 9)), 0, 0, 0, [], False), "Nothing moved, because all chapters are verified."),
+    ((20, set(range(13)), 0, 0, 0, [], False), "Nothing moved, because the chapters start at a pause already. 13 verified chapters stayed."),
+    ((20, set(range(13)), 0, 0, 2, [], False), "Nothing moved. 2 had no pause nearby and stayed. 13 verified chapters stayed."),
+    ((9, {3}, 6, 1, 0, [], True), "6 chapters moved to a pause. 1 other moved less than half a second. 1 verified chapter stayed."),
+    ((9, set(), 0, 1, 1, [], True), "1 chapter moved less than half a second. The pause at 1 of them is not clear."),
+    ((9, set(), 3, 0, 0, [2, 4], True), "3 chapters moved to a pause. Chapters 3 and 5 moved a lot, unlike the chapters around them."),
+    ((9, {0}, 5, 0, 0, [], False), "The times do not seem to be of this recording, so each chapter went to a pause nearby. 5 moved. 1 verified chapter stayed."),
+])
+def test_what_snapping_did(numbers, text):
+    assert chapter_editor.about_snap(*numbers) == text
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_snapping_does_not_make_the_list_gray_for_a_moment(editor, monkeypatch, long):  # noqa: F811
+    editor.show()
+    # On a busy computer, finding the pauses can take so long that the list does turn gray.
+    editor._know(pauses.everywhere(editor.book, TOOLS))
+    snap, go_on = chapter_fit.snap, threading.Event()
+    monkeypatch.setattr(chapter_fit, "snap", lambda *values: go_on.wait(30) and snap(*values))
+    old, turned_gray = list(editor.chapters), []
+
+    class Watch(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.EnabledChange and not watched.isEnabled():
+                turned_gray.append(watched)
+            return False
+    watch = Watch()
+    for thing in (editor.table, editor.fit_button, editor.listen_button, editor.names_button, editor.add_button, editor.all_box):
+        thing.installEventFilter(watch)
+    editor.fit()
+    assert editor.work.busy
+    # It cannot be used meanwhile, although it looks so.
+    table = editor.table
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualRect(table.model().index(2, LOCK)).center())
+    editor.names_button.setFocus()
+    QTest.keyClick(editor.names_button, Qt.Key_Space)
+    assert not editor.locked and editor.chapters == old
+    if long:
+        wait(lambda: editor.cursor().shape() == Qt.BusyCursor, 20)
+        assert editor.work.busy
+    go_on.set()
+    wait(lambda: not editor.work.busy, 30)
+    assert not turned_gray and editor.fit_button.text() == chapter_editor.FIT and editor.chapters != old
+    assert editor.cursor().shape() == Qt.ArrowCursor
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, table.visualRect(table.model().index(2, LOCK)).center())
+    assert len(editor.locked) == 1
+
+
+def test_reading_a_long_book_can_be_seen_and_stopped(editor, monkeypatch):  # noqa: F811
+    def slow(book, tools, progress):
+        for part in range(1000):
+            tools.go_on()
+            time.sleep(0.02)
+            progress(part / 1000)
+    monkeypatch.setattr(pauses, "everywhere", slow)
+    editor.fit()
+    wait(lambda: editor.fit_button.text() == "Stop", 10)
+    assert not editor.table.isEnabled() and editor.reading.isVisibleTo(editor)
+    editor.fit_button.click()
+    assert editor.table.isEnabled() and "Stopped" in editor.note.text() and editor.fit_button.text() == chapter_editor.FIT
+    editor.fit()
+    QTest.mouseClick(editor.fit_button, Qt.LeftButton)          # also before it can be seen
+    assert not editor.work.busy and "Stopped" in editor.note.text()
+    editor.all_box.click()
+    editor.fit()
+    assert not editor.work.busy and editor.note.text() == "Nothing moved, because all chapters are verified."
+
+
+def test_the_line_at_the_bottom_stays_one_line(editor):  # noqa: F811
+    editor.show()
+    editor.note.setText("Short.")
+    QApplication.processEvents()
+    high = editor.note.height()
+    long = "A long text about what happened. " * 30
+    editor.note.setText(long)
+    QApplication.processEvents()
+    assert editor.note.height() == high and editor.note.text() == long and QLabel.text(editor.note).endswith("…")
+    assert "about what happened" in editor.note.toolTip()
 
 
 def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
@@ -1658,13 +1767,13 @@ def test_a_lock_says_that_a_chapter_is_right(editor):  # noqa: F811
     editor.table.selectRow(1)
     editor.review.back_button.click()
     assert editor.chapters[1] == old[1] and old[1][0] in editor.locked and not sign(1)
-    assert editor.lock_button.text() == "Lock all"
-    editor.lock_button.click()
-    assert len(editor.locked) == 8 and not editor.was and editor.review.isHidden() and editor.lock_button.text() == "Unlock all"
+    assert editor.all_box.checkState() == Qt.PartiallyChecked
+    editor.all_box.click()
+    assert len(editor.locked) == 8 and not editor.was and editor.review.isHidden() and editor.all_box.checkState() == Qt.Checked
     editor.apply(editor.book)
     assert editor.book.locks == editor.locked
-    editor.lock_button.click()
-    assert not editor.locked
+    editor.all_box.click()
+    assert not editor.locked and editor.all_box.checkState() == Qt.Unchecked
     editor.go_back()
     assert len(editor.locked) == 8
 
@@ -1696,22 +1805,36 @@ def test_the_lock_of_the_selected_chapter(editor):  # noqa: F811
         assert editor.locked == locked
 
 
-def test_remarks_that_are_solved_by_listening(window, tmp_path):  # noqa: F811
+def test_the_editor_shows_what_check_books_says(window, tmp_path):  # noqa: F811
     book, _ = reading(tmp_path / "a.wav", 3)
-    book.chapters = [(0, "One"), (60, "Two"), (120, "Three")]
-    book.unsure = {60: "Unclear."}
-    snap = Remark("snapping", "The chapters were not snapped to pauses.", "snap")
-    dialog = CheckDialog([book], kinds={"chapters", "title"}, more=[(book, snap)])
-    told = []
-    dialog.fixed.connect(told.append)
-    texts = [remark.text for _, remark in dialog.found]
-    assert snap.text in texts and "Not sure about Two." in texts
-    for text in (snap.text, "Not sure about Two."):
-        dialog.table.selectRow([remark.text for _, remark in dialog.found].index(text))
-        assert dialog.fixed_button.isEnabled()
-        dialog.fixed_button.click()
-        assert text not in [remark.text for _, remark in dialog.found]
-    assert not book.unsure and told == [[book]] and len(book.chapters) == 3 and not dialog.hidden
-    if dialog.found:
-        dialog.table.selectRow(0)
-        assert not dialog.fixed_button.isEnabled()          # such as a missing title
+    book.chapters = [(0, "One"), (60, "Two"), (120, "Three"), (121, "Four")]
+    book.unsure, book.lost = {60: "Unclear."}, ("Not heard: 5.", 5)
+
+    def about():
+        return [remark.text for _, remark in checks.check([book], {"chapters"})]
+    assert len(about()) == 3
+    dialog = TagEditor([book], window, start="chapters", tools=TOOLS)
+    chapters, review = dialog.chapters, dialog.chapters.review
+    assert "“Two”: Unclear." in review.text.text() and not review.isHidden()
+    review.right.emit()
+    assert "“Three”: It is shorter than 3 seconds." in review.text.text()
+    review.right.emit()
+    assert "Not heard: 5." in review.text.text()
+    review.right.emit()
+    assert review.isHidden() and chapters.locked == {60, 120} and not chapters.doubtful
+    dialog.undo()
+    assert "Not heard: 5." in review.text.text()
+    dialog.undo(redo=True)
+    dialog.accept()
+    assert not about() and book.locks == {60, 120} and not book.unsure
+    # Without coming from there, only what nobody was sure about needs a look.
+    book.lock(())
+    plain = TagEditor([book], window, tools=TOOLS)
+    assert len(about()) == 1 and plain.chapters.review.isHidden()
+
+
+def test_a_long_chapter_that_is_right(window):  # noqa: F811
+    chapters = [(0, "One"), (600, "Two"), (1200, "Three"), (1200 + 4 * 3600, "Four")]
+    odd = checks.odd_chapters(chapters, 17000)
+    assert odd.long == (2, 4 * 3600) and list(odd.why(chapters)) == [1200]
+    assert not checks.odd_chapters(chapters, 17000, {1200}).long

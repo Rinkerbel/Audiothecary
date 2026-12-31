@@ -1,1 +1,5 @@
 pyinstaller>=6.10
+# Exact, because licenses/README.md links to the source of these versions.
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+mutagen==1.48.1

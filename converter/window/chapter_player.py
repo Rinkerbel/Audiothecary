@@ -21,7 +21,7 @@ GRIP = 4                    # pixels that the mouse moves before a flag comes al
 PATIENCE = 4                # seconds after somebody looked around in which that stays, also if the player is in view
 BACK = "Back to the player"
 OLD = "old start"
-WIDEST = 130        # pixels, of the name of a chapter that is gone
+WIDEST_NAME = 130   # pixels, of the name of a chapter that is gone
 QUICK, CALM = 130, 260      # milliseconds of a change that is not a jump
 
 
@@ -478,7 +478,7 @@ class CloseUp(_Line):
 
     def __init__(self):
         super().__init__("Sound around this place")
-        self.setFixedHeight(round(self.TOP + 35))
+        self.setFixedHeight(round(self.TOP + 39))
         self.flags, self.selected, self.over = [], None, None
         self.olds = []          # (row, where it started before) of chapters that moved
         self.gone = []          # (where it started, its name) of chapters that are not there any more
@@ -629,7 +629,7 @@ class CloseUp(_Line):
     # ---- chapters and pauses
 
     def show_chapters(self, chapters, selected, movable=True, olds=(), gone=()):
-        """selected is the row whose flag stands out, or -1. The first chapter always starts with the book."""
+        """selected is the row whose flag stands out, or -1."""
         self.flags, self.olds, self.gone = list(chapters), list(olds), list(gone)
         self.selected = selected if 0 <= selected < len(self.flags) else None
         self.movable = movable
@@ -705,7 +705,7 @@ class CloseUp(_Line):
         metrics, found = QFontMetricsF(gliding(smaller(self.font()))), []
         for start, name in self.gone:
             if self.begin <= start <= self.end:
-                x, text = self.x(start), metrics.elidedText(f"gone: {' '.join(name.split())}" if name else "gone", Qt.ElideRight, WIDEST)
+                x, text = self.x(start), metrics.elidedText(" ".join(name.split()) or "No title", Qt.ElideRight, WIDEST_NAME)
                 wide = metrics.horizontalAdvance(text) + 10
                 found.append((start, x, QRectF(x - wide if x + wide > self.width() else x, self.TOP + 19, wide,
                                                self.height() - self.TOP - 20), text))
@@ -752,7 +752,7 @@ class CloseUp(_Line):
             pixels = max(1, self.width() - 2 * self.EDGE)
             self.show_from(self.grabbed[1] - (x - self.grabbed[0]) * self.span / pixels, smoothly=False)
             return
-        if self.pressed and self.movable and self.pressed[0] and abs(x - self.pressed[1]) >= GRIP:     # not the first one
+        if self.pressed and self.movable and abs(x - self.pressed[1]) >= GRIP:
             start = self.flags[self.pressed[0]][0]
             self.grip = self.pressed[1] - self.x(start)         # so that it does not jump to the mouse
             self.holds, self.pressed = (self.pressed[0], start), None
@@ -760,7 +760,7 @@ class CloseUp(_Line):
             return
         if self.holds:
             row = self.holds[0]
-            low = self.flags[row - 1][0] + 0.001
+            low = self.flags[row - 1][0] + 0.001 if row else 0
             high = (self.flags[row + 1][0] if row + 1 < len(self.flags) else self.duration or float("inf")) - 0.001
             time = self.snapped(self.time(x - self.grip), bool(event.modifiers() & Qt.ShiftModifier))
             self.holds = row, min(max(time, low), high)
@@ -773,7 +773,7 @@ class CloseUp(_Line):
             self.update()
         old = over is None and self.dragged is None and (self.old_at(event.position()) is not None
                                                          or self.gone_at(event.position()) is not None)
-        self.setCursor(Qt.PointingHandCursor if old else Qt.ArrowCursor if over is None else Qt.SizeHorCursor if over and self.movable else
+        self.setCursor(Qt.PointingHandCursor if old else Qt.ArrowCursor if over is None else Qt.SizeHorCursor if self.movable else
                        Qt.PointingHandCursor)
         if over is None:
             super().mouseMoveEvent(event)
@@ -904,7 +904,8 @@ class CloseUp(_Line):
         for x, place, text in marks:
             painter.setPen(QPen(color, 1.5, Qt.DashLine))
             painter.drawLine(QPointF(x, y), QPointF(x, place.top()))
-            painter.setPen(QPen(color, 1))
+            # Dashed like its line, because no chapter starts there now.
+            painter.setPen(QPen(color, 1, Qt.DashLine))
             painter.setBrush(self.palette().color(QPalette.Window))
             painter.drawRoundedRect(place.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
             metrics = QFontMetricsF(painter.font())
@@ -950,20 +951,20 @@ class ChapterLabel(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def show_chapter(self, start, name):
-        """None for start if there is no chapter, or if several are selected."""
+        """None for start if it has no time yet. Without a name too, there is no chapter, or several are selected."""
         self.start, self.name = start, " ".join(name.split())
         self.update()
 
     def paintEvent(self, event):
         painter, palette = QPainter(self), self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        if self.start is None:
+        if self.start is None and not self.name:
             painter.setPen(faint(palette, 0.6))
             painter.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, "Select a chapter to change it")
             return
         middle, metrics = self.height() / 2, QFontMetricsF(self.font())
         paint_icon(painter, "flag", QRectF(0, middle - 8, 16, 16), tone(palette, "odd"), 1.8)
-        time = exact(self.start)
+        time = "No time yet" if self.start is None else exact(self.start)
         wide = metrics.horizontalAdvance(time)
         name = metrics.elidedText(self.name or "Without a title", Qt.ElideRight, self.width() - 22 - wide - 10)
         base = middle + metrics.capHeight() / 2

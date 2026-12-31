@@ -260,7 +260,7 @@ def test_a_temporary_file_that_is_deleted_right_after_the_drop(window, m4b, temp
     wait(lambda: not window.reading)
     kept = tmp_path / "From phone" / m4b.name
     assert [row.book.path for row in window.rows] == [kept] and digest(kept) == before and not files(temp)
-    assert window.output.text() == str(tmp_path / "From phone" / "Converted")
+    assert window.output.text() == str(tmp_path / "in" / "Converted")
     assert str(tmp_path / "From phone") in window.only_copies.text.text()
     # The same file again is the same book, and another one with its name does not replace it.
     window.only_copies.hide()
@@ -291,7 +291,8 @@ def test_without_links_the_file_is_copied(window, m4b, temp, tmp_path, monkeypat
 def test_nothing_is_added_without_a_folder(window, m4b, temp, tmp_path, monkeypatch):  # noqa: F811
     said = []
     shutil.copyfile(m4b, temp / "a.m4b")
-    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda *_: "")
+    # While somebody thinks about the question, the line at the bottom shows what is going on.
+    monkeypatch.setattr(app.Window, "_ask_phone_folder", lambda here, *_: here._show_adding_now() or "")
     drop(window, temp / "a.m4b")
     assert not window.rows and files(temp) == ["a.m4b"] and "Nothing was copied" in window.left.text()
     monkeypatch.setattr(MessageBox, "warning", lambda *given: said.append(given[2]))
@@ -357,7 +358,7 @@ def test_books_in_the_list_are_moved_with_their_edits(window, from_before, temp,
     stays = tmp_path / "From phone"
     assert single.path == stays / "book.m4b" and (single.title, len(single.chapters)) == ("My title", 3)
     assert joined.title == "Both" and [path.parent.parent for path in joined.originals] == [stays] * 2
-    assert again.output.text() == str(stays / "Converted") and not again.only_copies.isHidden()
+    assert again.output.text() == str(tmp_path / "in" / "Converted") and not again.only_copies.isHidden()
     assert not [path for path in files(temp) if "audiothecary" in path] and from_before.exists()
     for name in ("edits.json", "joined.json"):
         text = (again.library.file.parent / name).read_text(encoding="utf-8").casefold()

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap, QTextLayout,
     QTextOption,
@@ -57,6 +57,12 @@ def _paint(painter, name, color):
             painter.setBrush(color)
             painter.drawPolygon([QPointF(12 + size * math.sin(n * math.pi / 5), 12.8 - size * math.cos(n * math.pi / 5))
                                  for n in range(10) for size in ((4.2, 9.5)[n % 2 == 0],)])
+        case "half star":           # only the left half is filled
+            points = [QPointF(12 + size * math.sin(n * math.pi / 5), 12.8 - size * math.cos(n * math.pi / 5))
+                      for n in range(10) for size in ((4.2, 9.5)[n % 2 == 0],)]
+            painter.drawPolygon(points)
+            painter.setBrush(color)
+            painter.drawPolygon([points[0], *points[5:]])
         case "check":
             _line(painter, 3.5, 6, 5.5, 8, 9, 4)
             _line(painter, 3.5, 15, 5.5, 17, 9, 13)
@@ -161,6 +167,13 @@ def _paint(painter, name, color):
             _circle(painter, 12, 12, 9)
             _line(painter, 12, 11, 12, 16.5)
             painter.drawPoint(QPointF(12, 7.6))
+        case "question":
+            _circle(painter, 12, 12, 9)
+            path = QPainterPath(QPointF(9.2, 9.6))
+            path.cubicTo(9.2, 5.9, 14.8, 5.9, 14.8, 9.4)
+            path.cubicTo(14.8, 11.6, 12, 11.6, 12, 13.8)
+            painter.drawPath(path)
+            painter.drawPoint(QPointF(12, 16.8))
         case "new chapter":
             _line(painter, 5, 21, 5, 4, 15.5, 4, 13, 8, 15.5, 12, 5, 12)
             _line(painter, 18, 14, 18, 21)
@@ -329,6 +342,78 @@ def icon_label(name, about):
     follow(label, lambda: label.setPixmap(
         icon(name, label.palette().color(QPalette.PlaceholderText)).pixmap(18, 18)))
     return label
+
+
+class _Bubble(QWidget):
+    """Texts in a box with a point at what they are about. It is a part of the window, so it is at the same place everywhere."""
+
+    POINT = 7           # pixels that it stands out
+
+    def __init__(self, lines, mark):
+        window = mark.window()
+        super().__init__(window)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 9 + self.POINT, 12, 9)
+        layout.setSpacing(5)
+        for line in lines:
+            label = QLabel(line, textFormat=Qt.PlainText)
+            label.setForegroundRole(QPalette.ToolTipText)
+            if label.sizeHint().width() > window.width() - 60:
+                label.setWordWrap(True)
+                label.setFixedWidth(window.width() - 60)
+            layout.addWidget(label)
+        self.adjustSize()
+        under = mark.mapTo(window, mark.rect().center() + QPoint(0, mark.height() // 2 + 1))
+        self.move(max(8, min(under.x() - 24, window.width() - self.width() - 8)), under.y())
+        self.at = under.x() - self.x()
+        self.show()
+        self.raise_()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        shape, point = QPainterPath(), QPainterPath()
+        shape.addRoundedRect(QRectF(self.rect()).adjusted(0.5, self.POINT + 0.5, -0.5, -0.5), 6, 6)
+        low = self.POINT + 1
+        point.addPolygon([QPointF(self.at - self.POINT, low), QPointF(self.at, 1), QPointF(self.at + self.POINT, low)])
+        point.closeSubpath()
+        painter.setPen(QPen(faint(self.palette(), 0.35), 1))
+        painter.setBrush(self.palette().color(QPalette.ToolTipBase))
+        painter.drawPath(shape.united(point))
+
+
+class HelpMark(QLabel):
+    """A question mark that explains something as long as the mouse is on it, without the wait of a tooltip. Also with Tab."""
+
+    def __init__(self, about):
+        super().__init__(focusPolicy=Qt.TabFocus)
+        self.setAccessibleName(about)
+        self.setCursor(Qt.WhatsThisCursor)
+        self.lines, self.bubble = (), None
+        follow(self, self._draw)
+
+    def tell(self, *lines):
+        self.lines = lines
+        self.setAccessibleDescription(" ".join(lines))
+
+    def _draw(self):
+        role = QPalette.Text if self.bubble else QPalette.PlaceholderText
+        self.setPixmap(icon("question", self.palette().color(role)).pixmap(18, 18))
+
+    def _show(self, shown):
+        if self.bubble:
+            self.bubble.hide()
+            self.bubble.deleteLater()
+        self.bubble = _Bubble(self.lines, self) if shown else None
+        self._draw()
+
+    def event(self, event):
+        if event.type() in (QEvent.Enter, QEvent.FocusIn):
+            self._show(True)
+        elif event.type() in (QEvent.Leave, QEvent.FocusOut, QEvent.Hide):
+            self._show(False)
+        return super().event(event)
 
 
 # ---------------------------------------------------------------- colours

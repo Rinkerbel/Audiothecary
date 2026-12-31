@@ -1,16 +1,18 @@
 """What was heard is kept, and chapters that start before or after a jingle."""
 
 import pytest
+from PySide6.QtCore import Qt
 
 from converter.audio import listening, speech
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Spot
 from converter.audio.pauses import Pause
-from converter.books import kept_heard, kept_pauses
+from converter.books import checks, kept_heard, kept_pauses
 from converter.window import listen_dialog
+from converter.window.check_dialog import CheckDialog
 from converter.window.listen_dialog import _Task
-from test_app import window  # noqa: F401
-from test_engine import TOOLS
+from test_app import cell, drop, window  # noqa: F401
+from test_engine import TOOLS, cover, m4b  # noqa: F401
 
 
 @pytest.fixture
@@ -243,3 +245,109 @@ def test_what_was_heard_of_a_portion_that_is_stopped(folder):
     with pytest.raises(Cancelled):
         speech.Remembering(Stops(), memory, lambda: kept.append(1)).hear(None, [Spot(0, 0), Spot(9, 9), Spot(20, 20)], TOOLS)
     assert list(memory["stops"]) == [Spot(0, 0)] and kept == [1]
+
+
+def test_a_search_that_is_not_finished_is_remembered(folder, monkeypatch, window):  # noqa: F811
+    book = a_book(folder)
+    assert kept_heard.stopped(book) is None
+    with pytest.raises(KeyboardInterrupt):
+        listen(folder, Engine(dies_after=6), monkeypatch)
+    kept_heard._searches.clear()        # the app starts again
+    assert kept_heard.stopped(book).found is None and "not finished" in str(kept_heard.stopped(book))
+    kept_heard.counted(book, 6)
+    kept_heard._searches.clear()
+    assert kept_heard.stopped(book).found == 6 and "It found 6 chapters" in str(kept_heard.stopped(book))
+    assert kept_heard.stopped(a_book(folder, size=6)) is None
+    listen(folder, Engine(), monkeypatch)
+    kept_heard._searches.clear()
+    assert kept_heard.stopped(book) is None
+
+
+def test_a_search_that_fails_says_how_many_chapters_it_has(folder, monkeypatch, window):  # noqa: F811
+    class Fails(Engine):
+        def hear(self, *given):
+            if len(self.asked) >= 6:
+                raise speech.SpeechFailed("The limit is reached.")
+            return super().hear(*given)
+    _, result, problem = listen(folder, Fails(), monkeypatch)
+    assert result is None and "limit" in str(problem) and kept_heard.stopped(a_book(folder)).found > 3
+
+
+def test_another_model_goes_on(folder, monkeypatch, window):  # noqa: F811
+    """With what the first one heard. Once the search is finished, a new one hears everything itself."""
+    found = [Pause(n * 300 - 3.12345, n * 300 + 0.00123) for n in range(1, 10)]
+    monkeypatch.setattr(listen_dialog.pauses, "everywhere", lambda *_: found)
+    monkeypatch.setattr(_Task, "_engine", lambda task, *_: task.model)
+    book, known = a_book(folder), []
+
+    def search(engine, goes_on=True):
+        task = _Task(speech.Shelf(folder / "speech"), engine, None, None, "", (), "", "pace")
+        task.goes_on, task.tell_known = goes_on, lambda spot, _: known.append(spot)
+        return task, lambda memory: task.listen(book, None, memory, TOOLS, lambda *_: None)
+
+    def model(name, dies_after=None):
+        engine = type(name, (Engine,), {"name": name, "__str__": lambda self: name})(dies_after)
+        return engine
+    first, second, third = model("first", 4), model("second", 4), model("third")
+    with pytest.raises(KeyboardInterrupt):
+        search(first)[1]({})
+    memory = {}
+    task, go = search(second)
+    with pytest.raises(KeyboardInterrupt):
+        go(memory)
+    assert known == first.asked and not set(first.asked) & set(second.asked)
+    assert set(memory["second"]) == set(second.asked)       # what the first one heard is not taken for its own
+    assert len(task.so_far(book, None, memory)[1].chapters) >= 7
+    assert kept_heard.stopped(book).model == "second" and kept_heard.stopped(book).engines == ("first", "second")
+    _, result, _ = search(third)[1]({})
+    assert len(result.chapters) == 10 and not set(third.asked) & {*first.asked, *second.asked}
+    again = model("second")
+    search(again)[1]({})
+    assert set(first.asked) <= set(again.asked) and not set(second.asked) & set(again.asked)
+
+
+def test_another_model_can_also_begin_again(folder, monkeypatch, window):  # noqa: F811
+    assert kept_heard.begins(a_book(folder), "small", "small en") == ()
+    kept_heard.counted(a_book(folder), 5)
+    assert kept_heard.begins(a_book(folder), "large", "large en") == ("small en",)
+    assert kept_heard.stopped(a_book(folder)).found == 5
+    assert kept_heard.begins(a_book(folder), "small", "small en", goes_on=False) == ()
+    assert kept_heard.begins(a_book(folder), "small", "small de") == ()      # it took the book for another language
+
+
+def test_the_list_shows_what_a_stopped_search_found(window, m4b):  # noqa: F811
+    drop(window, m4b)
+    row, usual = window.rows[0], cell(window, "Chapters").data()
+    kept_heard.begins(row.book, "Whisper Small", "small en")
+    kept_heard.counted(row.book, 12)
+    window.model.refresh()
+    assert cell(window, "Chapters").data() == usual         # the chapters that it has count
+    assert "It found 12 chapters" in cell(window, "Chapters").data(Qt.ToolTipRole)
+    row.book.chapters = []
+    window.model.refresh()
+    assert cell(window, "Chapters").data() == "12 so far"
+    kept_heard.finished(row.book)
+    window.model.refresh()
+    assert cell(window, "Chapters").data() == "None"
+
+
+def test_check_books_says_what_is_not_finished(window, m4b, monkeypatch):  # noqa: F811
+    drop(window, m4b)
+    book, opened = window.rows[0].book, []
+    book.chapters, book.duration = [], 9000
+    kept_heard.begins(book, "Whisper Small", "small en")
+    kept_heard.counted(book, 12)
+    (remark,) = [remark for _, remark in checks.check([book]) if remark.kind == "chapters"]
+    assert remark.text == "The search with Whisper Small was not finished. It found 12 chapters until then."
+    monkeypatch.setattr(window, "find_chapters", lambda: opened.append(window._editable_rows()))
+
+    def use(dialog):
+        dialog.select([[one for _, one in dialog.found].index(remark)])
+        assert dialog.open.text() == "Go on listening…"
+        dialog.open_books()
+        dialog.select([[one for _, one in dialog.found].index(remark)])
+        dialog.ignore_selected()
+        assert remark not in [one for _, one in dialog.found]
+    monkeypatch.setattr(CheckDialog, "exec", use)
+    window.check_books()
+    assert opened == [[window.rows[0]]] and kept_heard.stopped(book) is not None       # it can still go on

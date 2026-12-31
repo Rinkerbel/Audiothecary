@@ -13,12 +13,14 @@ from converter.audio.engine import Book, Cancelled
 from converter.books.languages import LANGUAGES
 from converter.window import listen_dialog, models_window
 from converter.window.models_window import ModelsWindow
+from converter.window.tiles import Fact, Tiles
 from test_app import wait, window  # noqa: F401
 from test_engine import TOOLS
 from test_listening import downloaded, listener  # noqa: F401
 
 MODELS = {model.key: model for model in speech.MODELS}
 SMALL, MEDIUM, TURBO = MODELS["small-q5_1"], MODELS["medium-q5_0"], MODELS["large-v3-turbo-q5_0"]
+PARAKEET = MODELS[speech.QUICK]
 
 
 @pytest.fixture
@@ -103,9 +105,17 @@ def test_names_of_the_files():
 
 def test_the_recommended_model():
     built_in = graphics.Card("vulkan", "Intel", built_in=True)
-    assert speech.recommended() is speech.recommended(built_in) is SMALL
+    assert speech.recommended() is speech.recommended(built_in) is speech.recommended(languages=["", "nl"]) is PARAKEET
+    assert speech.recommended(languages=["en", "ja"]) is speech.recommended(built_in, languages=["ja"]) is SMALL
     assert speech.recommended(graphics.CUDA) is speech.recommended(graphics.CUDA, 8 << 30) is TURBO
-    assert speech.recommended(graphics.CUDA, 1 << 30) is SMALL
+    assert speech.recommended(graphics.CUDA, 1 << 30) is PARAKEET
+    assert speech.quicker(TURBO, ["nl"]) is PARAKEET and not speech.quicker(TURBO, ["ja"]) and not speech.quicker(PARAKEET)
+
+
+def test_parakeet_makes_fewer_mistakes_than_small():
+    """That is why it is recommended without a graphics card."""
+    for language, wrong in heard_right._PARAKEET.items():
+        assert wrong < (heard_right.wrong("small", language, True) or 100), language
 
 
 def test_the_model_that_is_used(shelf, monkeypatch):
@@ -114,6 +124,9 @@ def test_the_model_that_is_used(shelf, monkeypatch):
     assert listen_dialog.chosen_model(shelf) is None
     put(shelf, MEDIUM.file_name, TURBO.file_name)
     assert listen_dialog.chosen_model(shelf) is TURBO
+    put(shelf, PARAKEET.file_name)
+    assert listen_dialog.chosen_model(shelf) is PARAKEET and listen_dialog.chosen_model(shelf, languages=["ja"]) is TURBO
+    (shelf.folder / PARAKEET.file_name).unlink()
     put(shelf, SMALL.file_name)
     assert listen_dialog.chosen_model(shelf) is SMALL and listen_dialog.chosen_model(shelf, graphics.CUDA) is TURBO
     kept["model"] = MEDIUM.key
@@ -152,9 +165,11 @@ def pick(dialog, key):
 
 
 def test_the_window_with_the_models(models):
-    assert models.model is SMALL and models.keys == list(MODELS)
-    assert [row.model.key for row in models.rows if row.star.isVisibleTo(row)] == [SMALL.key]
-    assert models.about.text().startswith("Recommended") and models.use.text() == "Download 363 MB"
+    assert models.model is PARAKEET and models.keys == list(MODELS)
+    assert [row.model.key for row in models.rows if row.star.isVisibleTo(row)] == [PARAKEET.key]
+    assert models.about.text().startswith("Recommended") and models.use.text() == "Download 397 MB"
+    pick(models, SMALL.key)
+    assert models.use.text() == "Download 363 MB"
     assert models.remove.isHidden() and models.total.text().startswith("No models yet.")
     QTest.keyClick(models.rows[2], Qt.Key_Down)
     assert models.model is MEDIUM and models.name.text() == "Whisper Medium" and models.star.isHidden()
@@ -325,7 +340,7 @@ def test_a_card_with_little_memory(listener, monkeypatch):  # noqa: F811
     listener.show_cards([graphics.CUDA])
     assert "Large v3 turbo" in listener.local_model.currentText()
     wait(lambda: listener.rooms.get(graphics.CUDA))
-    assert "Small" in listener.local_model.currentText()
+    assert "Parakeet" in listener.local_model.currentText()
 
 
 def test_which_books_are_english(listener, tmp_path):  # noqa: F811
@@ -426,23 +441,143 @@ def test_what_cannot_work_is_no_download(models, monkeypatch):
 def test_the_rest_of_a_model_from_an_earlier_version(models):
     downloaded(models.listener, SMALL.key)
     models.event(QEvent(QEvent.WindowActivate))
+    pick(models, SMALL.key)
     assert models.rest.isVisible() and models.rest.text() == "Download the English version, 181 MB"
     put(models.shelf, SMALL.english_name)
     models.refresh()
     assert models.rest.isHidden()
 
 
-def test_names_of_cards_are_only_there_to_tell_them_apart(listener, monkeypatch):  # noqa: F811
+def test_which_card_does_the_work(listener, monkeypatch):  # noqa: F811
+    """One line for each kind of program, and a choice only where several cards could do it."""
     first, second = graphics.Card("vulkan", "Radeon", 1), graphics.Card("vulkan", "Intel", 0, True)
     monkeypatch.setattr(graphics, "cuda_problem", lambda: "")
     monkeypatch.setattr(graphics, "vulkan_problem", lambda: "")
-    for cards, names in (([graphics.CUDA, first], ["CUDA", "Vulkan", "Processor"]),
-                         ([first, second], ["Vulkan, Radeon", "Vulkan, Intel", "Processor"])):
-        listener.show_cards(cards)
-        dialog = ModelsWindow(listener)
-        assert [program.choice.text() for program in dialog.programs] == names
-        assert all(program.about.text() for program in dialog.programs)
-        dialog.done(0)
+    monkeypatch.setattr(listen_dialog, "chosen_card", lambda cards, _: cards[0])
+    listener.show_cards([graphics.CUDA, first])
+    dialog = ModelsWindow(listener)
+    assert not any(program.device.count() for program in dialog.programs)
+    dialog.done(0)
+    listener.show_cards([graphics.CUDA, first, second])
+    dialog = ModelsWindow(listener)
+    cuda, vulkan, processor = dialog.programs
+    assert [program.choice.text() for program in dialog.programs] == ["CUDA", "Vulkan", "Processor"]
+    assert all(program.about.text() for program in dialog.programs) and listener.card is graphics.CUDA
+    assert [vulkan.device.itemText(n) for n in range(vulkan.device.count())] == ["Radeon", "Intel"]
+    vulkan.device.setCurrentIndex(1)
+    vulkan.device.activated.emit(1)         # as a click does
+    assert vulkan.choice.isChecked() and listener.card is second and listener.runs_on.currentText() == "Intel (Vulkan)"
+    processor.choice.click()
+    assert listener.card is None
+    vulkan.choice.click()
+    assert listener.card is second
+    dialog.done(0)
+    dialog = ModelsWindow(listener)
+    assert dialog.programs[1].card is second
+    dialog.done(0)
+
+
+def test_the_window_keeps_its_size_on_every_card(listener, monkeypatch):  # noqa: F811
+    """On the processor, the texts are longer and more models can be without a measurement."""
+    monkeypatch.setattr(speech.Shelf, "program", lambda *_, **__: "x")
+    monkeypatch.setattr(speech.Shelf, "never_complete", False)
+    monkeypatch.setattr(speech, "try_program", lambda *_: "")
+    monkeypatch.setattr(room, "card_memory", lambda card: room.Room(24 * room.GB, 20 * room.GB))
+    listener.book.duration = 36000
+    listener.show_cards([graphics.CUDA])
+    downloaded(listener, SMALL.key, MEDIUM.key, PARAKEET.key, TURBO.key)
+    (listener.shelf.folder / SMALL.english_name).unlink(missing_ok=True)
+    listen_dialog._save(listen_dialog.pace_name(TURBO, graphics.CUDA), "1 0.2")
+    listener.look_again()
+    dialog = ModelsWindow(listener)
+    dialog.show()
+    QTest.qWait(1)
+    seen = {(dialog.width(), dialog.height(), dialog.here.height(), dialog.about.height())}
+    for program in reversed(dialog.programs):
+        if program.choice.isEnabled():
+            program.choice.click()
+            for row in dialog.rows:
+                row.click()
+                QTest.qWait(1)
+                seen.add((dialog.width(), dialog.height(), dialog.here.height(), dialog.about.height()))
+    assert len(seen) == 1
+    dialog.done(0)
+
+
+def test_the_room_for_facts_is_what_they_need():
+    """A tile that needs more than half of the width makes the one beside it narrower, so that its text needs another line."""
+    facts = [[Fact("waiting", "Time", "About 10 min", "seldom over 1 h 5 min"), Fact("memory", "Memory", "1 GB")],
+             [Fact("waiting", "Time", "1 min"), Fact("memory", "Memory", "1 GB", detail="The processor is busy during that time")]]
+    for width in range(360, 640, 4):
+        tiles = Tiles()
+        tiles.keep_room(facts, width)
+        heights = set()
+        for some in facts * 2:
+            tiles.show_facts(some)
+            tiles.setFixedWidth(width)
+            tiles.show()
+            QTest.qWait(1)
+            heights.add(max(tiles.minimumSizeHint().height(), tiles.heightForWidth(width)))
+        assert heights == {tiles.grid.rowMinimumHeight(0)}, width
+        tiles.close()
+
+
+def test_the_stars(listener, monkeypatch):  # noqa: F811
+    listener.show_cards([graphics.CUDA])
+    dialog = ModelsWindow(listener)
+
+    def stars():
+        return {row.model.key: row.star.kind for row in dialog.rows if row.star.kind}
+    assert stars() == {TURBO.key: "star", PARAKEET.key: "half star"}
+    listener.language.setCurrentIndex(listener.language.findData("ja"))
+    assert stars() == {TURBO.key: "star"}
+    listener.runs_on.setCurrentIndex(1)
+    assert stars() == {SMALL.key: "star"}
+    pick(dialog, SMALL.key)
+    assert "does not know the language" in dialog.about.text()
+    dialog.done(0)
+
+
+def test_the_tile_is_as_high_with_a_link(models):
+    tiles, heights = Tiles(), set()
+    tiles.resize(500, 200)
+    tiles.show()
+    for link in ((), ("Test speed", lambda: None)):
+        tiles.show_facts([Fact("waiting", "Time", "About 4 min", "seldom over 9 min", "A rough guess", ((0, 0, 1),), link=link)])
+        QTest.qWait(1)
+        heights.add(tiles.tiles[0].sizeHint().height())
+    assert len(heights) == 1
+
+
+def test_learned_times(models, monkeypatch):
+    from converter.window import learned
+    card = graphics.Card("vulkan", "NVIDIA GeForce RTX 3050")
+    monkeypatch.setattr(graphics, "cards", lambda: [card])
+    for name, value in ((listen_dialog.pace_name(SMALL, None), "1 1"), (listen_dialog.pace_name(TURBO, card), "1 0.5"),
+                        ("pace_vulkan_" + SMALL.key, "0.4"), ("pace_cuda_old-card_" + SMALL.key, "1 2"),
+                        ("pace_reading", "8.0"), ("needs_plain", "1.00 1.20")):
+        listen_dialog._save(name, value)
+    window = learned.LearnedTimes(models.shelf.models(), models)
+    rows = {(one.what, one.where): one.value for one in window.known}
+    assert set(rows) == {("Whisper Small", "Processor"), ("Whisper Large v3 turbo", "NVIDIA GeForce RTX 3050 (Vulkan)"),
+                         ("Whisper Small", "Graphics card (Vulkan)"), ("Whisper Small", "old card (CUDA)"),
+                         ("Finding the pauses", "Processor"), (learned.WORK["plain"], "")}
+    assert rows["Whisper Small", "Processor"].endswith("for a book of 10 h") and rows[learned.WORK["plain"], ""] == "From the last 2 books"
+    row = next(n for n, one in enumerate(window.known) if one.name == "pace_" + SMALL.key)
+    window.table.topLevelItem(row).setSelected(True)
+    window.forget.click()
+    assert window.table.topLevelItem(row).isHidden() and models.listener._measured(SMALL)       # until it closes
+    window.undo()
+    assert not window.table.topLevelItem(row).isHidden()
+    window.table.topLevelItem(row).setSelected(True)
+    window.forget.click()
+    window.reject()
+    assert window.forgotten and not models.listener._measured(SMALL) and listen_dialog._number("pace_reading") == 8
+    monkeypatch.setattr(learned.MessageBox, "question", lambda *_: QMessageBox.Yes)
+    window = learned.LearnedTimes(models.shelf.models(), models)
+    window.forget_all.click()
+    window.reject()
+    assert not learned.everything(models.shelf.models())
 
 
 @pytest.mark.parametrize("problem", [None, speech.SpeechFailed("No connection")])
@@ -554,12 +689,9 @@ def test_a_download_ends_with_a_test(models, tested, monkeypatch):
     wait(lambda: not models.work.busy)
     assert tested == [SMALL] and models.listener._measured(SMALL) == speed.Speed(1, 2)
     assert "Measured" in models.listener._time_fact(SMALL).detail and listen_dialog._number("pace_reading")
-    assert models.note.isHidden() and models.try_speed.text() == "Test speed again"
+    assert models.note.isHidden() and models.try_speed.isHidden()
     models.listener.choose_model(SMALL)      # another choice tests nothing
     assert tested == [SMALL]
-    models.try_speed.click()
-    wait(lambda: not models.work.busy)
-    assert tested == [SMALL] * 2 and models.bar.maximum() == 1000
 
 
 def test_a_program_is_tested_with_one_model(models, tested):
@@ -570,7 +702,7 @@ def test_a_program_is_tested_with_one_model(models, tested):
     assert tested == [MEDIUM] and models.try_speed.text() == "Test speed of 2 models"
     models.try_speed.click()            # the others only if somebody asks for it
     wait(lambda: not models.work.busy)
-    assert tested[1:] == [SMALL, TURBO] and models.try_speed.text() == "Test speed again"
+    assert tested[1:] == [SMALL, TURBO] and models.try_speed.isHidden()
 
 
 def test_what_was_measured_stays_after_a_stop(models, tested, monkeypatch):

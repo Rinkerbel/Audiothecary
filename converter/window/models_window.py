@@ -7,7 +7,7 @@ from dataclasses import replace
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+    QAbstractButton, QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
     QPushButton, QRadioButton, QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
@@ -44,12 +44,28 @@ def _label(text="", small=False, bold=False, wraps=False):
     return label
 
 
-def _star():
-    label = QLabel(accessibleName="Recommended")
-    label.setToolTip("Recommended for this computer")
-    label.setFixedWidth(18)
-    follow(label, lambda: label.setPixmap(look.icon("star", look.tone(label.palette(), "odd")).pixmap(16, 16)))
-    return label
+class _Star(QLabel):
+    """A whole one for the recommended model, and half of one for the one that is also good and much quicker."""
+
+    def __init__(self, kind="", tip=""):
+        super().__init__()
+        self.kind = ""
+        self.setFixedWidth(18)
+        follow(self, self._colour)
+        if kind:
+            self.show_kind(kind, tip)
+
+    def _colour(self):
+        if self.kind:
+            self.setPixmap(look.icon(self.kind, look.tone(self.palette(), "odd")).pixmap(16, 16))
+
+    def show_kind(self, kind, tip):
+        self.kind = kind
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self._colour()
+        if self.parent() or not kind:       # without a parent, it would be a window of its own for a moment
+            self.setVisible(bool(kind))
 
 
 class _Meter(QWidget):
@@ -82,7 +98,7 @@ class _Row(QAbstractButton):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.setAccessibleName(model.title)
-        self.star, self.state = _star(), _label(small=True)
+        self.star, self.state = _Star(), _label(small=True)
         self.wrong, self.time = _Meter(wrong), _Meter("This book")
         first = QHBoxLayout()
         first.addWidget(_label(model.title, bold=True))
@@ -132,35 +148,56 @@ class _Program(QWidget):
              "vulkan": ("Vulkan", "For cards of every brand, if their driver has Vulkan 1.2"),
              None: ("Processor", "Works without a graphics card, but is slower")}
 
-    def __init__(self, card, several=False, problem=""):
-        """several is whether there are more cards for Vulkan, and then their names tell them apart. With a problem, it cannot
+    def __init__(self, cards, problem=""):
+        """cards are those that it works with, of which one does the work, or [None] for the processor. With a problem, it cannot
         work on this computer."""
         super().__init__()
-        self.card, self.problem = card, problem
-        name, about = self.KINDS[card and card.kind]
+        self.cards, self.problem = cards, problem
+        name, about = self.KINDS[cards[0] and cards[0].kind]
         about = problem or about
         self.usual = about
-        if several and card and card.kind == "vulkan":
-            name += f", {card.name}"
+        self.device = QComboBox(accessibleName=f"Graphics card for {name}")
+        for card in cards if len(cards) > 1 else ():
+            self.device.addItem(card.name, card)
         self.about = _label(about, small=True, wraps=True)
         self.choice, self.state, self.button = QRadioButton(name), _label(small=True), QPushButton()
         self.button.setAutoDefault(False)
         self.choice.setAccessibleDescription(about)
         self.choice.setEnabled(not problem)
+        inset = (self.choice.style().pixelMetric(QStyle.PM_ExclusiveIndicatorWidth)
+                 + self.choice.style().pixelMetric(QStyle.PM_RadioButtonLabelSpacing))
         below = QHBoxLayout()
-        below.setContentsMargins(self.choice.style().pixelMetric(QStyle.PM_ExclusiveIndicatorWidth)
-                                 + self.choice.style().pixelMetric(QStyle.PM_RadioButtonLabelSpacing), 0, 0, 0)
+        below.setContentsMargins(inset, 0, 0, 0)
         below.addWidget(self.about)
         text = QVBoxLayout()
         text.setSpacing(0)
         text.addWidget(self.choice)
         text.addLayout(below)
-        layout = QHBoxLayout(self)
+        first = QHBoxLayout()
+        first.setSpacing(10)
+        first.addLayout(text, 1)
+        first.addWidget(self.state)
+        first.addWidget(self.button)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
-        layout.addLayout(text, 1)
-        layout.addWidget(self.state)
-        layout.addWidget(self.button)
+        layout.setSpacing(4)
+        layout.addLayout(first)
+        if self.device.count():
+            line = QHBoxLayout()
+            line.setContentsMargins(inset, 0, 0, 0)
+            line.addWidget(_label("Graphics card:", small=True))
+            line.addWidget(self.device)
+            line.addStretch()
+            layout.addLayout(line)
+
+    @property
+    def card(self):
+        """The one that does the work if this is chosen."""
+        return self.device.currentData() if self.device.count() else self.cards[0]
+
+    def show_card(self, card):
+        if card in self.cards and self.device.count():
+            self.device.setCurrentIndex(self.cards.index(card))
 
     def keep_room(self):
         """What is found out later must not move anything."""
@@ -249,24 +286,28 @@ class ModelsWindow(QDialog):
         left.addLayout(self.list)
         hint = QHBoxLayout()
         hint.setSpacing(6)
-        hint.addWidget(_star())
-        hint.addWidget(_label("Recommended for this computer", small=True))
+        star, _, tip = listen_dialog.stars(None, None)[0]
+        hint.addWidget(_Star(star, tip))
+        hint.addWidget(_label(tip, small=True))
         hint.addStretch()
         left.addLayout(hint)
         left.addStretch()
         left.addWidget(_label("Runs on", bold=True))
         self.programs, cards = [], QButtonGroup(self)
-        choices = [listener.runs_on.itemData(place) for place in range(listener.runs_on.count())]
-        several = sum(card is not None and card.kind == "vulkan" for card in choices) > 1
-        kinds = {card and card.kind for card in choices}
+        kinds = {}
+        for place in range(listener.runs_on.count()):
+            card = listener.runs_on.itemData(place)
+            kinds.setdefault(card and card.kind, []).append(card)
         for card, problem in ((graphics.CUDA, graphics.cuda_problem()), (graphics.Card("vulkan", ""), graphics.vulkan_problem())):
             if problem and card.kind not in kinds:
-                self.programs.append(_Program(card, problem=problem))
-        for place, card in enumerate(choices):
-            program = _Program(card, several)
+                self.programs.append(_Program([card], problem))
+        for some in kinds.values():
+            program = _Program(some)
             cards.addButton(program.choice)
-            program.choice.setChecked(place == listener.runs_on.currentIndex())
-            program.choice.toggled.connect(lambda on, place=place: on and listener.runs_on.setCurrentIndex(place))
+            program.show_card(listener.card)
+            program.choice.setChecked(listener.card in some)
+            program.choice.toggled.connect(lambda on, program=program: on and self._run_on(program))
+            program.device.activated.connect(lambda _, program=program: self._run_on(program))
             self.programs.append(program)
         for program in self.programs:
             program.keep_room()
@@ -275,7 +316,7 @@ class ModelsWindow(QDialog):
             program.button.clicked.connect(lambda _, program=program: self._get_or_remove(program))
             left.addWidget(program)
 
-        self.name, self.star, self.about = _label(bold=True), _star(), _label(wraps=True)
+        self.name, self.star, self.about = _label(bold=True), _Star(), _label(wraps=True)
         self.about.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         font = self.name.font()
         font.setPointSizeF(font.pointSizeF() * 1.3)
@@ -295,7 +336,14 @@ class ModelsWindow(QDialog):
         right.setSpacing(8)
         right.addLayout(title)
         right.addWidget(self.about)
-        right.addWidget(_label("On this computer", bold=True))
+        self.learned = self._button("Learned times…", self._show_learned)
+        self.learned.setToolTip(wrap("What the app measured on this computer to tell how long listening takes, to look at it and "
+                                     "to forget some of it"))
+        heading = QHBoxLayout()
+        heading.addWidget(_label("On this computer", bold=True))
+        heading.addStretch()
+        heading.addWidget(self.learned)
+        right.addLayout(heading)
         right.addWidget(self.here)
         self.stated_title = _label("What OpenAI says", bold=True)
         for part in (self.stated_title, self.stated, self.languages, self.source, self.remark):
@@ -327,7 +375,7 @@ class ModelsWindow(QDialog):
         self.one_tested.connect(self._keep_speed)
         self.try_speed = self._button("Test speed", self._test_unknown)
         self.try_speed.setToolTip(wrap("Listens to a few places of this book with every downloaded model that was not measured yet "
-                                       "on what is chosen under Runs on. If all were, it tests the selected one again."))
+                                       "on what is chosen under Runs on."))
         self.open = self._button("Open folder", self._open_folder)
         self.remove = self._button("Delete download", self._remove)
         self.use, self.close_button = self._button("", self._use), self._button("Close", self.reject)
@@ -347,7 +395,7 @@ class ModelsWindow(QDialog):
         # With a wide font, the texts of a row would overlap in that. The right side grows along.
         needed = max([450, *(row.minimumSizeHint().width() for row in self.rows)])
         left_side.setMinimumWidth(needed)
-        width = 980 * needed // 450
+        width = max(980 * needed // 450, self._widest_buttons())
         self.resize(width, self.sizeHint().height())
         # These say how wide the texts are. The one inside does not go along by itself, as long as the window is hidden.
         layout.activate()
@@ -396,7 +444,7 @@ class ModelsWindow(QDialog):
         most = max(heard_right.wrong(model.size, self.language, bool(model.english)) or 0 for model in models)
         for row, (usual, _, about) in zip(self.rows, times):
             model, there = row.model, self.shelf.model(row.model)
-            row.star.setVisible(model.key == self.listener.recommended().key)
+            row.star.show_kind(*self._star_of(model))
             row.state.setText("Your own file" if not model.file else "✓ Downloaded" if there else
                               room.text(model.download_size))
             wrong = heard_right.wrong(model.size, self.language, bool(model.english))
@@ -406,21 +454,58 @@ class ModelsWindow(QDialog):
                                 usual / longest, FULL if measured else SOFT)
         self._keep_room()
 
+    def _star_of(self, model):
+        """(icon, what it says), empty for most models."""
+        return next(((star, tip) for star, one, tip in self.listening.stars(self.listener.recommended(), self.listener.quicker())
+                     if one == model), ("", ""))
+
     def _keep_room(self):
         """Every part gets the height that it needs for the model with the most to say. Otherwise all that is below it would
         jump up and down from one model to the next."""
         models, width = [row.model for row in self.rows], self.about.width()
-        for label, text in ((self.about, self._about), (self.remark, self._remark)):
-            height = 0
-            for model in models:
-                label.setText(text(model))
-                height = max(height, label.heightForWidth(width))
-            label.setMinimumHeight(height)
         # The size of the memory is found out in the background, and its bar must not move anything when it comes.
         usual = room.Room(64 * room.GB, 64 * room.GB)
-        self.here.keep_room([self._facts_here(model, usual) for model in models], width)
+        abouts, facts = set(), []
+        for _ in self._on_every_card():
+            abouts.update(map(self._about, models))
+            facts += [self._facts_here(model, usual) for model in models]
+        for label, texts in ((self.about, abouts), (self.remark, set(map(self._remark, models)))):
+            height = 0
+            for text in texts:
+                label.setText(text)
+                height = max(height, label.heightForWidth(width))
+            label.setMinimumHeight(height)
+        self.here.keep_room(facts, width)
         self.stated.keep_room([self._facts_stated(model) for model in models if model.parameters], width)
         self.show_model()
+
+    def _on_every_card(self):
+        """Goes through all that the models can run on, because another choice must not make the window larger. Nobody hears of
+        it, and in the end the choice is what it was."""
+        runs_on = self.listener.runs_on
+        chosen, before = runs_on.currentIndex(), runs_on.blockSignals(True)
+        try:
+            for place in range(runs_on.count()):
+                runs_on.setCurrentIndex(place)
+                yield
+        finally:
+            runs_on.setCurrentIndex(chosen)
+            runs_on.blockSignals(before)
+
+    def _widest_buttons(self):
+        """How wide the lowest line is with every button that a model can need there."""
+        models = self.shelf.models()
+        self.total.setText(f"{len(models)} models, 9.9 GB. 9999 GB free on the disk.")
+        self.try_speed.setText(f"Test speed of {len(models)} models")
+        self.use.setText("Use this model")
+        parts = [self.total, self.open, self.try_speed, self.remove, self.use, self.close_button]
+        if any(name == model.english_name for model in models if self.shelf.model(model) for _, name in self.shelf.extras(model)):
+            self.rest.setText("Download the English version, 999 MB")
+            parts.append(self.rest)
+        margins = self.layout().contentsMargins()
+        width = sum(part.sizeHint().width() for part in parts) + (len(parts) + 1) * self.layout().spacing()
+        self.show_model()
+        return width + margins.left() + margins.right()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -473,9 +558,9 @@ class ModelsWindow(QDialog):
         if self.keys is None:
             return
         model, listener, busy = self.model, self.listener, self.work.busy
-        there, best = self.shelf.model(model), model.key == listener.recommended().key
+        there = self.shelf.model(model)
         self.name.setText(str(model))
-        self.star.setVisible(best)
+        self.star.show_kind(*self._star_of(model))
         self.about.setText(self._about(model))
         self.here.show_facts(self._facts_here(model))
         self.stated_title.setText("In general" if model.is_parakeet else "What OpenAI says")
@@ -503,9 +588,9 @@ class ModelsWindow(QDialog):
         self.use.setVisible(not busy)
         self.use.setText("Use this model" if there else f"Download {size}")
         unknown = self._unknown()
-        self.try_speed.setVisible(bool(unknown or listener.can_test(model)) and not busy)
-        self.try_speed.setText(f"Test speed of {len(unknown)} models" if len(unknown) > 1 else "Test speed" if unknown else
-                               "Test speed again")
+        self.try_speed.setVisible(bool(unknown) and not busy)
+        self.try_speed.setText(f"Test speed of {len(unknown)} models" if len(unknown) > 1 else "Test speed")
+        self.learned.setEnabled(not busy)
         self.use.setEnabled(bool(there) or not must_install)
         self.use.setToolTip(wrap("" if there else "Install whisper.cpp first." if must_install else
                                  f"With the program for: {self._chosen_program().choice.text()}"
@@ -517,6 +602,19 @@ class ModelsWindow(QDialog):
         self.note.setVisible(bool(self.problem))
         for part in (*self.rows, *self.programs):
             part.setEnabled(not busy)
+
+    def _run_on(self, program):
+        """The program with the graphics card that is chosen for it."""
+        program.choice.setChecked(True)
+        runs_on = self.listener.runs_on
+        runs_on.setCurrentIndex(next(place for place in range(runs_on.count()) if runs_on.itemData(place) == program.card))
+
+    def _show_learned(self):
+        from converter.window.learned import LearnedTimes      # which needs the window for listening
+        window = LearnedTimes(self.shelf.models(), self)
+        window.exec()
+        if window.forgotten:
+            self._changed()
 
     def _tell(self, text):
         """What it is doing now."""
@@ -592,7 +690,12 @@ class ModelsWindow(QDialog):
         if self.listener.card and model.key == speech.BETTER:
             return ("Recommended, because your graphics card is quick enough for it. Only Large makes fewer mistakes, and "
                     "that takes much longer.")
-        return "Recommended, because it hears most chapters and does not take too long on this computer."
+        if model.is_parakeet:
+            return ("Recommended, because on this computer it is several times as quick as Small, and it makes fewer mistakes. "
+                    "Now and then it writes a title wrong. Where it hears nothing, a model of Whisper listens again, if you have "
+                    "one.")
+        return ("Recommended, because it hears most chapters and does not take too long on this computer. Parakeet is quicker, "
+                "but it does not know the language.")
 
     # ---- what the buttons do
 
@@ -706,7 +809,7 @@ class ModelsWindow(QDialog):
         return [model for model in self.shelf.models() if not self.listener._measured(model) and self.listener.can_test(model)]
 
     def _test_unknown(self):
-        self._test(self._unknown() or [self.model])
+        self._test(self._unknown())
 
     def _test_selected(self):
         self._test([self.model])

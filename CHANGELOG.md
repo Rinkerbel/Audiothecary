@@ -1,43 +1,338 @@
 # Changes
 
-## 1.7.1
+## 1.10
+
+### ✨ New features
+
+- **Words…** in **Find chapters by listening** is shorter and easier to change. Ten of its lines did the same, so they are one
+  now, **Other titles**, and those for the credits and **Read by** are gone, because the app knows such sentences itself. Every
+  word is a tag, and different ways to say the same are in one tag. Type a word and press Enter to add it. Words that you added
+  before are still there.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
+- The words that come with the app always stay in the list now, so you also get the new ones of later versions. If you had removed
+  one of them, it is back.
+  ([`8bfd56e`](https://github.com/Rinkerbel/Audiothecary/commit/8bfd56e))
+- **Export…** in **Words…** saves what you added to a language as a file, and **Import…** adds the words of somebody else to
+  yours.
+  ([`8bfd56e`](https://github.com/Rinkerbel/Audiothecary/commit/8bfd56e))
+- Titles such as Final act, Glossary and Side story are now known in all 24 languages instead of only in English. Only the English words
+  were tested with many books, so better ones for your language are welcome.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
+- The list in **Words…** has its labels and explanations in the language that you choose there. **Try it** shows the chapter that
+  a sentence makes, and which of the words it was found by.
+  ([`cb0d79e`](https://github.com/Rinkerbel/Audiothecary/commit/cb0d79e))
+- **The end** in **Words…** now has the sentences that tell the app that the story is over, such as “End of …” and “This has been
+  … production”. … stands for any words, so you can add those of other readers and languages. Small mistakes in them do not matter
+  either.
+  ([`f1e714d`](https://github.com/Rinkerbel/Audiothecary/commit/f1e714d))
+
+### 🔧 Smaller changes
+
+- A usual title or word for a chapter is also found if one letter of it was not heard right, such as Interlud or Chaptar 3.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
+- The numbers in **Words…** are complete now up to 99 for every language that comes with the app, and were compared with those of
+  Unicode. That adds many in Arabic, Czech, Greek and Hindi, and septante, huitante and nonante in French. They can only be
+  changed for a language that you added yourself.
+  ([`3848b5e`](https://github.com/Rinkerbel/Audiothecary/commit/3848b5e))
+- Every title can have a number, such as Intermission 2. That only worked for a few of them.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
+- In the chapter editor, a chapter that was not found has a dashed label with only its title, without "gone:" in front of it.
+  ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
+- The marked word in the transcript follows the voice more closely, with every speech model and most of all with Tiny,
+  Large and Parakeet. Each model tells the time of a word wrong in its own way, so the app now knows by how much, and it
+  looks at the sound around every word to see where it really begins. A word after a pause is marked when it is said: not
+  during the pause, and not late if it begins softly, as with an s or an f. That also works where music plays under the
+  voice, because the pauses are then found by the part of the app that tells speech from music. While a book plays, the
+  mark moves on at the moment a word begins, not up to a twenty-fifth of a second later. Transcripts that you already
+  have keep their times, until you transcribe a part again.
+
+### 🐛 Fixes
+
+- If you find chapters with a list of titles and the reader pauses between "Chapter One" and its title, the chapter starts at
+  "Chapter One" now. It started a few seconds late, at the title.
+- While the app listens, the list shows the right time for a chapter that has no pause before it. It could be up to half a minute
+  early there. The chapters that you got in the end were right.
+- The end of the story is also found if the reader says the credits over music, without a pause before them.
+  ([`f1e714d`](https://github.com/Rinkerbel/Audiothecary/commit/f1e714d))
+- While the app listens to a long stretch of a book, the bar shows it as one even gray part, no longer with darker and lighter
+  stripes in it.
+  ([`99afd16`](https://github.com/Rinkerbel/Audiothecary/commit/99afd16))
+- With Ctrl and the mouse wheel, the sound in the chapter editor can show ten minutes again, instead of about two.
+  ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
+- If finding chapters goes on with a long search for missing ones, the time left shows it right away. It stayed at a few seconds
+  for a while.
+  ([`90a75e6`](https://github.com/Rinkerbel/Audiothecary/commit/90a75e6))
+- Finding chapters by listening keeps a chapter that only has a name, such as Sunset Road, if your book has it at that place and the
+  reader says it there. It was removed as not found. If your book does not have it yet, it is found after the last chapter with a
+  number, with a warning to look at it.
+  ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
+- In a book that begins at a later number, such as chapter 4 in a second volume, the ones before it are not missing anymore if there
+  is clearly no room for them. That takes at least five chapters to say, so with fewer it still looks for them.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
+- It no longer searches all of a long last part for more chapters if an ending such as an epilogue follows it and the pauses also
+  say that there are none.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
+- While it listens, a chapter without a number, such as an intermission, is no longer in the list twice with a few seconds in between.
+  ([`14438e4`](https://github.com/Rinkerbel/Audiothecary/commit/14438e4))
+- If everything in a book was heard before, finding its chapters goes straight to the result again. A stretch in which nobody
+  says much, such as music, was listened to again every time, so the window with the transcript opened for a moment, and after
+  **Stop** it offered to go on with a search that was done.
+  ([`9843bb2`](https://github.com/Rinkerbel/Audiothecary/commit/9843bb2))
+- The window for finding chapters no longer grows for a moment, with an empty strip at the bottom, before it shows the result.
+  ([`9843bb2`](https://github.com/Rinkerbel/Audiothecary/commit/9843bb2))
+- While the app gets the next pieces of the book ready to listen to, the bar moves along. It stayed at 100% until then. When it
+  listens again where words were left out, the window now says so.
+  ([`f2d4815`](https://github.com/Rinkerbel/Audiothecary/commit/f2d4815))
+
+## 1.9.1
 
 ### ⭐ Highlights
 
-- **Fill in from files** has a new window. The folders and the file name are at the top, with below each part what it was read
+#### The app asks chatbots for you
+
+**Press Ask, and the titles come into the list. There is nothing to copy and paste.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/ask.webp" width="800" alt="The app asks chatbots for you">
+
+**Look online for chapter titles** can read the answers of chatbots by itself, so there is nothing to copy and paste. The pages of
+  the chatbots stay hidden, and only show if a site asks for something that only you can do, such as a check that you are a person.
+  This uses the web view of Windows, or else an installed browser such as Chrome, Edge, Firefox or
+  LibreWolf. Every question begins in an empty profile, which is deleted after it. Some sites do not allow this and can block you.
+  The window says for which, and asks once before it starts. **Open in browser** opens the chatbot in your own browser as before.
+  While it searches, books, pages and letters fly around the mortar of the logo, and a check mark shows when it found something.
+  ([`207bac0`](https://github.com/Rinkerbel/Audiothecary/commit/207bac0))
+
+#### Find chapter titles online: a new window
+
+**See which title each chapter gets, next to the one that it has now.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/titles-online.webp" width="800" alt="Find chapter titles online: a new window">
+
+**Look online for chapter titles** has a calmer layout. Each list shows where it is from and how many chapters it has, in green
+  if that fits your book, and the new titles are beside the ones that your chapters have now. Asking a chatbot is in one box
+  below that, either without a key or with your own.
+  ([`936024f`](https://github.com/Rinkerbel/Audiothecary/commit/936024f))
+
+#### Titles that have no time yet
+
+**Chapters that are still missing stay in the list until you find where they start.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/bceba9591e1baa62c2f136b39722a462862ac386/docs/1.9/no-time-yet.webp" width="640" alt="Titles that have no time yet">
+
+The chapter editor can list titles that have no time yet, as gray rows in their place: those of a list with more titles than your
+  book has chapters, and those that listening did not find. Play the book and press **Starts here**, type the time, or let
+  **Find all by listening…** look for them. They are kept with your edits, but never written into a file.
+  ([`6497079`](https://github.com/Rinkerbel/Audiothecary/commit/6497079))
+
+#### And also
+
+- **Number format** in the chapter editor writes the numbers in all chapter titles as 1, 01, One or I in one go, or only in the
+  selected ones. The rest of each title stays as it is, and words are in the language of the title, such as Kapitel Drei.
+  ([`7f8288a`](https://github.com/Rinkerbel/Audiothecary/commit/7f8288a))
+
+### ✨ New features
+
+- If **Look online for chapter titles** has more titles than your book has chapters, **Find times by listening…** looks for them in
+  the book, so that each one that the reader says gets a chapter. It works for lists from sites, from a model and for pasted ones.
+  ([`1368063`](https://github.com/Rinkerbel/Audiothecary/commit/1368063))
+- The first chapter can start later than the book: type a time, drag its flag or use the buttons for the player. What comes before
+  it becomes a chapter called **Opening**, which goes away again if you move the first chapter back.
+  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
+
+### 🔧 Smaller changes
+
+There are more chatbots to ask for titles, and the question to them is better. The chapter editor shows in one column what a
+  list from elsewhere changed, and a release only has the two apps to download.
+
+<details>
+<summary>All other smaller changes</summary>
+
+- Releases only have two files to download, also 1.8 by now: the app for Windows and the app for Linux. The text of the
+  release ends with links to the source of the parts in it.
+  ([`c7d3654`](https://github.com/Rinkerbel/Audiothecary/commit/c7d3654))
+- The question for a chatbot about the titles of the chapters says where to look and when a list is good enough, so the answer
+  should be “Not found” less often. In the browser, the chatbot then also says why.
+  ([`4ad4177`](https://github.com/Rinkerbel/Audiothecary/commit/4ad4177))
+- There are more chatbots to ask in the browser for the titles of the chapters: Lumo, Duck.ai, Brave and Bing are new, next to
+  Gemini, ChatGPT and Google. All of them work without signing in, and all but Gemini open with the question filled in. Claude and
+  Perplexity are gone, because they only answer if you are signed in.
+  ([`9a0fca3`](https://github.com/Rinkerbel/Audiothecary/commit/9a0fca3))
+- The list of what was found says which chatbot an answer is from. If a chatbot did not find the chapters, that is in the list
+  too, with the reason. The question now also asks for the numbers of the chapters, and they are always written like “Chapter 3: The Storm”.
+  ([`5645d8f`](https://github.com/Rinkerbel/Audiothecary/commit/5645d8f))
+- **Look online for chapter titles** can also ask DeepSeek and Grok with your own key. For DeepSeek, it is the same key as for finding
+  chapters by listening.
+  ([`523aefd`](https://github.com/Rinkerbel/Audiothecary/commit/523aefd))
+- The window for sites that check for a person also works with Firefox and LibreWolf. On Windows, it uses an installed browser if
+  there is no web view.
+  ([`207bac0`](https://github.com/Rinkerbel/Audiothecary/commit/207bac0))
+- The column that shows what is different from before is now also there for titles and chapters from a site, a file or a chatbot, and
+  after **Snap all to pauses**. You chose those from a list yourself, so only chapters that do not start at a pause get a warning sign.
+  ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
+- **Look online for chapter titles** is about titles, so the chapters that your book has keep their times. If it has no chapters yet,
+  or only one, it can get those times too. Lists that bring them say so, and the table shows when each chapter starts.
+  ([`4148a93`](https://github.com/Rinkerbel/Audiothecary/commit/4148a93))
+- The button **Look online…** beside the chapters is now called **Find titles online…**, because the tag editor also has
+  **Look up online…** for the whole book.
+  ([`a33ce1e`](https://github.com/Rinkerbel/Audiothecary/commit/a33ce1e))
+- While it listens for titles that are already known, the window shows all of them from the start, and each one gets its time once it is
+  heard. If it checks the chapters that your book has, they are in the list and on the bar with their own times, with a green sign for each
+  one that is right and a warning sign where the title was not heard.
+  ([`e185dc9`](https://github.com/Rinkerbel/Audiothecary/commit/e185dc9))
+- The menus for the speech model in **Transcribe again** and for the site that a tag comes from mark your choice with a dot, like the
+  other menus in which only one thing can be chosen.
+  ([`1767a73`](https://github.com/Rinkerbel/Audiothecary/commit/1767a73))
+
+</details>
+
+### 🐛 Fixes
+
+Titles that were found online go to the chapters that they belong to, a list of titles is always used or the window says why not,
+  and books whose first chapter starts later than 0:00 can be converted.
+
+<details>
+<summary>All fixes</summary>
+
+- If you add files from a phone and choose no folder to copy them to, the app keeps saying that nothing was copied. Before, that
+  text was gone at once.
+  ([`933308d`](https://github.com/Rinkerbel/Audiothecary/commit/933308d))
+- Titles that only write the number in another way, such as **Chapter 1** for **Chapter One**, no longer count as a change. Your book
+  keeps its own way, in **Look online for chapter titles**, after listening and with chapters from a site or a file.
+  ([`22ddbbf`](https://github.com/Rinkerbel/Audiothecary/commit/22ddbbf))
+- After listening, the column that shows what is different could be empty, if chapters only moved by less than you can hear.
+  ([`d15a01a`](https://github.com/Rinkerbel/Audiothecary/commit/d15a01a))
+- A book whose first chapter does not start at 0:00 could not be converted to M4B. It gets a chapter **Opening** at 0:00 now.
+  ([`ab08684`](https://github.com/Rinkerbel/Audiothecary/commit/ab08684))
+- **Look online for chapter titles** puts each title on the chapter that it belongs to. A list without the opening credits no longer
+  moves all titles up. It compares the titles and the chapter numbers, so it also works if the list has no numbers or other ones.
+  Chapters that are not in the list keep their title, and the window says how many. If a list has no numbers, your chapters keep
+  theirs. If your chapters have no titles to compare, the list is filled in from the first chapter on. After **OK**, the titles go
+  straight into the chapter editor.
+  ([`a0a0c0e`](https://github.com/Rinkerbel/Audiothecary/commit/a0a0c0e))
+- **OK** in **Look online for chapter titles** did not always use the list. If your book has no chapters or only one, a list with
+  times that fit now brings all its chapters. If only titles can be used, or nothing at all, the window says so before you press
+  **OK**, and the chapter editor says afterwards how many titles were filled in.
+  ([`4114984`](https://github.com/Rinkerbel/Audiothecary/commit/4114984))
+
+</details>
+
+## 1.8
+
+> **Good to know before you update**
+>
+> - **Convert** always converts now. To only write tags, use **Update files**.
+> - New books go into the folder `Audiothecary` in your documents, unless you chose a folder yourself.
+> - The lookup sources for Yen Press and Seven Seas have moved. If you use them, get them once from [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources).
+
+### ⭐ Highlights
+
+#### Fill in from files: a new window
+
+**See at once what the app reads in your folders and file names, and what changes in each book.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/fill-in.webp" width="800" alt="Fill in from files: a new window">
+
+**Fill in from files** has a new window. The folders and the file name are at the top, with below each part what it was read
   as, and you can select any part of them. Each book has a line with its values: what is new is bold, with the old value small
   below it. You can edit every cell as in the list of books, and leave out a book or a field with one click. The cover,
   the description and what else is in files next to a book are below the list, and can be changed there too.
   ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
-- Adding many books is several times as fast, and the window no longer stands still while it happens.
-  ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
-- Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
+
+#### Larger covers
+
+**Covers of paper books use all the room that there is.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/covers.webp" width="480" alt="Larger covers">
+
+Covers that are higher than wide, such as those of paper books, are larger in the library. Beside the list, a blurred
   copy of the cover fills the empty space around it.
   ([`c556176`](https://github.com/Rinkerbel/Audiothecary/commit/c556176))
-- **Convert** always converts now, and **Update files** only writes tags. The buttons count the books that they really do
-  something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
-  overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
-  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
-- **The online lookup works right away.** The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
+
+#### The online lookup works right away
+
+**Five lookup sources come with the app, so there is nothing to install first.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/sources.webp" width="640" alt="The online lookup works right away">
+
+The app comes with five lookup sources: Audnexus, AudioSilo, Open Library, RanobeDB
   and Hardcover, which needs your own free key. Those for Yen Press and Seven Seas are now in
   [audiothecary-extra-sources](https://github.com/Rinkerbel/audiothecary-extra-sources). If you have them already, they keep
   working. Get their new versions there once, so that the app finds later updates at the new place.
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
 
+#### And also
+
+- Adding many books is several times as fast, and the window no longer stands still while it happens.
+  ([`40eb91a`](https://github.com/Rinkerbel/Audiothecary/commit/40eb91a))
+- **Convert** always converts now, and **Update files** only writes tags. The buttons count the books that they really do
+  something for, and are grey with the reason if there are none. A converted book is only converted again with **Allow
+  overwriting**. Before it starts, the app says which books are left out and which ones have open remarks.
+  ([`bbdc639`](https://github.com/Rinkerbel/Audiothecary/commit/bbdc639))
+
 ### ✨ New features
 
-- When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
+#### Follow the whole book while it listens
+
+**One bar shows the whole book, with every chapter as soon as it is found.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/074f74a3b7c2f32d920055447368dc62fc2d90e3/docs/1.8/listening.webp" width="800" alt="Follow the whole book while it listens">
+
+While it finds chapters by listening, a bar shows the whole book: where the model listens now and will listen next, what
+  it has heard, and every chapter as soon as it is found. The chapters also have their own list, with the ones that are not
+  heard yet in between. New numbers are the words, how busy the graphics card or the processor is, and what a site costs so
+  far. Point at a chapter on the bar for its title. While it looks for the pauses, it only shows the time that is left and
+  how busy the processor is.
+  ([`6911240`](https://github.com/Rinkerbel/Audiothecary/commit/6911240))
+
+#### Go through what is different
+
+**Listen to each chapter that changed, and keep the new one or put the old one back.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/differences.webp" width="800" alt="Go through what is different">
+
+When listening finds other chapters than the book has, you go through the differences in the chapter editor, with the
   player and the close-up, also for one of several books. A bar shows what moved, has another name, is new or was not
   found, and each of those can stay or go back. This replaces the window that only played the old and the new start.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
+
+#### What was heard in several books
+
+**The chapters that need a look are on top, with the reason.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/several-books.webp" width="800" alt="What was heard in several books">
+
+What was heard in several books now has a window of its own. Each book can be opened to see its chapters: those that need a
+  look are on top with the reason, and the others are below a line that you can open. Double-click one to hear it in the
+  chapter editor. Afterwards its remark is gone, and the next one is selected.
+  ([`48517da`](https://github.com/Rinkerbel/Audiothecary/commit/48517da))
+
+#### Verified chapters
+
+**A green box means that a chapter is right, and finding chapters leaves it alone.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/verified.webp" width="800" alt="Verified chapters">
+
+Locked chapters are now called verified, which says that their start and title are right. They have a green box,
+  and the box at the top of the column is for all of them at once. Finding chapters by listening leaves them alone too, also for
+  several books, as **Snap all to pauses** does, and it is kept with the book. **It is right** verifies a chapter, and so does
+  listening if it hears the title where the chapter already is. The first chapter is then verified too.
+  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
+
+#### A welcome page
+
+**The app can set up finding chapters by listening for you, with the model that fits your computer.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/welcome.webp" width="420" alt="A welcome page">
+
+The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
+  recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
+  ([`521b772`](https://github.com/Rinkerbel/Audiothecary/commit/521b772))
+
+#### And also
+
 - After listening to several books, the box above the ticks ticks or unticks all of them at once. The windows that snap
   chapters or shrink covers of many books have it too.
   ([`c1cf69d`](https://github.com/Rinkerbel/Audiothecary/commit/c1cf69d))
-- A locked chapter now means that its start and its title are right. Finding chapters by listening leaves it alone too, also
-  for several books, as **Snap all to pauses** does. Locks are kept with the book, the first chapter can have one, and
-  **Lock all** is above the other buttons. **It is right** locks a chapter, and so does listening if it hears the title where
-  the chapter already is.
-  ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - Every way of finding or checking chapters shows its changes in the same way: each one has a warning sign, and the bar
   below the close-up asks whether it is right. A title that was not heard can be changed or its chapter deleted there.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
@@ -62,18 +357,71 @@
   of all books that it has seen. A part of a name that is one of them is no longer left out, also if it is written as
   "Holt, Maren", or with one wrong letter in a long name.
   ([`30897da`](https://github.com/Rinkerbel/Audiothecary/commit/30897da))
-- The first start has a welcome page, with links to the readme and the wiki. It can set up finding chapters by listening: it
-  recommends a model for your computer, says how large the download is, and then tests how quick it is. You can also do that later.
+- **A search for chapters that you stopped** says so. The list of books and the window for several books show how many
+  chapters it found, such as "12 so far", and the button in the chapter editor is **Go on listening…** until it is finished.
+  You can go on with another model too, which then only listens to the rest, or to everything if you untick that.
+  **Check books…** has a remark about it, from which you can go on.
+  ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
+- **Learned times…** in the window **Speech models** shows what the app measured on your computer to tell how long listening
+  takes, and what it learned from the books that you listened to. You can forget one of them or all, such as after you
+  changed something in your computer.
+  ([`793ccb2`](https://github.com/Rinkerbel/Audiothecary/commit/793ccb2))
+- **BYOE, free**, your own ears, also works for several books. They come one after the other in one window, and while you listen,
+  the app already finds the pauses of the next ones.
+  ([`60881c9`](https://github.com/Rinkerbel/Audiothecary/commit/60881c9))
+- The window that listens to several books shows with an icon which book it works on and which are done, also after you stop it.
+  Books of which everything was heard before have their number of chapters before you press **Start**, and take no time.
+  ([`60881c9`](https://github.com/Rinkerbel/Audiothecary/commit/60881c9))
 
 ### 🔧 Smaller changes
 
-- The marked word in the transcript follows the voice more closely, with every speech model and most of all with Tiny,
-  Large and Parakeet. Each model tells the time of a word wrong in its own way, so the app now knows by how much, and it
-  looks at the sound around every word to see where it really begins. A word after a pause is marked when it is said: not
-  during the pause, and not late if it begins softly, as with an s or an f. That also works where music plays under the
-  voice, because the pauses are then found by the part of the app that tells speech from music. While a book plays, the
-  mark moves on at the moment a word begins, not up to a twenty-fifth of a second later. Transcripts that you already
-  have keep their times, until you transcribe a part again.
+#### A quicker model without a graphics card
+
+**Without a graphics card, Parakeet is now recommended: several times as quick as Small, with fewer mistakes.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/models.webp" width="640" alt="A quicker model without a graphics card">
+
+Without a graphics card, or with only the one in the processor, **Parakeet** is now the recommended speech model instead of
+  Small: it is several times as quick and makes fewer mistakes. For languages that it does not know, that is still Small. With a
+  separate graphics card that has more than about 2.3 GB of memory, Large turbo is recommended, and Parakeet has half a star.
+  ([`793ccb2`](https://github.com/Rinkerbel/Audiothecary/commit/793ccb2))
+
+#### Check books says what to do
+
+**Remarks are sorted by what to do about them, with what the app can fix for you first.**
+
+<img src="https://raw.githubusercontent.com/Rinkerbel/Audiothecary/39d6f1d88060c5d2646fccc9d60559adb2dabcb8/docs/1.8/check-books.webp" width="800" alt="Check books says what to do">
+
+**Check books** has headers that say what to do: what can be fixed for you comes first, then what needs your check, what is
+  not finished, missing data and missing books. In the other order there is a header for every book. The headers can be closed
+  like in the library, and a selected one stands for everything below it.
+  ([`36fce3f`](https://github.com/Rinkerbel/Audiothecary/commit/36fce3f))
+
+#### And also
+
+The windows for listening and for the speech models are calmer and explain their choices better, with closer guesses of how
+  long it takes. New books go into a folder `Audiothecary` in your documents. Editing in the table works more like in
+  Windows, and the online lookup has simpler buttons.
+
+<details>
+<summary>All other smaller changes</summary>
+
+- The window that listens to several books is smaller before it starts, and has a size of its own while it listens. What it
+  does now is in the line of the book. The button after a stop is **Listen to the rest**, and the remarks there
+  change along with what you solved in the results.
+  ([`60881c9`](https://github.com/Rinkerbel/Audiothecary/commit/60881c9))
+- **Speech models** has one line for each kind of program. If several graphics cards can do the work, you choose one below it.
+  ([`793ccb2`](https://github.com/Rinkerbel/Audiothecary/commit/793ccb2))
+- **Test speed** is only there for models that were not measured yet, and the card with the time keeps its size,
+  as does the window if you choose something else under **Runs on**.
+  ([`a11a940`](https://github.com/Rinkerbel/Audiothecary/commit/a11a940))
+- New books go into the folder `Audiothecary` in your documents, by author and series, and no longer into a folder
+  `Converted` beside the first book that you added. What a book does not have is left out, so one without a series goes into
+  the folder of its author. A folder that you chose yourself stays, and so do books that are in a folder `Converted` already.
+  ([`e833edc`](https://github.com/Rinkerbel/Audiothecary/commit/e833edc))
+- The line at the bottom of the chapters only says what happened and never takes more than one line. **Snap all to pauses**
+  says there in plain words why chapters did not move, and the list no longer turns gray for a moment.
+  ([`deb2377`](https://github.com/Rinkerbel/Audiothecary/commit/deb2377))
 - The buttons for chapters to look at say in their tooltips what they do to this chapter, with its times and titles.
   ([`2028b9e`](https://github.com/Rinkerbel/Audiothecary/commit/2028b9e))
 - What a chapter is called is now its title everywhere in the app, and no longer its name, as in other apps for audiobooks.
@@ -102,7 +450,8 @@
   chapters, cover and other tags. If you edited it before in another place, **Use those edits** takes them over. You can undo
   both. The window **Copy metadata from…** is gone, and **Remembered books…** is below the log.
   ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
-- **Fill in from files** also reads the files that **Export metadata…** makes, next to a book or in the folder around it.
+- **Fill in from files** also reads the files that **Export metadata…** makes, next to a book or in the folder around it. If the
+  name of a book says something else than such a file or a metadata.json, you choose which of them goes first.
   ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
 - Chapters of another version of a book are only offered if it is about as long, because their times are wrong otherwise.
   ([`cf95647`](https://github.com/Rinkerbel/Audiothecary/commit/cf95647))
@@ -124,6 +473,13 @@
   **Keep the starts, and only listen for the names** is now called **Only listen for the titles**, and your own ears are
   called **BYOE, free**.
   ([`fa9a30b`](https://github.com/Rinkerbel/Audiothecary/commit/fa9a30b))
+- While it listens, there is one time left, for everything. The line about the step no longer has a second one.
+  ([`1d33af1`](https://github.com/Rinkerbel/Audiothecary/commit/1d33af1))
+- The time left no longer jumps up and down while it listens. It ignores a short peak and glides to a new time.
+  ([`bcc913f`](https://github.com/Rinkerbel/Audiothecary/commit/bcc913f))
+- While it listens, the time left counts every second, also above a minute. When it has to go up or down, it does that slowly at
+  first and at the end.
+  ([`fbd7514`](https://github.com/Rinkerbel/Audiothecary/commit/fbd7514))
 - **Speech models** shows how well a model hears 24 languages instead of 8, ranked from top to bottom. Nothing jumps any
   more when you go from one model to the next, and the card about the version is gone.
   ([`4ad9b16`](https://github.com/Rinkerbel/Audiothecary/commit/4ad9b16))
@@ -143,9 +499,6 @@
 - A right click on **+ 30s from here**, or on the other small buttons in the transcript, lets you choose the speech model. The
   model that you clicked last there is used from then on, until you search for chapters with another one.
   ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
-- While it listens, the time that is left goes down second by second in the last minute, and in steps of 10 seconds in the
-  ten minutes before that. The time for each step does so too.
-  ([`892a3c8`](https://github.com/Rinkerbel/Audiothecary/commit/892a3c8))
 - The icons on buttons and beside texts are drawn again for every size and every scale of the screen, so they are sharp
   everywhere. Before, most of them were small pictures that were made larger or smaller.
   ([`355336f`](https://github.com/Rinkerbel/Audiothecary/commit/355336f))
@@ -163,8 +516,45 @@
 - The app now tells the lookup sites that it is Audiothecary. Before, it said that it was a browser. If a site wants to see a
   person, you can still pass its check in the small window.
   ([`d0ada41`](https://github.com/Rinkerbel/Audiothecary/commit/d0ada41))
+- While it finds chapters in several books, a larger window gives its room to the transcript and the chapters, and you can
+  drag the line above them to divide it. The list no longer says which model a book was begun with,
+  and the ticks are with the results.
+  ([`73c4bac`](https://github.com/Rinkerbel/Audiothecary/commit/73c4bac))
+- In **Check books**, **Ignore** replaces **Hide**. Ignored remarks are in a closed list at the bottom, where you can take
+  them back. **Mark as fixed** is gone: double-click a remark about chapters to open the chapter editor at the first
+  chapter that needs a look, and **It is right** there solves it. That now also works for one that is very long or very short.
+  ([`a65dad8`](https://github.com/Rinkerbel/Audiothecary/commit/a65dad8))
+- An arrow in the heading of the list closes or opens all headers at once, in **Check books** and in the results of several
+  books. Alt+click or Shift+click on another arrow does the same for all headers like that one.
+  ([`ccbfee4`](https://github.com/Rinkerbel/Audiothecary/commit/ccbfee4))
+- In **Check books** and in the results of several books, the line that sums it up is below the list, as in most windows.
+  ([`2501621`](https://github.com/Rinkerbel/Audiothecary/commit/2501621))
+- In the results of several books, counts are words, so that they do not look like the numbers of chapters.
+  ([`a65dad8`](https://github.com/Rinkerbel/Audiothecary/commit/a65dad8))
+- Menus with checkboxes stay open after a click, such as **What to check** and the columns of the list.
+  ([`a65dad8`](https://github.com/Rinkerbel/Audiothecary/commit/a65dad8))
+- The window with only the chapters of a book also has the buttons for undo and redo.
+  ([`a65dad8`](https://github.com/Rinkerbel/Audiothecary/commit/a65dad8))
+- If everything in a book was heard before, finding its chapters again goes straight to the result, also for several books.
+  ([`73c4bac`](https://github.com/Rinkerbel/Audiothecary/commit/73c4bac))
+- Finding chapters by listening no longer listens between verified chapters that follow each other, such as 4 and 5, so it is
+  done sooner. It still looks where a number is missing, before the first verified chapter and after the last one.
+  ([`6805407`](https://github.com/Rinkerbel/Audiothecary/commit/6805407))
+- **For running the app from the code:** `Start Audiothecary` replaces the files `Start on Windows` and `Start on Linux`. It opens
+  a menu that starts the newest version, a branch, a tag, a pull request or your own code, with your real data, data for
+  development or temporary data. It works with keys and with the mouse, shows what is running, the commits, what merges
+  without conflicts and what is new, and can add a shortcut. Your list and settings stay where they are.
+  ([`a572b84`](https://github.com/Rinkerbel/Audiothecary/commit/a572b84))
+
+</details>
 
 ### 🐛 Fixes
+
+Better titles and fewer false warnings when chapters are found by listening, **Update files** works with more books from other
+  programs, and on Linux the theme button, the icon in the taskbar and the window for finding chapters are right again.
+
+<details>
+<summary>All fixes</summary>
 
 - Finding chapters by listening leaves out what some readers say about the book at every chapter, such as "Chapter 3 of Alice
   in Wonderland by Lewis Carroll. This LibriVox recording is in the public domain." It ended up in the titles, and the first
@@ -223,6 +613,23 @@
   ([`6cbd012`](https://github.com/Rinkerbel/Audiothecary/commit/6cbd012))
 - **Speech models** opens in its final size. It was a few pixels too low before, so its parts moved a moment later.
   ([`63d4807`](https://github.com/Rinkerbel/Audiothecary/commit/63d4807))
+- The downloaded speech program is whisper.cpp 1.9.6. Without a graphics card, or with Vulkan, the older one could stop at a
+  very short piece while it worked out when each word is said, so those words got less exact times. If you already
+  have the older program, it stays, and works as before.
+  ([`0d44610`](https://github.com/Rinkerbel/Audiothecary/commit/0d44610))
+- When you go on with a search for chapters that was stopped, the number of chapters goes on from what was found before.
+  ([`606dd1c`](https://github.com/Rinkerbel/Audiothecary/commit/606dd1c))
+- The speed of the model while it finds chapters no longer counts the time for finding the pauses, which made it look slower
+  than it was.
+  ([`cfb9b75`](https://github.com/Rinkerbel/Audiothecary/commit/cfb9b75))
+- The window for finding chapters no longer changes its size and stays half drawn for a moment if there is nothing left to
+  listen to.
+  ([`73c4bac`](https://github.com/Rinkerbel/Audiothecary/commit/73c4bac))
+- **Clear the transcript of this book** now also clears what finding chapters by listening kept, so the next search really
+  listens again. Before, the old transcript came back. Undo brings back both.
+  ([`2701c79`](https://github.com/Rinkerbel/Audiothecary/commit/2701c79))
+
+</details>
 
 ## 1.7
 

@@ -8,28 +8,43 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from functools import lru_cache
 
 from converter.audio.word_lists import LISTS
 
-KINDS = {"chapter": "Chapter", "part": "Part", "prologue": "Prologue", "epilogue": "Epilogue", "interlude": "Interlude",
-         "foreword": "Foreword", "introduction": "Introduction", "afterword": "Afterword", "thanks": "Thanks",
-         "note": "Author’s note", "appendix": "Appendix", "opening": "Opening credits", "closing": "End credits",
-         "read_by": "Read by", "the_end": "The end", "other": "Other titles"}
-# These are no names of chapters.
-CREDITS, ENDINGS = ("read_by",), ("closing", "the_end")
+KINDS = {"chapter": "Chapter", "part": "Part", "other": "Other titles", "opening": "Opening credits", "closing": "End credits",
+         "ending": "The end", "read_by": "Read by"}
+# The window does not show the words for the credits and for who reads the book. Readers rarely say the first ones, and the app
+# only needs the others to tell such a sentence from a title.
+# Changes of the user can still have these, from when each of them had a line of its own, and the last one had no sentences.
+_OLDER = {**dict.fromkeys(("prologue", "epilogue", "interlude", "foreword", "introduction", "afterword", "thanks", "note", "appendix"),
+                          "other"), "the_end": "ending"}
 COUNTED = [*range(1, 21), *range(30, 100, 10)]      # the numbers that a list has
 ORDERS = ("both", "word first", "number first", "around")
 SURE = 5            # letters. A shorter word of another language, such as Tak or Son, is often an ordinary one in this book
 MOST_TOKENS = 8     # of a number, such as "nine hundred and ninety-nine"
+ALIKE = 0.86        # how much two words must be alike to be one that was misheard. Daniel and Danielle are less
+SHORTEST = 5        # letters. In a shorter word, one other letter often makes another word
 
 # How 21 is made: the ones first or last, what stands between them, and which of the two is said as "first" in "twenty-first".
 _MADE = {"en": ("last", "-", "ones"), "de": ("first", "und", "tens"), "nl": ("first", "en", "tens"), "da": ("first", "og", "tens"),
          "fr": ("last", "-", "ones"), "es": ("last", " y ", "both"), "it": ("last", "", "tens"), "pt": ("last", " e ", "both"),
          "pl": ("last", " ", "both"), "sv": ("last", "", "ones"), "no": ("last", "", "ones"), "fi": ("last", "", "both"),
          "ru": ("last", " ", "ones"), "uk": ("last", " ", "ones"), "cs": ("last", " ", "both"), "tr": ("last", " ", "ones"),
-         "hu": ("last", "", "ones"), "ro": ("last", " și ", "ones"), "el": ("last", " ", "both")}
+         "hu": ("last", "", "ones"), "ro": ("last", " și ", "ones"), "el": ("last", " ", "both"),
+         "ar": ("first", " و", "both"), "hi": ("last", " ", "ones")}
+# In Hindi, all of 21 to 99 have a word of their own. These are from the number lists of Unicode (CLDR).
+_HINDI = """
+    इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस
+    इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस
+    इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास
+    इक्यावन बावन तिरेपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ
+    इकसठ बासठ तिरेसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर
+    इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी
+    इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी
+    इक्यानबे बानबे तिरानबे चौरानबे पंचानबे छियानबे सत्तानबे अट्ठानबे निन्यानबे""".split()
 # How 100 is said, and what stands before the rest of 101 to 199.
 _HUNDRED = {"de": (("hundert", "einhundert"), ("hundert", "einhundert", "hundertund")),
             "nl": (("honderd",), ("honderd", "honderd ", "honderden", "honderd en ")),
@@ -47,6 +62,8 @@ _SIGN = f"[{''.join(_SIGNS)}]"
 # "3. Kapitel": in these languages a number with a full stop is "third".
 _DOTTED = {"de", "sv", "no", "da", "fi", "cs", "pl", "hu", "tr"}
 _ENDS = "st|nd|rd|th|ste|de|er|re|e|ème|eme|º|ª|°|η|ο|-?[а-яії]{1,3}|'?[a-zıü]{2,4}"
+GAP = "…"           # in what is said at the end of a book, for the words that are different in every book
+MOST_IN_GAP = 80    # letters
 END = ".:!,。，：！،।"       # what can stand after a heading
 
 # What speech recognition writes for a number that sounds the same. Only for a number that is missing.
@@ -57,19 +74,67 @@ SOUNDS_LIKE = {"won": 1, "wan": 1, "to": 2, "too": 2, "tu": 2, "tree": 3, "free"
 def folded(text):
     """Without capitals and accents, because speech recognition does not always write them."""
     found = "".join(letter for letter in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(letter))
-    return found.replace("’", "'")
+    return found.replace("’", "'").replace("ʼ", "'")
+
+
+def nearly(one, two):
+    """Whether two folded words are the same one with a small mistake in it, such as Interlude and Interlud."""
+    return (min(len(one), len(two)) >= SHORTEST and one[0] == two[0]
+            and SequenceMatcher(None, one, two, autojunk=False).ratio() >= ALIKE)
+
+
+def misspelt(one, two):
+    """The same for words that nearly() does not need to tell apart from others, because one of them is in a list. In a word of
+    seven letters, it already sees two of them as too many."""
+    return nearly(one, two) or (len(one) == len(two) >= 7 and one[0] == two[0]
+                                and sum(mine != other for mine, other in zip(one, two)) == 1)
+
+
+def slip(heard, right):
+    """The same for two folded words in a longer sentence, where shorter words are safe too. It does not tell concluded from
+    concludes, but who needs this only listens after the last chapter."""
+    return (min(len(heard), len(right)) >= 4 and heard[0] == right[0]
+            and (misspelt(heard, right) or SequenceMatcher(None, heard, right, autojunk=False).ratio() >= ALIKE))
 
 
 _TOKEN = re.compile(rf"[^\s\-‐–—{re.escape(END)}?;…\"“”„()\[\]‖\u200b]+")
 
 
 def _key(text):
-    return " ".join(_TOKEN.findall(folded(text)))
+    """A number as it is looked up. In Norwegian, only the å tells åttende, the eighth, from attende, the eighteenth."""
+    return " ".join(_TOKEN.findall(folded(unicodedata.normalize("NFC", text.casefold()).replace("å", "aa"))))
+
+
+def groups(text):
+    """The words of a line in a list, each with the other ways to say it: "Prologue/Prolog, Glossary" is [["Prologue", "Prolog"],
+    ["Glossary"]]. "Canto N" says no more than "Canto"."""
+    found = []
+    for part in re.split(r"[,،，、]", re.sub(r"\.{3,}", GAP, text)):
+        ways = (re.sub(r"\s+N$", "", " ".join(way.split())) for way in part.split("/"))
+        if some := [way for way in ways if way.strip(f"{GAP} ")]:
+            found.append(some)
+    return found
 
 
 def split(text):
-    """The words of a line in a list. "Canto N" says no more than "Canto"."""
-    return [word for word in (re.sub(r"\s+N$", "", " ".join(part.split())) for part in re.split(r"[,،，、]", text)) if word]
+    """All words of a line in a list."""
+    return [word for ways in groups(text) for word in ways]
+
+
+def joined(found):
+    """The line of what groups() gives."""
+    return ", ".join("/".join(ways) for ways in found)
+
+
+def added(line, usual):
+    """What a line has besides the usual one, and nothing twice."""
+    there, found = {folded(word) for word in split(usual)}, []
+    for ways in groups(line):
+        new = {folded(word): word for word in ways if folded(word) not in there}
+        there |= new.keys()
+        if new:
+            found.append([*new.values()])
+    return joined(found)
 
 
 @dataclass(frozen=True)
@@ -111,8 +176,9 @@ def _english():
     return found
 
 
-def _made(code, ones, firsts):
-    """({folded number: its value}, the same as "first") of all numbers of a language, out of those in its list."""
+def _names(code, ones, firsts):
+    """({number: how it is written}, the same as "first") of all numbers of a language, out of those in its list. The usual way
+    is first."""
     cards = {number: list(names) for number, names in ones.items()}
     order, usual, first = _MADE.get(code, ("last", " ", "ones"))
 
@@ -122,20 +188,22 @@ def _made(code, ones, firsts):
         if order == "first":
             if code == "de":
                 unit = "ein" if unit == "eins" else unit
+            unit = "een" if unit == "één" else unit
             middle = "ën" if code == "nl" and unit.endswith("e") else between
             return [unit + middle + ten]
         if code == "it":        # ventuno, not ventiuno
             ten = ten[:-1] if unit[0] in "uo" and ten[-1] in "aei" else ten
+            unit = "tré" if unit == "tre" else unit
         if code == "hu":
             ten = {"húsz": "huszon"}.get(ten, ten)
         return [ten + between + unit] + ([f"{ten} {unit}", ten + unit] if code not in _MADE else [])
     ordinals = {number: list(names) for number, names in firsts.items()}
     # "The first" has a word of its own, which is not always the one in "twenty-first".
     in_ordinal = {number: names[:] for number, names in ordinals.items()}
-    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea"]}.get(code, in_ordinal.get(1, []))
+    in_ordinal[1] = {"fr": ["unième"], "hu": ["egyedik"], "ro": ["unulea", "una"], "ar": ["الحادي"]}.get(code, in_ordinal.get(1, []))
     in_ordinal[2] = {"hu": ["kettedik"]}.get(code, in_ordinal.get(2, []))
     if code == "ro":
-        in_ordinal = {number: [name.removeprefix("al ") for name in names] for number, names in in_ordinal.items()}
+        in_ordinal = {number: [re.sub("^al? ", "", name) for name in names] for number, names in in_ordinal.items()}
     for ten in range(20, 100, 10):
         for one in range(1, 10):
             if code == "fr" and ten in (70, 90):
@@ -147,10 +215,19 @@ def _made(code, ones, firsts):
             if code == "it":
                 ordinals[number] = [re.sub("[aeioué]$", "", text) + end for text in cards[number] for end in ("esimo", "esima")]
             else:
-                ordinals[number] = [text for t in tens for o in units for text in both(t, o, first == "both" and code != "fi")]
+                ordinals[number] = [text for t in tens for o in units for text in both(t, o, first == "both" and code not in ("fi", "ar"))]
     if code == "es":
         for one in range(1, 10):
-            cards[20 + one] += ["veinti" + name for name in ones.get(one, ())]
+            cards[20 + one][:0] = ["veinti" + {"dos": "dós", "tres": "trés", "seis": "séis"}.get(name, name) for name in ones.get(one, ())]
+    if code == "ro":        # "al douăzeci și unulea", with the word in front only once
+        for number in (ten + one for ten in range(20, 100, 10) for one in range(1, 10)):
+            ordinals[number] = [start + name for name in ordinals.get(number, ()) for start in ("al ", "a ", "")]
+    if code == "it":        # ventitreesimo and ventiseiesimo keep the last letter
+        for number in (ten + one for ten in range(20, 100, 10) for one in (3, 6)):
+            ordinals[number] += [re.sub("é$", "e", text) + end for text in cards.get(number, ()) for end in ("esimo", "esima")]
+    if code == "hi":
+        for number, word in zip((number for number in range(21, 100) if number % 10), _HINDI, strict=True):
+            cards[number], ordinals[number] = [word], [word + "वाँ", word + "वां"]
     if code == "cs":
         ordinals |= {ten + one: ordinals.get(ten + one, []) + [f"{t} {o}" for t in ones.get(ten, ()) for o in firsts.get(one, ())]
                      for ten in range(20, 100, 10) for one in range(1, 10)}
@@ -165,6 +242,13 @@ def _made(code, ones, firsts):
             for number in range(1, 10):
                 names[80 + number] = [f"{score}-{name}" for name in unit.get(number, ())]
         cards[80] = [score, score + "s"]
+        # In Belgium and Switzerland
+        for ten, name in ((70, "septante"), (80, "huitante"), (90, "nonante")):
+            for names, unit, last, whole in ((cards, ones, "un", name), (ordinals, firsts, "unième", name[:-1] + "ième")):
+                names[ten] = [*names.get(ten, ()), whole]
+                names[ten + 1] = [*names[ten + 1], f"{name} et {last}"]
+                for number in range(2, 10):
+                    names[ten + number] = [*names[ten + number], *(f"{name}-{one}" for one in unit.get(number, ()))]
     if code in _HUNDRED:
         whole, before = _HUNDRED[code]
         cards[100] = list(whole)
@@ -172,11 +256,34 @@ def _made(code, ones, firsts):
             cards[100 + number] = [start + name for start in before for name in cards.get(number, ())]
     if code == "de":        # erstes, erster, ersten
         ordinals = {number: [name + end for name in names for end in ("", *"rsnm")] for number, names in ordinals.items()}
-    return tuple({_key(name): number for number, names in reversed(table.items()) for name in names} for table in (cards, ordinals))
+    return cards, ordinals
+
+
+def _made(code, ones, firsts):
+    """({folded number: its value}, the same as "first") of all numbers of a language."""
+    found = []
+    for table in _names(code, ones, firsts):
+        said = [(name, number) for number, names in reversed(table.items()) for name in names]
+        plain = {_key(folded(name)): number for name, number in said}       # also without any accents
+        found.append(plain | {_key(name): number for name, number in said})
+    return tuple(found)
+
+
+@lru_cache(8)
+def _written(code, version):
+    lists = lists_of(code)
+    return {number: names[0] for number, names in _names(code, _listed(lists["numbers"]), {})[0].items() if names}
+
+
+def in_words(number, code):
+    """A number as a word of this language, such as "einundzwanzig", or an empty text if that is not known. In a language that is
+    not in _MADE, those above 20 are only a guess that is good enough for reading them."""
+    return _written(code, version).get(number, "") if code in _MADE else ""
 
 
 file = None         # with the changes of the user. The app says where. Without one, nothing is kept
-changes = {}        # {code: {"words": {kind: line}, "numbers": line, ...}} with only what is different from LISTS
+changes = {}        # {code: {"words": {kind: line}, "order": ...}} with only the words that LISTS does not have, so that who added a
+                    # word also gets the new ones of a later version. A language that is not in LISTS also has its numbers
 version = 0         # goes up with every change, for what is made of these words
 
 
@@ -189,17 +296,29 @@ def lists_of(code):
     """The lines of a language, with the changes of the user. Empty for one that is unknown."""
     own, usual = changes.get(code, {}), LISTS.get(code, {})
     return {"name": "", "order": "both", "numbers": "", "ordinals": "", **usual, **own,
-            "words": {**usual.get("words", {}), **own.get("words", {})}}
+            "words": usual.get("words", {}) | {kind: ", ".join(filter(None, [usual.get("words", {}).get(kind), line]))
+                                               for kind, line in own.get("words", {}).items()}}
 
 
-def _checked(lists):
+def _keys(code):
+    """What the user can change besides the words. The numbers of a language in LISTS are complete, and right or wrong for all."""
+    return ("order",) if code in LISTS else ("name", "order", "numbers", "ordinals")
+
+
+def _checked(code, lists):
     """What can be used of the changes of one language. Raises ValueError if it is something else."""
     if not isinstance(lists, dict) or not isinstance(lists.get("words", {}), dict):
         raise ValueError
-    found = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if key in lists}
-    words = {kind: line for kind, line in lists.get("words", {}).items() if kind in KINDS}
+    found = {key: lists[key] for key in _keys(code) if key in lists}
+    # A word list to share has every word on its own.
+    words = {kind: ",".join(map(str, line)) if isinstance(line, list) else line for kind, line in lists.get("words", {}).items()
+             if kind in KINDS or kind in _OLDER}
     if not all(isinstance(text, str) for text in [*found.values(), *words.values()]) or found.get("order", "both") not in ORDERS:
         raise ValueError
+    for older, now in _OLDER.items():
+        words[now] = ",".join([words.get(now, ""), words.pop(older, "")])
+    usual = LISTS.get(code, {}).get("words", {})
+    words = {kind: own for kind, line in words.items() if (own := added(line, usual.get(kind, "")))}
     return found | ({"words": words} if words else {})
 
 
@@ -220,7 +339,7 @@ def load(path):
         kept = json.loads(path.read_text(encoding="utf-8"))
         for code, lists in kept.items():
             try:
-                new[code] = _checked(lists)
+                new[code] = _checked(code, lists)
                 if code not in LISTS and not split(new[code].get("words", {}).get("chapter", "")):
                     raise ValueError
             except ValueError:
@@ -234,17 +353,40 @@ def load(path):
     return f"Some of your words for chapters could not be used ({', '.join(wrong)}). They are in {path}." if wrong else ""
 
 
+def different(code, lists):
+    """What the lines of a language have that is not in LISTS, as in changes."""
+    usual = LISTS.get(code, {})
+    found = {key: lists[key] for key in _keys(code) if lists[key] != usual.get(key, "")}
+    words = {kind: own for kind, line in lists["words"].items() if (own := added(line, usual.get("words", {}).get(kind, "")))}
+    return found | ({"words": words} if words else {})
+
+
+def to_share(code, lists):
+    """The text of a file with the words that somebody added to a language, for who wants them too."""
+    own = different(code, lists)
+    if words := own.get("words"):
+        own["words"] = {kind: list(map("/".join, groups(line))) for kind, line in words.items()}
+    return json.dumps({code: {"name": lists["name"], **own}}, ensure_ascii=False, indent=2) + "\n"
+
+
+def shared(text):
+    """{code: what a file of to_share() has for that language}. Raises ValueError if it is something else."""
+    kept = json.loads(text)
+    if not isinstance(kept, dict) or not kept:
+        raise ValueError
+    found = {code: _checked(code, lists) for code, lists in kept.items()}
+    if any(code not in LISTS and not (re.fullmatch(r"[a-z]{2,3}", code) and one.get("name")) for code, one in found.items()):
+        raise ValueError
+    return found
+
+
 def change(code, lists):
     """The lines of a language from now on. Only what is different from the usual ones is kept. None gives the usual ones back,
     and removes a language of the user."""
-    usual, new = LISTS.get(code), dict(changes)
+    new = dict(changes)
     new.pop(code, None)
-    if lists is not None:
-        before = usual or {}
-        different = {key: lists[key] for key in ("name", "order", "numbers", "ordinals") if lists[key] != before.get(key, "")}
-        words = {kind: line for kind, line in lists["words"].items() if line != before.get("words", {}).get(kind, "")}
-        if different or words:
-            new[code] = different | ({"words": words} if words else {})
+    if lists is not None and (own := different(code, lists)):
+        new[code] = own
     if file is not None:
         file.parent.mkdir(parents=True, exist_ok=True)
         part = file.with_name(file.name + ".part")
@@ -283,6 +425,24 @@ def any_of(words):
     return rf"(?<!\w)(?:{'|'.join(map(_loosely, some)) or '(?!)'})(?!\w)"
 
 
+def sentences(words):
+    """A pattern for what is said at the end of a book, in which GAP can stand for some words. If the last ones are open, the
+    sentence must end after them. Otherwise "End of" would also be the start of an ordinary one."""
+    ends, found = rf"(?=\s*(?:[{END}‖]|$))", []
+    for word in words:
+        said, last = "", ""
+        for piece in re.split(f"({GAP})", word):
+            piece = piece.strip()
+            if piece == GAP:
+                said += rf"[^.!?;。！？।‖]{{1,{MOST_IN_GAP}}}?"
+            elif piece:         # Chinese and Japanese have no spaces around a word
+                near = [r"\b" if ord(letter) < 0x3000 else "" for letter in (piece[0], piece[-1])]
+                said += near[0] + _loosely(piece) + near[1]
+            last = piece or last
+        found.append(said + (ends if last == GAP or GAP not in word else ""))
+    return f"(?:{'|'.join(found) or '(?!)'})"
+
+
 def around(word):
     """Whether the number is inside this word, as in 第N章."""
     return bool(re.search(r"(?<![A-Za-z])N(?![A-Za-z])", word)) and len(word) > 1
@@ -296,6 +456,7 @@ class Said:
     name: str           # as it is written, without a number inside it
     number: int = 0     # 0 if it could not be read
     template: str = ""
+    place: tuple = field(default=(), compare=False)     # (start, end) of the number, if it follows the word or is inside it
 
     def written(self, number=None):
         number = self.number if number is None else number
@@ -324,8 +485,8 @@ def _from_signs(text):
 
 
 class Counted:
-    """Words that have a number, such as chapter or part, in all languages at once. The language of the book goes first where
-    two of them do not agree."""
+    """Words that have a number, in all languages at once. The language of the book goes first where two of them do not agree.
+    kind is "chapter", or "part" for everything with a number that does not count along with the chapters, also Interlude 2."""
 
     def __init__(self, kind, codes, own=(), there=None):
         there = there or languages()
@@ -333,7 +494,7 @@ class Counted:
         plain = {}
         for code in codes:
             language = there[code]
-            for word in language.has(kind):
+            for word in [*language.has(kind), *(_sure(language.has("other"), code, codes[0]) if kind == "part" else ())]:
                 if around(word):
                     self.templates.append(word)
                     continue
@@ -360,7 +521,7 @@ class Counted:
     def all(self, text):
         """Every Said in a text, in order."""
         found = [Said(match.start(), match.end(), match[0], _from_signs(match[match.lastindex]),
-                      self.templates[match.lastindex - 1]) for match in self.inside.finditer(text)]
+                      self.templates[match.lastindex - 1], match.span(match.lastindex)) for match in self.inside.finditer(text)]
         for match in self.word.finditer(text):
             if said := self._after(text, match) or self._before(text, match):
                 found.append(said)
@@ -377,13 +538,13 @@ class Counted:
             return None
         at = space.end()
         if digits := re.compile(r"\d{1,3}(?!\w)").match(text, at):
-            return Said(match.start(), digits.end(), match[0], int(digits[0]))
+            return Said(match.start(), digits.end(), match[0], int(digits[0]), place=digits.span())
         if read := number_at(text, at, self.numbers[folded(match[0])]):
-            return Said(match.start(), read[1], match[0], read[0])
+            return Said(match.start(), read[1], match[0], read[0], place=(at, read[1]))
         # In small letters only before a full stop or "of", because "the chapter I wrote" can be without capitals too.
-        letters = re.compile(rf"[IVXLC]{{1,8}}(?!\w)|[ivxlc]{{1,8}}(?=\s*(?:[{END}‖]|$|of\b))").match(text, at)
+        letters = re.compile(rf"[IVXLC]{{1,15}}(?!\w)|[ivxlc]{{1,15}}(?=\s*(?:[{END}‖]|$|of\b))").match(text, at)
         value = letters and roman(letters[0].upper())
-        return Said(match.start(), letters.end(), match[0], value) if value else None
+        return Said(match.start(), letters.end(), match[0], value, place=letters.span()) if value else None
 
     def _before(self, text, match):
         """Third chapter, if nothing follows it, because "The third chapter was long" is an ordinary sentence."""
@@ -432,10 +593,15 @@ def in_order(code="", there=None):
     return [*dict.fromkeys([*([code] if code in there else []), "en", *there])]
 
 
+def _sure(words, code, book):
+    """Those that say enough without anything else. Short ones only do in the language of the book."""
+    return [word for word in words
+            if code in (book, "en") or len(word) >= SURE or (len(word) > 1 and not word.isascii() and ord(word[0]) > 0x3000)]
+
+
 def alone(kinds, code="", there=None):
-    """The words that can stand alone. Short ones only count in the language of the book."""
-    return [word for other, language in (there or languages()).items() for word in language.has(*kinds)
-            if other in (code, "en") or len(word) >= SURE or (len(word) > 1 and not word.isascii() and ord(word[0]) > 0x3000)]
+    """The words that can stand alone."""
+    return [word for other, language in (there or languages()).items() for word in _sure(language.has(*kinds), other, code)]
 
 
 def numbers_alone(code="", there=None):

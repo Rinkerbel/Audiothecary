@@ -3,23 +3,27 @@
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtCore import QEvent, QItemSelectionModel, Qt, QTimer, Signal
+from PySide6.QtGui import QActionGroup, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from converter.audio import chapter_fit, chapter_import, durations, ears, pauses, transcript
-from converter.audio.chapter_compare import SAME, Was, compare, differences, settled, summary
+from converter.audio import chapter_fit, chapter_import, chapter_names, durations, ears, pauses, speech, transcript
+from converter.audio import untimed as waiting_titles
+from converter.audio.chapter_compare import (
+    SAME, Was, compare, difference, differences, settled, summary, with_own_number, with_own_numbers,
+)
 from converter.audio.chapter_import import seconds as read_time
-from converter.audio.engine import EXTENSIONS, chapter_problem, processors, read_book
-from converter.audio.listening import ESTIMATED, SHORT_PAUSE, Spot
-from converter.books import kept_pauses, transcripts
-from converter.window import listen_dialog, widgets
+from converter.audio.engine import EXTENSIONS, OPENING_NAME, audio_language, chapter_problem, from_the_start, processors, read_book
+from converter.audio.listening import ESTIMATED, FEWEST, SHORT_PAUSE, Spot
+from converter.books import checks, kept_heard, kept_pauses, transcripts
+from converter.window import listen_dialog, look, widgets
 from converter.window.chapter_player import LEAD, BookBar, ChapterLabel, CloseUp, RoundButton, ToolButton, exact
 from converter.window.ears_bar import EarsBar
 from converter.window.likely_dialog import MissingDialog
@@ -32,20 +36,26 @@ from converter.window.sound import Sound
 from converter.window.table import clock
 from converter.window.transcript_bar import BEFORE, HERE, MORE, TranscriptBar
 from converter.window.transcript_view import AHEAD, AT_ONCE, BACK, arrange
-from converter.window.widgets import CenteredTicks, Handle, OkCancel, WholeRows, line_up, warning_icon, wrap
+from converter.window.verified import VerifiedAll, VerifiedTicks
+from converter.window.widgets import CutTips, Handle, OkCancel, OneLine, WholeRows, line_up, warning_icon, wrap
 from converter.window.work import Work
 
 START, LENGTH, NAME, LOCK, DIFFERENCE = range(5)
+INPUT = {QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.KeyPress, QEvent.Shortcut, QEvent.ContextMenu, QEvent.Drop}
+LONG_ENOUGH = 2         # seconds that reading the book must still take before the editor looks busy
 JUMP, STEP, TINY = 10, 1, 0.1       # seconds, of the round buttons, of the arrow keys, and of , and .
 FURTHEST = 600              # seconds in which the keys look for another pause
 WORDS_HEIGHT = "Window/height_of_transcript"
 FIT = "Snap all to pauses"
 AGAIN = "again"             # what is busy if no button is
+LISTEN = "Find by listening…"
+ABOUT_LISTENING = "Finds chapters that the reader announces, with speech recognition"
 NO_MODEL = "Choose a speech model first, in Find by listening"
 ROOM = 25                   # seconds around what is transcribed in which its pauses are needed
 PIECE = transcript.LONGEST
 UNCLEAR = "There was no clear pause here."
 SHORTEST = 0.001
+NO_TIME = "No time yet"
 
 
 time_text = exact       # 1:02:03.450
@@ -82,19 +92,20 @@ class NamesDialog(QDialog):
 
     def _show_count(self):
         names = len(self.names()) if self.edit.toPlainText().strip() else 0
-        text = f"{names} titles for {self.count} chapters."
+        text = f"{names} titles for {self.count} chapters." if self.count else f"{names} titles."
         if names < self.count:
             text += " The other chapters keep their titles."
         elif names > self.count:
-            text += " The titles that are left over are not used."
+            over = names - self.count
+            text += f" {over} {'does' if over == 1 else 'do'} not have a time yet."
         self.note.setText(text)
 
 
-class Note(QLabel):
+class Note(OneLine):
     """What just happened. While it says nothing, there is a hint in its place."""
 
     def __init__(self, hint):
-        super().__init__(wordWrap=True)
+        super().__init__()
         self.hint = hint
         self.hide()
 
@@ -109,6 +120,35 @@ class _Words(NamedTuple):
     start: float
     end: float
     runs: list
+    pieces: tuple | None = None     # for kept_heard.swap(), if the step was about those too
+
+
+def about_snap(count, verified, moved, little, unclear, far, whole):
+    """What the line at the bottom says after all chapters were snapped. verified has the rows of those chapters, and far those that
+    moved a lot. moved, little and unclear say how many moved, moved less than SAME, and have no clear pause."""
+    def are(number, one, more):
+        return f"{number} {one if number == 1 else more}"
+    if verified >= set(range(1, count)):        # the first one never moves
+        return "Nothing moved, because all chapters are verified."
+    if moved:
+        say = [f"{are(moved, 'chapter', 'chapters')} moved to a pause."]
+        if not whole and not verified - {0} and count >= chapter_fit.FEWEST:
+            say = [f"The times do not seem to be of this recording, so each chapter went to a pause nearby. {moved} moved."]
+        if little:
+            say.append(f"{are(little, 'other', 'others')} moved less than half a second.")
+    elif little:
+        say = [f"{are(little, 'chapter', 'chapters')} moved less than half a second."]
+    else:
+        say = ["Nothing moved." if unclear else "Nothing moved, because the chapters start at a pause already."]
+    if unclear:
+        say.append(f"The pause at {unclear} of them is not clear." if whole else f"{unclear} had no pause nearby and stayed.")
+    if verified:
+        say.append(f"{are(len(verified), 'verified chapter', 'verified chapters')} stayed.")
+    if far:
+        rows = [str(row + 1) for row in far]
+        some = rows[0] if len(rows) == 1 else f"{', '.join(rows[:-1][:9])} and {rows[-1] if len(rows) <= 10 else 'others'}"
+        say.append(f"Chapter{'' if len(rows) == 1 else 's'} {some} moved a lot, unlike the chapters around {'it' if len(rows) == 1 else 'them'}.")
+    return " ".join(say)
 
 
 class ChapterTable(QTableWidget):
@@ -135,7 +175,8 @@ class ChapterTable(QTableWidget):
 
 class ChapterEditor(QWidget):
     """Chapters that are locked or doubtful are remembered by their start, so it does not matter if others
-    are added or removed.
+    are added or removed. Titles without a time are in the list too, each in its place, see untimed.py. What is called a row
+    is the number of a chapter, so a row of the list is only the same as long as there are none of those.
 
     stepped: something was changed that go_back() takes back, with what it was. logged: a line for the log, and whether
     it is only for the debug log.
@@ -150,9 +191,11 @@ class ChapterEditor(QWidget):
         self.region = region        # of the lookup, for sites that have one
         self.duration = book.duration
         self.original, self.before = list(book.file_chapters), list(book.chapters)
-        self.chapters = list(book.chapters)
-        # locked are those whose start and title are right. doubtful is start: why.
+        self.chapters, self.untimed = list(book.chapters), list(book.untimed)
+        self.lines = []             # what each row of the list is: the number of a chapter, or ~n for a title without a time
+        # locked are those whose start and title are right. The window calls them verified. doubtful is start: why.
         self.locked, self.doubtful, self.lost = book.locks, book.doubts, book.lost
+        self.shows_odd = False      # whether those with odd times also need a look, see show_odd
         self.exact = {}             # start: the one that the site has, for estimated times
         self.was = {}               # start: Was, for chapters that were snapped or that are different from those before
         self.gone = None            # {start: (name, why it was doubtful)} of those before that were not found. None if nothing
@@ -160,7 +203,7 @@ class ChapterEditor(QWidget):
         self.comparing = None       # the start of the chapter that the review bar is about
         self.missed = None          # or that of one that is gone
         self.round = None           # the ears.Round while somebody goes through the pauses
-        self.past, self.future = [], []     # what _state gives, or (start, end, runs) in a _Words
+        self.past, self.future = [], []     # what _state gives, or a _Words
         self.pauses = None          # of the whole book, once they were needed
         self.near = pauses.Nearby(book.duration)        # and until then, those of the parts that were looked at
         self.heard = {}             # what speech recognition made of its pieces
@@ -180,24 +223,32 @@ class ChapterEditor(QWidget):
         self.stretch, self.unknown, self.drawn = None, 0, None    # what the transcript shows, see _show_words
         self.following = False      # whether the list itself selects a chapter, and not the user
         self.table = ChapterTable()
-        self.table.setHorizontalHeaderLabels(["Start", "Length", "Title", "Lock", "Difference"])
+        self.table.setHorizontalHeaderLabels(["Start", "Length", "Title", "", "Difference"])
         self.table.setColumnHidden(DIFFERENCE, True)
         self.table.horizontalHeader().setSectionResizeMode(NAME, QHeaderView.Stretch)
-        self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Lock a chapter whose start and title are right. "
+        self.table.horizontalHeaderItem(LOCK).setData(Qt.AccessibleTextRole, "Verified")
+        self.table.horizontalHeaderItem(LOCK).setToolTip(wrap("Verified: tick a chapter whose start and title are right. "
                                                          f"{FIT} and Find by listening then leave it as it is."))
-        self.table.horizontalHeaderItem(LOCK).setTextAlignment(Qt.AlignCenter)
         line_up(self.table, START, LENGTH)
+        CutTips(self.table)
         self.table.horizontalHeader().moveSection(DIFFERENCE, LOCK)
-        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 45), (DIFFERENCE, 150)):
+        for column, width in ((START, 125), (LENGTH, 70), (LOCK, 34), (DIFFERENCE, 150)):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setItemDelegate(WholeRows(self.table))
-        self.table.setItemDelegateForColumn(LOCK, CenteredTicks(self.table))
+        self.table.setItemDelegateForColumn(LOCK, VerifiedTicks(self.table))
+        self.all_box = VerifiedAll(self.table, LOCK)
+        self.all_box.clicked.connect(self.lock_all)
         self.table.itemChanged.connect(self._edited)
         self.table.itemSelectionChanged.connect(self._chose)
         self.change_button = self._button("Change titles…", self.change_names,
                                           "Numbers, finds and replaces, and more, for all chapters or the selected ones")
+        self.numbers_button = self._button("Number format", lambda: None,
+                                           "How the chapter numbers are written, in all titles or in the selected ones")
+        self.numbers_button.setMenu(QMenu(self.numbers_button))
+        self.number_formats = QActionGroup(self)        # only one of them can be marked
+        self.numbers_button.menu().aboutToShow.connect(self._fill_numbers_menu)
         self.names_button = self._button("Edit as text…", self.ask_names,
                                          "All titles in one text, with a line for each chapter. You can paste a list there too.")
         self.file_button = self._button("From a file…", self.choose_file,
@@ -205,19 +256,15 @@ class ChapterEditor(QWidget):
                                         "CSV, JSON or another copy of this book")
         self.name_sites = [source for source in self.sources if (source.has_names or source.has_chapters) and source.is_ready()]
         where = ", ".join([*(source.name for source in self.name_sites), "a model that searches the web"])
-        self.online_button = self._button("Look online…", self.look_for_names,
-                                          f"Looks for the chapter titles of the book, with {where}, or in the browser")
+        self.online_button = self._button("Find titles online…", self.look_for_names,
+                                          f"With {where}, or a chatbot in your browser. A book without chapters can get their times too.")
         self.fit_button = self._button(
-            FIT, self.fit, "Moves every chapter that is not locked to a pause. For when the times come from a site or "
+            FIT, self.fit, "Moves every chapter that is not verified to a pause. For when the times come from a site or "
                            "from another copy of the book, and are a little off.")
-        self.listen_button = self._button("Find by listening…", self.find_by_listening,
-                                          "Finds chapters that the reader announces, with speech recognition")
+        self.listen_button = self._button(LISTEN, self.find_by_listening, ABOUT_LISTENING)
         self.undo_button = self._button("Undo all", self.undo, "Back to the chapters that the file has")
-        self.lock_button = self._button("Lock all", self.lock_all)
         side = QVBoxLayout()
-        side.addWidget(self.lock_button)
-        side.addSpacing(10)
-        for buttons in ((self.change_button, self.names_button), (self.file_button, self.online_button),
+        for buttons in ((self.change_button, self.numbers_button, self.names_button), (self.file_button, self.online_button),
                         (self.fit_button, self.listen_button)):
             for button in buttons:
                 side.addWidget(button)
@@ -238,8 +285,7 @@ class ChapterEditor(QWidget):
         self._make_keys()
         self.setAcceptDrops(True)
         self._know(kept_pauses.load(book))
-        self._draw(" ".join(filter(None, (
-            book.not_heard, "Listen to the chapters with a warning sign." if self.doubtful else ""))))
+        self._draw(book.not_heard)
         self._compare()
 
     def _make_player(self):
@@ -300,7 +346,8 @@ class ChapterEditor(QWidget):
                 (self.review.old_name, self.use_old_name),
                 (self.review.other_start, self.other_start), (self.review.change_title, self.change_title),
                 (self.review.delete, self.delete_checked), (self.review.next_one, self.next_to_check),
-                (self.review.all_right, self.all_are_right), (self.review.all_back, self.put_all_back)):
+                (self.review.all_right, self.all_are_right), (self.review.all_back, self.put_all_back),
+                (self.review.listen, self.find_by_listening)):
             signal.connect(action)
         self.ears = EarsBar()
         for signal, action in (
@@ -344,6 +391,9 @@ class ChapterEditor(QWidget):
         self.reading = ProgressBar(12)          # while the whole book is read
         self.reading.setFixedWidth(160)
         self.reading.hide()
+        self.quiet, self.began = False, 0       # see _keep_quiet
+        self.wait_shown = QTimer(self, singleShot=True, interval=1000)
+        self.wait_shown.timeout.connect(lambda: self._looks_busy or not self.work.busy or self.setCursor(Qt.BusyCursor))
         line = QHBoxLayout()
         line.setSpacing(10)
         line.addWidget(self.reading)
@@ -417,28 +467,32 @@ class ChapterEditor(QWidget):
     @property
     def is_changed(self):
         return (self.chapters != self.before or self.doubtful != self.book.doubts or self.locked != self.book.locks
-                or self.lost != self.book.lost)
+                or self.lost != self.book.lost or self.untimed != self.book.untimed)
 
     # ---- showing
 
     @property
     def _state(self):
         """What a step of undo is about."""
-        return self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost
+        return self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost, self.untimed
 
-    def show_chapters(self, chapters, say="", locked=None, doubtful=None, what="chapters", was=None, gone=None, step=False):
+    def show_chapters(self, chapters, say="", locked=None, doubtful=None, what="chapters", was=None, gone=None, step=False,
+                      untimed=None):
         """Other chapters. Undo brings the ones before back, with step also if only a warning went away. what says what is
-        changed. was and gone belong together, so without was, both stay."""
+        changed. was and gone belong together, so without was, both stay. Without untimed, those titles stay in their places."""
         chapters = list(chapters)
+        untimed = (waiting_titles.after_change(self.untimed, self.chapters, chapters) if untimed is None else
+                   waiting_titles.tidy(untimed, chapters))
+        chapters, untimed = waiting_titles.with_first(chapters, untimed)
         locked = self.locked if locked is None else set(locked)
         doubtful = self.doubtful if doubtful is None else dict(doubtful)
         was, gone = (self.was, self.gone) if was is None else (was, gone)
-        if stepped := step or chapters != self.chapters or locked != self.locked:
+        if stepped := step or chapters != self.chapters or locked != self.locked or untimed != self.untimed:
             self.past.append(self._state)
             self.future.clear()
         starts, before = {start for start, _ in chapters}, self.chapters
-        self.chapters, self.locked, self.doubtful = chapters, locked & starts, {
-            start: why for start, why in doubtful.items() if start in starts}
+        self.chapters, self.untimed, self.locked = chapters, untimed, locked & starts
+        self.doubtful = {start: why for start, why in doubtful.items() if start in starts}
         self.was, self.gone = {start: old for start, old in was.items() if start in starts}, gone
         self._stay_at_start(before)
         self._draw(say)
@@ -452,8 +506,14 @@ class ChapterEditor(QWidget):
         self.show_new(chapters, "", "chapters from a site")
 
     def show_new(self, chapters, say, what="chapters from a file"):
-        """Chapters from somewhere else. They have a warning sign until they turn out to start at a pause."""
-        self.show_chapters(chapters, locked=(), doubtful=chapter_fit.unchecked(chapters), say=say, what=what, was={})
+        """Chapters from somewhere else. They have a warning sign until they turn out to start at a pause. What is different from
+        before is only shown, because the user chose them."""
+        before, was = self.chapters, {}
+        chapters = with_own_numbers(before, chapters) if len(before) > 1 else chapters
+        if len(before) > 1 and chapters != before:
+            was = {start: old._replace(chosen=True) for start, old in differences(before, chapters, self.doubtful)[0].items()}
+            say = f"{say} Compared with before: {summary(compare(before, chapters))}".strip()
+        self.show_chapters(chapters, locked=(), doubtful=chapter_fit.unchecked(chapters), say=say, what=what, was=was, untimed=())
         self._compare()
 
     def _compare(self):
@@ -485,14 +545,13 @@ class ChapterEditor(QWidget):
             self.doubtful = kept | {start: off[start] for start in waiting if start in off}
             wrong = sum(start in off for start in waiting)
             if not wrong:
-                say = "All of them start at a pause. Listen to one or two to be sure that they fit."
+                say = "All chapters start at a pause."
             elif chapter_fit.ALL_ARE_OFF in off.values():
-                say = f"All of them seem to be a few seconds too early or too late. Try {FIT}."
+                say = f"All chapters seem to be a few seconds too early or too late. {FIT} can put that right."
             elif chapter_fit.MOST_ARE_OFF in off.values():
-                say = f"Most of them do not start at a pause, so they do not fit this recording yet. Try {FIT}."
+                say = f"Most chapters do not start at a pause, so they do not fit this recording yet. Try {FIT}."
             else:
-                say = (f"{wrong} {'does' if wrong == 1 else 'do'} not start at a pause and {'has' if wrong == 1 else 'have'} "
-                       f"a warning sign. Listen to {'it' if wrong == 1 else 'them'}, or try {FIT}.")
+                say = f"{wrong} chapter{' does' if wrong == 1 else 's do'} not start at a pause."
             self.logged.emit(f"Compared {len(waiting)} chapters with the recording: {wrong} not at a pause", True)
             self._draw(f"{before} {say}".strip() if waiting and not self.work.busy else self.note.text())
         self.checking.start(job, then)
@@ -508,22 +567,27 @@ class ChapterEditor(QWidget):
         self.reading.setVisible(share is not None)
 
     def _draw(self, say=""):
-        others, waiting = self.table.rowCount() != len(self.chapters), set(self._to_check())
-        self.table.setColumnHidden(DIFFERENCE, self.gone is None)
+        before, self.lines = self.lines, waiting_titles.lines(self.chapters, self.untimed)
+        others, waiting = self.lines != before, set(self._to_check())
+        # Those that moved too little to hear have nothing in it, and neither do those that are gone.
+        self.table.setColumnHidden(DIFFERENCE, not any(map(self._difference, range(len(self.chapters)))))
         self.table.blockSignals(True)
-        self.table.setRowCount(len(self.chapters))
-        for row, (start, name) in enumerate(self.chapters):
+        self.table.setRowCount(len(self.lines))
+        for line, row in enumerate(self.lines):
+            # The numbers are those of the chapters, as in the file and in what the window says.
+            self.table.setVerticalHeaderItem(line, QTableWidgetItem(str(row + 1) if row >= 0 else ""))
+            if row < 0:
+                self._draw_untimed(line, self.untimed[~row][1])
+                continue
+            start, name = self.chapters[row]
             end = self.chapters[row + 1][0] if row + 1 < len(self.chapters) else self.duration
             for column, text in ((START, time_text(start)), (NAME, name),
                                  (LENGTH, clock(end - start) if end > start else ""),
                                  (LOCK, ""), (DIFFERENCE, self._difference(row))):
-                item = self.table.item(row, column)
-                if item is None:
-                    item = QTableWidgetItem()
-                    self.table.setItem(row, column, item)
-                item.setText(text)
+                item = self._cell(line, column, text)
+                item.setData(Qt.ForegroundRole, None)
                 flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
-                if column == NAME or column == START and row:
+                if column in (NAME, START):
                     flags |= Qt.ItemIsEditable
                 tip = ""
                 if column == LOCK:
@@ -533,7 +597,7 @@ class ChapterEditor(QWidget):
                 if column == START:
                     item.setIcon(warning_icon(self.palette().color(QPalette.Text)) if row in waiting else QIcon())
                     tip = (f"{self._about(row, self._moved_rows())} Listen to it, and then choose below the close-up." if row in waiting else
-                           "The first chapter always starts with the book" if row == 0 else "")
+                           "" if row else f"If it starts later than the book, “{OPENING_NAME}” comes before it")
                 elif column == DIFFERENCE:
                     tip = text
                 item.setToolTip(wrap(tip))
@@ -541,53 +605,93 @@ class ChapterEditor(QWidget):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.table.blockSignals(False)
         self._keep_up(others)
-        self.note.setText(say or ("" if self.chapters else "This book has no chapters."))
+        self.note.setText(say or ("" if self.lines else "This book has no chapters."))
         self._refresh()
         self.changed.emit()
 
+    def _cell(self, line, column, text):
+        item = self.table.item(line, column)
+        if item is None:
+            item = QTableWidgetItem()
+            self.table.setItem(line, column, item)
+        item.setText(text)
+        return item
+
+    def _draw_untimed(self, line, title):
+        for column in range(self.table.columnCount()):
+            item = self._cell(line, column, {START: NO_TIME, NAME: title}.get(column, ""))
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | (Qt.ItemIsEditable if column in (START, NAME) else Qt.NoItemFlags))
+            item.setIcon(QIcon())
+            item.setToolTip("")
+            item.setData(Qt.CheckStateRole, None)
+            item.setForeground(self.palette().color(QPalette.PlaceholderText))
+            if column == START:
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+    def _chosen(self):
+        """What is selected in the list, as in lines."""
+        return {self.lines[index.row()] for index in self.table.selectedIndexes()}
+
     def _row(self):
         """The chapter that the buttons below the list are about, or -1."""
-        rows = {index.row() for index in self.table.selectedIndexes()}
-        return rows.pop() if len(rows) == 1 else -1
+        rows = self._chosen()
+        return max(rows.pop(), -1) if len(rows) == 1 else -1
+
+    def _waits(self):
+        """The number of the title without a time that they are about, or -1."""
+        rows = self._chosen()
+        return ~rows.pop() if len(rows) == 1 and min(rows) < 0 else -1
 
     def _refresh(self):
-        some, row, busy = bool(self.chapters), self._row(), self.work.busy
+        some, row, busy = bool(self.chapters), self._row(), self._looks_busy
         sound = self.tools is not None and not busy
         fitting = busy and self.fit_button.text() == "Stop"
-        self.about_chapter.show_chapter(*(self.chapters[row] if row >= 0 else (None, "")))
+        waits = self._waits()
+        self.about_chapter.show_chapter(*(self.chapters[row] if row >= 0 else (None, self.untimed[waits][1] if waits >= 0 else "")))
         self.table.setEnabled(not fitting)
         self.add_button.setEnabled(not busy)
         self.remove_button.setEnabled(bool(self.table.selectedIndexes()) and not busy)
-        for button in (self.names_button, self.change_button):
-            button.setEnabled(some and not busy)
-        for button in (self.file_button, self.online_button):
+        self.change_button.setEnabled(some and not busy)
+        self.numbers_button.setEnabled(bool(self.lines) and not busy)
+        for button in (self.names_button, self.file_button, self.online_button):
             button.setEnabled(not busy)
         self.fit_button.setEnabled(fitting or sound and len(self.chapters) > 1)
         self.listen_button.setEnabled(sound and not busy)
-        self.lock_button.setEnabled(some and not busy)
-        every = some and self._all_locked
-        self.lock_button.setText("Unlock all" if every else "Lock all")
-        self.lock_button.setToolTip(wrap(
-            f"{FIT} and Find by listening can change every chapter again" if every else
-            f"Says that the starts and titles of all chapters are right. {FIT} and Find by listening then leave them as they are."
+        stopped = kept_heard.stopped(self.book)
+        self.listen_button.setText("Go on listening…" if stopped else LISTEN)
+        self.listen_button.setIcon(look.icon("attention", look.tone(self.palette(), "odd")) if stopped else QIcon())
+        self.listen_button.setToolTip(wrap(f"{stopped} It goes on from there, also with another model." if stopped else ABOUT_LISTENING))
+        self.all_box.show_state(len(self.locked), len(self.chapters), busy)
+        self.all_box.setToolTip(wrap(
+            f"No chapter is verified then, so {FIT} and Find by listening can change all of them again" if some and self._all_locked else
+            f"The starts and titles of all chapters are right. {FIT} and Find by listening then leave them as they are."
             + (" That also accepts everything with a warning sign." if self._places_to_check() else "")))
-        self.undo_button.setEnabled(self.chapters != self.original and not busy)
-        for button in self.nudges:
-            button.setEnabled(row > 0 and not busy)
-        for button in (self.pause_before, self.snap_button, self.pause_after):
+        self.undo_button.setEnabled((self.chapters != self.original or bool(self.untimed)) and not busy)
+        for button, by in zip(self.nudges, (-1, -1, 1, 1)):
+            button.setEnabled((row > 0 or row == 0 and by > 0) and not busy)
+        for button in (self.pause_before, self.snap_button):
             button.setEnabled(sound and row > 0)
+        self.pause_after.setEnabled(sound and row >= 0)
         self._show_player()
 
     # ---- changing one chapter
 
     def _between(self, row):
         """Where this chapter can start."""
-        return self.chapters[row - 1][0], (self.chapters[row + 1][0] if row + 1 < len(self.chapters)
+        return self.chapters[row - 1][0] if row else 0, (self.chapters[row + 1][0] if row + 1 < len(self.chapters)
                                            else self.duration or float("inf"))
 
     def _with_start(self, row, new, say="", back=False):
-        """back is for its old start. If nothing else is different then, that one is right."""
+        """back is for its old start. If nothing else is different then, that one is right. If the first chapter starts later, what
+        comes before it becomes an opening, and that goes away again if the chapter goes back, unless it got another title."""
         low, high = self._between(row)
+        opening = 0, OPENING_NAME
+        joins = row == 1 and self.chapters[0] == opening and new <= SHORTEST
+        if joins:
+            low, new = -1, 0
+        elif row == 0 and new <= SHORTEST:      # it is there already
+            self._draw()
+            return
         if not low + SHORTEST <= new <= high - SHORTEST:
             problem = f"This chapter must start after {time_text(low)}"
             problem += f" and before {time_text(high)}." if high != float("inf") else "."
@@ -596,15 +700,24 @@ class ChapterEditor(QWidget):
         old, name = self.chapters[row]
         new, mine = new if new == self.was.get(old, Was(None)).start else round(new, 3), row == self._shown
         locked = self.locked - {old} | {new} if old in self.locked else self.locked
-        chapters, was = [*self.chapters[:row], (new, name), *self.chapters[row + 1:]], dict(self.was)
-        if (first := was.pop(old, None)) and self._differs(first, new):
+        before = [] if joins else self.chapters[:row] if row else [opening]
+        chapters, was = [*before, (new, name), *self.chapters[row + 1:]], dict(self.was)
+        doubtful = self._without(old)
+        if joins:
+            was.pop(0, None)
+            doubtful.pop(0, None)
+        first = was.pop(old, None)
+        if first and first.chosen and first.start == old:       # only its title is from a list
+            first = first._replace(start=new)
+        if first and self._differs(first, new):
             was[new] = first
         elif back:
             locked = locked | {new}
         if self.comparing == old:
             self.comparing = new
-        self.show_chapters(chapters, say=say, locked=locked, doubtful=self._without(old),
-                           what=f"start of chapter {row + 1}", was=was, gone=self.gone)
+        self.show_chapters(chapters, say=say, locked=locked, doubtful=doubtful, what=f"start of chapter {row + 1}", was=was,
+                           gone=self.gone, untimed=[(new if start == old else start, title) for start, title in self.untimed])
+        row = len(before)
         # The player goes along, to hear the new start. But if it plays somewhere else, it goes on there.
         first, after = self._bounds(row)
         if not self.sound.playing or mine and not first <= self.place < after:
@@ -615,13 +728,16 @@ class ChapterEditor(QWidget):
         return {other: why for other, why in self.doubtful.items() if other != start}
 
     def _edited(self, item):
-        row, text = item.row(), item.text()
+        row, text = self.lines[item.row()], item.text()
+        if row < 0:
+            self._edited_untimed(~row, item.column(), " ".join(text.split()))
+            return
         start, name = self.chapters[row]
         if item.column() == LOCK:
             if start in self.locked:
-                self.show_chapters(self.chapters, locked=self.locked - {start}, what=f"lock of chapter {row + 1}")
+                self.show_chapters(self.chapters, locked=self.locked - {start}, what=f"tick of chapter {row + 1}")
             else:
-                self._accept(row, f"lock of chapter {row + 1}")
+                self._accept(row, f"tick of chapter {row + 1}")
         elif item.column() == NAME:
             name = " ".join(text.split())
             self._rename(row, name)
@@ -633,6 +749,33 @@ class ChapterEditor(QWidget):
                 self._with_start(row, new)
         else:
             self._draw()
+
+    def _edited_untimed(self, n, column, text):
+        if column == NAME and text:
+            self.show_chapters(self.chapters, what="title without a time",
+                               untimed=[*self.untimed[:n], (self.untimed[n][0], text), *self.untimed[n + 1:]])
+        elif column == NAME or text in ("", NO_TIME):
+            self._draw()
+        elif (new := read_time(text)) is None:
+            self._draw(f"“{text}” is not a time. Write it like 1:02:03 or 62:03.5.")
+        else:
+            self._give_time(n, new)
+
+    def _give_time(self, n, start):
+        """The title gets a time, so it is a chapter from now on."""
+        low, high = waiting_titles.stretch(self.untimed, n, self.chapters, self.duration)
+        if not low <= start <= high:
+            self._draw(f"This chapter must start after {time_text(low)}" +
+                       (f" and before {time_text(high)}." if high != float("inf") else "."))
+            return
+        title, before = self.untimed[n][1], self.chapters
+        chapters, left = waiting_titles.with_time(self.untimed, n, start, self.chapters)
+        self.show_chapters(chapters, what=f"start of {title}", untimed=left)
+        row = max(row for row, chapter in enumerate(self.chapters) if chapter not in before)     # it can come with an opening
+        if self.sound.playing:
+            self._select(row)
+        else:
+            self._visit(self.chapters[row][0])
 
     def _rename(self, row, name, back=False):
         """back is as in _with_start."""
@@ -648,7 +791,7 @@ class ChapterEditor(QWidget):
 
     def nudge(self, by):
         row = self._row()
-        if row > 0:
+        if row >= 0:
             self._with_start(row, self.chapters[row][0] + by)
 
     def problem(self):
@@ -658,18 +801,19 @@ class ChapterEditor(QWidget):
 
     def apply(self, book):
         if self.is_changed:
-            book.chapters = list(self.chapters)
+            book.chapters, book.untimed = list(self.chapters), list(self.untimed)
             book.unsure, book.lost = dict(self.doubtful), self.lost
             book.lock(self.locked)
 
     def kept(self):
         """What is worth keeping for when this book is shown again: the steps, and what was found out about the sound."""
-        return {name: getattr(self, name) for name in ("chapters", "locked", "past", "future", "near", "pauses", "heard", "exact", "was", "gone")}
+        return {name: getattr(self, name) for name in (
+            "chapters", "untimed", "locked", "past", "future", "near", "pauses", "heard", "exact", "was", "gone")}
 
     def bring_back(self, kept):
         """What kept() gave, if nothing else changed the book since then."""
         self.near, self.pauses, self.heard = kept["near"], kept["pauses"], kept["heard"]
-        if fits := self.chapters == kept["chapters"]:
+        if fits := (self.chapters, self.untimed) == (kept["chapters"], kept["untimed"]):
             self.past, self.future, self.exact = kept["past"], kept["future"], kept["exact"]
             self.locked, self.was, self.gone = kept["locked"], kept["was"], kept["gone"]
         self._draw(self.note.text())
@@ -689,7 +833,7 @@ class ChapterEditor(QWidget):
         now = max(0, sum(start <= self.place for start, _ in self.chapters) - 1)
         start, end = self._bounds(now)
         if not start + 1 < self.place < (end or float("inf")) - 1:
-            now = self.table.currentRow() if self.table.currentRow() >= 0 else len(self.chapters) - 1
+            now = next((row for row in self._chosen() if row >= 0), len(self.chapters) - 1)
             start, end = self._bounds(now)
             end = end if end > start else start + 120
             place = round((start + end) / 2, 3)
@@ -699,7 +843,7 @@ class ChapterEditor(QWidget):
             self._edit_cell(now + 1, START)
 
     def _edit_cell(self, row, column):
-        item = self.table.item(row, column)
+        item = self.table.item(self.lines.index(row), column)
         self.table.setCurrentItem(item)
         self.table.scrollToItem(item)
         self.table.editItem(item)
@@ -714,19 +858,20 @@ class ChapterEditor(QWidget):
             return False
         self.show_chapters([*self.chapters[:row], (round(place, 3), name), *self.chapters[row:]], what="new chapter")
         if self.sound.playing:
-            self.table.scrollTo(self.table.model().index(row, 0))
+            self.table.scrollTo(self.table.model().index(self.lines.index(row), 0))
         else:
             self._visit(self.chapters[row][0])
         return True
 
     def remove(self, rows=None):
-        """The selected chapters, or those in rows. What is in them goes to the one before."""
+        """The selected chapters and titles, or the chapters in rows. What is in them goes to the one before."""
         self.finish()
-        gone = {index.row() for index in self.table.selectedIndexes()} if rows is None else set(rows)
+        gone = self._chosen() if rows is None else set(rows)
         kept = [chapter for row, chapter in enumerate(self.chapters) if row not in gone]
         if kept and 0 in gone:      # there is none before it, so the next one gets its time
             kept[0] = self.chapters[0][0], kept[0][1]
-        self.show_chapters(kept, what="deleted chapter" + "s" * (len(gone) > 1))
+        before, left = self.chapters, [one for n, one in enumerate(self.untimed) if ~n not in gone]
+        self.show_chapters(kept, what="deleted chapter" + "s" * (len(gone) > 1), untimed=waiting_titles.after_change(left, before, kept))
 
     # ---- a chapter that is dragged, in the close-up or in the transcript
 
@@ -752,7 +897,9 @@ class ChapterEditor(QWidget):
     def _drop(self, row, time):
         self.held = None
         self.close_up.hold(None, 0)
-        if 0 < row < len(self.chapters) and not self.work.busy:
+        if 0 <= row < len(self.chapters) and not self.work.busy:
+            if time < SAME and (row == 0 or row == 1 and self.chapters[0] == (0, OPENING_NAME)):
+                time = 0        # nobody can drop it on the exact start of the book
             self._with_start(row, time)
         self._show_words()
 
@@ -798,7 +945,8 @@ class ChapterEditor(QWidget):
 
     def _copy(self):
         """The selected words, or else the names of the selected chapters."""
-        names = [self.chapters[row][1] for row in sorted({index.row() for index in self.table.selectedIndexes()})]
+        chosen, titles = self._chosen(), waiting_titles.titles(self.chapters, self.untimed)
+        names = [title for row, title in zip(self.lines, titles) if row in chosen]
         if text := self.words.chosen_text(whole=True) or "\n".join(names):
             QApplication.clipboard().setText(text)
 
@@ -847,32 +995,120 @@ class ChapterEditor(QWidget):
             menu.addAction(NO_MODEL).setEnabled(False)
         elif len(engines) > 1:
             others = QMenu(menu)
+            one = QActionGroup(others)
             for name in engines_by_name:
                 choice = others.addAction(name.replace("&", "&&"), lambda name=name: take(name))
                 choice.setCheckable(True)
                 choice.setChecked(name == usual)
+                one.addAction(choice)
             entry.setMenu(others)
 
     # ---- names
 
-    def set_names(self, names):
-        """New names for the first chapters, or for all."""
+    def set_names(self, names, from_list=False):
+        """New names for the first chapters, or for all. from_list is whether the list shows what they were."""
         names = [*names, *(name for _, name in self.chapters[len(names):])]
-        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], what="titles of chapters")
+        if from_list:
+            names = [with_own_number(own, name) for (_, own), name in zip(self.chapters, names)]
+        self.show_chapters([(start, name) for (start, _), name in zip(self.chapters, names)], what="titles of chapters",
+                           was=self._was_called(names) if from_list else None, gone=self.gone)
+
+    def _was_called(self, names):
+        """What was is once the chapters get these names from a list."""
+        was = dict(self.was)
+        for (start, old), new in zip(self.chapters, names):
+            first = was.pop(start, Was(start, chosen=True))
+            if first.start is not None and new != old:
+                old = old if first.name is None else first.name
+                first = first._replace(name=old if old != new else None)
+            if self._differs(first, start):
+                was[start] = first
+        return was
 
     def ask_names(self, names=None, about=""):
         self.finish()
-        mine = [name for _, name in self.chapters]
-        dialog = NamesDialog(mine if names is None else names, self, len(mine), about)
+        mine = waiting_titles.titles(self.chapters, self.untimed)
+        dialog = NamesDialog(mine if names is None else names, self, len(self.chapters), about)
         if dialog.exec():
-            self.set_names(dialog.names())
+            self.set_titles(dialog.names(), names is not None)
+
+    def _take(self, matched):
+        chapters, left = waiting_titles.taken_over(matched, self.chapters)
+        self._set_titles(chapters, left or self.untimed, True)
+
+    def set_titles(self, names, tell=False):
+        """A list with all titles in order, also for chapters that have no time yet. tell is as in _set_titles()."""
+        before, count = self.chapters, len(self.chapters)
+        if len(names) < count:
+            chapters, left = [*zip([start for start, _ in before], names), *before[len(names):]], self.untimed
+        elif len(names) == len(self.lines):
+            chapters = [(before[row][0], name) for row, name in zip(self.lines, names) if row >= 0]
+            left = [(self.untimed[~row][0], name) for row, name in zip(self.lines, names) if row < 0 and name]
+        else:
+            matched = waiting_titles.lined_up(names, before)
+            if not tell:
+                if not matched.has_all:     # a line was taken out or renamed, so the others move
+                    matched = waiting_titles.lined_up(names, before, in_order=True)
+                matched = replace(matched, better={})       # what the user typed stays as it is
+            chapters, left = waiting_titles.taken_over(matched, before)
+        if tell:
+            chapters = with_own_numbers(before, chapters)
+        self._set_titles(chapters, left, tell)
+
+    def _set_titles(self, chapters, untimed, tell):
+        """With tell, they are from a list. Then the list shows what they were, and the line at the bottom says what became of it,
+        because that is not to be seen if the titles are the same."""
+        changed = sum(old != new for old, new in zip(self.chapters, chapters))
+        say = ("" if not tell or not self.chapters else f"Filled in {changed} title{'' if changed == 1 else 's'}." if changed else
+               "The chapters already had these titles.")
+        self.show_chapters(chapters, say=say, what="titles of chapters", untimed=untimed, gone=self.gone,
+                           was=self._was_called([name for _, name in chapters]) if tell else None)
 
     def change_names(self):
         self.finish()
-        rows = {index.row() for index in self.table.selectedIndexes()}
+        rows = {row for row in self._chosen() if row >= 0}
         dialog = ChangeNames([name for _, name in self.chapters], rows if len(rows) > 1 else None, self)
         if dialog.exec():
             self.set_names(dialog.names())
+
+    @property
+    def _language(self):
+        return speech.language_of(audio_language(self.book))
+
+    def _fill_numbers_menu(self):
+        """The ways to write a number. The one that the titles have now is marked."""
+        menu, lines = self.numbers_button.menu(), self._numbered_lines()
+        menu.clear()
+        now = chapter_names.number_style(waiting_titles.titles(self.chapters, self.untimed), self._language, lines)
+        if now is None:
+            menu.addAction("These titles have no chapter numbers" if lines else "No title has a chapter number").setEnabled(False)
+            return
+        for style in chapter_names.NUMBERS:
+            action = menu.addAction(style, lambda style=style: self.write_numbers(style))
+            action.setCheckable(True)
+            action.setChecked(style == now)
+            self.number_formats.addAction(action)
+
+    def _numbered_lines(self):
+        """The lines of the list that this is about if several are selected, or None for all."""
+        chosen = self._chosen()
+        return {place for place, row in enumerate(self.lines) if row in chosen} if len(chosen) > 1 else None
+
+    def write_numbers(self, style):
+        """The numbers of the chapters in one of chapter_names.NUMBERS, also in titles that have no time yet."""
+        self.finish()
+        before = waiting_titles.titles(self.chapters, self.untimed)
+        names = chapter_names.write_numbers(before, style, self._language, self._numbered_lines())
+        by_row = dict(zip(self.lines, names))
+        chapters = [(start, by_row[row]) for row, (start, _) in enumerate(self.chapters)]
+        # One that has its old title again is not different any more.
+        was = {start: old._replace(name=None) if old.name == name else old
+               for start, name in chapters if (old := self.was.get(start))}
+        changed = sum(old != new for old, new in zip(before, names))
+        self.show_chapters(chapters, say=f"Changed the number in {changed} title{'' if changed == 1 else 's'}." if changed else
+                           "No title changed.", what="chapter numbers", gone=self.gone,
+                           was={start: old for start, old in was.items() if self._differs(old, start)},
+                           untimed=[(start, by_row[~n]) for n, (start, _) in enumerate(self.untimed)])
 
     def choose_file(self):
         """Begins in the folder of the book, with the most likely file there."""
@@ -895,8 +1131,8 @@ class ChapterEditor(QWidget):
                 say = f"{len(other.chapters)} chapters from {path.name}."
                 if self.duration and abs(other.duration - self.duration) > 2:
                     say += (f" That file is {clock(abs(other.duration - self.duration))} "
-                            f"{'longer' if other.duration > self.duration else 'shorter'}, so listen to a few, or use "
-                            f"{FIT}.")
+                            f"{'longer' if other.duration > self.duration else 'shorter'}, so the "
+                            "times can be off.")
                 self.show_new(other.chapters, say)
         self._begin(lambda tools, _: read_book(path, tools), then)
 
@@ -910,15 +1146,11 @@ class ChapterEditor(QWidget):
             self.note.setText(str(error))
             return
         if found.starts:
-            chapters = list(zip(found.starts, found.names))
-            if chapters[0][0] > 0:
-                chapters[0] = (0, chapters[0][1])
+            chapters = from_the_start(list(zip(found.starts, found.names)))
             if problem := chapter_problem(chapters, self.duration):
                 self.note.setText(f"The chapters in {path.name} do not fit this book. {problem}")
                 return
             self.show_new(chapters, f"{len(chapters)} chapters with their times from {path.name}.")
-        elif not self.chapters:
-            self.note.setText(f"{path.name} only has titles, and this book has no chapters that could get them.")
         else:
             about = "Remove the lines that are not read aloud in the audiobook."
             if found.left_out:
@@ -926,19 +1158,20 @@ class ChapterEditor(QWidget):
             self.ask_names(found.names, about)
 
     def look_for_names(self):
-        """The names that a printed book or another recording has, from a site or a model. The recording may leave some out, so they can be changed."""
+        """The names that a printed book or another recording has, from a site or a model. The window shows what each chapter gets."""
         self.finish()
-        dialog = NamesOnline(self.book, self.name_sites, self, self.region)
+        dialog = NamesOnline(self.book, self.name_sites, self, self.region, self.chapters,
+                             can_listen=self.tools is not None)
         if not dialog.exec():
             return
         found = dialog.chosen()
-        if self.chapters:
-            self.ask_names(found.names, "Remove the lines that are not read aloud in the audiobook.")
-        elif found.starts and not chapter_problem(chapters := list(zip([0, *found.starts[1:]], found.names)),
-                                                  self.duration):
+        if dialog.listens:
+            self._listen((dialog.called(found), dialog.to_hear(found)))
+            return
+        if chapters := dialog.with_times(found):
             self.show_new(chapters, f"{len(chapters)} chapters of {found.about}.", "chapters from a site")
         else:
-            self.note.setText("These are only titles, and this book has no chapters that could get them.")
+            self._take(dialog.matched(found))
 
     def _dropped(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
@@ -958,7 +1191,7 @@ class ChapterEditor(QWidget):
 
     def undo(self):
         self.finish()
-        self.show_chapters(self.original, what="undo all")
+        self.show_chapters(self.original, what="undo all", untimed=())
 
     def _step(self, source, target):
         self.finish()
@@ -967,7 +1200,7 @@ class ChapterEditor(QWidget):
         elif source:
             target.append(self._state)
             before = self.chapters
-            self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost = source.pop()
+            self.chapters, self.locked, self.doubtful, self.was, self.gone, self.lost, self.untimed = source.pop()
             self._stay_at_start(before)
             self._draw()
             self._compare()         # if that was not done yet when this was undone
@@ -983,6 +1216,7 @@ class ChapterEditor(QWidget):
     def _begin(self, job, then):
         """Run job(tools, progress) in the background, with tools that stop with it."""
         def answer(result, problem):
+            self._end_quiet()
             self.reading.hide()
             self.fit_button.setText(FIT)
             self._refresh()
@@ -992,6 +1226,38 @@ class ChapterEditor(QWidget):
                 then(result)
         self.work.start(lambda stopped, progress: job(self.tools.until(stopped), progress), answer)
         self._refresh()
+
+    @property
+    def _looks_busy(self):
+        return self.work.busy and not self.quiet
+
+    def _keep_quiet(self):
+        """Until the work is done, everything looks as it can be used, although it cannot. This often takes a moment only, and
+        would be a flash of gray otherwise. The pointer says it after a while."""
+        self.quiet, self.began = True, time.monotonic()
+        self.wait_shown.start()
+        QApplication.instance().installEventFilter(self)
+
+    def _end_quiet(self):
+        if self.quiet:
+            self.quiet = False
+            self.wait_shown.stop()
+            self.unsetCursor()
+            QApplication.instance().removeEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        """While it is quiet, only the button that stops the work can be used."""
+        if self.quiet and event.type() in INPUT:
+            if not self.work.busy:          # the window was closed, or shows another book
+                self._end_quiet()
+            elif watched is not self.fit_button and (watched is self or isinstance(watched, (QWidget, QShortcut)) and self._has(watched)):
+                return True
+        return super().eventFilter(watched, event)
+
+    def _has(self, thing):
+        while thing is not None and thing is not self:
+            thing = thing.parent()
+        return thing is self
 
     def _failed(self, text):
         self.note.setText(text)
@@ -1010,12 +1276,13 @@ class ChapterEditor(QWidget):
         return self.chapters[row][0], max(after, self.chapters[row][0])
 
     def _select(self, row):
-        """Select a chapter for the user. The player stays where it is."""
+        """Select a chapter for the user, or ~n for a title without a time. The player stays where it is."""
+        line = self.lines.index(row)
         self.following = True
         # Not selectRow, which adds the row to the others while Ctrl or Shift is down.
-        self.table.setCurrentCell(row, 0, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        self.table.setCurrentCell(line, 0, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
         self.following = False
-        self.table.scrollTo(self.table.model().index(row, 0))       # also if it was selected already
+        self.table.scrollTo(self.table.model().index(line, 0))      # also if it was selected already
 
     def _chose(self):
         """Another chapter was selected. If it is playing, it goes on there. There is always one that is selected."""
@@ -1027,7 +1294,17 @@ class ChapterEditor(QWidget):
             self.comparing = self.missed = None
         if not self.following and row >= 0:
             self.go_to(self.chapters[row][0], show_start=True)
+        elif not self.following and self._waits() >= 0:
+            self._go_to_stretch(self._waits())
         self._refresh()
+
+    def _go_to_stretch(self, n):
+        """To the chapter before a title without a time, unless the player is somewhere where that can start already."""
+        if self.chapters and not self._in_stretch(n):
+            self.go_to(self.untimed[n][0], show_start=True)
+
+    def _in_stretch(self, n):
+        return bool(self.chapters) and self.chapters[self._shown][0] == self.untimed[n][0]
 
     def _show_player(self):
         """Everything in the player that depends on the chapters and on what is selected."""
@@ -1038,7 +1315,7 @@ class ChapterEditor(QWidget):
             part.setEnabled(ready)
         self.to_start.setEnabled(ready and bool(self.chapters))
         self.to_next.setEnabled(ready and 0 <= row < len(self.chapters) - 1)
-        self.close_up.show_chapters(self.chapters, row, not self.work.busy,
+        self.close_up.show_chapters(self.chapters, row, not self._looks_busy,
                                     [*self._moved_rows().items()], [(start, name) for start, (name, _) in (self.gone or {}).items()])
         self._show_place()
 
@@ -1054,11 +1331,12 @@ class ChapterEditor(QWidget):
         if self.duration:
             whole, share = f" of {clock(self.duration)}", f"  ·  {min(1, self.place / self.duration):.0%}"
         self.time_in_book.setText(f"{clock(in_book)}{whole} in the book{share}")
-        here = self._nearest
-        self.here_button.setEnabled(self.tools is not None and here > 0 and not self.work.busy)
+        here, waits = self._nearest, self._waits()
+        self.here_button.setEnabled(self.tools is not None and (
+            self._can_start(waits) if waits >= 0 else here > 0 or here == 0 and self.place > SHORTEST) and not self._looks_busy)
         self.here_button.setToolTip(wrap(
-            f"Start “{self.chapters[here][1] or f'Chapter {here + 1}'}” where the player is" if here > 0 else
-            "The first chapter always starts with the book"))
+            f"Start “{self.untimed[waits][1]}” where the player is" if waits >= 0 else
+            f"Start “{self.chapters[here][1] or f'Chapter {here + 1}'}” where the player is" if here >= 0 else ""))
         self.bar.show_place(self.chapters, self._shown, self.duration, self.place)
         self.close_up.turn_to(self.place, start, self.sound.playing)
         self._look_for_pauses()
@@ -1138,17 +1416,28 @@ class ChapterEditor(QWidget):
         number = sum(pause.mark <= going.at.mark for pause in places)
         self.ears.show_place(
             going.at.mark, f"Pause {number} of {len(places)}, at {clock(going.at.mark)}, {going.at.length:.1f} seconds long. "
-            f"{left} left.", ears.next_name(self.chapters, going.at.mark), None if row is None else self.chapters[row][1],
-            number <= 1, not self.work.busy)
+            f"{left} left.", self._usual_name(going.at.mark), None if row is None else self.chapters[row][1],
+            number <= 1, not self._looks_busy)
+
+    def _next_untimed(self, place):
+        """The number of the first title without a time that can be the chapter there, or -1."""
+        before = max((start for start, _ in self.chapters if start <= place), default=0)
+        return next((n for n, (start, _) in enumerate(self.untimed) if start == before), -1)
+
+    def _usual_name(self, place):
+        n = self._next_untimed(place)
+        return self.untimed[n][1] if n >= 0 else ears.next_name(self.chapters, place)
 
     def chapter_heard(self, typed):
         going = self.round
         place, row = going.at.mark, going.row_at(self.chapters)
-        name = ears.full_name(typed, usual := ears.next_name(self.chapters, place)) or usual
+        name = ears.full_name(typed, ears.next_name(self.chapters, place)) or self._usual_name(place)
         going.keep()
         if row is not None:
             if name != self.chapters[row][1]:
                 self._rename(row, name)
+        elif name == self.chapters[0][1] and self._shown == 0:
+            self._with_start(0, place)          # it had to start with the book until its place was known
         else:
             self.show_chapters(sorted([*self.chapters, (round(place, 3), name)]), what="new chapter")
         self._next_pause()
@@ -1194,31 +1483,50 @@ class ChapterEditor(QWidget):
                 if start in self.was and self.was[start].start is not None and abs(start - self.was[start].start) > SAME}
 
     def _different_rows(self):
-        """Those that moved, are new or have another name."""
+        """Those that moved, are new or have another name, unless the user chose that."""
         moved = self._moved_rows()
-        return [row for row, (start, _) in enumerate(self.chapters)
-                if row in moved or start in self.was and (self.was[start].start is None or self.was[start].name is not None)]
+        return [row for row, (start, _) in enumerate(self.chapters) if (was := self.was.get(start)) and not was.chosen and (
+            row in moved or was.start is None or was.name is not None)]
 
     def _difference(self, row):
         """What is different about a chapter, for the list."""
-        if not (was := self.was.get(self.chapters[row][0])):
-            return ""
-        if was.start is None:
-            return "New"
-        by = self.chapters[row][0] - was.start
-        return ", ".join([*([f"{durations.length(abs(by)) if abs(by) >= 60 else f'{abs(by):.1f} s'} {'later' if by > 0 else 'earlier'}"]
-                            if abs(by) > SAME else []),
-                          *([f"was “{was.name}”" if was.name else "had no title"] if was.name is not None else [])])
+        start = self.chapters[row][0]
+        return difference(start, self.was.get(start))
+
+    def show_odd(self):
+        """Go to what Check books has remarks about: chapters that nobody is sure about, and those with odd times."""
+        self.shows_odd = True
+        self._draw(self.note.text())
+        self._go_to_place()
+
+    @property
+    def _doubts(self):
+        """start: why, of all that need a look. The odd ones are not kept with the book, because their times say it again."""
+        if not self.shows_odd:
+            return self.doubtful
+        return checks.odd_chapters(self.chapters, self.duration, self.locked).why(self.chapters) | self.doubtful
+
+    @property
+    def _not_heard(self):
+        """Which chapters are missing, as in the book."""
+        text, count = self.lost
+        return text if self.shows_odd and len(self.chapters) < count else ""
 
     def _to_check(self):
         """The rows of those with a warning sign, or if there are none, of those that moved. After two lists were compared, of all
         that are different or have a warning sign."""
-        doubtful, different = [row for row, (start, _) in enumerate(self.chapters) if start in self.doubtful], self._different_rows()
+        doubts = self._doubts
+        doubtful, different = [row for row, (start, _) in enumerate(self.chapters) if start in doubts], self._different_rows()
         return sorted({*doubtful, *different}) if self.gone is not None else doubtful or different
 
     def _places_to_check(self):
         """[(start, row)] of these and of those that are gone, which have no row but -1."""
         return sorted([*((self.chapters[row][0], row) for row in self._to_check()), *((start, -1) for start in self.gone or ())])
+
+    def _stops(self):
+        """These and the titles without a time, which come after the chapter that they follow. Their row is as in lines, but counted on
+        from the chapters, so that all of them are in order."""
+        return sorted([*self._places_to_check(), *((start, len(self.chapters) + n) for n, (start, _) in enumerate(self.untimed))])
 
     def _checked_place(self):
         """(start, row) of what the review bar is about, or None."""
@@ -1234,10 +1542,10 @@ class ChapterEditor(QWidget):
         the chapter before it is selected there."""
         if self.missed is not None:
             return -1
-        moved, different = self._moved_rows(), self._different_rows()
+        moved, different, doubts = self._moved_rows(), self._different_rows(), self._doubts
 
         def counts(row):
-            return row >= 0 and (row in different or self.chapters[row][0] in self.doubtful)
+            return row >= 0 and (row in different or self.chapters[row][0] in doubts)
         row = next((row for row, (start, _) in enumerate(self.chapters) if start == self.comparing), -1)
         if counts(row):
             places = self.chapters[row][0], moved.get(row, self.chapters[row][0])
@@ -1250,7 +1558,7 @@ class ChapterEditor(QWidget):
     def _about(self, row, moved):
         """What there is to know about a chapter that the review bar is about."""
         start, name = self.chapters[row]
-        why, was = self.doubtful.get(start, ""), self.was.get(start)
+        why, was = self._doubts.get(start, ""), self.was.get(start)
         about = f"“{name or f'Chapter {row + 1}'}”"
         said = [f"was called “{was.name}”" if was.name else "had no title"] if was and was.name is not None else []
         if was and was.start is None:
@@ -1267,7 +1575,10 @@ class ChapterEditor(QWidget):
             self.review.show_chapter("", Choices())
             self._show_round()
             return
-        at, moved, waiting, ready = self._checked_place(), self._moved_rows(), self._places_to_check(), not self.work.busy
+        at, moved, waiting, ready = self._checked_place(), self._moved_rows(), self._places_to_check(), not self._looks_busy
+        if (waits := self._waits()) >= 0:
+            self._show_waiting(waits, ready)
+            return
         text, choices, row, at_old, tips = "", Choices(), at[1] if at else -1, False, {}
         others, all_back = len([place for place in waiting if place != at]), bool(self.gone or self._different_rows())
         if row >= 0:
@@ -1282,15 +1593,45 @@ class ChapterEditor(QWidget):
             text = f"“{self.gone[at[0]][0] or 'A chapter without a title'}” started here before, but was not found."
             choices = Choices("Leave it out", "Put it back")
             tips = {"right": f"There is no chapter at {time_text(at[0])} from now on",
-                    "back": f"Makes a chapter at {time_text(at[0])} again and locks it"}
+                    "back": f"Makes a chapter at {time_text(at[0])} again, as a verified one"}
         elif waiting:
             one = len(waiting) == 1
             text = (f"{len(waiting)} {'place is' if one else 'places are'} different from the chapters before, or not sure."
                     if self.gone is not None else
-                    f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self.doubtful else
+                    f"{len(waiting)} chapter{' needs' if one else 's need'} a look." if self._doubts else
                     f"{len(waiting)} chapter{'' if one else 's'} moved. The close-up shows where "
                     f"{'it' if one else 'they'} started before.")
-        self.review.show_chapter(text, choices, at_old, others, all_back, ready, tips | self._tips_for_all(waiting, at))
+        elif self.untimed:
+            count = len(self.untimed)
+            text = f"{count} title{' has' if count == 1 else 's have'} no time yet."
+        elif self._not_heard:
+            text, choices = self._not_heard, Choices("It is right")
+            tips = {"right": "Nothing is missing, so Check books no longer says it"}
+        elif self.shows_odd and len(self.chapters) < 2 and self.duration > checks.LONG_BOOK:
+            text = f"This book is {clock(self.duration)} long and has {'one chapter' if self.chapters else 'no chapters'}."
+        others += len(self.untimed)
+        self.review.show_chapter(text, choices, at_old, others, all_back, ready, tips | self._tips_for_all(waiting, at),
+                                 bool(waiting or self._not_heard) or not self.untimed, "" if at or waiting else self._about_finding())
+
+    def _show_waiting(self, n, ready):
+        """The review bar for a title without a time."""
+        title, (start, high) = self.untimed[n][1], waiting_titles.between(self.untimed, n, self.chapters, self.duration)
+        text = f"“{title}” has no time yet."
+        if self.chapters and high:
+            text += f" It is somewhere between {clock(start)} and {clock(high)}."
+        can = self.tools is not None and self._can_start(n)
+        tips = {"right": f"Makes it a chapter that starts at {time_text(self.place)}, where the player is" if can else
+                         "Go to where it starts first, for instance by playing the book",
+                "back": "Takes this title out of the list. Nothing else changes.",
+                "next": "Goes to the next one, and leaves this one for later"}
+        self.review.show_chapter(text, Choices("Starts here", "Leave it out", ready=can), False, len(self._stops()) - 1, False, ready,
+                                 tips, False, self._about_finding())
+
+    def _about_finding(self):
+        """What the button says that listens for the titles without a time, or nothing if it cannot."""
+        if not self.untimed or self.tools is None or not self._listed()[1]:
+            return ""
+        return "Find it by listening…" if len(self.untimed) == 1 else f"Find all {len(self.untimed)} by listening…"
 
     def _tips(self, row, moved, at_old):
         """What each button does to a chapter that the review bar is about."""
@@ -1298,13 +1639,13 @@ class ChapterEditor(QWidget):
         was, now = self.was.get(start), f"“{name}”" if name else "no title"
         new = bool(was) and was.start is None
         renamed = bool(was) and was.name is not None
-        tips = {"right": f"Keeps this new chapter at {time_text(start)}, with {now}, and locks it" if new else
-                         f"Keeps the start {time_text(start)} and {now}, takes the warning sign away and locks the chapter",
+        tips = {"right": f"Keeps this new chapter at {time_text(start)}, with {now}, and marks it as verified" if new else
+                         f"Keeps the start {time_text(start)} and {now}, takes the warning sign away and marks the chapter as verified",
                 "back": "Deletes this new chapter. What is in it goes to the one before.",
                 "change": "Lets you type another title in the list",
                 "delete": "Deletes this chapter. What is in it goes to the one before."}
         if row in moved:
-            tips["back"] = f"Starts it at {time_text(moved[row])} again" + (f", and keeps {now}" if renamed else " and locks it")
+            tips["back"] = f"Starts it at {time_text(moved[row])} again" + (f", and keeps {now}" if renamed else " and marks it as verified")
             tips["start"] = (f"Moves the player to {time_text(start if at_old else moved[row])}, where the chapter starts now, "
                              if at_old else f"Moves the player to {time_text(moved[row])}, where the chapter started before, ") + (
                              "so that you can hear the difference. The chapter does not change.")
@@ -1315,8 +1656,9 @@ class ChapterEditor(QWidget):
 
     def _tips_for_all(self, waiting, at):
         """The same for the buttons that are about all that are left."""
-        rows, moved = [row for _, row in waiting if row >= 0], self._moved_rows()
-        was = {row: self.was[self.chapters[row][0]] for row in rows if self.chapters[row][0] in self.was}
+        rows, others = [row for _, row in waiting if row >= 0], set(self._different_rows())
+        moved = others & self._moved_rows().keys()
+        was = {row: self.was[self.chapters[row][0]] for row in rows if row in others}
         counts = ((sum(row in moved for row in rows), "moved"), (sum(one.name is not None for one in was.values()), "with another title"),
                   (sum(one.start is None for one in was.values()), "new"), (len(self.gone or ()), "not found"))
         different = ", ".join(f"{count} {what}" for count, what in counts if count)
@@ -1326,7 +1668,7 @@ class ChapterEditor(QWidget):
         after = next((place for place in later if at and place > at), later[0] if later else None)
         named = after and (self.chapters[after[1]][1] if after[1] >= 0 else self.gone[after[0]][0])
         return {"next": f"Goes to {f'“{named}”' if named else 'the next one'} at {time_text(after[0])}, and leaves this one for later" if after else "",
-                "all_right": f"Accepts everything that is left ({left}) and locks those chapters",
+                "all_right": f"Accepts everything that is left ({left}) and marks those chapters as verified",
                 "all_back": f"Undoes everything that is left ({different}). What you accepted stays."}
 
     def _go_to_old(self, row):
@@ -1352,22 +1694,39 @@ class ChapterEditor(QWidget):
 
     def next_to_check(self):
         """The next one below, or the first one again after the last."""
-        now = self._checked_place() or ((self.chapters[self._shown][0], self._shown) if self.chapters else (-1, -1))
+        now = self._now_waiting() or self._checked_place() or ((self.chapters[self._shown][0], self._shown) if self.chapters else (-1, -1))
         self._go_to_place(now)
+
+    def _now_waiting(self):
+        """What _stops() has for the title without a time that is selected."""
+        waits = self._waits()
+        return (self.untimed[waits][0], len(self.chapters) + waits) if waits >= 0 else None
 
     def _go_to_place(self, after=(-1, -1)):
         """To the next one to check after this (start, row)."""
-        places = [place for place in self._places_to_check() if place != after]
+        places = [place for place in self._stops() if place != after]
         if not places:
             return
         start, row = next((place for place in places if place > after), places[0])
         if row < 0:
             self._go_to_missed(start)
+        elif row >= len(self.chapters):
+            self.comparing = self.missed = None
+            self._select(~(row - len(self.chapters)))
+            self._go_to_stretch(row - len(self.chapters))
+            self._refresh()
         else:
             self._go_to_chapter(row)
 
     def is_right(self):
+        if (waits := self._waits()) >= 0:
+            self._give_time(waits, self.place)
+            return
         if not (at := self._checked_place()):
+            if self._not_heard and not self._places_to_check():
+                self.show_chapters(self.chapters, step=True, what="chapters that were not heard")
+                self.lost = "", 0
+                self._show_review()
             return
         start, row = at
         if row < 0:
@@ -1378,7 +1737,7 @@ class ChapterEditor(QWidget):
         self._go_to_place(at)
 
     def _accept(self, row, what):
-        """This chapter is right as it is now, so it is locked."""
+        """This chapter is right as it is now, so it is locked, which the window calls verified."""
         start = self.chapters[row][0]
         self.show_chapters(self.chapters, doubtful=self._without(start), locked=self.locked | {start}, step=True, what=what,
                            was={other: old for other, old in self.was.items() if other != start}, gone=self.gone)
@@ -1397,14 +1756,19 @@ class ChapterEditor(QWidget):
         return self.locked >= {start for start, _ in self.chapters}
 
     def lock_all(self):
-        """Or unlock all, if they are. A locked chapter is right, so nothing is left to look at."""
+        """Or none, if they are. A locked chapter is right, so nothing is left to look at."""
         self.finish()
         if self._all_locked:
-            self.show_chapters(self.chapters, locked=(), what="locks of all chapters")
+            self.show_chapters(self.chapters, locked=(), what="ticks of all chapters")
         else:
-            self._accept_all({start for start, _ in self.chapters}, "locks of all chapters")
+            self._accept_all({start for start, _ in self.chapters}, "ticks of all chapters")
 
     def put_back(self):
+        if now := self._now_waiting():
+            self.remove()
+            if self.untimed:
+                self._go_to_place((now[0], now[1] - 1))
+            return
         if not (at := self._checked_place()):
             return
         start, row = at
@@ -1438,23 +1802,24 @@ class ChapterEditor(QWidget):
         self.show_chapters(self.chapters, doubtful={}, was={}, locked=self.locked | starts, step=True, what=what)
 
     def put_all_back(self):
-        """Also those that moved so little that they have no old flag."""
-        back = {start: was.start for start, was in self.was.items() if was.start is not None}
+        """Also those that moved so little that they have no old flag, but not what the user chose."""
+        before, chosen = ({start: was for start, was in self.was.items() if was.chosen == one} for one in (False, True))
+        back = {start: was.start for start, was in before.items() if was.start is not None}
         self.exact |= {old: self.exact[start] for start, old in back.items() if start in self.exact}
-        doubtful, compared = {start: why for start, why in self.doubtful.items() if start not in self.was}, self.gone is not None
+        doubtful, compared = {start: why for start, why in self.doubtful.items() if start not in before}, self.gone is not None
         chapters = [(start, name) for start, (name, _) in (self.gone or {}).items()]
         for start, name in self.chapters:
-            was = self.was.get(start, Was(start))
+            was = before.get(start, Was(start))
             if was.start is not None:
                 chapters.append((was.start, name if was.name is None else was.name))
         chapters.sort()
         if problem := chapter_problem(chapters, self.duration):
             self._draw(f"They cannot go back anymore. {problem}")
             return
-        before = {was.start: was.why for was in self.was.values()} | {start: why for start, (_, why) in (self.gone or {}).items()}
+        whys = {was.start: was.why for was in before.values()} | {start: why for start, (_, why) in (self.gone or {}).items()}
         self.show_chapters(chapters, locked={back.get(start, start) for start in self.locked},
                            what="snap all to pauses" if self.gone is None else "all differences",
-                           doubtful=doubtful | {start: why for start, why in before.items() if why}, was={})
+                           doubtful=doubtful | {start: why for start, why in whys.items() if why}, was=chosen)
         if compared:
             self.lost = self.book.lost
 
@@ -1526,10 +1891,10 @@ class ChapterEditor(QWidget):
     def _keep_up(self, always=False):
         """The chapter where the player is is always the one that is selected, unless something is being typed in the list, or
         somebody selected several there."""
-        rows, now = {index.row() for index in self.table.selectedIndexes()}, self._shown
+        rows, now, waits = self._chosen(), self._shown, self._waits()
         if now < 0 or self.held or self.table.state() == QAbstractItemView.EditingState or len(rows) > 1 and not always:
             return
-        if rows != {now}:
+        if rows != {now} and not (waits >= 0 and not always and self._in_stretch(waits)):
             self._select(now)
 
     def _ended(self, problem):
@@ -1561,9 +1926,16 @@ class ChapterEditor(QWidget):
                 return row + 1
         return row
 
+    def _can_start(self, n):
+        """Whether this title without a time can start where the player is."""
+        low, high = waiting_titles.stretch(self.untimed, n, self.chapters, self.duration)
+        return low <= self.place <= high
+
     def start_here(self):
         row = self._nearest
-        if row > 0:
+        if (waits := self._waits()) >= 0:
+            self._give_time(waits, self.place)
+        elif row >= 0:
             self._with_start(row, self.place)
 
     # ---- words
@@ -1590,7 +1962,7 @@ class ChapterEditor(QWidget):
         if now != self.drawn:
             self.drawn = now
             self.words.show_items(arrange(runs, chapters, row, self.unknown, self.duration, first, last, busy, ready))
-        self.words.show_name(self.chapters[self._shown][1] if self.chapters and not self.work.busy else None)
+        self.words.show_name(self.chapters[self._shown][1] if self.chapters and not self._looks_busy else None)
         if not self.hearing.busy:
             self.about_words.setText("Select words to use them as a title" if self.words.words else
                                      "Nothing was transcribed around here yet")
@@ -1728,21 +2100,25 @@ class ChapterEditor(QWidget):
         self._show_words()
 
     def clear_words(self):
-        """All words of the book. Undo brings them back."""
+        """All words of the book. Undo brings them back. What finding chapters by listening kept goes with them, because that would
+        otherwise fill the transcript again without listening."""
         if self.transcript.runs and not self.hearing.busy:
-            self._change_words(0, float("inf"), [], "transcript cleared")
+            self._change_words(0, float("inf"), [], "transcript cleared", ({}, None))
             self.logged.emit("Cleared the transcript", False)
 
-    def _change_words(self, start, end, runs, what):
+    def _change_words(self, start, end, runs, what, pieces=None):
         """Other words, as a step that can be undone. The chapters stay as they are."""
         self.finish()
-        self.past.append(self._put_words(start, end, runs))
+        self.past.append(self._put_words(start, end, runs, pieces))
         self.future.clear()
         self.stepped.emit(what)
 
-    def _put_words(self, start, end, runs):
+    def _put_words(self, start, end, runs, pieces=None):
         """Gives what was there."""
-        before = _Words(start, end, self.transcript.taken(start, end))
+        before = _Words(start, end, self.transcript.taken(start, end), pieces and kept_heard.swap(self.book, self.heard, pieces))
+        if pieces:
+            self.heard = pieces[0]
+            self._refresh()         # the button says whether a search was stopped
         self.transcript.put(start, end, runs)
         transcripts.save(self.book, self.transcript)
         self.words.choose(None)
@@ -1845,7 +2221,7 @@ class ChapterEditor(QWidget):
     def snap(self, way=0):
         """Move the chapter to the most likely pause nearby, or to the next one in a direction."""
         row = self._row()
-        if row <= 0:
+        if row < 0 or row == 0 and way <= 0:
             return
         before, place = self.chapters, self.chapters[row][0]
 
@@ -1877,6 +2253,13 @@ class ChapterEditor(QWidget):
 
     def _show_share(self, number, share):
         if number == self.work.number and self.work.busy:
+            if self.quiet:
+                gone = time.monotonic() - self.began
+                if gone < 0.3 or gone * (1 - share) < LONG_ENOUGH * share:
+                    return              # it is done soon
+                self._end_quiet()
+                self.fit_button.setText("Stop")
+                self._refresh()
             self.reading.show_parts([(share, 1)])
             self.reading.show()
             self.note.setText(f"Listening for pauses in the whole book: {share:.0%}")
@@ -1885,6 +2268,7 @@ class ChapterEditor(QWidget):
         """Move all chapters that are not locked to the pauses that fit best."""
         if self.work.busy:
             self.work.stop()
+            self._end_quiet()
             self.reading.hide()
             self.fit_button.setText(FIT)
             self._draw("Stopped. Nothing was changed.")
@@ -1892,6 +2276,9 @@ class ChapterEditor(QWidget):
         self.finish()
         starts = [start for start, _ in self.chapters]
         locked = {row: start for row, start in enumerate(starts) if start in self.locked}
+        if set(locked) >= set(range(1, len(starts))):
+            self._draw(about_snap(len(starts), set(locked), 0, 0, 0, [], True))
+            return
         others = [[self.exact[start] for start in starts]] if all(s in self.exact for s in starts) else []
         known = self.pauses
 
@@ -1902,14 +2289,9 @@ class ChapterEditor(QWidget):
         def then(answer):
             found, result = answer
             self._know(found)
-            say = ""
-            if whole := result.fits:
-                self.logged.emit("The chapters match the pauses of the book as a whole", True)
-            else:
-                if len(starts) >= chapter_fit.FEWEST:
-                    say = ("The chapters do not match this recording as a whole, so each one only went to the best pause "
-                           "nearby. Listen to a few. ")
-                self.logged.emit("The chapters do not match as a whole, so each went to a pause nearby", True)
+            whole = result.fits
+            self.logged.emit("The chapters match the pauses of the book as a whole" if whole else
+                             "The chapters do not match as a whole, so each went to a pause nearby", True)
             moves = [abs(new - old) for new, old in zip(result.starts, starts)]
             moved, little = sum(by > SAME for by in moves), sum(0.05 < by <= SAME for by in moves)
             unclear = {start for start, unsure in zip(result.starts, result.doubtful) if unsure}
@@ -1924,39 +2306,39 @@ class ChapterEditor(QWidget):
             now_locked = {result.starts[row] for row in locked}
             self.exact = {result.starts[row]: self.exact[start] for row, start in enumerate(starts)
                           if start in self.exact}
-            say += f"{moved or 'No'} chapter{'' if moved == 1 else 's'} moved to a pause."
-            if locked:
-                say += f" {len(locked)} {'is' if len(locked) == 1 else 'are'} locked and stayed."
-            if little:
-                say += f" {little} {'of them' if not moved else 'other' if little == 1 else 'others'} moved less than half a second."
-            if unclear and not whole:
-                say += f" {len(unclear)} had no pause nearby and stayed. They have a warning sign."
-            elif unclear:
-                say += (f" {len(unclear)} {'needs' if len(unclear) == 1 else 'need'} a look, because the "
-                        "pause there is not clear.")
-            if result.far:
-                rows, one = [str(row + 1) for row in result.far], len(result.far) == 1
-                some = rows[0] if one else f"{', '.join(rows[:-1][:9])} and {rows[-1] if len(rows) <= 10 else 'others'}"
-                say += (f" Look at chapter{'' if one else 's'} {some}, which moved a lot, unlike the chapters around "
-                        f"{'it' if one else 'them'}.")
+            say = about_snap(len(starts), set(locked), moved, little, len(unclear), result.far, whole)
             self.show_chapters([(new, name) for new, (_, name) in zip(result.starts, self.chapters)],
                                say=say, locked=now_locked, doubtful=doubtful, what="snap all to pauses",
                                was=self.moved_from(starts, result.starts), gone=self.gone)
             self._go_to_place()
-        self.fit_button.setText("Stop")
         self.stop_playing()
+        self._keep_quiet()
         self._begin(job, then)
 
     def moved_from(self, starts, new):
-        """What was is after chapters went from these starts to the new ones. If they moved before, the first start counts."""
-        old = [self.was.get(start, Was(start, self.doubtful.get(start, ""))) for start in starts]
-        return {start: first for start, first in zip(new, old) if self._differs(first, start)}
+        """What was is after chapters went from these starts to the new ones. If they moved before, the first start counts, but not if
+        that was before the user chose others."""
+        def first(old, start):
+            was = self.was.get(old)
+            return was if was and not (was.chosen and old != start) else Was(old, self.doubtful.get(old, ""))
+        return {start: was for old, start in zip(starts, new) if self._differs(was := first(old, start), start)}
 
     def find_by_listening(self):
+        self._listen(self._listed())
+
+    def _listed(self):
+        """All titles for ListenDialog if some have no time yet, so that it looks for those."""
+        titles = [title for title in waiting_titles.titles(self.chapters, self.untimed) if title.strip()]
+        if not self.untimed or len(titles) < FEWEST:
+            return "", ()
+        return f"{len(titles)} titles in the list, also the {len(self.untimed)} without a time", titles
+
+    def _listen(self, listed=("", ())):
+        """listed is as for ListenDialog."""
         self.finish()
         self.end_round()
         self.stop_playing()
-        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, len(self.locked))
+        dialog = ListenDialog(self.book, self.tools, self.pauses, self.heard, self, self.chapters, self.locked, listed, self.untimed)
         found = dialog.exec()
         self._know(dialog.pauses)
         if found and dialog.by_ear:
@@ -1971,14 +2353,17 @@ class ChapterEditor(QWidget):
             was, gone = {}, None
             if len(before) > 1 and result.chapters != before:
                 was, gone = differences(before, result.chapters, self.doubtful)
+            asked = bool(listed[1]) and list(dialog.titles) == list(listed[1])
+            left = waiting_titles.not_heard(
+                listed[1] if asked else waiting_titles.titles(before, self.untimed), self.untimed, result.chapters, asked,
+                [name for name, _ in (gone or {}).values()]) if result.chapters else self.untimed
             say = result.note
             if new := len(set(result.right) - self.locked):
-                say += f" {new} {'was' if new == 1 else 'were'} heard as {'it is' if new == 1 else 'they are'} in the book, and {'is' if new == 1 else 'are'} locked now."
+                say += f" {new} {'is' if new == 1 else 'are'} verified now."
             if gone is not None:
-                say += f" Beside the chapters before: {summary(compare(before, result.chapters))}"
-            if result.doubtful or was or gone:
-                say += " Look at those with a warning sign."
+                say += f" Compared with before: {summary(compare(before, result.chapters))}"
             self.show_chapters(result.chapters, say=say, locked=result.right, doubtful=result.doubtful,
-                               what="chapters found by listening", was=was, gone=gone)
-            self.lost = (result.not_heard, len(result.chapters) + len(result.missing)) if result.not_heard else ("", 0)
+                               what="chapters found by listening", was=was, gone=gone, untimed=left)
+            # Those that have a title are in the list instead.
+            self.lost = (result.not_heard, len(result.chapters) + len(result.missing)) if result.not_heard and not left else ("", 0)
             self._go_to_place()

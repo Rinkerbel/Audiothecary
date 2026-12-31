@@ -50,12 +50,15 @@ class EditStore:
             except ValueError:
                 pass
         names = edit.get("chapters")
+        if names and book.has_opening and len(names) == len(book.chapters) - 1:     # from before the opening was put there
+            names = [book.chapters[0][1], *names]
         if names and len(names) == len(book.chapters):
             book.set_chapter_names(names)
         # What listening was not sure about. Older versions did not write it.
         book.unsure = {start: why for start, why in edit.get("unsure", ())}
         book.lost = tuple(edit.get("lost", ("", 0)))
         book.lock(set(edit.get("locked", ())))
+        book.untimed = [(start, title) for start, title in edit.get("untimed", ())]
         if edit["cover"] is not None:
             try:
                 book.set_cover(self.pictures.read(edit["cover"]) if edit["cover"] else b"")
@@ -104,7 +107,7 @@ class EditStore:
             self.pictures.release(before)
 
     def _remember(self, book):
-        if not (book.is_edited() or book.doubts or book.not_heard or book.locks):
+        if not (book.is_edited() or book.doubts or book.not_heard or book.locks or book.untimed):
             self.edits.pop(self.key(book), None)
             return
         before = book.original_tags()
@@ -117,7 +120,7 @@ class EditStore:
                          and book.chapters != book.file_chapters else None),
             "new_chapters": None if same_times else book.chapters,
             "unsure": list(book.doubts.items()), "lost": book.lost if book.not_heard else ("", 0),
-            "locked": sorted(book.locks),
+            "locked": sorted(book.locks), "untimed": book.untimed,
             "set": {n: v for n, v in book.tags.items() if before.get(n) != v},
             "removed": [n for n in before if n not in book.tags]}
 

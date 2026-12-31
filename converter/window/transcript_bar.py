@@ -527,7 +527,7 @@ class TranscriptBar(QAbstractScrollArea):
         if self.doing == "select":
             other = self._word_near(point)
             self.choose((min(self.fixed, other), max(self.fixed, other)), floating=False)
-        elif isinstance(self.doing, Tag) and self.doing.row > 0 and (far or self.pressed is None):
+        elif isinstance(self.doing, Tag) and (far or self.pressed is None):
             self.pressed = None             # it is on its way now
             self.viewport().setCursor(Qt.ClosedHandCursor)
             self._drag_tag(point)
@@ -580,7 +580,7 @@ class TranscriptBar(QAbstractScrollArea):
         if self._grip(point) is not None:
             shape = Qt.SizeHorCursor
         elif isinstance(item, Tag):
-            shape = Qt.OpenHandCursor if item.row > 0 else Qt.PointingHandCursor
+            shape = Qt.OpenHandCursor
         elif isinstance(item, (Pill, Word)):
             shape = Qt.PointingHandCursor
         self.viewport().setCursor(shape)

@@ -3,7 +3,7 @@ rem Makes dist\Audiothecary.exe in the main folder, a single file that needs no 
 setlocal
 cd /d "%~dp0.."
 if not exist ".venv\ready-2" (
-    echo Start the app once with "Start on Windows.bat" first.
+    echo Start the app once with "Start Audiothecary.bat" first.
     pause
     exit /b 1
 )

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QLineEdit
 from converter.books.fields import default_fields
 from converter.books import settings
 from converter.online import combine, lookup, source_files
+from converter.online.ask_names import Answer
 from converter.online.combine import Several, same_edition
 from converter.online.lookup import ChapterList, Found, LookupFailed, NameList, Search, Source
 from converter.window import app
@@ -21,6 +22,7 @@ from converter.window.batch_dialog import BatchDialog, RulesTable
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.dialogs import TagEditor
 from converter.window.lookup_dialog import FROM, NEW, OLD, TICK, Choice, LookupDialog, Online
+from converter.window.names_lists import PARTS
 from converter.window.names_online import NamesOnline
 from converter.window.source_dialog import OptionsDialog, SourcesDialog
 from sources import audiosilo, hardcover, openlibrary, ranobedb
@@ -336,16 +338,21 @@ def test_chapters_come_from_the_first_site_that_has_them():
     assert chapters.names == ["Start", "Middle", "End"] and chapters.note.startswith("From Named.")
 
 
-def test_the_window_offers_the_values_of_all_sites(window):
+def test_the_window_offers_the_values_of_all_sites(window, monkeypatch):
     sites = [Site("One", (600, {**TALE, "PUBLISHER": "Pod"})), Site("Two", (600, {**TALE, "PUBLISHER": "Other"}))]
     mine = book()
     dialog = LookupDialog([mine], default_fields(), Online(sources={s.name: s for s in sites}, source="Several sites"), window)
     wait(lambda: dialog.values.rowCount() > 0)
     assert dialog.place.itemText(0) == "Several sites" and not dialog.values.isColumnHidden(FROM)
     row = next(r for r in range(dialog.values.rowCount()) if dialog._field(r).name == "PUBLISHER")
-    choices = dialog.values.item(row, FROM).data(256)
+    menus = []
+    monkeypatch.setattr("converter.window.widgets.open_menu", lambda menu, point: menus.append(menu))
     assert [dialog.values.cellWidget(r, FROM).text() for r in range(dialog.values.rowCount())] == ["One ▾"] * 4
-    dialog._choose_other(row, "Other", "Two", choices)
+    dialog.values.cellWidget(row, FROM).click()
+    one, two = menus[0].actions()
+    assert one.isChecked() and not two.isChecked() and one.actionGroup().isExclusive()      # so it has a dot
+    two.trigger()
+    assert not one.isChecked()
     assert dialog.ticked()["PUBLISHER"] == "Other" and dialog.values.cellWidget(row, FROM).text() == "Two ▾"
     dialog.place.setCurrentIndex(1)
     wait(lambda: dialog.values.rowCount() > 0 and not dialog.waiting)
@@ -662,6 +669,43 @@ def test_names_of_the_printed_book(window, monkeypatch):
     assert [name for _, name in editor.chapters] == ["One", "Two"]
 
 
+def test_what_ok_does_with_the_list(window, monkeypatch):
+    """A list with times brings its chapters if there is nothing to lose. OK never does nothing without saying why."""
+    class Timed(Paper):
+        starts = [0, 1000, 2000]
+
+        def names(self, title, author, web):
+            return [NameList("Three", ["One", "Two", "Three"], self.starts)]
+    ok, about = [], []
+
+    def run(self):
+        wait(lambda: self.lists)
+        ok.append(self.box.button(self.box.StandardButton.Ok).isEnabled())
+        about.append(self.origin.text())
+        return ok[-1]
+    monkeypatch.setattr(NamesOnline, "exec", run)
+    monkeypatch.setattr("converter.window.chapter_editor.NamesDialog.exec", lambda self: True)
+
+    def after(site, *names):
+        editor = ChapterEditor(book(), None, [site])
+        # Not those of the book itself, because the user can have changed them before looking online.
+        editor.show_chapters([(500 * row, name) for row, name in enumerate(names)])
+        editor.online_button.click()
+        return editor
+    for names in ((), ("Whole book",)):
+        editor = after(Timed(), *names)
+        assert editor.chapters == [(0, "One"), (1000, "Two"), (2000, "Three")] and ok[-1] and "new chapter" in about[-1]
+    editor = after(Timed(), "1", "2")
+    assert editor.chapters == [(0, "One"), (500, "Two")] and about[-1].startswith("2 titles change, 1 title without a time")
+    assert editor.note.text() == "Filled in 2 titles." and editor.untimed == [(500, "Three")]
+    assert after(Timed(), "One", "Two", "Three").note.text() == "The chapters already had these titles."
+    Timed.starts = []
+    editor = after(Timed(), "Whole book")
+    assert editor.chapters == [(0, "One")] and about[-1] == "1 title changes, 2 titles without a time" and editor.untimed == [(0, "Two"), (0, "Three")]
+    editor = after(Timed())
+    assert editor.chapters == [(0, "One")] and ok[-1] and about[-1] == "1 new chapter, 2 titles without a time" and len(editor.untimed) == 2
+
+
 def test_names_of_a_recording(window, monkeypatch):
     """Those of the audiobook sites are there too, and the user can choose which sites to ask."""
     monkeypatch.setattr(settings, "store", window.store)
@@ -672,7 +716,7 @@ def test_names_of_a_recording(window, monkeypatch):
     dialog = NamesOnline(mine, [Paper(), audio, slow], window)
     wait(lambda: len(dialog.said) == 2)
     assert "Searching Slow…" in dialog.about_sites.text() and dialog.go.text() == "Stop" and dialog.progress.isVisibleTo(dialog)
-    assert dialog.which.text() == "3 of 3" and "Audio: 1 found." in dialog.about_sites.text()
+    assert dialog.which.text() == "3 of 3" and "Nothing" not in dialog.about_sites.text()
     found = next(one for one in dialog.lists if one.site == "Audio")
     assert found.names == ["The Lamp", "Chapter 2"] and found.about == "The Tale, read by R Eader, 10 h"
     assert found.starts == [0, 1000]
@@ -692,6 +736,86 @@ def test_names_of_a_recording(window, monkeypatch):
     wait(lambda: not again.waiting and again.lists)
     assert [one.about.partition(",")[0] for one in again.lists] == ["Another Thing"]
     again.reject()
+
+
+def test_what_each_chapter_gets(window):
+    """The titles are beside those of now, and a list that fits is easy to tell from the others."""
+    class Two(Paper):
+        def names(self, title, author, web):
+            return [NameList("Long", ["One", "Two", "Three"]), NameList("Short", ["One"])]
+
+    class Empty(Paper):
+        name = "Empty"
+
+        def names(self, title, author, web):
+            return []
+    dialog = NamesOnline(book(), [Two(), Empty()], window, chapters=[(0, "1"), (500, "2")])
+    wait(lambda: not dialog.waiting)
+    assert dialog.about_sites.text() == "Nothing at Empty."
+    rows = {dialog.lists[row].about: row for row in range(2)}
+    dialog.editions.setCurrentRow(rows["Long"])
+    assert dialog.names.titles() == ["One", "Two", "Three"] and dialog.names.item(2, 2).text() == ""
+    dialog.editions.setCurrentRow(rows["Short"])
+    assert dialog.names.titles() == ["One", "2"]                    # the second one keeps its own
+    assert not any(dialog.editions.item(row).data(PARTS)[3] for row in range(2))
+    dialog._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))      # but the book has chapters
+    assert dialog.editions.item(0).data(PARTS) == ("Paper", "Timed", "2 chapters", "It has as many chapters as your book")
+    assert not dialog.with_times(dialog.lists[0])
+    assert [dialog.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "0:08:20.000"]
+    empty = NamesOnline(book(), [], window, chapters=[])
+    empty._add(NameList("Timed", ["One", "Two"], [0, 1000], "Paper"))
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters with times", "Its times fit your book")
+    assert empty.origin.text() == "2 new chapters"
+    assert [empty.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "0:16:40.000"]
+    empty._add(Answer("Pasted answer", ["One", "Two"], unknown=True))
+    assert empty.editions.item(0).data(PARTS)[2:] == ("2 chapters", "")
+    assert [empty.names.item(row, 1).text() for row in range(2)] == ["0:00:00.000", "\u2014"]
+    assert empty.origin.text() == "1 new chapter, 1 title without a time"
+    empty.editions.resize(500, 200)
+    tip = [empty.editions.tips.text(empty.editions.model().index(row, 0)) for row in range(2)]
+    assert tip == ["", "Its times fit your book"]               # not what can be read already
+    empty.editions.resize(150, 200)
+    empty.editions.doItemsLayout()
+    assert empty.editions.tips.text(empty.editions.model().index(1, 0)).startswith("Paper, Timed")
+    empty.reject()
+    dialog._add(Answer("Pasted answer", ["One", "Two"], unknown=True))
+    assert dialog.editions.item(0).data(PARTS) == ("Pasted answer", "", "2 chapters", "It has as many chapters as your book")
+    dialog.reject()
+
+
+def test_titles_to_find_by_listening(window, monkeypatch):
+    """Only offered if OK would leave titles out, and the listening window then has the list."""
+    class Two(Paper):
+        def names(self, title, author, web):
+            return [NameList("Long", ["One", "", "Two", "Three"]), NameList("Short", ["One", "Two"])]
+    shown, given = {}, []
+
+    def run(self):
+        wait(lambda: self.lists)
+        for row in (1, 0) if self.lists[0].about == "Long" else (0, 1):
+            self.editions.setCurrentRow(row)
+            shown[self.chosen().about] = self.listen.isVisibleTo(self)
+        if shown["Long"]:
+            self.listen.click()
+        return self.result()
+    monkeypatch.setattr(NamesOnline, "exec", run)
+
+    class Listens:
+        by_ear, pauses = False, None
+
+        def __init__(self, *args):
+            given.append(args[-2])
+
+        def exec(self):
+            return False
+    monkeypatch.setattr("converter.window.chapter_editor.ListenDialog", Listens)
+    editor = ChapterEditor(book(), object(), [Two()])
+    editor.show_chapters([(0, "1"), (500, "2")])
+    editor.look_for_names()
+    assert shown == {"Long": True, "Short": False} and given == [("3 titles from Paper", ["One", "Two", "Three"])]
+    assert [name for _, name in editor.chapters] == ["1", "2"]
+    ChapterEditor(book(), None, [Two()]).look_for_names()       # nothing can listen
+    assert not shown["Long"] and len(given) == 1
 
 
 def test_open_library_with_less_words():

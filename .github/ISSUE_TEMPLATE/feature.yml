@@ -1,0 +1,28 @@
+name: Feature request
+description: Something that the app could do, or do better.
+title: "feature: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is the problem or use case?
+      description: What you want to do with your audiobooks, and what is missing or takes too long now.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should the app do, and what does that solve?
+      description: How it could work, and what would be better or easier with it. Pictures are welcome.
+    validations:
+      required: true
+  - type: checkboxes
+    id: new
+    attributes:
+      label: Before you send it
+      options:
+        - label: >-
+            I searched the [other requests](https://github.com/Rinkerbel/audiothecary/issues?q=is%3Aissue+label%3Aenhancement),
+            and this has not been requested before.
+          required: true

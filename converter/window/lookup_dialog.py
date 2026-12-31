@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
+from PySide6.QtGui import QActionGroup, QColor, QGuiApplication, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit,
@@ -1191,6 +1191,7 @@ class LookupDialog(QDialog):
         """What every site of this result has for this field."""
         choices, menu = self.values.item(row, FROM).data(Qt.UserRole) or [], QMenu(self)
         said, shown = {site: value for value, site in choices}, self.values.item(row, FROM).data(SITE)
+        one = QActionGroup(menu)
         for site, _ in self.selected().parts:
             short = journal.short(said.get(site, ""), 90)
             action = menu.addAction(f"{site}: {short or 'has nothing'}".replace("&", "&&"),
@@ -1198,6 +1199,7 @@ class LookupDialog(QDialog):
             action.setEnabled(site in said)
             action.setCheckable(True)
             action.setChecked(site == shown)
+            one.addAction(action)
         # Not below the cell, because that of a long text is much higher than the button.
         button = self.values.cellWidget(row, FROM)
         widgets.open_menu(menu, button.mapToGlobal(button.rect().bottomLeft()))

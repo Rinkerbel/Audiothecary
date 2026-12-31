@@ -401,6 +401,15 @@ def test_a_chapter_that_starts_later_does_not_go_on():
     assert joining.preview(files, "each") == (3, 0) and joining.preview(files, "none") == (0, 0)
 
 
+def test_only_the_book_gets_an_opening_and_not_every_file():
+    files = [part(n, chapters=[(0, "Opening"), (20, name)]) for n, name in enumerate(("One", "Two", "Three"), 1)]
+    for file in files:
+        file.has_opening = True
+    book = join(files, "files")
+    assert book.chapter_names == ["Opening", "One", "Two", "Three"]
+    assert [at for at, _ in book.chapters] == [0, 20, 620, 1220]
+
+
 def test_edits_of_the_files_are_kept():
     files = [part(1), part(2)]
     for book in files:

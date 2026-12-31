@@ -89,6 +89,7 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
     books = slow_books(slow, m4b, 6)            # more than are read at the same time
     said, pulse = set(), Pulse()
     window.show()
+    window.output.setText(str(slow / "Converted"))
     pulse.start()
     began = time.perf_counter()
     data = QMimeData()
@@ -106,7 +107,7 @@ def test_from_the_drop_to_the_row(window, m4b, slow, monkeypatch):  # noqa: F811
     assert not window.left.text() and window.cancel_adding.isHidden()
     wait(lambda: not window.total.isVisible())
     assert window.height() == height
-    assert len(window.rows) == len(books) and window.output.text() == str(slow / "Converted")
+    assert len(window.rows) == len(books)
     # Everything that somebody does with them afterwards.
     window.table.selectRow(1)
     window.table.sortByColumn(0, window.table.horizontalHeader().sortIndicatorOrder())

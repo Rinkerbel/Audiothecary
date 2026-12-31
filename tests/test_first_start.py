@@ -6,14 +6,13 @@ import wave
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QLocale, QSettings
 from PySide6.QtWidgets import QApplication
 
 from converter.audio import graphics, pauses, room, speech, speed
 from converter.audio.engine import Book, Cancelled, find_tools
 from converter.books import data_folder, settings
-from converter.window import first_start
-from converter.window.app import open_store
+from converter.window import app, first_start
 
 TOOLS = find_tools()
 
@@ -35,11 +34,11 @@ def test_only_the_first_start(folder, monkeypatch, writable):
     """The settings have another name where the app may not write next to itself."""
     monkeypatch.delenv("AUDIOTHECARY_DATA", raising=False)
     monkeypatch.delenv("VOICE_CONVERTER_DATA", raising=False)
-    app, user = folder / "app", folder / "user/other.ini"
-    app.mkdir()
+    place, user = folder / "app", folder / "user/other.ini"
+    place.mkdir()
     if not writable:
-        (app / data_folder.NAME).touch()            # a file, so there can be no such folder
-    store, _ = open_store(app, QSettings(str(user), QSettings.IniFormat))
+        (place / data_folder.NAME).touch()            # a file, so there can be no such folder
+    store, _ = app.open_store(place, QSettings(str(user), QSettings.IniFormat))
     assert (Path(store.fileName()) == user) != writable
     assert data_folder.is_new(store.fileName())
     store.setValue("x", 1)
@@ -98,9 +97,12 @@ def until(ready):
         time.sleep(0.005)
 
 
-@pytest.mark.parametrize("cards, name, saved", [((CARD,), "Large", "pace_vulkan_nvidia-geforce-rtx-4090_large-v3-turbo-q5_0"),
-                                                ((), "Small", "pace_small-q5_1")])
-def test_the_recommended_model(setup, cards, name, saved):
+@pytest.mark.parametrize("cards, language, name, saved", [
+    ((CARD,), "en_US", "Large", "pace_vulkan_nvidia-geforce-rtx-4090_large-v3-turbo-q5_0"),
+    ((), "nl_NL", "Parakeet", "pace_parakeet-tdt-0.6b-v3-q4_k"), ((), "ja_JP", "Small", "pace_small-q5_1")])
+def test_the_recommended_model(setup, monkeypatch, cards, language, name, saved):
+    """Parakeet does not know every language, so that of the computer counts as long as there are no books."""
+    monkeypatch.setattr(first_start.QLocale, "system", lambda: QLocale(language))
     window = setup(*cards)
     assert name in window.about.text() and window.go.text().startswith("Download ") and window.go.text()[9:] in window.about.text()
     assert not window.shelf.model(window.model)         # nothing before the click
@@ -133,7 +135,16 @@ def test_a_card_that_does_not_work(setup, monkeypatch):
     assert "works on the processor" in window.note.text()
 
 
-def test_stop(setup, monkeypatch):
+def test_skip_before_the_download(setup):
+    window = setup(listening=False)
+    assert not window.skip.isVisible()                  # Start does the same then
+    window.listen.setChecked(True)
+    window.skip.click()
+    assert window.result() and not window.shelf.folder.exists()
+
+
+@pytest.mark.parametrize("how", ["skip", "close"])
+def test_skip_during_the_download(setup, monkeypatch, how):
     def get(shelf, model, stopped, progress, card):
         while not stopped():
             time.sleep(0.005)
@@ -141,10 +152,11 @@ def test_stop(setup, monkeypatch):
     monkeypatch.setattr(speech.Shelf, "get", get)
     window = setup()
     window.go.click()
-    window.close()                                      # only stops
-    assert window.work.busy and not window.halt.isEnabled()
+    window.skip.click() if how == "skip" else window.close()
+    # The main window can download the same files, so it has to wait.
+    assert window.work.busy and window.isVisible() and not window.result() and not window.skip.isEnabled()
     until(lambda: not window.work.busy)
-    assert window.note.text() == "Stopped." and window.go.text().startswith("Download ")
+    assert window.result() and not window.isVisible()
 
 
 def test_a_test_that_fails_keeps_the_model(setup, monkeypatch):
@@ -159,8 +171,26 @@ def test_a_test_that_fails_keeps_the_model(setup, monkeypatch):
 
 def test_with_models_there_is_nothing_to_download(setup, folder):
     put(folder / "speech", {"ggml-small-q5_1.bin": b"model", "program None": b""})
-    window = setup()
-    assert not window.listen.isEnabled() and window.go.text() == "Start"
+    window = setup(listening=False)
+    assert window.listen.isChecked() and not window.listen.isEnabled()
+    assert window.go.text() == "Start" and not window.skip.isVisible()
+    window.go.click()
+    assert window.result()
+
+
+def test_it_is_above_the_main_window(setup, folder, monkeypatch):
+    checked = []
+    monkeypatch.setattr(app.Window, "check_sources", lambda *_: checked.append(1))
+    window = app.Window(QSettings(str(folder / "settings.ini"), QSettings.IniFormat))
+    window.show()
+    first = app.welcome(window)
+    assert first.parent() is window and window.isVisible() and QApplication.activeModalWidget() is first and not checked
+    first.said.append("It is quick.")
+    until(lambda: not first.looking.busy)
+    first.go.click()
+    assert not first.isVisible() and window.isVisible() and QApplication.activeModalWidget() is None
+    assert checked and "It is quick." in window.log.toPlainText()
+    window.close()
 
 
 def test_the_sound_for_the_test(tmp_path, monkeypatch):

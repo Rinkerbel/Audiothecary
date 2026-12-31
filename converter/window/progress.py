@@ -1,6 +1,9 @@
 """A progress bar that can have a section for every part of a book that is encoded by itself."""
 
+import math
 import time
+from collections import deque
+from statistics import median
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
@@ -26,52 +29,63 @@ def sections(parts, width):
     return found
 
 
-def seconds_left(spent, share, shown=False):
-    """What is left of this step, going by what it took so far. None if it is too early to say, or almost done.
+def time_left(spent, share, shown=False):
+    """What is left of this step as a text, going by what it took so far. Empty if it is too early to say, or almost done.
 
     shown says whether there is a time already. If not, a step that ends soon does not get one any more.
     """
     if spent < 3 or not 0.05 <= share < 1:
-        return None
+        return ""
     left = spent * (1 - share) / share
-    return None if left < (5 if shown else 15) else left
-
-
-def time_left(spent, share, shown=False):
-    """The same as a text, for what is only drawn when there is progress."""
-    left = seconds_left(spent, share, shown)
-    return "" if left is None else f"About {durations.length(5 * round(left / 5), 60)} left."
+    return "" if left < (5 if shown else 15) else f"About {durations.length(5 * round(left / 5), 60)} left."
 
 
 class Countdown:
-    """Seconds that are left, which go down with the clock between two guesses. A new guess that is only a little different
-    makes it go faster or slower for a while, so that nobody sees it jump."""
+    """Seconds that are left, which go down with the clock. A new guess does not count at once: a single one that is far off
+    is hardly seen, and when more of them agree, the time goes there, slowly at first and at the end. If the work
+    itself changed, it goes there right away."""
 
-    LITTLE, PART = 5, 0.25      # a guess is only a little different by so many seconds, or by this part of what is left
+    LOOKS = 5                   # as many of the last guesses count, and the one in the middle is where it goes
+    QUICK, SLOW = 8, 30         # seconds in which it goes most of the way (63%)
+    PART = 0.05                 # of what is left, which is how long that takes between these two
+    RIGHT_AWAY = 0.6            # the same seconds if the work changed
+    MOST_OF_IT = 2.146          # how often the time of the spring below fits in that
 
     def __init__(self):
-        self.guess, self.since = None, 0
+        self.ends = deque(maxlen=self.LOOKS)        # when it would be done, for each guess
+        self.goal = self.away = self.since = 0      # where it goes, how far it was from there, and when
+        self.speed, self.pace = 0, self.QUICK       # how quick it moved then, which goes on when the goal changes
+        self.turns = 0
 
-    def tell(self, guess, now):
-        left = self.left(now)
-        if left is not None and abs(guess - left) <= max(self.LITTLE, self.PART * left):
-            guess = left + (guess - left) * self.PART
-        self.guess, self.since = guess, now
+    def tell(self, guess, now, turns=0):
+        """turns is another number as soon as the work itself changed. The guesses from before are worth nothing then."""
+        away, self.speed = self._moved(now)
+        if self.pace == self.RIGHT_AWAY:
+            self.speed = 0          # it is there, and would go too far if it slowed down like the others
+        shown = max(now, self.goal + away) if self.ends else now + guess        # nobody sees less than nothing
+        changed, self.turns = turns != self.turns, turns
+        if changed:
+            self.ends.clear()
+        self.ends.append(now + guess)
+        goal = median(self.ends)
+        self.away, self.goal, self.since = shown - goal, goal, now
+        self.pace = self.RIGHT_AWAY if changed else min(self.SLOW, max(self.QUICK, self.PART * (goal - now)))
+
+    def _moved(self, now):
+        """(how far it is from the goal, how quick that changes), like a spring that does not swing. With a fixed curve instead,
+        it would start again from standing still with every guess."""
+        stiff, passed = self.MOST_OF_IT / self.pace, now - self.since
+        pull, fades = self.speed + stiff * self.away, math.exp(-stiff * passed)
+        return (self.away + pull * passed) * fades, (self.speed - stiff * pull * passed) * fades
 
     def left(self, now):
-        return None if self.guess is None else max(0, self.guess - (now - self.since))
+        return max(0, self.goal + self._moved(now)[0] - now) if self.ends else None
 
 
 def counted(seconds):
-    """What is left as a text for a Countdown: every second in the last minute, and in steps before that."""
-    if seconds < 1:
-        return "Almost done"
-    if seconds <= 60:
-        return f"About {durations.length(seconds)}"
-    if seconds < 600:
-        return f"About {durations.length(10 * round(seconds / 10))}"
-    whole = round(seconds / 60)
-    return f"About {durations.minutes(5 * round(whole / 5) if whole > 10 else whole)}"
+    """What is left as a text for a Countdown, with every second. The word in front says that it is a guess, because seconds that
+    go by look exact."""
+    return "Almost done" if seconds < 1 else f"About {durations.length(seconds, math.inf)}"
 
 
 class ProgressBar(QWidget):

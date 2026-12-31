@@ -8,7 +8,7 @@ from mutagen.mp4 import MP4, MP4FreeForm
 from mutagen.oggopus import OggOpus
 
 from converter.audio import engine
-from converter.audio.engine import FREEFORM, OpusSettings, convert, read_book, update_tags
+from converter.audio.engine import FREEFORM, OpusSettings, convert, from_the_start, read_book, update_tags
 from test_engine import TOOLS, digest, make_source, m4b, cover  # noqa: F401  (fixtures)
 
 
@@ -309,3 +309,19 @@ def test_leftovers_of_other_kinds_of_files(tmp_path):
     for name, codec in (("a.mp3", "libmp3lame"), ("a.flac", "flac"), ("a.mka", "aac")):
         book = read_book(make_source(tmp_path, name, [5], codec, extra=extra), TOOLS)
         assert set(book.tags) == {"ALBUM", "MOOD"}, name
+
+
+def test_a_first_chapter_that_starts_later(tmp_path):
+    """An m4b file cannot have that, so there is an opening before it."""
+    assert from_the_start([]) == [] and from_the_start([(2.5, "One"), (9, "Two")]) == [(0, "One"), (9, "Two")]
+    source = make_source(tmp_path, "a.opus", [12], "libopus")
+    file = OggOpus(source)
+    engine._put_chapters(file, [(5.0, "One"), (8.0, "Two")])
+    file.save()
+    book = read_book(source, TOOLS)
+    assert book.chapters == [(0, "Opening"), (5, "One"), (8, "Two")] and not book.is_edited() and book.has_opening
+    for ending in ("m4b", "opus"):
+        target = convert(book, tmp_path / f"x.{ending}", OpusSettings(container=ending), TOOLS)
+        result = read_book(target, TOOLS)
+        assert result.chapter_names == book.chapter_names and not result.has_opening
+        assert abs(result.chapters[1][0] - 5) < 0.05 and not engine.compare(book, target, TOOLS)

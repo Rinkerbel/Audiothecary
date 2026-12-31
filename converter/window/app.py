@@ -7,6 +7,8 @@ import logging
 import os
 import re
 import shutil
+import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -18,7 +20,7 @@ from dataclasses import asdict, dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QSettings, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, QSettings, QSocketNotifier, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut,
 )
@@ -29,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import FRESH, NEWEST, NOTE, ROOT, journal
-from converter.audio import chapter_words, durations, engine, joining
+from converter.audio import chapter_words, durations, engine, joining, untimed
 from converter.audio.joining import JoinStore
 from converter.books import (
     book_list, checks, clean_up, copying, data_folder, fill, kept_heard, kept_pauses, naming, phone, renaming, settings,
@@ -47,7 +49,7 @@ from converter.books.written import WrittenStore
 from converter.online import combine, lookup, source_files
 from converter.window import check_window, cover_menu, desktop_entry, garbage, listen_dialog, theme, widgets
 from converter.window.book_info import BookInfo, PathValue, Value
-from converter.window.check_dialog import ONLINE, SNAP, CheckDialog
+from converter.window.check_dialog import LISTEN, ONLINE, SNAP, CheckDialog
 from converter.window.covers import Covers
 from converter.window.covers_dialog import CoversDialog
 from converter.window.cover_menu import CoverMenu
@@ -55,7 +57,7 @@ from converter.window.dialogs import ColumnsDialog, EncoderDialog, TagEditor
 from converter.window.fill_dialog import FillDialog
 from converter.window.first_start import FirstStart
 from converter.window.join_dialog import JoinDialog
-from converter.window.listen_books import ListenToBooks
+from converter.window.listen_books import listen_to_books
 from converter.window.look import Thumbs, change_icon, give_icon
 from converter.window.lookup_dialog import LookupDialog, Online, can_look_up
 from converter.window.places import PlacesButton
@@ -425,7 +427,7 @@ class Window(QMainWindow):
         self.output = QLineEdit()
         self.output.setPlaceholderText("Choose where the converted books go")
         folder = self.store.value("Conversion/output_folder", "", str)
-        self.output.setText(str(Path(folder)) if folder else "")
+        self.output.setText(str(Path(folder)) if folder else self._usual_output())
         self.output.textEdited.connect(self._remember_output)
         self.output.textChanged.connect(self._refresh)
         self.output.textChanged.connect(lambda: self.saying_output.start())
@@ -935,7 +937,7 @@ class Window(QMainWindow):
             if output:
                 self._log(f"The output folder {output} was in the folder for temporary files, so another one is used now. "
                           "Books that were converted there can disappear.")
-            self.output.setText(str(Path(drop.folder) / engine.OUTPUT_FOLDER))
+            self.output.setText(self._usual_output())
         drop.kept = True
 
     def _phone_copied(self, drop):
@@ -949,10 +951,10 @@ class Window(QMainWindow):
             journal.say(f"Not everything could be copied: {problem}")
             MessageBox.warning(self, NAME, f"Not everything could be copied, so it was left out.\n\n{problem}")
         stopped = bool(self.adding) and self.adding.stop.is_set()
+        self._reading_done(drop.saw or bool(drop.problems) or stopped)
         if drop.known.is_set() and not drop.folder:
             journal.say("The files were not copied to this computer, because no folder was chosen")
-            self.left.setText("Nothing was copied to this computer.")
-        self._reading_done(drop.saw or bool(drop.problems) or stopped)
+            self.left.setText("Nothing was copied to this computer.")       # only now, because the line is cleared at the end
 
     def _held(self, found, gone):
         """Temporary files that were dropped, see phone.hold()."""
@@ -1043,6 +1045,8 @@ class Window(QMainWindow):
         stays."""
         if not paths or not self.tools:
             return
+        if not self.output.text().strip():
+            self.output.setText(self._usual_output())
         self._begin_adding()
         self.adding.searching += 1
         journal.say(f"Reading {journal.listed(paths, 5)}", True)
@@ -1085,8 +1089,6 @@ class Window(QMainWindow):
     def _added_news(self, kind, value):
         """What the threads that read files say."""
         adding = self.adding
-        if kind == "output" and not self.output.text().strip():
-            self.output.setText(value)
         if not adding:
             return
         if kind == "copying":
@@ -1201,10 +1203,6 @@ class Window(QMainWindow):
             return book, time.monotonic() - began, max(took, key=took.get)
         books, searched = [], False
         try:
-            if not output:
-                first = Path(paths[0])
-                output = str((first if first.is_dir() else first.parent) / engine.OUTPUT_FOLDER)
-                say("output", output)
             books = engine.find_books(paths, naming.OutputFolder(output).root, tell,
                                       lambda path: self.made.is_beside(path) or self.tagged.is_of(path))
             say("searched", None)
@@ -1309,13 +1307,8 @@ class Window(QMainWindow):
         self.saving.start()
         self.reading -= 1
         if not held and phone.looks_temporary(self.output.text().strip() or "."):
-            self._log(f"The output folder {self.output.text()} is in the folder for temporary files, so choose another one")
-            self.output.setText("")
-        if rows and not self.output.text().strip() and not phone.looks_temporary(rows[0].book.path):
-            # As when the first book was added.
-            book = rows[0].book
-            folder = book.path.parents[min(len(book.subfolder.parts), len(book.path.parents) - 1)]
-            self.output.setText(str(folder / engine.OUTPUT_FOLDER))
+            self._log(f"The output folder {self.output.text()} was in the folder for temporary files, so another one is used now")
+            self.output.setText(self._usual_output())
         if bad:
             self._log("A part of the last list of books could not be read." if books
                       else "The last list of books could not be read.")
@@ -1651,6 +1644,8 @@ class Window(QMainWindow):
         if rows:
             editor, by_book = self._editor(rows, start)
             editor.exec()
+            self.model.refresh()        # a search for chapters can be stopped or finished without an edit
+            self.look_again.start()
             if len(rows) == 1 and (last := by_book[id(editor.books[0])]) is not rows[0]:
                 self.show_row(last)
             self._remember_lookup()
@@ -1774,13 +1769,16 @@ class Window(QMainWindow):
         if len(rows) == 1:
             self.edit_tags("listen")
             return
-        dialog = ListenToBooks([row.book for row in rows], self.tools, self) if rows else None
-        if dialog and dialog.exec():
-            taken = {id(book): result for book, result in dialog.taken()}
+        if not rows:
+            return
+        if taken := {id(book): result for book, result in listen_to_books([row.book for row in rows], self.tools, self)}:
             for row in rows:
                 if id(row.book) in taken:
                     row.book.take_heard(taken[id(row.book)])
             self._edited([row for row in rows if id(row.book) in taken], "Found by listening")
+        else:
+            self.model.refresh()        # what was stopped shows how many chapters there are so far
+            self.look_again.start()
 
     def check_books(self, only=None, more=(), said=""):
         """What may need attention before converting. Every remark opens the window where it can be solved."""
@@ -1795,7 +1793,8 @@ class Window(QMainWindow):
                 self.show_row(by_book[id(books[0])])
             else:
                 self.table.select_rows([by_book[id(book)] for book in books])
-            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters}.get(field)
+            solve = {"cover": self.choose_cover, ONLINE: self.look_up_books, SNAP: self.snap_chapters,
+                     LISTEN: self.find_chapters}.get(field)
             solve() if solve else self.edit_tags(field)
         dialog.edit.connect(edit)
         dialog.fixed.connect(lambda books: self._edited([by_book[id(book)] for book in books], "Fixed by the check"))
@@ -2805,6 +2804,17 @@ class Window(QMainWindow):
 
     # ---- output folder
 
+    @staticmethod
+    def _documents():
+        return QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+
+    def _usual_output(self):
+        """Where books go as long as nobody chose a folder. It is not saved, so that it can still change."""
+        folder = Path(self._documents(), NAME)
+        # Placeholders would take the place of the folder structure that somebody wants to keep.
+        keep = self.store.value("Conversion/keep_folders", False, bool)
+        return str(folder if keep else folder / "{author}" / "{series}")
+
     def _choose_output(self):
         now = naming.OutputFolder(self.output.text())
         folder = QFileDialog.getExistingDirectory(self, "Where should the converted books go?",
@@ -2857,9 +2867,10 @@ class Window(QMainWindow):
                 if row.status != MISSING or self._where() == engine.FOLDER]
         about = ([row.book for row in rows], output, self.settings, self._where(), self.keep_folders.isChecked(),
                  self.made, again, place.of if place.levels else None, self.tagged)
+        stay = self.output.text().strip() == self._usual_output()
         pattern = self._pattern()
         name_of = (lambda *given: naming.file_name(pattern, *given, digits)) if pattern and not naming.problem(pattern) else None
-        return rows, lambda copying=None: engine.plan_targets(*about, copying, name_of)
+        return rows, lambda copying=None: engine.plan_targets(*about, copying, name_of, stay)
 
     def convert_selected(self):
         if not self.running:
@@ -3449,10 +3460,11 @@ class Window(QMainWindow):
             book.lost = row.book.lost
             locks = row.book.locks
             book.lock({new for (old, _), (new, _) in zip(row.book.chapters, book.chapters) if old in locks})
+            book.untimed = untimed.after_change(row.book.untimed, row.book.chapters, book.chapters)
         self._note_taken_out(row.book, book.size)
         self._remember_seen([(Record.of(book), book.file_has_cover, book.size, False)])
         self.edits.forget(row.book)
-        if book.doubts or book.not_heard or book.locks:
+        if book.doubts or book.not_heard or book.locks or book.untimed:
             self.edits.remember([book])
         self.covers.forget()
         if row.book.files:
@@ -3698,6 +3710,33 @@ def use_style(app, name="auto"):
     color_boxes()
 
 
+def close_at_signal(window):
+    """On Linux, the start menu closes the app with this signal. That goes through closeEvent like the button of the window, so
+    the list is saved, and nothing ends while books are being converted. Not the usual signal to end a program, because the
+    desktop sends that when it shuts down, and then a question would only be in the way."""
+    ours, theirs = socket.socketpair()
+    theirs.setblocking(False)
+    signal.signal(signal.SIGUSR1, lambda *_: None)
+    signal.set_wakeup_fd(theirs.fileno())           # Python itself only notices a signal at its next line of code
+    window.signal_end = theirs
+    listener = QSocketNotifier(ours.fileno(), QSocketNotifier.Read, window)
+    listener.activated.connect(lambda: signal.SIGUSR1 in ours.recv(100) and window.close())
+
+
+def welcome(window):
+    """The first start has a welcome page above the window."""
+    first = FirstStart(window.store, NAME, window.tools, window)
+
+    def ended():
+        for line in first.said:
+            window._log(line)
+        # Only now, because it asks nothing while another window is open.
+        window.check_sources(window.store.value("Lookup/update_sources", True, bool))
+    first.finished.connect(ended)
+    first.open()
+    return first
+
+
 def main():
     if sys.platform == "win32":
         import ctypes
@@ -3722,10 +3761,7 @@ def main():
         MessageBox.information(None, NAME, "The app is open already, with the same list of books. Close it first, then "
                                            "start this one again.")
         sys.exit()
-    if data_folder.is_new(store.fileName()):
-        first = FirstStart(store, NAME)
-        first.exec()
-        notes = [*notes, *first.said]
+    new = data_folder.is_new(store.fileName())      # the window saves settings at once
     window = Window(store)
     for note in filter(None, [*notes, problem]):
         window._log(note)
@@ -3739,8 +3775,13 @@ def main():
 
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
+    if sys.platform != "win32":
+        close_at_signal(window)
     window.showMaximized() if window.start_maximized else window.show()
-    window.check_sources(window.store.value("Lookup/update_sources", True, bool))
+    if new:
+        welcome(window)
+    else:
+        window.check_sources(window.store.value("Lookup/update_sources", True, bool))
     window.restore_list()
     if len(sys.argv) > 1:
         window.add_paths(sys.argv[1:])

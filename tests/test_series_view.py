@@ -32,6 +32,7 @@ def make(title, series="", part="", chapters=3, status="Ready", detail=""):
 @pytest.fixture
 def books(window):  # noqa: F811
     window.resize(1200, 900)
+    window.check_files = lambda: None       # these have no files, which it would see if the window becomes active late
     window.model.add(make("Lone"), make("B10", "Tales", "10"), make("Z", "alpha", "1"), make("B2", "tales", "2"))
     window._refresh()
     window.as_series.click()
@@ -883,8 +884,9 @@ def test_room_for_names():
 
 
 @pytest.mark.parametrize("name", ["light", "dark"])
-def test_all_details_have_the_full_colour(books, monkeypatch, name):
+def test_all_details_have_the_full_colour(books, monkeypatch, request, name):
     """Only the count beside the name of a group and the percentage of the size are weaker."""
+    request.addfinalizer(lambda: app.theme.use("auto"))     # the tests after this one do not expect a dark theme
     app.use_style(QApplication.instance(), name)
     view, texts = books.series, []
     view.extra = ["genre"]
@@ -1012,18 +1014,19 @@ def test_a_long_description_gets_more_width_below_the_table(books):
     facts, short = describe(books, row, "Short.")
     room = facts + short
     assert abs(short - room / 3) <= 1
-    wide = describe(books, row, "A lamp that burns under water. " * 65)[1]
+    wide = describe(books, row, "A lamp that burns under water. " * 45)[1]
     assert short < wide < describe(books, row, "A lamp that burns under water. " * 400)[1]
     for value in (*info.TAGS, *info.FILE):      # and no other text is cut off for it
         assert info.values[value].text() == info.values[value].full != ""
-    describe(books, row, "A lamp that burns under water. " * 65)
+    describe(books, row, "A lamp that burns under water. " * 45)
     assert info.description.verticalScrollBar().maximum() == 0
     handle = info.splitter.handle(1)
     QTest.mousePress(handle, Qt.LeftButton)
     handle.moveSplitter(900)
     QTest.mouseRelease(handle, Qt.LeftButton)
     chosen = info.splitter.sizes()
-    assert chosen[1] != wide and describe(books, row, "Short.") == chosen
+    # The app remembers thousandths of the width, so it can be a pixel off.
+    assert chosen[1] != wide and abs(describe(books, row, "Short.")[1] - chosen[1]) <= 1
     books.as_series.click()
     books.as_table.click()
     QApplication.processEvents()

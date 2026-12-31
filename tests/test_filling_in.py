@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt
 from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel
 
 from converter.audio.engine import Book
 from converter.books import checks, fill, library, name_parser, naming, settings, side_files, suggestions
-from converter.window import app, fill_dialog, look
+from converter.window import app, check_dialog, fill_dialog, folding_list, look
 from converter.window.check_dialog import CheckDialog
 from converter.window.dialogs import TagEditor
 from converter.window.fill_dialog import FIELDS, LABELS, FillDialog
@@ -483,6 +483,53 @@ def test_a_cell_is_edited(window, book):
     dialog.reject()
 
 
+def test_what_goes_first(window, book, monkeypatch, tmp_path):
+    """The file name or the files next to a book, and nothing of those while their box is off."""
+    monkeypatch.setattr(settings, "store", QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    (book.path.parent / "metadata.json").write_text(json.dumps(
+        {"title": "Tales, Vol. 2", "narrators": ["R Eader", "S Peaker"], "publisher": "Quay", "description": "New"}))
+    for name, text in {"title": "Tales, Vol. 2", "narrator": "R Eader; S Peaker"}.items():
+        book.set(name, text)
+    dialog = FillDialog([book], window)
+    dialog.show()
+    dialog.replace.setChecked(True)
+    first = dialog.details.first
+
+    def chosen():
+        return {offer.name: offer.new for offer in dialog.chosen()}
+    assert chosen() == {"PUBLISHER": "Quay", "DESCRIPTION": "New"}       # the same readers with another sign are no change
+    assert first.isVisible() and first.currentText() == "metadata.json before the file name"
+    assert "Not used: tale" in cell(dialog, 0, "title").toolTip()
+    first.setCurrentIndex(1)
+    first.activated.emit(1)
+    assert chosen() == {"title": "tale", "PUBLISHER": "Quay", "DESCRIPTION": "New"}
+    assert "Not used: Tales, Vol. 2" in cell(dialog, 0, "title").toolTip()
+    dialog.reject()
+    dialog = FillDialog([book], window)
+    dialog.show()
+    assert dialog.details.first.currentIndex() == 1         # it is remembered
+    dialog.details.first.setCurrentIndex(0)
+    dialog.details.first.activated.emit(0)
+    dialog.replace.setChecked(True)
+    dialog.details.box.click()
+    assert chosen() == {"title": "tale"} and not dialog.details.first.isVisible() and not dialog.details.about.text()
+    dialog.reject()
+
+
+def test_the_line_beside_the_files_is_shortened(window, book):
+    (book.path.parent / "metadata.json").write_text(json.dumps(ABS))
+    dialog = FillDialog([book], window)
+    dialog.show()
+    about = dialog.details.about
+    dialog.resize(dialog.minimumSizeHint().width(), 600)
+    QApplication.processEvents()
+    assert QLabel.text(about).endswith("…") and about.text().endswith("from there too.") and about.toolTip()
+    dialog.resize(2000, 600)
+    QApplication.processEvents()
+    assert QLabel.text(about) == about.text() and not about.toolTip()
+    dialog.reject()
+
+
 def test_what_is_below_the_list_is_edited(window, book):
     """The language, subtitle and description, also of a book with nothing next to it. Typing is one step to undo."""
     dialog = FillDialog([book], window)
@@ -847,9 +894,8 @@ def test_fixing_several_books_at_once(window):
     dialog.fixed.connect(lambda which: (changed.append(which), window._edited(
         [row for row in window.rows if row.book in which], "Fixed by the check")))
     dialog.edit.connect(lambda which, field: opened.append((which, field)))
-    dialog.order.setCurrentIndex(1)
-    assert [remark.kind for _, remark in dialog.found] == ["cover", "missing", "missing", "missing"]
-    assert dialog.table.item(1, 2).text() == "Publisher: P Ublisher"
+    assert [remark.kind for _, remark in dialog.found] == ["missing", "missing", "missing", "cover"]
+    assert dialog.lines[0].text(2) == "Publisher: P Ublisher"
     dialog.select_fixes()
     assert dialog.fix.text() == "Fix (3)"
     dialog.open_books()
@@ -859,6 +905,103 @@ def test_fixing_several_books_at_once(window):
     assert changed == [books[:3]] and len(dialog.found) == 1 and not dialog.choose_fixes.isEnabled()
     window.undo()       # one step for all
     assert [book.get("PUBLISHER") for book in books[:4]] == ["", "", "", "P Ublisher"]
+
+
+def test_the_check_has_a_header_for_every_book_or_kind_of_remark(window, monkeypatch):
+    books = saga(*range(1, 8))
+    for book in books[:3]:
+        book.set("PUBLISHER", "")
+        book.has_cover = False
+    dialog = CheckDialog(books, None, (), window)
+    assert dialog.order.currentText() == "By what to do"
+    dialog.order.setCurrentIndex(1)
+    opened, tree = [], dialog.list
+    dialog.edit.connect(lambda which, field: opened.append((which, field)))
+    dialog.show()
+
+    def headers():
+        found = [tree.topLevelItem(n) for n in range(tree.topLevelItemCount())]
+        return [(item.text(0), item.data(0, folding_list.MORE), item.isExpanded()) for item in found]
+    assert headers() == [(book.title, "2 remarks", True) for book in books[:3]]
+    assert tree.isColumnHidden(1) and dialog.lines[0].text(0) == dialog.found[0][1].text
+    # A header stands for what is below it, and stays closed when the list is made again.
+    tree.topLevelItem(1).setExpanded(False)
+    dialog.select([2])
+    assert tree.topLevelItem(1).isSelected() and dialog._selected() == dialog.found[2:4]
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)
+    assert opened == [([books[1]], "")] and [there for _, _, there in headers()] == [True, False, True]
+    dialog.select_fixes()
+    assert dialog.fix.text() == "Fix (3)" and tree.topLevelItem(1).isExpanded()
+    # In the other order, what the app can fix comes first. A double click on such a header only opens or closes it.
+    dialog.order.setCurrentIndex(0)
+    assert headers() == [("Can be fixed for you", "3 remarks", True), ("Missing data", "3 remarks", True)] and not tree.isColumnHidden(1)
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)
+    assert len(opened) == 1 and not tree.topLevelItem(1).isExpanded()
+    tree.topLevelItem(1).setExpanded(True)
+    dialog.select([4])
+    tree.itemDoubleClicked.emit(dialog.lines[4], 0)
+    assert opened[1:] == [([books[1]], "cover")]
+    monkeypatch.setattr(check_dialog, "MANY", 2)
+    dialog.closed.clear()
+    dialog.refresh()
+    assert not any(there for _, _, there in headers())
+
+
+def test_ignored_remarks_are_at_the_bottom(window):
+    books = saga(*range(1, 8))
+    for number, book in enumerate(books):
+        book.path = Path(f"{number}.m4b")
+    for book in books[:3]:
+        book.set("PUBLISHER", "")
+        book.has_cover = False
+    dialog = CheckDialog(books, None, (), window)
+    dialog.order.setCurrentIndex(1)
+    tree = dialog.list
+    gone = dialog.found[:3]
+    dialog.select([0, 1, 2])
+    dialog.ignore.click()
+    last = tree.topLevelItem(tree.topLevelItemCount() - 1)
+    assert dialog.ignored == gone and not [entry for entry in dialog.found if entry in gone] and "3 ignored" in dialog.count.text()
+    assert last.text(0) == "Ignored" and not last.isExpanded()
+    assert [last.child(n).text(0) for n in range(last.childCount())] == [book.title for book in books[:2]]
+    # Opening everything leaves it closed. Selecting all with a fix leaves the ignored ones alone.
+    tree.fold_button.click()
+    tree.fold_button.click()
+    assert tree.topLevelItem(0).isExpanded() and not last.isExpanded()
+    dialog.select_fixes()
+    assert not [entry for entry in dialog._selected() if entry in gone]
+    tree.clearSelection()
+    last.setSelected(True)
+    assert dialog._selected() == gone and dialog.ignore.text() == "Stop ignoring"
+    dialog.ignore.click()
+    assert not dialog.hidden and len(dialog.found) == 6 and tree.topLevelItem(tree.topLevelItemCount() - 1).text(0) != "Ignored"
+
+
+def test_what_there_is_to_do(window):
+    book = good(narrator="")
+    book.chapters = [(0, "One"), (1, "Two"), (60, "Three")]
+    found = {remark.text: checks.to_do(remark) for _, remark in checks.check([book])}
+    assert found["It has no narrator."] == checks.FILL_IN
+    assert next(where for text, where in found.items() if "shorter than" in text) == checks.LOOK
+    assert checks.to_do(checks.Remark("lookup", "Nothing was found.", "online")) == checks.GO_ON
+    assert checks.to_do(checks.Remark("chapters", "Not finished.", "listen")) == checks.GO_ON
+    assert checks.to_do(checks.Remark("gaps", "Part 3 is not in the list.", "part")) == checks.FIND
+
+
+def test_menus_with_checkboxes_stay_open(window):
+    dialog = CheckDialog([good()], None, (), window)
+    dialog.show()
+    for menu in (dialog.what.menu(), window.table.column_menu(),
+                 next(action.menu() for action in window.series.menu().actions() if action.text() == "Show for each book")):
+        action = next(action for action in menu.actions() if action.isCheckable() and action.isEnabled())
+        was = action.isChecked()
+        menu.popup(window.mapToGlobal(window.rect().center()))
+        QTest.mouseClick(menu, Qt.LeftButton, Qt.NoModifier, menu.actionGeometry(action).center())
+        assert menu.isVisible() and action.isChecked() != was
+        menu.setActiveAction(action)
+        QTest.keyClick(menu, Qt.Key_Space)
+        assert menu.isVisible() and action.isChecked() == was
+        menu.close()
 
 
 def test_new_kinds_are_on_for_old_settings(window):
@@ -885,11 +1028,13 @@ def test_the_window_for_the_check(window):
     assert len(dialog.found) == 1
     dialog.open_books()
     assert opened == ["narrator"]
-    dialog.hide_selected()
-    assert not dialog.found and "1 hidden" in dialog.count.text()
+    dialog.ignore_selected()
+    assert not dialog.found and "1 ignored" in dialog.count.text()
     again = CheckDialog([book], dialog.kinds, [list(entry) for entry in dialog.hidden], window)
     assert not again.found
-    again.show_hidden()
+    again.select([0])
+    assert again.ignore.text() == "Stop ignoring"
+    again.ignore.click()
     assert len(again.found) == 1
     again.choose("narrator", False)
     assert not again.found
@@ -903,9 +1048,9 @@ def test_the_check_opens_the_right_field(window, m4b, monkeypatch):
 
     def run(self):
         row = next(n for n, (_, remark) in enumerate(self.found) if remark.field == "narrator")
-        self.table.selectRow(row)
+        self.select([row])
         self.open_books()
-        self.hide_selected()
+        self.ignore_selected()
     monkeypatch.setattr(CheckDialog, "exec", run)
     window.check_books()
     assert opened == [True] and window._stored_checks()["hidden"]
@@ -951,7 +1096,7 @@ def test_swapping_from_the_check(window, m4b, monkeypatch):
     book.set("COMMENT", "Read by R Eader")
 
     def run(self):
-        self.table.selectRow(next(n for n, (_, remark) in enumerate(self.found) if remark.kind == "swapped"))
+        self.select([next(n for n, (_, remark) in enumerate(self.found) if remark.kind == "swapped")])
         self.fix.click()
         assert not any(remark.kind == "swapped" for _, remark in self.found)
     monkeypatch.setattr(CheckDialog, "exec", run)

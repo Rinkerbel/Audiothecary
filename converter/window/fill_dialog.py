@@ -6,7 +6,7 @@ import os
 from PySide6.QtCore import QEvent, QPersistentModelIndex, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QStyleOptionViewItem,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidgetAction,
 )
@@ -20,7 +20,7 @@ from converter.window.covers import Covers
 from converter.window.path_view import PathView
 from converter.window.table import CellEditing, CellFields
 from converter.window.widgets import (
-    PADDING, CutTips, Header, OkCancel, Picture, Splitter, Ticks, WholeRows, column_line, line_color, row_line, wrap)
+    PADDING, CutTips, Header, OkCancel, OneLine, Picture, Splitter, Ticks, WholeRows, column_line, line_color, row_line, wrap)
 from converter.window.work import Soon
 
 LABELS = {field.name: field.label for field in default_fields()} | {
@@ -190,7 +190,8 @@ class _Beside(QFrame):
     def __init__(self, box):
         super().__init__()
         self.setFrameShape(QFrame.StyledPanel)
-        self.box, self.about = _bold(box), _muted()
+        self.box, self.about = _bold(box), OneLine()
+        self.about.setForegroundRole(QPalette.PlaceholderText)
         self.about.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.cover, self.text = _Cover(), QPlainTextEdit(tabChangesFocus=True)
         self.cover.setFixedSize(116, 116)
@@ -202,6 +203,14 @@ class _Beside(QFrame):
         top, grid, content = QHBoxLayout(), QGridLayout(), QHBoxLayout()
         top.addWidget(self.box)
         top.addWidget(self.about, 1)
+        self.first = QComboBox()
+        self.first.setAccessibleName("What goes first")
+        self.first.setToolTip(wrap("For fields where the file name says something else than the files next to the book. It "
+                                   "counts for all books."))
+        room = self.first.sizePolicy()
+        room.setRetainSizeWhenHidden(True)      # or everything below would move
+        self.first.setSizePolicy(room)
+        top.addWidget(self.first)
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(4)
         self.chapters, self.fields, self.old = QLabel(textFormat=Qt.PlainText), {}, {}
@@ -352,6 +361,7 @@ class FillDialog(QDialog):
         self.covers = Covers(lambda book: engine.read_cover(book, tools), self)
         self.covers.ready.connect(self._cover_read)
         self.shown_cover = None     # a new one, or the row of the book whose own cover it is
+        self.differing = {}     # see _find_differing()
         self.wanted = set()     # the fields that the user chose a part of a name for
         self.off = set()        # the fields that stay as they are, and MORE for what is below the list
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -443,6 +453,12 @@ class FillDialog(QDialog):
         self.details = _Beside(box)
         box.setChecked(True)
         box.toggled.connect(self._switch_more)
+        files = {name for side in self.beside.values() for _, name in side.values.values()}
+        [file] = files if len(files) == 1 else ["Other files"]
+        self.details.first.addItems([f"{file} before the file name", f"File name before {file if len(files) == 1 else 'other files'}"])
+        if settings.store is not None and not only_pattern:
+            self.details.first.setCurrentIndex(settings.store.value("Filling/name_first", 0, int))
+        self.details.first.activated.connect(self._switch_first)
         self.note = QLabel(wordWrap=True)
         parts = Splitter(Qt.Vertical)
         parts.setChildrenCollapsible(False)
@@ -521,14 +537,15 @@ class FillDialog(QDialog):
         if not pattern:
             self.wanted.clear()
         try:
-            self.offers = fill.offers(self.books, pattern, self.beside, () if self.only_pattern else self.wanted,
-                                      self.guessed)
+            by_name = () if self.only_pattern else FIELDS if self.details.first.currentIndex() else self.wanted
+            self.offers = fill.offers(self.books, pattern, self._used_beside(), by_name, self.guessed)
             if pattern:
                 self.unread = {row for row, book in enumerate(self.books) if not name_parser.with_pattern(book, pattern)}
                 self.clashes = {row: found for row in self.unread if (found := name_parser.clashes(self.books[row], pattern))}
         except ValueError as error:
             self.offers, problem = [], str(error)
         self.readable = not problem
+        self._find_differing(pattern)
         rows = {id(book): row for row, book in enumerate(self.books)}
         self.found = {(rows[id(offer.book)], offer.name): offer for offer in self.offers}
         fits = len(self.books) - len(self.unread)
@@ -539,6 +556,22 @@ class FillDialog(QDialog):
             "The names are read automatically. If that is wrong, select a part and press the button for it, or choose a "
             "pattern. It counts for all books."))
         self._show()
+
+    def _used_beside(self):
+        """What is next to each book, or nothing while the box for it is off."""
+        return {key: side_files.Beside() for key in self.beside} if "MORE" in self.off else self.beside
+
+    def _find_differing(self, pattern):
+        """The fields for which a name and the files next to it say something else, with what is not used: {(row, field):
+        (text, source)}. Only then there is something to choose."""
+        self.differing = {}
+        for row, book in enumerate(self.books if self.readable and not self.only_pattern else ()):
+            side = self._used_beside()[id(book)].values
+            for name, text in (name_parser.with_pattern(book, pattern) if pattern else self.guessed[id(book)]).items():
+                if name in side and not fill.same(name, text, side[name][0]):
+                    by_name = self.details.first.currentIndex() or name in self.wanted
+                    self.differing[row, name] = side[name] if by_name else (text, fill.FILE_NAME)
+        self.details.first.setVisible(bool(self.differing))
 
     # ---- what is used
 
@@ -625,7 +658,12 @@ class FillDialog(QDialog):
 
     def _switch_more(self, on):
         (self.off.discard if on else self.off.add)("MORE")
-        self._show()
+        self.refresh()
+
+    def _switch_first(self, name):
+        if settings.store is not None:
+            settings.store.setValue("Filling/name_first", name)
+        self.refresh()
 
     # ---- the cover
 
@@ -742,6 +780,9 @@ class FillDialog(QDialog):
                 cell.setToolTip(wrap(f"New: {text or 'empty'}\nNow: {old or 'empty'}\nFrom: {TYPED if own else offer.source}"))
             elif offer:
                 cell.setToolTip(wrap(f"Stays: {text or 'empty'}\n{offer.source}: {as_shown(name, offer.new)}"))
+            if (row, name) in self.differing and not own and not both:
+                other, source = self.differing[row, name]
+                cell.setToolTip(cell.toolTip() + wrap(f"Not used: {as_shown(name, other)}\nFrom: {source}"))
             cell.setForeground(usual if on and text and not both else muted)
             self.table.setItem(row, column, cell)
 

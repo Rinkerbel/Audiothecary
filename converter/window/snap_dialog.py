@@ -4,16 +4,16 @@ import copy
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from converter import journal
-from converter.audio import chapter_fit, durations
+from converter.audio import chapter_fit, durations, untimed
 from converter.audio.chapter_compare import SAME
 from converter.audio.engine import ConversionError
 from converter.books import kept_pauses, settings
 from converter.window.chapter_editor import ChapterEditor
 from converter.window.many_books import TICK, ManyBooks, title_of
+from converter.window.undo_buttons import ChapterSteps, step_keys
 from converter.window.widgets import OkCancel
 
 MOVED = 0.05            # seconds. Less is no difference. Up to SAME nobody hears it, so those are not counted
@@ -25,6 +25,7 @@ class Snapped:
     chapters: list
     doubts: dict        # start: why, for those to listen to
     locked: set | None = None       # the starts of those that are locked, or None for those that were locked before
+    untimed: list | None = None     # the titles without a time, or None if they stay in their places
 
 
 def snapped(book, found):
@@ -46,8 +47,8 @@ def snapped(book, found):
         remarks.append(f"{len(result.far)} moved a lot, such as “{book.chapters[first][1] or first + 1}” by "
                        f"{durations.length(abs(moves[first]))}." if len(result.far) > 1 else
                        f"“{book.chapters[first][1] or first + 1}” moved {durations.length(abs(moves[first]))}.")
-    if not result.fits and len(starts) >= chapter_fit.FEWEST:
-        remarks.append("The chapters do not match this recording as a whole.")
+    if not result.fits and len(starts) >= chapter_fit.FEWEST and not locks - {0}:
+        remarks.append("The times do not seem to be of this recording.")
     if unclear := sum(result.doubtful):
         remarks.append(f"{unclear} {'has' if unclear == 1 else 'have'} no clear pause.")
     farthest = max(map(abs, moves), default=0)
@@ -58,26 +59,32 @@ def snapped(book, found):
 
 class SnapReview(QDialog):
     """The chapter editor for one of the books, with the old starts beside the new ones. It begins at the chapter with the
-    start at, or at the first one to look at. was and gone are from chapter_compare.differences(), for chapters that were not
-    only moved."""
+    start at, which can be one of gone, or at the first one to look at. was and gone are from
+    chapter_compare.differences(), for chapters that were not only moved."""
 
     def __init__(self, book, found, tools, parent=None, what="snap all to pauses", at=None, was=None, gone=None):
         super().__init__(parent)
         self.setWindowTitle(f"Chapters of {title_of(book)}")
         self.editor = ChapterEditor(copy.copy(book), tools)
+        self.arrows = ChapterSteps(self.editor)
         starts, new = ([start for start, _ in chapters] for chapters in (book.chapters, found.chapters))
         if was is None:
             was = self.editor.moved_from(starts, new) if len(starts) == len(new) else {}
-        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked)
+        self.editor.show_chapters(found.chapters, doubtful=found.doubts, what=what, was=was, gone=gone, locked=found.locked,
+                                  untimed=found.untimed)
         if at in new:
             self.editor._go_to_chapter(new.index(at))
+        elif at in (gone or {}):
+            self.editor._go_to_missed(at)
         else:
             self.editor._go_to_place()
-        for key, action in ((QKeySequence.Undo, self.editor.go_back), (QKeySequence.Redo, self.editor.go_on)):
-            QShortcut(key, self, activated=action)
+        step_keys(self, self.arrows.go)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.arrows, 1)
+        bottom.addWidget(OkCancel(self))
         layout = QVBoxLayout(self)
         layout.addWidget(self.editor, 1)
-        layout.addWidget(OkCancel(self))
+        layout.addLayout(bottom)
         self.resize(800, 780)
         settings.keep_size(self, "snap_review")
 
@@ -168,15 +175,20 @@ class SnapDialog(ManyBooks):
         book, found = self.books[row], self.results[row]
         dialog = SnapReview(book, found, self.tools, self)
         if dialog.exec():
-            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful), set(dialog.editor.locked))
+            self.results[row] = Snapped(list(dialog.editor.chapters), dict(dialog.editor.doubtful), set(dialog.editor.locked),
+                                        list(dialog.editor.untimed))
             self.table.item(row, TICK).setCheckState(Qt.Checked)
 
     def apply(self):
         """Gives the rows of the books that got their new chapters."""
         for row, found in self.taken().items():
-            self.books[row].set_chapters(found.chapters)
-            self.books[row].unsure = dict(found.doubts)
+            book, left = self.books[row], found.untimed
+            if left is None:
+                left = untimed.after_change(book.untimed, book.chapters, found.chapters)
+            book.set_chapters(found.chapters)
+            book.untimed = left
+            book.unsure = dict(found.doubts)
             if found.locked is not None:
-                self.books[row].lock(found.locked)
-            journal.say(f"  {title_of(self.books[row])}: chapters snapped to pauses", True)
+                book.lock(found.locked)
+            journal.say(f"  {title_of(book)}: chapters snapped to pauses", True)
         return list(self.taken())

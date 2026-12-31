@@ -13,6 +13,7 @@ import tarfile
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -24,13 +25,14 @@ from converter.audio.chapter_compare import Pair, Was, compare, differences, sam
 from converter.audio.engine import Book, Cancelled
 from converter.audio.listening import Heading, Spot, Thorough, chain_of, find, heading, result_of
 from converter.audio.pauses import Pause
-from converter.books import checks, settings
+from converter.books import checks, kept_heard, kept_pauses, settings
 from converter.books.edits import EditStore
 from converter.books.history import State
-from converter.window import chapter_editor, listen_dialog, progress, widgets
+from converter.window import chapter_editor, ears_books, listen_books, listen_dialog, progress, widgets
 from converter.window.chapter_editor import ChapterEditor
+from converter.window.heard_books import HeardBooks
 from converter.window.listen_books import ListenToBooks
-from converter.window.listen_dialog import ListenDialog, ONLY_NAMES, OWN_TITLES
+from converter.window.listen_dialog import LISTED, ListenDialog, ONLY_NAMES, OWN_TITLES
 from converter.window.snap_dialog import SnapReview
 from test_app import drop, wait, window  # noqa: F401
 from test_chapter_tools import recording
@@ -125,6 +127,26 @@ LIST = ["Prologue", "1. Loomings", "2. The Carpet-Bag", "Chapter 3: The Spouter-
 def test_names_of_a_list(text, place):
     found = listening.Names(LIST).find(text)
     assert (found.number, found.name) == (place, LIST[place - 1]) if place else found is None
+
+
+@pytest.mark.parametrize("before, first", [
+    ("", "Chapter {}. ‖"), ("", "{}. ‖"), ("", "Part one. Chapter {}. ‖"),
+    ("Chapter {}. ‖ {title}", "Chapter {}. ‖ {title}"),      # a pause with a click in it: the same words after both halves
+    ("And so he left. Chapter {}. ‖", "Chapter {}. ‖ {title}")])
+def test_a_chapter_of_a_list_starts_at_its_number(before, first):
+    """The title after it is in the list, so that is heard as the same chapter once more."""
+    names, said = ["The Lake", "Sunset Road", "The Old Mill", "Winter"], {}
+    for place, (number, title) in enumerate(zip(("one", "two", "three", "four"), names)):
+        at = 100 * place + 50
+        if before and place == 2:
+            said[at] = before.format(number, title=title)
+        said[at + 2] = first.format(number, title=title)
+        said[at + 5] = f"{title}. ‖ It was a long day"
+    pauses = [Pause(mark - 1, mark) for mark in said]
+    texts = {pause.mark: text for pause, text in zip(pauses, said.values())}
+    result = find(pauses, 450, lambda spots, progress: [texts.get(spot.mark, "") for spot in spots], names=names)
+    assert [round(at, 2) for at, name in result.chapters if name in names] == [100 * place + 51.75 for place in range(4)]
+    assert not result.doubtful
 
 
 def test_find_with_a_list():
@@ -317,6 +339,71 @@ def test_a_longer_last_chapter_is_searched():
         [(n * 400, Heading("", n + 1)) for n in range(8)], 4000)] == [[9, 10]]
     assert not listening.after_last([(n * 400, Heading("", n + 1)) for n in range(8)], 3300)
     assert reader.find().chapters[-1][1] == "Chapter 8: The Road"
+
+
+def later_volume(*ends, first=100, long=400):
+    """Chapters 4 to 9 without titles, with an intermission before them and these (seconds after chapter 9, what is said) after it."""
+    last = first + 5 * long
+    return [(50, "Intermission. Then", True), *((first + n * long, f"Chapter {n + 4}. Then", True) for n in range(6)),
+            *((last + after, said, True) for after, said in ends)]
+
+
+def test_a_book_that_begins_at_a_later_number():
+    reader = Reader(later_volume(), 2500)
+    found = reader.find(thorough=Thorough())
+    assert [name for _, name in found.chapters] == ["Opening", "Intermission", *(f"Chapter {n}" for n in range(4, 10))]
+    assert not found.missing and not found.doubtful and not any(spot.length == listening.LONG for spot in reader.asked)
+    # With more room before chapter 4, the others can be there.
+    assert Reader(later_volume(first=1300), 3700).find().missing == [1, 2, 3]
+    assert listening.lacking(hits(4, 5, 6), listed=True)        # places in a list, which has the first ones too
+    few = [(20 + n * 400, Heading("", n + 4)) for n in range(5)]
+    assert not listening.lacking(few) and listening.lacking(few[:4])    # four say too little about how long they usually are
+
+
+def test_a_last_chapter_that_only_has_a_name():
+    """Chapter 9 is so long that others could follow it, but the pauses and the name after it say that there are none."""
+    chapters, end = later_volume((1000, "Sunset Road. Then")), 3500
+    sure = Reader(chapters, end)
+    found = sure.find(thorough=Thorough(), own=[(0, "Opening Credits"), (2100, "Chapter 9"), (3099, "Sunset Road")])
+    assert found.chapters[-1][1] == "Sunset Road" and not found.doubtful and abs(found.chapters[-1][0] - 3100) < 1
+    assert not any(spot.length == listening.LONG for spot in sure.asked)
+    for own in ([(500, "Sunset Road")], [(3099, "The Long Road")]):       # it is said somewhere else, or something else is
+        assert Reader(chapters, end).find(own=own).chapters[-1][1] != "Sunset Road"
+
+
+@pytest.mark.parametrize("starts, found", [(12, True), (40, True), (90, False)])
+def test_credits_over_music(starts, found):
+    """No pause comes before them, so a clip at the start of the music has no words."""
+    pauses, over = [*(Pause(n * 400 - 3, n * 400) for n in range(1, 6)), Pause(2297, 2300)], 2300
+    asked = []
+
+    def hear(spots, progress):
+        asked.extend(spots)
+        said = []
+        for spot in spots:
+            if spot.mark < over - 5:
+                said.append(f"Chapter {round(spot.mark / 400)}. Then he")
+            else:
+                speaks = spot.listen + spot.length > over + starts + 2
+                said.append("*music* This has been an Example production." if speaks else "*music*")
+        return said
+    result = find(pauses, 2420, hear)
+    assert ("End credits" in [name for _, name in result.chapters]) == found
+    assert not found or abs(result.chapters[-1][0] - over) < 1
+    assert sum(spot.length == listening.LONG for spot in asked) <= 3
+
+
+def test_a_name_in_the_middle_does_not_end_the_search():
+    reader = Reader([*later_volume((400, "Interlude. Then")), (2900, "Chapter 10. Then", False), (3300, "Chapter 11. Then", False)], 3700)
+    assert [name for _, name in reader.find(thorough=Thorough()).chapters[-3:]] == ["Interlude", "Chapter 10", "Chapter 11"]
+
+
+def test_a_name_is_there_once_if_two_pieces_begin_with_it():
+    so_far = listening.SoFar()
+    for start, text in [(46.2, "Intermission. The town"), (43.9, "Intermission. The town was"), (190, "Chapter 1. He"),
+                        (900, "Chapter 2. He"), (1800, "Chapter 3. He"), (2700, "Intermission. The road")]:
+        so_far.add(start, text)
+    assert [start for start, name in so_far.found()[0] if name == "Intermission"] == [46.2, 2700]
 
 
 def test_all_chapters_start_after_music():
@@ -912,7 +999,7 @@ def test_window(listener):
     assert "$0.0" in listener.told() and "Sent to Groq" in listener.told()
     listener.key.setText(" made-up ")
     listener.start()
-    assert listener.cancel.text() == "Stop"
+    assert listener.work.busy
     wait(lambda: not listener.work.busy, 20)
     assert listener.result() == ListenDialog.Accepted
     assert [name for _, name in listener.result_.chapters] == ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
@@ -968,15 +1055,22 @@ def test_window_with_the_graphics_card(listener, monkeypatch):
     # Without a model, each of them gets the recommended one.
     assert "Get the model" in listener.told() and "Large v3 turbo" in listener.local_model.currentText()
     listener.runs_on.setCurrentIndex(1)
-    assert "Small" in listener.local_model.currentText()
+    assert "Parakeet" in listener.local_model.currentText()
     assert "The processor" in listener.told()
 
 
 def test_the_window_only_grows_with_text(listener):
     listener.show()
     wait(lambda: listener.minimumSize() == listener.maximumSize())
-    listener._begin(lambda stopped, _: stopped.wait(5), lambda *_: None)
-    assert listener.maximumWidth() > 5000
+
+    def job(stopped, _):
+        listener.stage.emit("Listening", 0, 0)
+        stopped.wait(5)
+    size = listener.size()
+    listener._begin(job, lambda *_: None)
+    assert listener.size() == size and listener.live.isHidden()     # it may be done before anybody could see it
+    wait(lambda: listener.maximumWidth() > 5000)
+    assert listener.cancel.text() == "Stop" and not listener.live.isHidden()
     listener.reject()
     wait(lambda: listener.minimumSize() == listener.maximumSize())
 
@@ -1231,9 +1325,14 @@ def test_locked_chapters_stay():
     result.right = [100, 200, 300]
     found = settled(result, old, {105, 290, 400})
     assert found.chapters == [(0, "Opening"), (105, "My own title"), (200, "Chapter 2"), (290, "Lost"), (400, "Other")]
-    assert found.right == [105, 200, 290, 400] and "3 were locked and stayed" in found.note
+    assert found.right == [0, 105, 200, 290, 400] and "3 were verified and stayed" in found.note
     assert not {105, 290, 400} & found.doubtful.keys()
-    assert settled(result, old).right == [200]          # heard, and what it was before
+    assert settled(result, old).right == [0, 200]       # heard, and what it was before. Nobody says what the first one is
+    # Something was heard at the start now, so the title that was made up gives way.
+    result = result_of(hits(1, 2, 4), 1000)
+    result.chapters, result.made_up = [(0, "Prologue"), *result.chapters[1:]], set()
+    assert settled(result, old, {0}).chapters[0] == (0, "Prologue") and 0 not in settled(result, old, {0}).right
+    assert settled(result, [(0, "My own title"), *old[1:]], {0}).chapters[0] == (0, "My own title")
 
 
 BEFORE = [(0, "Chapter 1"), (290, "Four"), (600, "Five")]
@@ -1254,7 +1353,7 @@ def compared(window, tmp_path, monkeypatch):  # noqa: F811
 def test_what_was_found_beside_the_chapters_before(compared):
     editor, review = compared, compared.review
     assert editor.chapters == [(0, "Opening"), (100, "Chapter 1"), (200, "Chapter 2"), (300, "Chapter 4")]
-    assert "Beside the chapters before: 1 moved, 2 with another title, 2 new, 1 gone." in editor.note.text()
+    assert "Compared with before: 1 moved, 2 with another title, 2 new, 1 gone." in editor.note.text()
     assert not editor.table.isColumnHidden(chapter_editor.DIFFERENCE)
     assert [editor.table.item(row, chapter_editor.DIFFERENCE).text() for row in range(4)] == [
         "was “Chapter 1”", "New", "New", "10.0 s later, was “Four”"]
@@ -1301,7 +1400,7 @@ def test_a_chapter_that_is_gone_in_the_close_up(compared):
     editor.go_to(600, show_start=True)
     wait(lambda: not view.glide.moving)
     [(start, _, place, text)] = view.gone_marks()
-    assert start == 600 and text == "gone: Five" and editor.missed is None
+    assert start == 600 and text == "Five" and editor.missed is None
     QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, place.center().toPoint())
     assert editor.missed == 600 and editor.review.right_button.text() == "Leave it out"
     editor.review.right_button.click()
@@ -1316,10 +1415,10 @@ def test_the_same_names_are_no_difference(window, tmp_path, monkeypatch):  # noq
     monkeypatch.setattr(ListenDialog, "exec", lambda dialog: setattr(dialog, "result_", result) or 1)
     editor.find_by_listening()
     assert editor.chapters == old and editor.review.isHidden() and not editor.is_changed
-    # Names that the user chose are used as they are.
+    # Names that the user chose are used as they are, but the book keeps its own way to write a number.
     monkeypatch.setattr(ListenDialog, "keeps_names", False)
     editor.find_by_listening()
-    assert editor.chapters == result.chapters and not editor.review.isHidden()
+    assert editor.chapters == [*old[:3], (300, "Epilog")] and not editor.review.isHidden() and len(editor.was) == 1
     editor.stop()
 
 
@@ -1487,6 +1586,29 @@ def test_the_time_that_is_left_after_the_rounds(monkeypatch):
     assert run.left() == pytest.approx(50)
 
 
+def test_the_forecast_says_when_the_work_changes():
+    book = object()
+    run = speed.Forecast([speed.Plan(book, 0, 100, [1], "search")], speed.Pace(0.1))
+    run.paces["better"] = speed.Pace(5)
+    run.next(book)
+    for step in ("Listening after the longest pauses", "Listening after the longest pauses"):
+        run.coming(0, 60)
+        run.step(step)
+    assert run.turns == 0
+    run.coming(0, 20)
+    run.step("Listening again to the first words in 20 places")
+    assert run.turns == 1           # no more rounds
+    run.coming(0, 20)
+    assert run.turns == 1           # that was to be expected
+    before = run.left()
+    run.coming(0, 900)
+    assert run.turns == 2 and before < 6 and run.left() > 90
+    run.coming(0, 20, "better")     # as few places, but this model needs much longer
+    assert run.turns == 3
+    run.step("Looking for the end of the last chapter")
+    assert run.turns == 4
+
+
 def test_the_guess_without_a_test(monkeypatch):
     """What two computers took: 12 cores with an RTX 4090, and a laptop with 8, an RTX 3050 and the Radeon in its processor."""
     models = {model.size: model for model in speech.MODELS}
@@ -1581,7 +1703,7 @@ def test_the_estimate_is_for_all_books_that_are_left(several):
     several.where.setCurrentIndex(0)
     whole = several._time()[0]
     assert len(several._plans()) == 3 and whole > ListenDialog(several.books[0], TOOLS)._time()[0]
-    several.results[0] = listening.Result([], {}, [])
+    several.found.results[0] = listening.Result([], {}, [])
     assert len(several._plans()) == 2 and several._time()[0] < whole
 
 
@@ -1647,59 +1769,22 @@ def cells(dialog, column):
 
 
 def test_several_books(several):
-    assert several.use.isHidden() and several.names.isHidden() and "Time" in several.told()
+    assert several.names.isHidden() and "Time" in several.told()
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert cells(several, 3) == ["4", "", "4"] and cells(several, 4)[1]
-    assert "in 2 of 3 books" in several.note.text() and not several.go.isHidden()
-    assert [book for book, _ in several.taken()] == [several.books[0]]
-    several.table.item(2, 0).setCheckState(Qt.Checked)
-    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
-    several.table.item(0, 0).setCheckState(Qt.Unchecked)
-    several.table.item(2, 0).setCheckState(Qt.Unchecked)
-    assert not several.use.isEnabled()
-    several.use.setEnabled(True)
-    several.accept()
-    assert several.result() == ListenDialog.Accepted
+    assert several.result() == ListenDialog.Accepted        # the results are in another window
+    assert cells(several, listen_books.FOUND) == ["4", "", "4"] and cells(several, listen_books.REMARK)[1]
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "good"]
+    assert "in 2 of 3 books" in several.said and "are not ticked" in several.said
+    assert [book for book, _ in several.found.taken()] == [several.books[0]] and "gone" not in several.found.results
+    several.go_on()             # the one that could not be read can be tried again
+    assert several._to_do()[0][0] is several.books[1] and several.go.text() == "Listen to the rest"
 
 
-def test_look_at_one_of_several(several, monkeypatch):
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    several.table.selectRow(1)
-    assert not several.compare_button.isEnabled()       # nothing was found
-    several.table.selectRow(2)
-    assert several.compare_button.isEnabled() and len(several.taken()) == 1
-    book, seen = several.books[2], []
-
-    def look(*buttons, answer="accept"):
-        def run(review):
-            seen.append(review.editor.review.text.text())
-            for button in buttons:
-                getattr(review.editor.review, button).click()
-            getattr(review, answer)()
-            return review.result()
-        monkeypatch.setattr(SnapReview, "exec", run)
-        several.compare_button.click()
-    look("right_button")
-    assert "was called “One”" in seen[0] and len(several.taken()) == 2
-    look(answer="reject")
-    assert seen[1] and "“One”" not in seen[1]           # what was decided before is not asked again
-    look("all_back_button")
-    assert several.results[2].chapters[1] == book.chapters[1] and book.chapters == [(0, "One"), (30, "Two")]
-
-
-def test_all_ticks_at_once(several):
-    assert not several.all.isEnabled()
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    assert several.all.checkState() == Qt.PartiallyChecked and len(several.taken()) == 1
-    several.all.click()
-    assert len(several.taken()) == 2 and several.all.checkState() == Qt.Checked     # not the one that could not be read
-    several.all.click()
-    assert not several.taken() and several.all.checkState() == Qt.Unchecked and not several.use.isEnabled()
-    several.table.item(0, 0).setCheckState(Qt.Checked)
-    assert several.all.checkState() == Qt.PartiallyChecked and several.use.isEnabled()
+def test_what_it_does_now_is_above_the_view_of_one_book_and_below_several(listener, several):
+    for dialog, above in ((listener, True), (several, False)):
+        order = [dialog.layout().indexOf(part) for part in (dialog.bar, dialog.note, dialog.heard)]
+        assert -1 not in order and (order == sorted(order)) is above and (order[1] < order[2]) is above
 
 
 def test_the_descriptions_keep_their_room(listener):
@@ -1730,6 +1815,19 @@ def test_the_descriptions_keep_their_room(listener):
     dialog.reject()
 
 
+def test_the_names_of_the_book_help_to_find_its_chapters(several, listener, monkeypatch):
+    given, real = [], listening.find
+    monkeypatch.setattr(listening, "find", lambda *args, own=(), **more: given.append(list(own)) or real(*args, own=own, **more))
+    for dialog in (several, ListenDialog(listener.book, TOOLS, chapters=[(0, "Opening"), (20, "Final Act")])):
+        given.clear()
+        dialog.what.setCurrentIndex(0)
+        choose(dialog, "groq")
+        dialog.key.setText("made-up")
+        dialog.start()
+        wait(lambda dialog=dialog: not dialog.work.busy, 20)
+        assert given and given[-1] == list(dialog.chapters if dialog is not several else several.books[-1].chapters)
+
+
 def test_a_wrong_key_stops_all_books(several, monkeypatch):
     asked = []
 
@@ -1739,7 +1837,7 @@ def test_a_wrong_key_stops_all_books(several, monkeypatch):
     monkeypatch.setattr(speech.Cloud, "hear", hear)
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert len(asked) == 1 and several.note.text() == "The key is wrong." and not several.results
+    assert len(asked) == 1 and several.note.text() == "The key is wrong." and not several.found.results
     assert several.known[0]
 
 
@@ -1755,14 +1853,16 @@ def test_stop_keeps_the_books_that_are_done(several, monkeypatch):
         return hear(self, book, spots, tools, progress)
     monkeypatch.setattr(speech.Cloud, "hear", slow)
     several.start()
-    wait(lambda: 0 in several.results and several.known.get(1, 0) is None, 20)
+    wait(lambda: 0 in several.found.results and several.known.get(1, 0) is None, 20)
     several.reject()
-    assert "are kept" in several.note.text() and not several.use.isHidden() and list(several.results) == [0]
-    wait(lambda: not several.work.busy, 20)
+    several.reject()            # a second click does not close it without the results
+    wait(lambda: not several.stopping, 20)
+    assert several.result() == ListenDialog.Accepted and several.said.startswith("Stopped.") and list(several.found.results) == [0]
     go_on.set()
+    several.go_on()
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert sorted(several.results) == [0, 2]
+    assert sorted(several.found.results) == [0, 2] and not several.said.startswith("Stopped.")
 
 
 def test_every_book_has_its_language(several, monkeypatch):
@@ -1785,8 +1885,12 @@ def test_chapters_of_the_selected_books(window, m4b, tmp_path, monkeypatch):  # 
         books.extend(dialog.books)
         return True
     monkeypatch.setattr(ListenToBooks, "exec", run)
-    monkeypatch.setattr(ListenToBooks, "taken", lambda dialog: [
-        (dialog.books[1], listening.Result([(0, "One"), (5, "Two")], {}, []))])
+
+    def use(heard):
+        heard.found.put(1, listening.Result([(0, "One"), (5, "Two")], {}, []))
+        heard.found.ticked.add(1)
+        return True
+    monkeypatch.setattr(HeardBooks, "exec", use)
     window.find_chapters()
     assert len(books) == 2 and books[1].chapters == [(0, "One"), (5, "Two")] and books[1].is_edited()
     assert not books[0].is_edited()
@@ -1833,7 +1937,7 @@ def test_check_in_the_editor(listener, monkeypatch):
         choose(dialog, "groq")
         dialog.key.setText("made-up")
         dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
-        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and "4 to 20 places" in dialog._time_fact().tip
+        assert dialog.checks and dialog.missing.isHidden() and dialog.names.isHidden() and dialog._places() == (4, 20)
         dialog.start()
         wait(lambda: not dialog.work.busy, 20)
         return dialog.result()
@@ -1841,13 +1945,26 @@ def test_check_in_the_editor(listener, monkeypatch):
     editor.find_by_listening()
     starts = [start for start, _ in editor.chapters]
     assert abs(starts[1] - 22) < 0.5 and starts[2:] == [65, 87] and editor.locked >= {65, 87}
-    assert starts[1] not in editor.locked and "locked now" in editor.note.text()           # it waits for the user
+    assert starts[1] not in editor.locked and "3 are verified now" in editor.note.text()           # it waits for the user
     editor.next_to_check()
     editor.review.right_button.click()
     assert starts[1] in editor.locked
     editor.go_back()
     editor.go_back()
     assert editor.chapters[1][0] == 24.5
+
+
+def test_a_list_that_was_brought_along(listener):
+    """It is chosen already, also for a book without chapters, which has nothing else to choose."""
+    listed = "3 titles from a site", ["The Hill", "The Boy", "The Mill"]
+    dialog = ListenDialog(listener.book, TOOLS, listed=listed)
+    assert dialog.titles == listed[1] and not dialog.checks and not dialog.keeps_names and not dialog.what.isHidden()
+    assert "3 titles from a site" in dialog.what.currentText() and dialog.names.isHidden()
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [LISTED, False]
+    dialog.what.setCurrentIndex(1)
+    assert not dialog.titles and dialog.keeps_names
+    dialog = ListenDialog(listener.book, TOOLS, chapters=[(0, "One"), (20, "Two"), (40, "Three")], listed=listed)
+    assert [dialog.what.itemData(row) for row in range(dialog.what.count())] == [LISTED, False, OWN_TITLES, True, ONLY_NAMES]
 
 
 def test_only_one_chapter_cannot_be_checked(listener):
@@ -1861,8 +1978,8 @@ def test_check_several_books(several):
     assert several._if_missing()       # for the books without chapters
     several.start()
     wait(lambda: not several.work.busy, 20)
-    assert "1 got a better start" in cells(several, 4)[2] and "nothing changed" in several.note.text()
-    assert [len(result.chapters) for _, result in several.taken()] == [4, 4]
+    assert "One got a better start" in cells(several, listen_books.REMARK)[2] and "not ticked" not in several.said
+    assert [len(result.chapters) for _, result in several.found.taken()] == [4, 4]
 
 
 # ---------------------------------------------------------------- graphics cards
@@ -2037,7 +2154,7 @@ def test_models_that_are_deleted_by_hand(listener):
     small.unlink()
     listener._refresh()             # before the window knows
     listener.event(QEvent(QEvent.WindowActivate))
-    assert listener.local_model.currentText() == "Whisper Small (not downloaded yet)"
+    assert listener.local_model.currentText() == "Parakeet v3 (not downloaded yet)"
     assert "No longer in the folder: small-q5_1, mine." in listener.note.text()
     listener.look_again()
 
@@ -2066,24 +2183,6 @@ def test_the_chapters_found_until_stop_can_be_used(listener, monkeypatch):
     assert listener.result() == ListenDialog.Accepted and len(listener.result_.chapters) >= 3
 
 
-def test_the_places_to_look_at(several, monkeypatch):
-    listener_said = several.said
-    first = next(mark for mark, text in listener_said.items() if "2" in text or "two" in text.lower())
-    listener_said[first] = "2. And then he went"
-    several.start()
-    wait(lambda: not several.work.busy, 20)
-    assert not several.unsure.isHidden() and several.places
-    opened = []
-
-    def look(dialog):
-        opened.append(dialog.editor.place)
-        return True
-    monkeypatch.setattr("converter.window.listen_books.SnapReview.exec", look)
-    several.unsure.doubleClicked.emit(several.unsure.model().index(0, 2))
-    row, start, *_ = several.places[0]
-    assert opened == [start] and several.results[row].chapters
-
-
 def test_a_language_that_the_model_does_not_know(listener, monkeypatch):
     monkeypatch.setattr(ListenDialog, "must_install", False)
     monkeypatch.setattr(ListenDialog, "_needed", lambda *_: [])
@@ -2104,3 +2203,258 @@ def test_a_long_stretch_goes_through_a_file(tmp_path, monkeypatch):
     (tmp_path / "a.wav").write_text("no sound")
     with pytest.raises(speech.ConversionError):
         speech.pauses.sound(book, 0, book.duration, TOOLS)
+
+
+def test_a_stopped_search_is_shown_and_goes_on_with_another_model(listener, monkeypatch, tmp_path):
+
+    from converter.window.chapter_editor import ChapterEditor
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    hear, asked, book = speech.Cloud.hear, [], listener.book
+    monkeypatch.setattr(listening, "ROUND", 4)
+
+    def slow(self, book, spots, tools, progress):
+        asked.append(spots)
+        while len(asked) == 2 and not listener.work.stopped.is_set():
+            time.sleep(0.02)
+        if len(asked) == 2:
+            raise Cancelled
+        said = hear(self, book, spots, tools, progress)
+        for spot, text in zip(spots, said):
+            self.tell_heard(spot, text)
+        return said
+    monkeypatch.setattr(speech.Cloud, "hear", slow)
+    monkeypatch.setattr(speech.Cloud, "together", 4, raising=False)
+    choose(listener, "groq")
+    listener.key.setText("made-up")
+    assert listener.go.text() == "Start" and listener.take_over.isHidden()
+    listener.start()
+    wait(lambda: len(asked) > 1, 20)
+    listener.reject()
+    wait(lambda: not listener.looking_back.busy, 20)
+    assert listener.go.text() == "Go on with the search" and listener.take_over.isHidden()
+    found = len(listener.result_.chapters)
+    assert kept_heard.stopped(book).found == found >= 3
+    books = ListenToBooks([book, book], TOOLS)
+    assert cells(books, listen_books.FOUND) == [f"{found} so far"] * 2 and cells(books, listen_books.REMARK) == ["", ""]
+    editor = ChapterEditor(book, TOOLS)
+    assert editor.listen_button.text().startswith("Go on") and f"{found} chapters" in editor.listen_button.toolTip()
+    again = ListenDialog(book, TOOLS)
+    choose(again, "openai")
+    again.key.setText("made-up")
+    assert f"It found {found} chapters" in again.about_stopped.text() and again.go.text() == "Go on with the search"
+    assert not again.take_over.isHidden() and "at Groq" in again.take_over.text()
+    again.take_over.setChecked(False)
+    assert again.go.text() == "Start"
+    again.take_over.setChecked(True)
+    counts, end = [], again.live.end
+    monkeypatch.setattr(again.live, "end", lambda: (again.live._show(), counts.append(len(again.live.chapters)), end()))
+    again.start()
+    wait(lambda: not again.work.busy, 20)
+    assert len(again.result_.chapters) == 4 and max(counts) == 4 and not {*asked[0]} & {spot for some in asked[2:] for spot in some}
+    assert kept_heard.stopped(book) is None
+
+
+# ---------------------------------------------------------------- locked chapters
+
+def test_between_which_locked_chapters_nothing_is_missing():
+    book = [(0, "Prologue"), (100, "Chapter 1"), (200, "Chapter 2: The Hill"), (300, "Interlude"), (400, "Chapter 3"),
+            (500, "Chapter 6"), (600, "Chapter 7"), (700, "Chapter 8"), (800, "Epilogue"), (900, "End credits")]
+    locked = listening.Locked.of(book, {start for start, _ in book})
+    assert [part for part in locked.closed if part[0] < part[1]] == [
+        (0, 100), (100, 200), (200, 300), (300, 400), (500, 600), (600, 700), (800, 900)]
+    assert locked.has(150) and locked.has(499) and not locked.has(450) and not locked.has(750) and locked.length == 700
+    some = listening.Locked.of(book, {100, 300, 400})
+    assert [part for part in some.closed if part[0] < part[1]] == [(300, 400)] and len(some.chapters) == 3
+    assert listening.Locked.of([(0, "One Day"), (50, "The Boy")], {0, 50}).has(20)       # titles without any numbers
+    assert not listening.Locked.of([(0, "05 - The Lake"), (50, "09 - The Boy")], {0, 50}).has(20)
+    assert not listening.Locked.of(book, ()).closed
+
+
+def test_it_does_not_listen_between_locked_chapters():
+    pauses, asked = [Pause(n * 100 - 3, n * 100) for n in range(1, 40)], []
+    book = [(n * 300 - 300 and n * 300 - 300.25, f"Chapter {n}") for n in range(1, 14)]
+
+    def hear(spots, progress):
+        asked.extend(spot.mark for spot in spots)
+        return [next((f"{name}. It was dark. And" for start, name in book if abs(start - spot.mark) < 1), "Then he") for spot in spots]
+    every = find(pauses, 3900, hear, thorough=Thorough())
+    before = len(asked)
+    asked.clear()
+    # 1 to 6 are right, 7 and 8 are missing, and so is what comes after 10.
+    locked = listening.Locked.of([*book[:6], *book[8:10]], {start for start, _ in book[:6] + book[8:10]})
+    result = find(pauses, 3900, hear, thorough=Thorough(), locked=locked)
+    assert result.chapters == every.chapters and len(result.chapters) == 13 and not result.missing
+    assert asked and len(asked) < before and not [mark for mark in asked if mark < 1499 or 2400 < mark < 2698]
+
+
+def test_a_book_with_only_locked_chapters_is_quick(listener):
+    book = [(0, "Chapter 1"), (21.75, "Chapter 2"), (64.95, "Chapter 3"), (86.95, "Chapter 4")]
+    dialog = ListenDialog(listener.book, TOOLS, chapters=book, locked={start for start, _ in book})
+    assert "does not listen between" in dialog.about_locks.text()
+    assert dialog._to_search(dialog.book) == pytest.approx(dialog.book.duration - 86.95)
+    assert dialog._plans()[0].usual <= listener._plans()[0].usual
+    choose(dialog, "groq")
+    dialog.key.setText("made-up")
+    dialog.start()
+    wait(lambda: not dialog.work.busy, 20)
+    assert len(dialog.result_.chapters) == 4 and all(text for _, text in dialog.result_.heard)
+    dialog.what.setCurrentIndex(dialog.what.findText("Check", Qt.MatchStartsWith))
+    assert "does not listen between" not in dialog.about_locks.text()
+
+
+def test_a_cleared_transcript_is_heard_again(listener, monkeypatch, tmp_path):
+
+    monkeypatch.setattr(kept_heard, "folder", tmp_path / "heard")
+    monkeypatch.setattr(ListenDialog, "exec", lambda dialog: False)
+    editor, book = ChapterEditor(listener.book, TOOLS), listener.book
+    editor.heard = {"small en": {Spot(0, 0): speech.Heard.of("Chapter 1", [(0.1, 0.4, "Chapter"), (0.5, 0.6, "1")])}}
+    kept_heard.begins(book, "Whisper Small", "small en")
+    kept_heard.save(book, editor.heard)
+    editor.find_by_listening()
+    assert editor.transcript.runs
+    editor.clear_words()
+    again = {}
+    kept_heard.load(book, again)
+    assert not again and not editor.heard and kept_heard.stopped(book) is None
+    editor.find_by_listening()
+    assert not editor.transcript.runs
+    editor.go_back()
+    kept_heard.load(book, again)
+    assert editor.transcript.runs and again == editor.heard and again["small en"][Spot(0, 0)] == "Chapter 1"
+    assert kept_heard.stopped(book).model == "Whisper Small" and editor.listen_button.text().startswith("Go on")
+    editor.go_on()
+    assert not editor.transcript.runs and not editor.heard and kept_heard.stopped(book) is None
+
+
+# ---------------------------------------------------------------- several books: what is known, what is done, and your own ears
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    """The folders for what was heard, which the other tests do without."""
+    for module in (kept_heard, kept_pauses):
+        monkeypatch.setattr(module, "folder", tmp_path / module.__name__)
+
+
+def test_what_was_heard_before_is_there_before_it_starts(several, kept, monkeypatch):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    monkeypatch.setattr(speech.Cloud, "hear", lambda *_: pytest.fail("It listens again"))
+    again = ListenToBooks([several.books[0], several.books[2]], TOOLS)
+    again.show()
+    wait(lambda: len(again.ready) == 2)
+    assert cells(again, listen_books.FOUND) == ["4", "4"] and cells(again, listen_books.REMARK) == ["Heard before"] * 2
+    assert not again._to_do() and not again.found.results
+    wait(lambda: "No time" in again.told())
+    again.start()               # and it has nothing to do then, so nothing of this window changes any more
+    assert not again.work.busy and again.result() == ListenDialog.Accepted and sorted(again.found.results) == [0, 1]
+    assert [book for book, _ in again.found.taken()] == [several.books[0]]
+
+
+def test_another_setting_looks_again_at_what_was_heard_before(several, kept):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    again = ListenToBooks(several.books[:1], TOOLS)
+    wait(lambda: again.ready)
+    choose(again, "openai")     # which heard nothing yet
+    assert not again.ready and cells(again, listen_books.FOUND) == [""]
+    wait(lambda: not again.soon.isActive() and not again.ahead.busy)
+    assert not again.ready and len(again._to_do()) == 1
+    again.done(0)
+
+
+def test_only_the_books_that_are_not_known_are_listened_to(several, kept):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    other = recording(several.books[0].path.parent / "new.wav", [20, 2, 20, 1.2, 20, 2, 20, 2, 20])
+    again = ListenToBooks([other, several.books[0]], TOOLS)
+    wait(lambda: again.ready)
+    assert [book for book, *_ in again._to_do()] == [other] and [again._state(row) for row in (0, 1)] == ["", "good"]
+    again.start()
+    assert again.work.busy and 1 in again.found.results         # at once, before the other one is heard
+    wait(lambda: not again.work.busy, 20)
+    assert sorted(again.found.results) == [0, 1]
+
+
+@pytest.mark.parametrize("busy_with, what", [("Reading", 0), ("Listening", 0), ("Listening", 1)])
+def test_the_list_shows_which_book_it_works_on(several, monkeypatch, busy_with, what):
+    """Also after a stop, whatever it was doing with that book."""
+    monkeypatch.setattr(listen_dialog, "PATIENCE", 0)
+
+    def stays_busy(job, place):
+        def held(*given):
+            *_, tools, progress = given
+            book = given[place]
+            progress(0)
+            while book is several.books[2]:
+                tools.go_on()
+                time.sleep(0.02)
+            return job(*given)
+        return held
+    if busy_with == "Reading":
+        monkeypatch.setattr(listen_dialog.pauses, "everywhere", stays_busy(listen_dialog.pauses.everywhere, 0))
+    else:
+        monkeypatch.setattr(speech.Cloud, "hear", stays_busy(speech.Cloud.hear, 1))
+    several.what.setCurrentIndex(what)
+    several.show()
+    small = several.size()
+    several.start()
+    # It can say that it is at the third book a moment before the answer about the second one arrives.
+    wait(lambda: several.working == 2 and several.large and several.found.problems)
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "start"]
+    wait(lambda: cells(several, listen_books.REMARK)[2].startswith(busy_with) and "%" in cells(several, listen_books.REMARK)[2])
+    assert several.note.isHidden() and several.bar.isHidden()       # the list says it already
+    assert several.table.item(2, listen_books.BOOK).font().bold() and not several.table.item(0, listen_books.BOOK).font().bold()
+    assert several.width() > small.width()
+    several.reject()
+    wait(lambda: not several.stopping)
+    several.go_on()
+    assert not several.large and several.size() == small and several.go.text() == "Listen to the rest"
+    assert [several._state(row) for row in range(3)] == ["good", "bad", "stopped"]
+
+
+def test_the_list_knows_what_was_changed_in_the_results(several):
+    several.start()
+    wait(lambda: not several.work.busy, 20)
+    several.go_on()
+    chapters = several.found.results[0].chapters
+    several.found.look(0, SimpleNamespace(chapters=chapters[:3], doubtful={}, locked=set(), was={}, gone=None, untimed=[]))
+    several.go_on()
+    assert cells(several, listen_books.FOUND)[0] == "3" and cells(several, listen_books.REMARK)[0] == several.found.remark(0) != ""
+
+
+def test_your_own_ears_for_several_books(several, monkeypatch):
+    several.where.setCurrentIndex(several.where.findText(listen_dialog.OwnEars.name))
+    assert several.by_ear and not several.form.shows(several.local_model) and "one after the other" in several.note.text()
+    monkeypatch.setattr(ListenToBooks, "exec", lambda dialog: dialog.where.setCurrentIndex(
+        dialog.where.findText(listen_dialog.OwnEars.name)) or dialog.start() or dialog.result())
+
+    def go_through(window):
+        window.editor.show_chapters([(0, "Opening"), (22, "One")])
+        window.next.click()
+        assert window.at == 1 and not window.editor.isHidden() and window.pages.currentWidget() is window.editor
+        window.editor.show_chapters([(0, "Opening"), (30, "Not this")])
+        window.skip.click()
+        assert not window.next.isEnabled() and not window.skip.isEnabled()
+        window.editor.show_chapters([(0, "Opening"), (50, "Two")])
+        window.arrows.currentWidget().go()
+        window.editor.show_chapters([(0, "Opening"), (60, "Three")])
+        window.finish.click()
+        return window.result()
+    monkeypatch.setattr(ears_books.EarsBooks, "exec", go_through)
+    monkeypatch.setattr(HeardBooks, "exec", lambda _: pytest.fail("There is nothing to look at"))
+    taken = listen_books.listen_to_books(several.books, TOOLS)
+    assert [(book, result.chapters) for book, result in taken] == [
+        (several.books[0], [(0, "Opening"), (22, "One")]), (several.books[2], [(0, "Opening"), (60, "Three")])]
+
+
+def test_a_book_without_an_answer_of_the_ears_stays_as_it_is(several):
+    window = ears_books.EarsBooks(several.books[:1], TOOLS)
+    window.editor.show_chapters([(0, "Opening")])       # which the first pause adds
+    window.finish.click()
+    assert not window.heard and window.result() == ListenDialog.Accepted
+    window = ears_books.EarsBooks([several.books[0], several.books[2]], TOOLS)
+    window.editor.show_chapters([(0, "Opening"), (22, "One")])
+    window.next.click()
+    window.editor.show_chapters([(0, "Opening"), (22, "Two")])
+    window.reject()
+    assert list(window.heard) == [0]        # only what was done in the book that is shown is lost

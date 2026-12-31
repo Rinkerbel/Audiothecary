@@ -32,7 +32,8 @@ Your originals stay as they are, unless you choose to replace them or to write n
 
 1. **[Download the app](../../releases/latest)** for Windows or Linux. It is one file, with nothing to install.
 2. **Drop your books** on the window.
-3. **Press Convert all.** The new files go into a folder `Converted` inside the one that you dropped, unless you choose another place.
+3. **Press Convert all.** The new files go into the folder `Audiothecary` in your documents, by author and series, unless you
+   choose another place.
 
 ### On Linux
 

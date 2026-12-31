@@ -46,7 +46,7 @@ from converter.books.languages import language_code
 EXTENSIONS = {".m4b", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".oga", ".flac", ".mka"}
 MP4_EXTENSIONS = {".m4b", ".m4a", ".mp4"}
 OUTPUT_FOLDER = "Converted"
-VERSION = "1.7.1-rc1"
+VERSION = "1.9.1"
 # In the standalone app the code sits in a temporary folder, so look at where the program itself is.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
 
@@ -587,11 +587,13 @@ class Book:
     file_cover_size: int = 0
     made_here: bool = False         # whether the file says that this app made it
     new_cover: bytes | None = None  # None: the one in the file, empty: no cover
-    file_chapters: list = field(default_factory=list)   # as they are in the file
+    file_chapters: list = field(default_factory=list)   # as they are in the file, see from_the_start
+    has_opening: bool = False       # whether the first one there starts later, so that an opening was put before it
     # What is left to look at after finding chapters by listening, see doubts and not_heard.
     unsure: dict = field(default_factory=dict)          # start of a chapter: why
     lost: tuple = ("", 0)                               # the chapters that are missing, and how many there would be
     locked: frozenset = frozenset()     # (start, title) of the chapters that are right for sure, see locks
+    untimed: list = field(default_factory=list)         # titles without a time, see untimed.py. They are never written
     # Only for a book of several files, which joining.py makes. Its path is only a name in their folder.
     files: list = field(default_factory=list)           # a Book for each, in order
     cover_file: Path | None = None                      # a picture next to them
@@ -792,10 +794,11 @@ class Book:
 
     def set_chapters(self, chapters):
         """Other chapters, as (start in seconds, name)."""
+        chapters = from_the_start(chapters)
         if problem := chapter_problem(chapters, self.duration):
             raise ValueError(problem)
         self.chapters = [(start, " ".join(name.split())) for start, name in chapters]
-        self.unsure, self.lost = {}, ("", 0)
+        self.unsure, self.lost, self.untimed = {}, ("", 0), []
 
     @property
     def doubts(self):
@@ -822,6 +825,7 @@ class Book:
         self.chapters, self.unsure = list(result.chapters), dict(result.doubtful)
         self.lost = result.not_heard, len(result.chapters) + len(result.missing)
         self.lock(set(result.right))
+        self.untimed = list(result.untimed)
 
     def original_tags(self):
         return {name: list(values) for name, values in {**self.file_tags, **self.added}.items()}
@@ -834,7 +838,19 @@ class Book:
         self.tags = self.original_tags()
         self.has_cover, self.new_cover = self.file_has_cover, None
         self.chapters = list(self.file_chapters)
-        self.unsure, self.lost, self.locked = {}, ("", 0), frozenset()
+        self.unsure, self.lost, self.locked, self.untimed = {}, ("", 0), frozenset(), []
+
+
+OPENING_NAME = "Opening"    # for what comes before the first chapter, because nobody says what it is
+OPENING = 3             # seconds before the first chapter that are no chapter of their own
+
+
+def from_the_start(chapters):
+    """The chapters with one that starts with the book. In an m4b file, the first one always does, whatever its time is. What comes
+    before a first chapter that starts later is an opening, unless that is too short for one."""
+    if not chapters or chapters[0][0] <= 0:
+        return list(chapters)
+    return [(0, chapters[0][1]), *chapters[1:]] if chapters[0][0] <= OPENING else [(0, OPENING_NAME), *chapters]
 
 
 def chapter_problem(chapters, duration):
@@ -905,6 +921,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
     start = float(info["format"].get("start_time") or 0)
     facts = path.stat()
     step("its size and date")
+    chapters = [(float(c["start_time"]), c.get("tags", {}).get("title", "")) for c in info.get("chapters", [])]
     book = Book(
         path=path, subfolder=subfolder, size=facts.st_size, modified=facts.st_mtime_ns,
         duration=float(info["format"].get("duration") or audio.get("duration") or 0),
@@ -916,8 +933,7 @@ def read_book(path, tools, subfolder=Path(), took=None):
         container=info["format"].get("format_long_name", ""),
         track_language=audio.get("tags", {}).get("language", "").removeprefix("und"),
         offset=max(0, float(audio.get("start_time") or start) - start),
-        chapters=[(float(c["start_time"]), c.get("tags", {}).get("title", ""))
-                  for c in info.get("chapters", [])],
+        chapters=from_the_start(chapters), has_opening=len(from_the_start(chapters)) > len(chapters),
     )
     raw = {**audio.get("tags", {}), **info["format"].get("tags", {})}
     from_ffprobe = _keep({FFPROBE_NAMES.get(k.upper(), k.upper()): [v] for k, v in raw.items()})
@@ -1107,7 +1123,7 @@ def _as_long_as(book, path):
 
 def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
                  made=None, again=False, folder_of=None, copies=None, copying=None,
-                 name_of=None):
+                 name_of=None, stay=False):
     """Give every book its own output path, also when two books have the same file name.
 
     made (a MadeStore) knows which book a file was made from. So a book finds its own file again,
@@ -1121,6 +1137,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
 
     name_of(book, folder, ending) gives the name of a new file from the tags, without its ending, or nothing. A file that is
     there already keeps its name, see renaming.py. With REPLACE it is not used, because that file gets its name at the end.
+
+    With stay, a book that has its file in a folder called Converted keeps it there. Up to 1.7, books went into such a folder
+    beside them if nobody chose another one, and all of them would be converted again otherwise.
     """
     if copying:
         made, others = copies, [made]
@@ -1161,6 +1180,9 @@ def plan_targets(books, output_dir, settings, where=FOLDER, keep_folders=False,
         if any(key(known) == key(path) for path in places):
             return True
         named = made.gave_name(known) and key(known.suffix) == key(places[0].suffix)       # see renaming.py
+        if (stay and where == FOLDER and key(known.suffix) == key(places[0].suffix)
+                and OUTPUT_FOLDER.lower() in (part.lower() for part in known.parent.parts)):
+            return True
         if where == FOLDER and folder_of:
             inside = key(known).startswith(key(output_dir).rstrip(os.sep) + os.sep)
             return inside and (named or any(key(known.name) == key(path.name) for path in places))

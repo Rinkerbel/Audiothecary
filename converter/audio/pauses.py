@@ -145,16 +145,17 @@ def everywhere(book, tools, progress=lambda share: None):
     done = []
 
     def piece(start):
-        levels = loudness(sound(book, start, start + PIECE, tools))
+        # Each by itself, because a tape can become louder. And before it counts as done, because it takes a while for a long book.
+        found = list(in_levels(loudness(sound(book, start, start + PIECE, tools)), start))
         done.append(start)
         progress(len(done) / len(starts))
-        return start, levels
+        return found
 
     with ThreadPoolExecutor(max(1, processors() // 2)) as pool:
         parts = list(pool.map(piece, starts))
     found = []
-    for start, levels in parts:         # each by itself, because a tape can become louder
-        for pause in in_levels(levels, start):
+    for part in parts:
+        for pause in part:
             if found and pause.start - found[-1].end < 2 * SECONDS:     # goes on over the edge
                 pause = Pause(found.pop().start, pause.end)
             found.append(pause)

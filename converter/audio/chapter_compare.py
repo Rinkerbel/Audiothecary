@@ -7,15 +7,14 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import NamedTuple
 
-from converter.audio import chapter_words
-from converter.audio.listening import has_no_title, never_said, usual_words
+from converter.audio import chapter_words, durations
+from converter.audio.listening import OPENING_NAME, has_no_title, never_said, usual_words
 
 NEAR = 60           # seconds in which two chapters can be the same one, whatever their names are
 SAME = 0.5          # seconds that nobody would hear
 CLOSE = 1           # seconds. Two chapters are never that near to each other
-ALIKE = 0.86        # how much two titles must be alike to be one that was misheard. Daniel and Danielle are less
-SAME_KIND = 0.7     # the same for two words for one thing, such as Epilogue and Epilog
-SHORTEST = 5        # letters. In a shorter word, one other letter often makes another word
+SAME_TITLE = 0.8    # how much two usual titles must be alike to be the same one, such as Epilogue and Epilog. Prefazione and
+                    # Postfazione, the one before and the one after the book, are less
 
 
 @dataclass(frozen=True)
@@ -41,10 +40,10 @@ class Pair:
 # ---- names that say the same
 
 @lru_cache(1)
-def _kinds(version):
-    """{word: what it stands for} of the words for a prologue and an epilogue in all languages. Speech recognition mixes those up."""
-    return {chapter_words.folded(word): kind for kind in ("prologue", "epilogue")
-            for language in chapter_words.languages().values() for word in language.has(kind)}
+def _titles(version):
+    """The usual titles of one word in all languages. Speech recognition writes some of them as in another language."""
+    return {chapter_words.folded(word) for language in chapter_words.languages().values()
+            for word in language.has("other") if " " not in word}
 
 
 @lru_cache(4096)
@@ -69,7 +68,8 @@ def _parts(name, version):
     for one in said:
         if one.start >= at:
             add(name[at:one.start])
-            found += ["chapter" if one in words.chapters.all(name) else "part", one.number]
+            word = chapter_words.folded(one.name)       # Interlude 2 is another one than Part 2
+            found += ["chapter" if one in words.chapters.all(name) else word if word in _titles(version) else "part", one.number]
             at = one.end
     add(name[at:])
     return tuple(found)
@@ -82,8 +82,16 @@ def _alike(one, two, least):
 def same_name(one, two):
     """Whether two names say the same: "Chapter One" and "Chapter 1", or "Epilogue" and "Epilog". Also if a word was only misheard
     a little, but never with another number."""
-    version = chapter_words.version
-    one, two = _parts(one, version), _parts(two, version)
+    return same_words(words_of(one), words_of(two))
+
+
+def words_of(name):
+    """The words of a name, with every number as a number, and a word for a chapter in any language as "chapter"."""
+    return _parts(name, chapter_words.version)
+
+
+def same_words(one, two):
+    """The same as same_name(), for what words_of() gave."""
     if one == two:
         return True
     if [part for part in one if isinstance(part, int)] != [part for part in two if isinstance(part, int)]:
@@ -92,17 +100,57 @@ def same_name(one, two):
         return True
     if len(one) != len(two):
         return False
-    kinds = _kinds(version)
+    titles = _titles(chapter_words.version)
     for mine, other in zip(one, two):
         if mine == other:
             continue
         if not isinstance(mine, str) or not isinstance(other, str) or re.search(r"\d", mine + other):
             return False
-        kind = kinds.get(mine)
-        if not (kind and kind == kinds.get(other) and _alike(mine, other, SAME_KIND)
-                or min(len(mine), len(other)) >= SHORTEST and mine[0] == other[0] and _alike(mine, other, ALIKE)):
+        if not (chapter_words.nearly(mine, other)
+                or mine in titles and other in titles and mine[0] == other[0] and _alike(mine, other, SAME_TITLE)):
             return False
     return True
+
+
+_COUNTS = re.compile(r"\d{1,3}(?=\s*[.):]\s+\S)")
+_SIGNS = re.compile(r"[\s:：.,)|–—-]*")
+
+
+def head_of(name):
+    """(what it counts, its number, the word for it or an empty text, how both are written, the signs after that, the rest) of a name
+    that begins with a number, or None. It counts "chapter" or "part"."""
+    words = usual_words()
+    if match := _COUNTS.match(name):
+        kind, number, word, end = "chapter", int(match[0]), "", match.end()
+    else:
+        kind, said = next(((kind, said) for kind, counted in (("chapter", words.chapters), ("part", words.parts))
+                           if (said := counted.at_start(name))), ("", None))
+        # Chapter 4.5 and Chapter 3-4 have another number than was read, and "Chapter one of my life" is a title.
+        if not said or re.match(r"[.,\-–]\d|\s*[–-]\s*\d|\s+[^\W\d_A-Z]*[a-z]", name[said.end:]):
+            return None
+        number, word, end = said.number, said.name.casefold(), said.end
+    signs = _SIGNS.match(name, end).end()
+    return kind, number, word, name[:end], name[end:signs], name[signs:]
+
+
+def with_own_number(own, name):
+    """A name from elsewhere with its number written as in the name that the chapter has. For Chapter Three, both Chapter 3 and
+    3. The Storm are the same chapter, so they become Chapter Three and Chapter Three. The Storm."""
+    mine, other = head_of(own.strip()), head_of(name.strip())
+    if not mine or not other or mine[:2] != other[:2]:
+        return name
+    (*_, word, number, signs, title), (*_, their_word, _, their_signs, their_title) = mine, other
+    if not their_title:
+        return number if title else own
+    if word and their_word and word != their_word:      # Hoofdstuk is no word for a title that is in English
+        return name
+    return number + (signs if title else their_signs) + with_own_number(title, their_title)
+
+
+def with_own_numbers(old, new):
+    """The new chapters, each with its number written as in the name that the chapter has now."""
+    names = {pair.new[0]: with_own_number(pair.old[1], pair.new[1]) for pair in compare(old, new) if pair.renamed}
+    return [(start, names.get(start, name)) for start, name in new]
 
 
 def with_old_names(old, new):
@@ -144,6 +192,9 @@ def settled(result, old, locks=(), keeps_names=True):
         new = _with_own_titles(old, new, result.made_up)
     if keeps_names:
         new = with_old_names(old, new)
+    new = with_own_numbers(old, new)
+    if old and old[0] == (0, OPENING_NAME) and 0 not in result.made_up:
+        locks.discard(0)        # it only got that name because nothing was heard there
     chapters = []
     for pair in compare(old, new):
         if pair.old and (pair.old[0] in locks or not pair.new and len(old) > 1 and pair.old[1].strip() and never_said(pair.old[1])):
@@ -155,8 +206,11 @@ def settled(result, old, locks=(), keeps_names=True):
                       if chapter[0] in back or not any(abs(chapter[0] - start) < CLOSE for start in back))
     heard = set(result.right)
     right = [pair.new[0] for pair in compare(old, chapters) if pair.is_same and pair.new[0] in heard or pair.new and pair.new[0] in locks]
+    # The first one always starts with the book. If nobody says its title, there is nothing else that could be checked.
+    if right and right[0] != 0 and chapters[0][0] == 0 and 0 not in result.doubtful and tuple(old[0]) == tuple(chapters[0]):
+        right.insert(0, 0)
     stayed = sum(start in locks for start, _ in chapters)
-    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} locked and stayed." if stayed else "")
+    note = result.note + (f" {stayed} {'was' if stayed == 1 else 'were'} verified and stayed." if stayed else "")
     missing = result.missing
     if keeps_names:             # with a list, these are places in it
         numbers = {head.number for start, name in chapters if start in back and (head := usual_words().heading(name + "."))}
@@ -210,6 +264,7 @@ class Was(NamedTuple):
     start: float | None         # None for one that is new
     why: str = ""               # it was doubtful
     name: str | None = None     # only if it had another one
+    chosen: bool = False        # the user took the new one from a list, so it is only shown and nobody has to look at it
 
 
 def differences(old, new, doubts=None):
@@ -224,3 +279,15 @@ def differences(old, new, doubts=None):
         elif pair.old != pair.new:
             was[pair.new[0]] = Was(pair.old[0], doubts.get(pair.old[0], ""), pair.old[1] if pair.renamed else None)
     return was, gone
+
+
+def difference(start, was):
+    """What is different about a chapter with this start and this Was, or an empty text if nobody would notice."""
+    if not was:
+        return ""
+    if was.start is None:
+        return "New"
+    by = start - was.start
+    return ", ".join([*([f"{durations.length(abs(by)) if abs(by) >= 60 else f'{abs(by):.1f} s'} {'later' if by > 0 else 'earlier'}"]
+                        if abs(by) > SAME else []),
+                      *([f"was “{was.name}”" if was.name else "had no title"] if was.name is not None else [])])

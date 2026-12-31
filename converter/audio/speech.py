@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from converter.audio import pauses
+from converter.audio import heard_right, pauses
 from converter.audio.engine import IN_BACKGROUND, Cancelled, ConversionError, _execute, _last_lines, processors
 from converter.audio.listening import CLIP
 from converter.audio.word_times import FIRST_PART, PARAKEET as TIMED_PARAKEET, PARAKEET_STEP, begun
@@ -284,43 +284,52 @@ FORMER = [
           "v3", on_card=(0.071, 0.11))]
 USUAL = "small-q5_1"
 BETTER = "large-v3-turbo-q5_0"      # with a graphics card, and for what the chosen one did not hear
+QUICK = "parakeet-tdt-0.6b-v3-q4_k"
 
 
-def recommended(card=None, memory=None):
+def recommended(card=None, memory=None, languages=()):
     """The Model that is best for most books with this Card, or without one. memory is that of the card in bytes, if it is
-    known. The language is no part of it, because the order of the models is almost the same in every one."""
-    better = next(model for model in MODELS if model.key == BETTER)
-    if card and not card.built_in and (memory is None or memory > 1.5 * (better.graphics << 20)):
-        return better
-    return next(model for model in MODELS if model.key == USUAL)
+    known. languages are those of the books, as two letters, or empty for one that nobody knows.
+
+    Without a good card it is Parakeet, because that hears better than Small in each of its languages and took about a quarter of
+    the time on the processors that were measured, one with 8 cores and one with 12."""
+    known = {model.key: model for model in MODELS}
+    if card and not card.built_in and (memory is None or memory > 1.5 * (known[BETTER].graphics << 20)):
+        return known[BETTER]
+    return known[QUICK if all(heard_right.knows(known[QUICK], language) for language in languages) else USUAL]
+
+
+def quicker(best, languages=()):
+    """The Model that hears nearly as well as the recommended one in much less time, or None."""
+    quick = next(model for model in MODELS if model.key == QUICK)
+    return quick if best.key == BETTER and all(heard_right.knows(quick, language) for language in languages) else None
 
 
 # Its checksum is the one that Scoop uses, https://github.com/ScoopInstaller/Versions (whisper.cpp-cuda).
 GPU_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/"
                        "whisper-bin-win-cuda-12.4.0-x64.zip", 671 << 20, "sha256",
                        "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039")
-# The part for Vulkan is from llama.cpp, which is made by the same people. This version of it has exactly the same source as
-# the one inside whisper.cpp 1.9.2, so they have to be renewed together. See sync-ggml.last and sync-llama.last there.
-VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-win-vulkan-x64.zip",
-                  34126452, "sha256", "c70f45e43742ce21e1f58cb3b616ced02468f3bffb3fd029e6c5bfb2589d7959")
-# Not every copy of the one for CUDA has parakeet-cli. This is the same version of whisper.cpp for the processor, which has the
-# two files that are missing then.
-PARAKEET_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", 9168428,
-                            "sha256", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b")
-PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip", 8 << 20,
-                   "sha256", "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a")
+# The same version for the processor. b5907 is 1.9.6: the numbered versions themselves have no files. The one for CUDA has to be
+# the same, because not every copy of it has parakeet-cli, and then the two files that are missing come from this one.
+PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", 9168428,
+                   "sha256", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b")
+# The part for Vulkan is from llama.cpp, which is made by the same people. This version of it has the same source as the one
+# inside that whisper.cpp, so they have to be renewed together. See scripts/sync-ggml.last there, and then
+# scripts/sync-llama.last in ggml.
+VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-vulkan-x64.zip",
+                  38090643, "sha256", "e8d18c6e4210cca87e7307c2ea78363ac8d158e4e1397358ec96ab70b53a0d5e")
 
 # The same two for Linux, which need glibc 2.34. There is none for CUDA.
-LINUX_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-ubuntu-x64.tar.gz",
-                         9497583, "sha256", "46811a3ecf584307480a220b9ef5ff81b7b22dc41577cbc274ce3afc61f753b1")
-LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b10259/llama-b10259-bin-ubuntu-vulkan-x64.tar.gz",
-                        32491233, "sha256", "d27b66f21d021435829bb6c70a4e522299f3556cb302a2db0c083778fe46441b")
+LINUX_PROGRAM = Download("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz",
+                         10413708, "sha256", "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd")
+LINUX_VULKAN = Download("https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-ubuntu-vulkan-x64.tar.gz",
+                        36153377, "sha256", "19b60f00395a3f4954e46a5037695bc1d843404fc9d3124f82a612ecd8fbe9f0")
 
 # Silero VAD, which tells speech from music and silence. It is in the source of whisper.cpp for its own tests.
-VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/models/for-tests-silero-v6.2.0-ggml.bin",
+VOICES = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/models/for-tests-silero-v6.2.0-ggml.bin",
                   885098, "sha256", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
 # 11 seconds of a speech of 1961, for a test of the speed when there is no book yet. It is in the public domain.
-SAMPLE = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/samples/jfk.wav", 352078, "sha256",
+SAMPLE = Download("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav", 352078, "sha256",
                   "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e")
 
 
@@ -540,7 +549,7 @@ class Shelf:
         if sys.platform != "win32":
             return [(LINUX_PROGRAM, folder + ".tar.gz"), *([(LINUX_VULKAN, "vulkan.tar.gz")] if card else [])]
         if folder == "program-gpu":
-            return [(PARAKEET_PROGRAM, "parakeet.zip") if self.program(card) else (GPU_PROGRAM, "program-gpu.zip")]
+            return [(PROGRAM, "parakeet.zip") if self.program(card) else (GPU_PROGRAM, "program-gpu.zip")]
         return [(PROGRAM, folder + ".zip"), *([(VULKAN, "vulkan.zip")] if card else [])]
 
     def extras(self, model=None):
@@ -775,6 +784,7 @@ class Local:
     together = TOGETHER
     model_of = None         # the Model
     tell_heard = staticmethod(lambda spot, text: None)      # is called for every piece, as soon as it is heard
+    tell_cut = staticmethod(lambda share: None)     # and this while the pieces are cut out of the book, before it can hear them
 
     def __init__(self, shelf, model, language="", card=None):
         self.program, self.model, self.model_of = shelf.program(card, model.program), shelf.model(model, language), model
@@ -793,18 +803,20 @@ class Local:
         for first in range(0, len(spots), TOGETHER):
             some = spots[first:first + TOGETHER]
             said += self._some(book, some, tools,
-                               lambda done, first=first: progress((first + done) / len(spots)))
+                               lambda done, first=first: progress((first + done) / len(spots)),
+                               lambda done, first=first: self.tell_cut((first + done) / len(spots)))
         return said
 
-    def _some(self, book, spots, tools, progress):
+    def _some(self, book, spots, tools, progress, cut=lambda done: None):
         with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder, \
                 ThreadPoolExecutor(2) as finders:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
             texts = [self._text_of(path) for path in sounds]
             with ThreadPoolExecutor(min(4, processors())) as pool:
-                for path, content in zip(sounds, pool.map(lambda spot: piece(book, spot, tools), spots)):
-                    path.write_bytes(content)
+                for number, content in enumerate(pool.map(lambda spot: piece(book, spot, tools), spots)):
+                    sounds[number].write_bytes(content)
+                    cut(number + 1)
             # Where somebody speaks in every piece, for the moments of the words. That is found while the program listens.
             self.finding = {path: finders.submit(_spoken, self.finder, path, tools) for path in sounds} \
                 if self.finder and (self.timed or self.model_of.is_parakeet) else {}
@@ -850,8 +862,9 @@ class Local:
             return self._all_heard(said, messages, sounds)
 
     def _without_exact_times(self, book, spots, tools, progress):
-        """Whisper breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width). The first of
-        these is such a piece, so it is heard without them, and the others go on as usual."""
+        """whisper.cpp before 1.9.6 breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width),
+        and it can still be on this computer. The first of these is such a piece, so it is heard without them, and the others
+        go on as usual."""
         exact, self.timed = self.timed, None
         try:
             said = self._some(book, spots[:1], tools, progress)
@@ -1233,14 +1246,24 @@ def spoken_language(said):
 
 class Remembering:
     """Asks an engine only for what it did not hear before. memory is a dict that the caller keeps. kept() is called when
-    there is more in it."""
+    there is more in it. others are the names of engines in it whose pieces are as good as its own, and known(spot, text) is
+    called once for every piece that was there already."""
 
-    def __init__(self, engine, memory, kept=lambda: None):
-        self.kept = kept
+    def __init__(self, engine, memory, kept=lambda: None, others=(), known=lambda spot, text: None):
+        self.kept, self.known, self.told = kept, known, set()
         self.engine, self.memory = engine, memory.setdefault(engine.name, {})
+        # Apart from its own, so that a new search with this engine hears everything itself.
+        self.others = {spot: text for name in others for spot, text in memory.get(name, {}).items()}
+
+    def __contains__(self, spot):
+        return spot in self.memory or spot in self.others
 
     def hear(self, book, spots, tools, progress=lambda share: None):
-        new = [spot for spot in spots if spot not in self.memory]
+        new = [spot for spot in spots if spot not in self]
+        for spot in spots:
+            if spot in self and spot not in self.told:
+                self.known(spot, self._text(spot))
+        self.told.update(spots)
         # In small portions, so that not everything is lost if it ends halfway.
         for first in range(0, len(new), self.engine.together):
             some = new[first:first + self.engine.together]
@@ -1256,4 +1279,7 @@ class Remembering:
                 raise
             self.memory.update(zip(some, said))
             self.kept()
-        return [self.memory[spot] for spot in spots]
+        return [self._text(spot) for spot in spots]
+
+    def _text(self, spot):
+        return self.memory[spot] if spot in self.memory else self.others[spot]

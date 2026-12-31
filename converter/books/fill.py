@@ -1,5 +1,6 @@
 """What the names of the files and the files next to them can fill in for books. No window code."""
 
+import re
 from dataclasses import dataclass
 
 from converter.books import name_parser, side_files
@@ -25,8 +26,13 @@ class Offer:
         return not self.now
 
 
-def _same(one, other):
-    return " ".join(one.split()).casefold() == " ".join(other.split()).casefold()
+def same(name, one, other):
+    """Whether two texts of a field say the same. Names can have other signs between them."""
+    one, other = (" ".join(text.split()).casefold() for text in (one, other))
+    if name in ("author", "narrator") and one != other:
+        one, other = ([person.strip() for person in re.split(r"[;,&]|\\\\| and ", text) if person.strip()]
+                      for text in (one, other))
+    return one == other
 
 
 def guessed(books, known=((), ())):
@@ -58,7 +64,7 @@ def offers(books, pattern="", beside=None, by_name=(), read=None, known=((), ())
                 values[name] = text, FILE_NAME
         for name in sorted(values, key=ORDER.index):
             text, source = values[name]
-            if not _same(book.get(name), text):
+            if not same(name, book.get(name), text):
                 found.append(Offer(book, name, book.get(name), text, source))
         if side.cover and not book.has_cover:
             found.append(Offer(book, COVER, "", side.cover.name, side.cover.name, side.cover))

@@ -31,17 +31,59 @@ computer, because that lacks some of the Opus options.
 
 Needs Python 3.10 or newer.
 
-- **Windows:** double-click `Start on Windows.bat`.
-- **Linux:** run `"./Start on Linux.sh"`. On Debian and Ubuntu, this needs the package `python3-venv`.
+- **Windows:** double-click `Start Audiothecary.bat`.
+- **Linux:** run `"./Start Audiothecary.sh"` in a terminal. On Debian, Ubuntu and Mint, this needs the package `python3-venv`.
 
-The first start downloads PySide6 (the window) and mutagen (tags), about 85 MB, into a `.venv` folder
-next to the app.
+The first start downloads PySide6 (the window) and mutagen (tags), about 125 MB, into a `.venv` folder next to the app.
 
-The list, the edits and the settings are in a data folder next to `app.py`. The variable
-`AUDIOTHECARY_DATA` chooses another one. Only one app at a time can use a data folder.
+Then a menu asks which version to start, with one key for each choice. It stays open, so you can start several versions with
+different data. Closing it does not close them.
 
-With a new data folder, the app first shows the window in `converter/window/first_start.py`, but not with a folder from
-`AUDIOTHECARY_DATA`, so that nothing waits for an answer in a script.
+- On top are the last starts and everything that is running. Choose one to start the same version with the same data again,
+  with its newest code. Enter alone or **L** does that with the last one. One that is running is closed instead, after a
+  question. It can still ask something then, such as when it is converting.
+- **Newest**, **Branch**, **Tag** and **Pull request** are what is on GitHub. Their code goes into the folders `.newest`
+  and `.branches`, so your own work is not touched. A pull request of somebody else runs their code on your computer.
+  Next to them is what is new since you closed the menu the last time. It stays marked until you start it or close the menu.
+- **Local** has your own branches. The one that is checked out runs as it is, with what is not committed yet. Next to it is how
+  many branches are behind GitHub.
+- **C** shows all commits of main, with a mark at the new ones. It is also at the question about the data of the newest version.
+- **S** adds a shortcut with the name Audiothecary (dev) to the start menu or to this folder, or removes it.
+- **E** wipes the dev data, or replaces it with a copy of the real data.
+- **D** deletes the temp data of the versions that you tried, and their code in `.branches`. Beside it is how many of them are
+  merged, closed or deleted. It never deletes a branch.
+
+The lists show how many commits a branch is ahead of main and behind it, the lines that it changes, and whether it can be
+merged without conflicts, which needs Git 2.38 or newer. For a local branch, **GitHub**
+compares it to the same branch there. The names, commits and pull requests are links: hold Ctrl and click. **O**
+opens the page of the highlighted row, also if your terminal does not know links.
+
+GitHub only answers 60 questions about pull requests in an hour for everything on your internet connection. So the menu
+asks once when it opens, for all lists. **R** asks again, and beside it is how long ago GitHub answered. After too many
+questions, it shows the last answer that it got, and says from when that is.
+
+Everything works the same: press the number or letter, or go to it with the arrows and press Enter. In a list, **N** and **B**,
+or the arrows to the right and left, are the next page and the one before. **V** or Backspace always goes back to the menu
+before, and **0** on the first screen closes it. Where something gets deleted, Enter alone does nothing.
+
+The mouse works too: click a choice, a row or a key at the bottom, and use the wheel to go through a list. The back button
+that some mice have is the same as V, and the forward button opens what you left with it again. To select text while the
+menu is open, hold Shift.
+
+After the version, the menu asks for the data, which are the list, the edits and the settings:
+
+- **Temp data** begins empty, and each version has its own. If there is some from the last time, the menu asks whether to
+  keep or wipe it. All data uses the speech models of the real data, but **Temp data no persistent data** has none, as
+  for a new user.
+- **Dev data** begins empty too, but is kept. All versions share it.
+- **Real data** is in the folder whose path is in `data-folder.txt`, a file next to `app.py` that you can make. Without that
+  file, it is the data folder next to `app.py` if there is one, or else `%LOCALAPPDATA%\Audiothecary` or
+  `~/.config/audiothecary`. Before anything but the newest version uses it, the menu makes a back-up in it.
+
+Without the menu, `python app.py` uses the data folder next to `app.py`, or the one that the variable `AUDIOTHECARY_DATA`
+names. Only one app at a time can use a data folder. With a new one, the app first shows the window in
+`converter/window/first_start.py`, but not with a folder from `AUDIOTHECARY_DATA`, so that nothing waits for an answer in a
+script. `AUDIOTHECARY_FRESH=1` shows it there too.
 
 ## Run the tests
 
@@ -121,8 +163,10 @@ in. There are three differences from a normal ffmpeg:
 - Only the formats that audiobooks use are enabled, which makes it about 10 MB. It can make Opus and AAC, the latter
   with ffmpeg's own encoder. If your `bin` is older than version 1.7, build it again, because it lacks AAC.
 
-It is licensed under the LGPL 2.1 or later, and so are the patches. That license asks for the source with every binary, so
-a release also has the source of FFmpeg and Opus. What else is in the app is in [licenses](licenses/README.md).
+It is licensed under the LGPL 2.1 or later, and so are the patches. A release
+uses it under version 3, which allows a link to the source next to the downloads instead of the source itself. What else
+is in the app is in [licenses](licenses/README.md), with the versions. When one changes there, in `ffmpeg/build.sh` or in
+`requirements-build.txt`, change the others too. A test compares them.
 
 `ffmpeg/build.sh` downloads both sources and puts the result in `bin`. FFmpeg's configure script and
 makefiles need a Unix shell and tools, which Windows does not have by itself. On Windows, WSL provides
@@ -181,3 +225,6 @@ with WSL have not been tried, but should work the same as on Ubuntu itself. The 
 `python tools/check_sources.py` asks every lookup source for a known book and says which ones no longer work. Run it
 on a computer at home, because some sites refuse those of clouds. New files in `sources` are
 included by themselves. Add `--ask-key` to also check those that need a key, which you then type. A book in `BOOKS` in that file makes the check of one more thorough.
+
+`python tools/check_chatbots.py` does the same for the chatbots whose answers the app reads for the titles of the chapters, and
+says in which way it found each answer. Run it at home too, because it needs a browser and the sites refuse many clouds.

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import journal
-from converter.audio import chapter_fit, engine
+from converter.audio import chapter_fit, engine, untimed
 from converter.books import fill, kept_pauses, name_parser, settings
 from converter.books.checks import Remark
 from converter.books.history import State, Step, change
@@ -201,7 +201,9 @@ def _chapters(result, plan, tools, stopped, tell):
                     result.remarks.append((number, Remark("snapping", f"The chapters were not snapped to pauses. {remark}",
                                                           SNAP)))
                 elif farthest > MOVED:
+                    left = untimed.after_change(book.untimed, book.chapters, new.chapters)
                     book.set_chapters(new.chapters)
+                    book.untimed = left
                     if moved:
                         result.moved.append(moved)
                     book.unsure = dict(new.doubts)
