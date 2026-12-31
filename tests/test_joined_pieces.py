@@ -23,6 +23,20 @@ def test_the_same_words_a_little_later_are_another_place():
     assert " ".join(word for _, word in found.runs[0].words) == " ".join([*FIRST, *SECOND])
 
 
+@pytest.mark.parametrize("said", ["he said no no he would not and then he left", "she said no no no no and then she left"])
+@pytest.mark.parametrize("off", [0.01, 0.25, -0.25])
+def test_a_word_that_is_said_twice_in_a_row(said, off):
+    """Each of them is close to both in the other piece. The words beside it tell which one it is, and then the time, also
+    if the times of the second piece are a quarter of a second off."""
+    said = said.split()
+    words = spread(said, 9.2)
+    # They meet at the second no.
+    one, two = Run(0, 11.8, words[:7]), Run(9, 20, [(round(time + off, 2), word) for time, word in words])
+    found = Transcript([one])
+    found.join(two)
+    assert " ".join(word for _, word in found.runs[0].words) == " ".join(said)
+
+
 def test_guessed_times_can_be_far_off():
     one = Run(0, 11, spread(FIRST, 0), True)
     two = Run(4, 20, spread(FIRST[8:], 8) + spread(["it", "rained"], 12))

@@ -380,10 +380,26 @@ def in_pause(place, pauses):
 def _joined(one, two):
     """Two runs that overlap, where two begins later. They meet at words that both of them heard."""
     middle, guessed = (two.start + one.end) / 2, one.guessed or two.guessed
-    both = [(abs(time - middle), n, m) for n, (time, word) in enumerate(one.words) if time >= two.start - CLOSE
+
+    def beside(n, m):
+        """How many words in a row are the same in both runs, right before and right after these two: up to SAME each way."""
+        count = 0
+        for way in (-1, 1):
+            for far in range(1, SAME + 1):
+                here, there = n + way * far, m + way * far
+                if not (0 <= here < len(one.words) and 0 <= there < len(two.words)
+                        and _bare(one.words[here][1]) == _bare(two.words[there][1])):
+                    break
+                count += 1
+        return count
+
+    # A word that is said twice in a row, as in no, no, is close to both of them in the other run. The words beside it
+    # tell which of the two it is, and then the time. Otherwise one of them would be there once more, or not at all.
+    both = [(abs(time - middle), -beside(n, m), abs(time - other), n, m)
+            for n, (time, word) in enumerate(one.words) if time >= two.start - CLOSE
             for m, (other, same) in enumerate(two.words[:TAIL]) if abs(time - other) <= CLOSE and _bare(word) == _bare(same)]
     if both:
-        _, n, m = min(both)
+        *_, n, m = min(both)
         return Run(one.start, two.end, one.words[:n + 1] + [(max(one.words[n][0], t), w) for t, w in two.words[m + 1:]], guessed)
     near = [n for n, (time, _) in enumerate(one.words) if time >= two.start - SLACK][-TAIL:]
     first = near[0] if near else len(one.words)

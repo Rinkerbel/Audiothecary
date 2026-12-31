@@ -41,6 +41,8 @@
 
 ### 🐛 Fixes
 
+- A word that the reader says twice in a row, as in "no, no", is in the transcript as often as it is said. Where two pieces
+  that the app listened to meet, it could be there once more.
 - If you find chapters with a list of titles and the reader pauses between "Chapter One" and its title, the chapter starts at
   "Chapter One" now. It started a few seconds late, at the title.
 - While the app listens, the list shows the right time for a chapter that has no pause before it. It could be up to half a minute
