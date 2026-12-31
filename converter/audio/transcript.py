@@ -28,6 +28,7 @@ LEAST = 0.3         # seconds of sound. In less nobody says anything
 LONG = 0.6          # seconds of a pause between two sentences. Shorter ones are often in the middle of one
 ENOUGH = 20         # seconds. With less than this, Whisper often gets the words wrong
 SHORT = 0.05        # seconds. No word is shorter, so if two begin as close as this, one of the times is wrong
+SOFT = 0.2          # seconds before the end of a pause in which a word can begin, with an s or an f
 
 
 @dataclass
@@ -122,15 +123,17 @@ def apart(words, pauses=()):
 
 def fitted(words, start, pauses):
     """(time, word) for the words of a piece that begins at start, with (start, end of the first part, word) for each.
-    No word begins inside a pause. What seems to be said in the middle of a long one is left out: Whisper makes up a word
-    if there is only silence."""
+    No word begins inside a pause, unless it is just before its end: the pauses are found in the low sounds, and an s or
+    an f has none of those. What seems to be said in the middle of a long one is left out: Whisper makes up a word if
+    there is only silence."""
     found, last = [], start
     for one, two, word in words:
         one, two = start + one, start + two
         for pause in pauses or ():
             if pause.start < two and one < pause.end:
                 if two >= pause.end - 0.1 or pause.end - two < two - pause.start and pause.end - two < 0.5:
-                    one = max(one, pause.end)
+                    if pause.end - one > SOFT:
+                        one = pause.end
                 elif one >= pause.start - 0.05 and two > pause.start + 0.3:
                     if pause.length >= SILENCE and two > pause.start + 0.5:
                         break

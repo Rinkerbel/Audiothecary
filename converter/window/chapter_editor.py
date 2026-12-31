@@ -357,6 +357,7 @@ class ChapterEditor(QWidget):
             signal.connect(action)
 
         self.words, handle = TranscriptBar(), Handle()
+        self.words.clock = lambda: self.sound.place
         self._set_words_height(int(widgets.load(WORDS_HEIGHT, self.words.height())))
         handle.moved.connect(lambda by: self._set_words_height(self.words.height() - by))
         handle.released.connect(lambda: widgets.save(WORDS_HEIGHT, self.words.height()))

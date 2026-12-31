@@ -197,6 +197,13 @@ def test_real_times_fit_the_pauses():
     assert silent.runs == [Run(103.1, 105.9, [])]
 
 
+def test_a_word_that_begins_softly_keeps_its_time():
+    """The pauses are found in the low sounds, and an s has none, so such a word begins a little before a pause ends."""
+    known, gap = Transcript(), [Pause(99, 100.5), Pause(103, 106)]
+    known.add(100, 110, heard((0.35, 0.8, "Six"), (0.8, 1.4, "swans."), (5.85, 6.4, "So"), (6.4, 6.9, "far.")), gap)
+    assert known.runs[0].words == [(100.35, "Six"), (100.8, "swans."), (105.85, "So"), (106.4, "far.")]
+
+
 def test_words_that_are_cut_in_two_are_left_out():
     known = Transcript()
     piece = heard((0, 0.2, "otted"), (0.2, 0.6, "and"), (0.6, 1, "smiled"), (1, 1.4, "a"), (1.4, 2, "fai"))
@@ -1132,6 +1139,22 @@ def test_a_word_is_marked_when_it_is_said(editor):  # noqa: F811
     assert now() == "Drowned"
     drag(words.viewport(), middle_of(words, "Bell."))
     assert editor.place == words.times[row + 1] and words.items[words.now].text == "Bell."
+
+
+def test_the_marked_word_follows_the_clock(editor):  # noqa: F811
+    """The player only tells its place a few times a second. A word that begins in between is marked when it begins."""
+    _, words = with_words(editor)
+    row = next(number for number, word in enumerate(words.words) if words.items[word].text == "Drowned")
+    time_of, now = words.times[row], lambda: words.items[words.now].text
+    place = [time_of - 0.03]
+    words.clock = lambda: place[0]
+    words.show_place(place[0], True)
+    assert words.frames.isActive() and now() != "Drowned"
+    place[0] = time_of - 0.005
+    words._mark_on()
+    assert now() == "Drowned"
+    words.show_place(place[0], False)
+    assert not words.frames.isActive()          # nothing moves while it does not play
 
 
 def test_a_tag_and_its_flag_move_together(editor):  # noqa: F811

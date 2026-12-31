@@ -38,6 +38,13 @@
   ([`da3ecc3`](https://github.com/Rinkerbel/Audiothecary/commit/da3ecc3))
 - In the chapter editor, a chapter that was not found has a dashed label with only its title, without "gone:" in front of it.
   ([`b2732f1`](https://github.com/Rinkerbel/Audiothecary/commit/b2732f1))
+- The marked word in the transcript follows the voice more closely, with every speech model and most of all with Tiny,
+  Large and Parakeet. Each model tells the time of a word wrong in its own way, so the app now knows by how much, and it
+  looks at the sound around every word to see where it really begins. A word after a pause is marked when it is said: not
+  during the pause, and not late if it begins softly, as with an s or an f. That also works where music plays under the
+  voice, because the pauses are then found by the part of the app that tells speech from music. While a book plays, the
+  mark moves on at the moment a word begins, not up to a twenty-fifth of a second later. Transcripts that you already
+  have keep their times, until you transcribe a part again.
 
 ### 🐛 Fixes
 

@@ -35,8 +35,7 @@ from pathlib import Path
 from converter.audio import heard_right, pauses
 from converter.audio.engine import IN_BACKGROUND, Cancelled, ConversionError, _execute, _last_lines, processors
 from converter.audio.listening import CLIP
-from converter.audio.transcript import SHORT
-from converter.audio.word_start import start_of
+from converter.audio.word_times import FIRST_PART, PARAKEET as TIMED_PARAKEET, PARAKEET_STEP, begun
 from converter.books.languages import LANGUAGES
 from converter.online.lookup import _security
 
@@ -49,11 +48,6 @@ _BLOCK = 1 << 18
 # What whisper.cpp calls the models of which it knows how to tell the time of every word.
 _TIMED = {**{name: name for name in ("tiny", "base", "small", "medium", "tiny.en", "base.en", "small.en", "medium.en")},
           "large-v1": "large.v1", "large-v2": "large.v2", "large-v3": "large.v3", "large-v3-turbo": "large.v3.turbo"}
-# Its times are a little early, up to QUIET seconds, and those of medium are late. The first word, and one after a pause,
-# begins at the quietest moment in between.
-QUIET, LATE = 0.1, {"medium": 0.1, "medium.en": 0.1}
-BEFORE_WORD = 0.02          # seconds of a pause that count as the word after it, because many begin softly
-FIRST_PART = 0.6            # seconds that the first part of a word takes at most
 _SILERO = "silero-v6.2.0.bin"
 _VULKAN = "ggml-vulkan.dll", "libggml-vulkan.so"      # for Windows and for Linux
 # The folder of the program for every kind of graphics card, and without one.
@@ -99,9 +93,10 @@ def _and_more(word, start, end, text):
     return (start, end, word[2] + text) if _ONLY_OPENS.fullmatch(word[2]) else (*word[:2], word[2] + text)
 
 
-def _words_of(content):
-    """The words in what whisper-cli writes with -ojf. Its -dtw gives the moment when a part of a word ends, which is
-    also when the next one begins, unless there is a pause between them."""
+def _timed_words(content):
+    """The words in what whisper-cli writes with -ojf, as (start, end of the first part, word), and for each what
+    word_times.expected wants to know of the parts where it begins. Its -dtw gives the moment when a part of a word ends,
+    which is also when the next one begins, unless there is a pause between them."""
     parts, before = [], 0.0
     # A letter can be divided over two parts, so these are read as bytes first.
     for segment in json.loads(content.decode("latin-1"))["transcription"]:
@@ -116,78 +111,41 @@ def _words_of(content):
                 start, end = (token["offsets"][key] / 1000 for key in ("from", "to"))
                 parts.append((start, end, text))
             before = end
-    words, waiting = [], None
-    for start, end, text in parts:
+    words, about, waiting = [], [], None
+    for place, (start, end, text) in enumerate(parts):
+        first = place
         if waiting:
-            start, text, waiting = waiting[0], waiting[1] + text, None
+            first, start, text, waiting = waiting[0], waiting[1], waiting[2] + text, None
         try:
             text = text.decode()
         except UnicodeDecodeError as problem:
             if problem.end == len(text):        # the rest of the letter comes with the next part
-                waiting = start, text
+                waiting = first, start, text
                 continue
             text = text.decode("utf-8", "replace")
+        ago = parts[first - 1] if first else (0.0, 0.0, b"")
+        known = parts[first - 2][1] if first > 1 else 0.0, ago[1], ago[2].decode("utf-8", "replace"), text
         for number, piece in enumerate(re.split(r"\s+", text)):
             goes_on = not number and words and not text[:1].isspace()
             if piece and goes_on and not (_spaceless(piece[0]) and words[-1][2][-1:] not in "「『（“"):
+                if _ONLY_OPENS.fullmatch(words[-1][2]):
+                    about[-1] = known           # the word takes its time from this part
                 words[-1] = _and_more(words[-1], start, end, piece)
             elif piece:
                 words.append((start, end, piece))
-    return [word for word in words if word[-1] != _BLANK]
+                about.append(known)
+    kept = [number for number, word in enumerate(words) if word[-1] != _BLANK]
+    return [words[number] for number in kept], [about[number] for number in kept]
 
 
-def _quiet(samples):
-    """(start, end) in seconds of every quiet stretch of at least 0.12 s."""
-    size = RATE // 100
-    level = [sum(map(abs, samples[n:n + size])) for n in range(0, len(samples) - size + 1, size)]
-    if not level:
-        return []
-    low, found, first = 0.04 * sorted(level)[len(level) * 9 // 10], [], None
-    for n, value in enumerate([*level, low + 1]):
-        if value < low:
-            first = n if first is None else first
-        elif first is not None:
-            if n - first >= 12:
-                found.append((first / 100, n / 100))
-            first = None
-    return found
+def _words_of(content):
+    return _timed_words(content)[0]
 
 
-def _quietest(samples, start, end, otherwise):
-    """The middle of the quietest 40 ms from start to end, because a voice swings. otherwise is for if there is no room."""
-    step, first = RATE // 200, max(0, round(start * RATE))
-    loud = [sum(map(abs, samples[at:at + step])) for at in range(first, min(len(samples) - step, round(end * RATE)), step)]
-    around = [sum(loud[n:n + 8]) for n in range(len(loud) - 7)]
-    return first / RATE + (around.index(min(around)) + 4) / 200 if around else otherwise
-
-
-def _begun(words, sound, late=0):
-    """The words with the moment when each really begins. sound is the .wav file, and late what their times are behind."""
+def _samples(sound):
+    """The sound of a .wav file that was made for the speech program."""
     with wave.open(str(sound), "rb") as file:
-        samples = array("h", file.readframes(file.getnframes()))
-    found, quiet = [], _quiet(samples)
-    words = [(max(0, start - late), end - late, word) for start, end, word in words]        # as early as those of the others
-    for number, (start, end, word) in enumerate(words):
-        begins, _, before = words[number - 1] if number else (start, start, "")
-        # Whisper does not always notice a pause, so the sound tells it as well.
-        paused = not number or end - start >= FIRST_PART - 0.005 or any(
-            begins < first and first - 0.1 <= start <= last + 0.1 for first, last in quiet)
-        if not paused and not _spaceless(word[0]):
-            until = words[number + 1][0] - start if number + 1 < len(words) else 0.3
-            start = max(found[-1][0], start_of(samples, start, start - begins, until, before, word))
-        else:
-            start = _quietest(samples, start - 0.02, start + QUIET + 0.02, start)
-            # Whisper's time is often where the word before it ends, but the word begins at the end of the pause.
-            start = max([start, *(last - BEFORE_WORD for first, last in quiet if first <= start < last < end - 0.05)])
-        found.append((round(start, 3), max(end, start), word))
-    # Two words at one moment: the first got the place where it ends, so it begins at a quiet moment before that.
-    for number in range(len(found) - 1, 0, -1):
-        start, end, word = found[number - 1]
-        if (after := found[number][0]) - start < SHORT:
-            before = found[number - 2][0] if number > 1 else 0
-            begin = _quietest(samples, max(before + SHORT, after - 0.3), after - SHORT, (before + after) / 2)
-            found[number - 1] = round(begin, 3), end, word
-    return found
+        return array("h", file.readframes(file.getnframes()))
 
 
 def _matched(text, words):
@@ -707,6 +665,19 @@ def _wav(samples):
 _FROM_TO = re.compile(r"start = ([\d.]+), end = ([\d.]+)")
 
 
+def _spoken(finder, sound, tools):
+    """[(start, end)] in seconds of where somebody speaks in a sound file, or None if the speech finder cannot say."""
+    program, model = finder
+    try:
+        code, output, _ = _execute([program, "-np", "-t", "1", "-vm", str(model), "-f", str(sound)], tools,
+                                   "Looking for speech", options=IN_BACKGROUND)
+        # It gives hundredths of a second.
+        return None if code else [(float(one) / 100, float(two) / 100)
+                                  for one, two in _FROM_TO.findall(output.decode("utf-8", "replace"))]
+    except (OSError, ValueError):
+        return None
+
+
 def voiceless(book, shelf, tools, progress=lambda share: None, parts=None):
     """The stretches of the book without speech, as pauses in order. None if this computer has no program for that. parts are
     [(from, to)] of the only parts of the book to look at, which do not overlap."""
@@ -824,6 +795,7 @@ class Local:
         self.tells_times = True         # until the program turns out to be too old for that
         self.name = f"{key} {language}"
         self.unfinished = {}            # what was heard since hear() was called, in case it is stopped
+        self.finder, self.finding = shelf.speech_finder(), {}       # finding: for a sound, the answer that is on its way
 
     def hear(self, book, spots, tools, progress=lambda share: None):
         """What was Heard at every spot."""
@@ -836,7 +808,8 @@ class Local:
         return said
 
     def _some(self, book, spots, tools, progress, cut=lambda done: None):
-        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder:
+        with tempfile.TemporaryDirectory(prefix="audiothecary-", ignore_cleanup_errors=True) as folder, \
+                ThreadPoolExecutor(2) as finders:
             folder = Path(folder)
             sounds = [folder / f"{number}.wav" for number in range(len(spots))]
             texts = [self._text_of(path) for path in sounds]
@@ -844,6 +817,9 @@ class Local:
                 for number, content in enumerate(pool.map(lambda spot: piece(book, spot, tools), spots)):
                     sounds[number].write_bytes(content)
                     cut(number + 1)
+            # Where somebody speaks in every piece, for the moments of the words. That is found while the program listens.
+            self.finding = {path: finders.submit(_spoken, self.finder, path, tools) for path in sounds} \
+                if self.finder and (self.timed or self.model_of.is_parakeet) else {}
             command, times = self._command(spots, sounds)
             options = _options(self.card)
             said = []
@@ -883,7 +859,7 @@ class Local:
                 self.used_card = self.used_card is not False and _used(self.card, messages)
             tell(len(spots))
             progress(len(spots))
-            return self._all_heard(said, messages)
+            return self._all_heard(said, messages, sounds)
 
     def _without_exact_times(self, book, spots, tools, progress):
         """whisper.cpp before 1.9.6 breaks off at some pieces when it works out the exact times (WHISPER_ASSERT: filter_width),
@@ -913,16 +889,23 @@ class Local:
         # The exact times do not go together with flash attention.
         return command, ["-ojf", *(["-dtw", self.timed, "-nfa"] if self.timed else [])] if self.tells_times else []
 
-    def _all_heard(self, said, messages):
-        """What was Heard, with what only the messages at the end say."""
+    def _all_heard(self, said, messages, sounds):
+        """What was Heard, with what only the messages at the end say. sounds are the files that were listened to."""
         return said
+
+    def _spoken(self, sound):
+        """Where somebody speaks in a sound that the speech finder got, or None without an answer."""
+        return self.finding[sound].result() if sound in self.finding else None
 
     def _heard(self, path):
         text = _said(path)
         try:
             content = path.with_suffix(".json").read_bytes()
-            words = _words_of(content)
-            heard = Heard.of(text, _begun(words, path.with_suffix(".wav"), LATE.get(self.timed, 0)) if self.timed else words)
+            words, about = _timed_words(content)
+            if self.timed:
+                sound = path.with_suffix(".wav")
+                words = begun(words, about, _samples(sound), self.timed, self._spoken(sound))
+            heard = Heard.of(text, words)
             if not self.language:
                 heard.language = json.loads(content.decode("latin-1")).get("result", {}).get("language", "")
             return heard
@@ -930,26 +913,41 @@ class Local:
             return Heard(text)
 
 
-_TOKEN = re.compile(rb'\] id=.* t0= *(\d+) t1= *(\d+) word_start=(?:true|false) "(.*)"\s*$')
+_TOKEN = re.compile(rb'\] id=.* frame= *(\d+) dur_idx= *\d+ dur_val= *(\d+) .* t0= *(\d+) t1= *(\d+) '
+                    rb'word_start=(?:true|false) "(.*)"\s*$')
 _BEGINS = "\u2581"          # how a part of a word begins that is the first one
 
 
-def _tokens_of(messages):
-    """The words of every sound in what parakeet-cli writes with -ps, as (start, end of the first part, word). It gives
-    hundredths of a second."""
-    found = []
+def _timed_tokens(messages):
+    """For every sound in what parakeet-cli writes with -ps: its words as (start, end of the first part, word), and for each
+    what word_times.expected wants to know of the parts where it begins. It gives hundredths of a second, and for every
+    part the step at which it begins and how many steps it takes. A mark gets the time of the word before it, so where
+    the part before a word really was comes from its steps."""
+    found, before = [], None
     for line in messages.splitlines():
         if line.startswith(b"Processing file: "):
-            found.append([])
+            found.append(([], []))
+            before = None
         elif found and (token := _TOKEN.search(line)):
-            start, end, text = int(token[1]) / 100, int(token[2]) / 100, token[3].decode("utf-8", "replace")
-            words = found[-1]
+            start, end, text = int(token[3]) / 100, int(token[4]) / 100, token[5].decode("utf-8", "replace")
+            words, about = found[-1]
+            known = (*(before or (start, start, "")), text.lstrip(_BEGINS))
             if text.startswith(_BEGINS) or not words:
                 words.append((start, end, text.lstrip(_BEGINS)))
+                about.append(known)
             elif not re.fullmatch("<.*>", text):
                 # A sign for the start of a word can come alone, and then the word itself begins here.
+                if not words[-1][2] or _ONLY_OPENS.fullmatch(words[-1][2]):
+                    about[-1] = known
                 words[-1] = _and_more(words[-1], start, end, text) if words[-1][2] else (start, end, text)
-    return [[word for word in words if word[2]] for words in found]
+            before = int(token[1]) * PARAKEET_STEP, (int(token[1]) + int(token[2])) * PARAKEET_STEP, text
+    kept = [[number for number, word in enumerate(words) if word[2]] for words, _ in found]
+    return [([words[number] for number in some], [about[number] for number in some])
+            for (words, about), some in zip(found, kept)]
+
+
+def _tokens_of(messages):
+    return [words for words, _ in _timed_tokens(messages)]
 
 
 class Parakeet(Local):
@@ -988,9 +986,15 @@ class Parakeet(Local):
     def _heard(self, path):
         return Heard(_said(path))
 
-    def _all_heard(self, said, messages):
-        words = _tokens_of(messages)
-        return [Heard.of(text, some) for text, some in zip(said, words)] if len(words) == len(said) else said
+    def _all_heard(self, said, messages, sounds):
+        timed = _timed_tokens(messages)
+        if len(timed) != len(said):
+            return said
+        try:
+            return [Heard.of(text, begun(words, about, _samples(sound), TIMED_PARAKEET, self._spoken(sound)))
+                    for text, (words, about), sound in zip(said, timed, sounds)]
+        except (OSError, wave.Error):
+            return [Heard.of(text, words) for text, (words, _) in zip(said, timed)]
 
 
 def on_this_computer(shelf, model, language="", card=None):

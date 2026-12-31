@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QApplication
 
 from converter.audio.transcript import ends_sentence
 from converter.window.chapter_player import BACK, CALM, PATIENCE, QUICK, Choice, smaller
-from converter.window.frames import Glide
+from converter.window.frames import Frames, Glide
 from converter.window.look import accent, faint, is_dark, mix, tone, working
 from converter.window.widgets import wrap
 
@@ -20,6 +20,9 @@ TEXTS = {BEFORE: "+ {}s before", MORE: "+ {}s more", HERE: "+ {}s from here"}
 BUSY = "Transcribing…"
 LONGEST = 28            # letters of a name that are shown on a button
 GRIP = 5                # pixels beside the end of a selection where it can be dragged
+# Seconds before its start at which a word is marked: about half the time until the next look at the clock, so that
+# the mark comes as often a little early as a little late.
+LEAD = 0.01
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,7 @@ class TranscriptBar(QAbstractScrollArea):
         self.words, self.times = [], []         # the places of the words in items, and when each of them is said
         self.high = 0
         self.now, self.place, self.playing = None, 0, False     # now is the word that is said, as a place in items
+        self.clock, self.frames = None, Frames(self, self._mark_on)     # clock gives the place while it is playing
         self.name, self.chosen = None, None     # chosen: the first and the last word, as places in words
         self.busy, self.over, self.turn = None, None, 0
         self.pressed, self.doing, self.fixed = None, None, 0
@@ -168,7 +172,7 @@ class TranscriptBar(QAbstractScrollArea):
         times = [item.time for item in self.items]
         if not times:
             return True
-        room, top = self.rooms[max(0, bisect_right(times, self.place + 0.02) - 1)], self.verticalScrollBar().value()
+        room, top = self.rooms[max(0, bisect_right(times, self.place + LEAD) - 1)], self.verticalScrollBar().value()
         return room.bottom() > top and room.top() < top + self.viewport().height()
 
     def _show_home(self, *_):
@@ -305,6 +309,10 @@ class TranscriptBar(QAbstractScrollArea):
         moved, began = place != self.place, playing and not self.playing
         self.place, self.playing = place, playing
         self._find_now()
+        if playing and self.clock and self.isVisible():
+            self.frames.start()
+        else:
+            self.frames.stop()
         if not moved and not began:
             return
         if not playing or began or clocks.monotonic() - self.scrolled_at > PATIENCE and self._place_in_view():
@@ -313,8 +321,16 @@ class TranscriptBar(QAbstractScrollArea):
             self.follow()
         self._show_home()
 
+    def _mark_on(self):
+        """For every picture. In between, show_place only comes a few times a second, which is late for a word."""
+        if not self.isVisible():
+            self.frames.stop()
+            return
+        self.place = self.clock()
+        self._find_now()
+
     def _find_now(self):
-        row = bisect_right(self.times, self.place + 0.02) - 1
+        row = bisect_right(self.times, self.place + LEAD) - 1
         # Nothing is known of this place, or it is a pause.
         now = self.words[row] if row >= 0 and self.place - self.times[row] <= 1.5 else None
         if now != self.now:
@@ -326,7 +342,7 @@ class TranscriptBar(QAbstractScrollArea):
         if not self.items:
             return
         times = [item.time for item in self.items]
-        number = max(0, bisect_right(times, self.place + 0.02) - 1)
+        number = max(0, bisect_right(times, self.place + LEAD) - 1)
         room, bar, seen = self.rooms[number], self.verticalScrollBar(), self.viewport().height()
         if not self.playing and room.top() - self.ABOVE >= bar.value() and room.bottom() + self.ABOVE <= bar.value() + seen:
             return

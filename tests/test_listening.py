@@ -4,7 +4,6 @@ import hashlib
 import http.server
 import io
 import json
-import math
 import os
 import random
 import shutil
@@ -14,7 +13,6 @@ import tarfile
 import threading
 import time
 import zipfile
-from array import array
 from types import SimpleNamespace
 
 import pytest
@@ -579,55 +577,6 @@ def test_when_each_word_is_said():
     assert quoted[1] == (pytest.approx(8.4), 9.0, "\"'Curious\"")
 
 
-def test_where_a_word_begins(tmp_path):
-    """Every word is a sound of another height here, with 40 ms between them in which it is softer."""
-    begins, heights = (0.55, 1.06, 1.72), (9, 3, 14, 5)
-    hum = [round((1000 if any(abs(n / 16000 - at) < 0.02 for at in begins) else 9000)
-                 * math.sin(n / heights[sum(n / 16000 >= at for at in begins)])) for n in range(32000)]
-    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
-    early = [(0.5, 1, "one"), (1, 1.65, "two"), (1.7, 1.9, "three")]
-    found = speech._begun(early, tmp_path / "a.wav")
-    assert [start for start, *_ in found] == pytest.approx(begins, abs=0.021) and [word for *_, word in found] == [
-        "one", "two", "three"]
-    late = [(start + 0.1, end + 0.1, word) for start, end, word in early]
-    assert speech._begun(late, tmp_path / "a.wav", 0.1) == [
-        (start, pytest.approx(end), word) for start, end, word in found]
-    # Two words at one moment stay in order, and there can be words past the end of the sound.
-    known = [(0.5, 0.9, "one"), (1, 1.2, "two"), (1.01, 1.2, "a"), (1.99, 2.2, "end"), (3, 3.1, "after")]
-    times = [start for start, *_ in speech._begun(known, tmp_path / "a.wav")]
-    assert times == sorted(times) and len(times) == 5
-    assert speech._begun([(0, 0.2, "a"), (0.2, 0.4, "狼")], tmp_path / "a.wav")
-
-
-def test_two_words_that_got_one_moment(tmp_path):
-    """As in 'by Terry': the first was put where the second begins, but it is softer where it really begins."""
-    hum = [round((500 if any(abs(n / 16000 - at) < 0.02 for at in (0.9, 1.12)) else 9000) * math.sin(n / 9)) for n in range(32000)]
-    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
-    found = speech._begun([(0.4, 0.8, "1,"), (1.09, 1.09, "by"), (1.09, 1.4, "Terry")], tmp_path / "a.wav")
-    assert [start for start, *_ in found][1:] == pytest.approx([0.9, 1.12], abs=0.03)
-
-
-def test_a_word_after_a_pause(tmp_path, monkeypatch):
-    """The pause is only in the sound here. The word begins at its end, and not somewhere in the word."""
-    hum = [0 if 0.8 <= n / 16000 < 1.1 else round(9000 * math.sin(n / 9)) for n in range(32000)]
-    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
-    monkeypatch.setattr(speech, "start_of", lambda *_: pytest.fail("This is for words without a pause between them."))
-    found = speech._begun([(0.5, 0.8, "one"), (1.09, 1.4, "two")], tmp_path / "a.wav")
-    assert speech._quiet(hum) == [(0.8, 1.1)] and not speech._quiet([]) and 1.07 <= found[1][0] <= 1.1
-
-
-@pytest.mark.parametrize("told_at", [0.75, 0.8, 0.95])
-def test_a_word_waits_for_the_end_of_a_short_pause(tmp_path, told_at):
-    """Whisper often says that a word begins where the one before it ends. Until it is said, the other one stays marked."""
-    hum = [0 if 0.8 <= n / 16000 < 1.1 else round(9000 * math.sin(n / 9)) for n in range(32000)]
-    (tmp_path / "a.wav").write_bytes(speech._wav(array("h", hum)))
-    found = speech._begun([(0.5, told_at, "one"), (told_at, 1.4, "two"), (1.4, 1.6, "three")], tmp_path / "a.wav")
-    assert found[1][0] == pytest.approx(1.08, abs=0.021) and found[2][0] == pytest.approx(1.4, abs=0.1)
-    # But not if the word itself is over by then, because then the silence is in it or after it.
-    found = speech._begun([(0.5, 0.7, "one"), (0.7, 1, "two"), (1.1, 1.6, "three")], tmp_path / "a.wav")
-    assert found[1][0] < 0.85
-
-
 def test_words_without_spaces():
     assert [word for *_, word in speech._words_of(told(("狼", 50), ("と", 80), ("香辛料", 150), ("。", 160)))] == [
         "狼", "と", "香辛料。"]
@@ -652,6 +601,35 @@ if "-dtw" in given:
     assert {speech.Local(fake, model).timed for model in speech.MODELS if not model.is_parakeet} == {
         "tiny", "base", "small", "medium", "large.v3.turbo", "large.v3"}
     assert speech.Local(fake, speech.Model("distil", "own")).timed is None
+
+
+@needs_scripts
+def test_local_asks_where_somebody_speaks(tmp_path, fake, monkeypatch):
+    """With what finds speech on the shelf, the moments of the words are worked out with its answer for each piece."""
+    program = tmp_path / "bin" / "whisper-cli"
+    first, rest = program.read_text().split("given = sys.argv[1:]\n")
+    given = told((" Chapter", 60), (" One", 90)).decode()
+    program.write_text(first + f"""given = sys.argv[1:]
+if "-vm" in given:
+    if "broken" in open(given[given.index("-vm") + 1]).read():
+        sys.exit("error: failed to detect speech")
+    print("Speech segment 0: start = 30.00, end = 100.00")
+    sys.exit(0)
+""" + rest + f"""
+for target in targets:
+    open(target + ".json", "w").write({given!r})
+""")
+    seen = []
+    monkeypatch.setattr(speech, "begun", lambda words, about, samples, model, spoken=None: seen.append(spoken) or words)
+    book = recording(tmp_path / "a.wav", [20])
+    speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    assert seen == [None]                   # nothing on the shelf finds speech
+    (fake.folder / speech._SILERO).write_text("model")
+    said = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0), Spot(5, 5)], TOOLS)
+    assert seen[1:] == [[(0.3, 1.0)], [(0.3, 1.0)]] and [word for *_, word in said[1].words] == ["Chapter", "One"]
+    (fake.folder / speech._SILERO).write_text("broken")
+    said, = speech.Local(fake, speech.MODELS[0]).hear(book, [Spot(0, 0)], TOOLS)
+    assert seen[3:] == [None] and [word for *_, word in said.words] == ["Chapter", "One"]      # it goes on without
 
 
 @needs_scripts
